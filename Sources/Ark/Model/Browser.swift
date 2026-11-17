@@ -717,6 +717,10 @@ final class Browser {
             for id in favorites[space.profileID] ?? [] where tabs[id]?.spaceID == space.id {
                 if let other = spaces.first(where: { $0.id != space.id && $0.profileID == space.profileID }) {
                     tabs[id]?.spaceID = other.id
+                } else if let tab = tabs[id] {
+                    // Nowhere of its own profile to stay: its page is let go,
+                    // so nothing it does lands in the new profile's history.
+                    sleep(tab)
                 }
             }
             for id in space.allTabIDs { if let tab = tabs[id] { sleep(tab) } }

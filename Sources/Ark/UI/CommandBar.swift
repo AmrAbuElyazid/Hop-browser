@@ -276,6 +276,14 @@ struct CommandBar: View {
     }
 
     private func run(_ item: CommandItem) {
+        // From a Little Ark window, anything opening or choosing a tab of the
+        // main window brings that window forward, where it happens.
+        let opensInMain: Bool = switch item.kind {
+        case .tab, .archived: true
+        case .go, .search, .suggestion, .history: mode == .newTab
+        case .command: false
+        }
+        if browser.activeLittleID != nil, opensInMain { openWindow(id: "main") }
         switch item.kind {
         case .go(let url), .search(let url), .suggestion(let url), .history(let url):
             browser.open(url, mode: mode)

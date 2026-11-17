@@ -83,6 +83,10 @@ enum CommandAction: String, CaseIterable {
     /// Whether it makes sense right now.
     func available(in browser: Browser) -> Bool {
         let tab = browser.selectedTab
+        // In a Little Ark window, a tab action would reach the hidden main window's tab.
+        if browser.activeLittleID != nil, [.archiveTab, .pinTab, .addToFavorites, .closeSplit, .clearToday].contains(self) {
+            return false
+        }
         switch self {
         case .newSpace, .moveOver: return !browser.isPrivate
         case .archiveTab: return tab.map { !$0.isPinned && !browser.isFavorite($0) } ?? false

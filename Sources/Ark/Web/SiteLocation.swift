@@ -131,7 +131,9 @@ final class SiteLocation {
     private var precise = false
     private var told = false
     /// Every manager the provider was set on.
-    private var provided: [Ref] = []
+    /// The pools the provider is set on, held weakly: a pool that's gone
+    /// drops out, so a new one at the same address still gets it.
+    private let provided = NSHashTable<AnyObject>.weakObjects()
 
     /// WKGeolocationProviderV1, laid out by hand: a version (int), the
     /// client's pointer, then startUpdating, stopUpdating and
@@ -169,8 +171,8 @@ final class SiteLocation {
         onMain {
             guard let c = GeolocationC.loaded,
                   let manager = c.manager(UnsafeRawPointer(Unmanaged.passUnretained(pool).toOpaque())),
-                  !shared.provided.contains(manager) else { return }
-            shared.provided.append(manager)
+                  !shared.provided.contains(pool) else { return }
+            shared.provided.add(pool)
             c.setProvider(manager, provider)
         }
     }

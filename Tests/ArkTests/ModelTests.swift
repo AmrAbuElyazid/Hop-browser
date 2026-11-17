@@ -298,3 +298,29 @@ enum Scratch {
         #expect(browser.peek != nil)
     }
 }
+
+@MainActor @Suite(.serialized) struct NightReviewRound3Tests {
+    /// N22: a profile's awake favorite, with no space of that profile left, is let go.
+    @Test func favoriteLetGoWhenItsProfileLosesItsLastSpace() {
+        let browser = Scratch.browser()
+        let tab = browser.newTab(URL(string: "https://example.com/")!)
+        browser.addToFavorites(tab)
+        browser.select(tab)
+        let other = browser.newTab(URL(string: "https://example.org/")!)
+        browser.select(other)
+        #expect(tab.webView != nil)
+        let work = browser.createProfile(named: "Work")
+        browser.update(browser.currentSpace, name: browser.currentSpace.name, tint: .blue, profileID: work.id)
+        #expect(tab.webView == nil)
+    }
+
+    /// N20: tab actions aren't offered from a Little Ark window.
+    @Test func littleArkOffersNoMainTabActions() {
+        let browser = Scratch.browser()
+        _ = browser.newTab(URL(string: "https://example.org/")!)
+        browser.activeLittleID = browser.openLittle(URL(string: "https://example.com/")!)
+        let items = CommandSearch.items(for: CommandBarModel(typed: "archive tab"), in: browser)
+        #expect(!items.contains { $0.id == "c-archiveTab" })
+        #expect(!CommandAction.pinTab.available(in: browser))
+    }
+}

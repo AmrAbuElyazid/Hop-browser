@@ -66,9 +66,12 @@ Each item is its own commit. The screen locked overnight, so the UI scripts (Tes
 - [x] Library: browse archived tabs and history
 - [x] Real-size check: launch, drag, search and memory with a real-sized migrated session
 - [x] Review follow-ups (below) and location prompts
-- [ ] Sol review loop over the night's work, install, morning report
+- [x] Sol review loop over the night's work (3 rounds, plus a 4th on high-risk fixes), install, morning report
 
 ### Follow-ups from review (minor)
+- Deleting the space in front skips adopting a favorite it shows (N14): ⌘W can then change another space's selection
+- Reader opened in a Little Ark window can show over the main window when that comes forward (N23)
+- Moving a favorite to the pinned tabs leaves other spaces selecting it (N24)
 - [x] Sidebar controls (back/forward, site settings) read the selected tab while their actions go to an open Peek; use one target for both
 - [x] ⇧⌘P in Peek floats the tab underneath's video instead of the peek's
 - [x] A failed Keychain save closes the offer silently; keep it open with an error
