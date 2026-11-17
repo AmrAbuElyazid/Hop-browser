@@ -23,9 +23,11 @@ Use `install` for the copy you browse with: `build/` is rebuilt by every test ru
 
 ```
 Scripts/build.sh && Scripts/drive.sh Tests/UI/*.ark
+swift test                      # logic that needs no screen
+ARK_REAL_DATA=1 swift test      # also read this Mac's Dia and Arc data, and time a real-sized session
 ```
 
-Each script in `Tests/UI` plays real key presses, clicks and drags into Ark's window and checks what happened: what has the keyboard, what the command bar offers, where a dragged tab ended up. Ark comes to the front for a few seconds per script, runs on a throwaway copy of `Tests/Fixtures`, and quits; your real data is never touched. `Scripts/drive.sh` with no arguments lists the script commands (including `snapshot` to save a picture of the window). Nothing needs screen-recording or accessibility permission, and release builds don't contain the driver.
+The UI scripts need an unlocked screen. Each script in `Tests/UI` plays real key presses, clicks and drags into Ark's window and checks what happened: what has the keyboard, what the command bar offers, where a dragged tab ended up. Ark comes to the front for a few seconds per script, runs on a throwaway copy of `Tests/Fixtures`, and quits; your real data is never touched. `Scripts/drive.sh` with no arguments lists the script commands (including `snapshot` to save a picture of the window). Nothing needs screen-recording or accessibility permission, and release builds don't contain the driver.
 
 `Scripts/snapshot.sh /tmp/shot.png [commandbar|find] [DATA_DIR]` saves a single picture of the window without a script.
 
@@ -39,9 +41,15 @@ Each script in `Tests/UI` plays real key presses, clicks and drags into Ark's wi
 | `⌘F` find · `⌘G` `⇧⌘G` next, previous | `⌘S` hide or show the sidebar · `⇧⌘C` copy URL |
 | `⌥⌘I` Web Inspector · `⌥⌘J` console · `⌥⌘C` pick an element | `⌥⌘R` reload ignoring the cache |
 | `⇧⌘R` Reader · `⇧⌘P` float the video | ⇧-click a link to Peek at it |
+| `⌃Tab` back to the last tab (hold ⌃ for more) | `⌘Y` Library · `⇧⌘N` private window |
 
 Middle-click a tab to close it. Right-click a page for Inspect Element. Double-click the top of the sidebar (or the window's margin) to zoom the window, or whatever System Settings › Desktop & Dock sets a title bar's double-click to do.
 
+- **Moving over**: File › Move Over from Dia or Arc rebuilds your sidebar: Dia's spaces (the folders of its bookmarks bar), Arc's spaces, their pinned tabs and folders, their favorites, history and archived tabs. Your other browser is left as it was; sites will ask you to sign in again.
+- **Favorites**: the icons above the pinned tabs, the same in every space on a profile. Right-click a tab › Add to Favorites; drag icons to reorder.
+- **Little Ark**: a link from another app opens in a small window; "Open in Ark" (`⌘O`) moves it into the main window. Off in Settings › General.
+- **Command bar**: besides addresses and searches, it runs commands: type "archive", "split", "reader", "library", "private"…
+- **Library** (`⌘Y`): archived tabs and history, by day. Double-click to reopen; clear history for the last hour, today or all.
 - **Pinned tabs** stay until you remove them. Closing one unloads it and sends it back to its pinned page. Right-click for more.
 - **Dragging**: a dragged tab goes where the row under it is, and that row steps aside. Drop it on a folder's middle to file it inside (holding there opens a closed folder); at the end of a folder, move left or right to choose inside or outside it. Drag up into the pinned area to pin, down under New Tab to unpin.
 - **Folders**: `⌥⌘N`, the folder button by the space's name, or right-click. Right-click a folder to rename it or add one inside. Deleting a folder moves its tabs to Today.
@@ -53,10 +61,9 @@ Middle-click a tab to close it. Right-click a page for Inspect Element. Double-c
 - **Spaces**: swipe two fingers across the sidebar to move between them.
 - **Private windows** (`⇧⌘N`): site data kept only in memory, no history, nothing saved; closing the window leaves nothing.
 - **Passwords**: Ark offers to save a password when you sign in, and to fill it when you focus that site's sign-in form (it fills only when you choose). They live in your login Keychain; Settings › Passwords lists them.
-- **Site settings**: click the lock in the address pill to turn the blocker off for a site, reset its zoom (remembered per site), allow or block its camera and microphone, or clear its cookies and data.
-- **Import**: File › Import from Arc or Dia brings in Arc's spaces, pinned tabs, folders and favorites, and history from either. Each Arc profile's spaces land in an Ark profile of the same name.
+- **Site settings**: click the lock in the address pill to turn the blocker off for a site, reset its zoom (remembered per site), allow or block its camera, microphone and location, or clear its cookies and data.
 - **Command bar**: typing a site's first letters fills in one you visit often, with the added part selected; keep typing to replace it, or press Return to go. Turn it off in Settings › General.
-- **Unpinned tabs** sit under New Tab and archive after 12 hours unused (adjustable in Settings). Archived tabs come back from the command bar.
+- **Unpinned tabs** sit under New Tab and archive after 12 hours unused (adjustable in Settings). Archived tabs come back from the command bar or the Library.
 - **Spaces** each use a profile. Spaces on the same profile share sign-ins, cookies and history; different profiles are fully separate.
 - **Idle tabs sleep** after 30 minutes (adjustable). A sleeping tab keeps its place and back/forward history, and wakes when you click it. Tabs playing audio or using the camera stay awake.
 
