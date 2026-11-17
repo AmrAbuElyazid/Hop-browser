@@ -7,8 +7,11 @@ struct TabSwitcherView: View {
 
     var body: some View {
         let tabs = switcher.tabs.compactMap { browser.tabs[$0] }
+        // Ten at a time, always including the chosen one.
+        let start = max(0, min(switcher.index - 4, tabs.count - 10))
+        let shown = Array(tabs.enumerated()).dropFirst(start).prefix(10)
         VStack(alignment: .leading, spacing: 2) {
-            ForEach(Array(tabs.prefix(10).enumerated()), id: \.element.id) { index, tab in
+            ForEach(Array(shown), id: \.element.id) { index, tab in
                 HStack(spacing: 10) {
                     Favicon(tab: tab)
                     Text(tab.displayTitle).font(.system(size: 13)).lineLimit(1)

@@ -9,7 +9,8 @@ nonisolated enum Fuzzy {
 
     /// Lowercased UTF-8, the form matching works on; worth keeping for text
     /// that's searched again and again (history).
-    static func bytes(_ text: String) -> [UInt8] { Array(text.lowercased().utf8) }
+    /// Canonically composed first, so "café" typed either way matches.
+    static func bytes(_ text: String) -> [UInt8] { Array(text.lowercased().precomposedStringWithCanonicalMapping.utf8) }
 
     static func score(query q: [UInt8], text t: [UInt8]) -> Double {
         guard !q.isEmpty, !t.isEmpty, q.count <= t.count else { return 0 }

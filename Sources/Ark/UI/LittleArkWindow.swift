@@ -39,10 +39,23 @@ struct LittleArkWindow: View {
                     Color(nsColor: .textBackgroundColor)
                     if let webView = tab.webView { PeekWeb(webView: webView) }
                     if tab.isLoading { ProgressLine(progress: tab.progress, tint: browser.currentSpace.tint.color) }
+                    // While this window is in front, its page's reader, password bar and find bar show here.
+                    if browser.activeLittleID == id {
+                        if let page = browser.reader, page.tabID == id { ReaderCard(page: page) }
+                        if let offer = browser.passwordOffer { PasswordBar(offer: offer) }
+                        if browser.findVisible {
+                            FindBar().padding(10).frame(maxWidth: .infinity, alignment: .trailing)
+                        }
+                    }
                 }
             }
             .background(SpaceBackdrop(tint: browser.currentSpace.tint))
             .ignoresSafeArea()
+            .overlay {
+                if let mode = browser.commandBar, browser.activeLittleID == id {
+                    CommandBar(mode: mode, initialText: mode == .editCurrent ? tab.url?.absoluteString ?? "" : "").id(mode)
+                }
+            }
             .background(KeyWindowWatch { key in
                 if key { browser.activeLittleID = id } else if browser.activeLittleID == id { browser.activeLittleID = nil }
             })

@@ -4,10 +4,22 @@ import SwiftUI
 /// every space of the profile. Drag one to reorder; right-click for more.
 struct FavoritesGrid: View {
     @Environment(Browser.self) private var browser
+    @State private var height: CGFloat = 42
+    /// Three rows show; more scroll, so the sidebar fits a small window.
+    private let tallest: CGFloat = 3 * 42 + 2 * 6
 
     var body: some View {
         let favorites = browser.currentFavorites
         if !favorites.isEmpty {
+            ScrollView(.vertical) { grid(favorites) }
+                .scrollIndicators(.automatic)
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(height: min(height, tallest))
+        }
+    }
+
+    private func grid(_ favorites: [BrowserTab]) -> some View {
+        Group {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 48, maximum: 80), spacing: 6)], spacing: 6) {
                 ForEach(favorites) { tab in
                     FavoriteTile(tab: tab)
@@ -22,6 +34,7 @@ struct FavoritesGrid: View {
             }
             .padding(.horizontal, 2)
             .animation(.snappy(duration: 0.22), value: favorites.map(\.id))
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         }
     }
 }

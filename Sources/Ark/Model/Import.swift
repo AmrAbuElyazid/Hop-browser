@@ -268,6 +268,8 @@ nonisolated enum Import {
         var archivedAt: Date
         /// The source's id for the space it was in, when known.
         var space: String?
+        /// The source's profile folder it was in, when known (Dia's archive says).
+        var profile: String? = nil
     }
 
     /// Archived tabs, newest first, at most `limit` of them.
@@ -288,10 +290,11 @@ nonisolated enum Import {
         case .dia:
             // {"containers": [{"archivedTabs": [{url, title, archiveDate, spaceID}], "id": {...}}]}
             for case let container as [String: Any] in (top["containers"] as? [Any]) ?? [] {
+                let profile = ((container["id"] as? [String: Any])?["profile"] as? [String: Any])?["_0"] as? String
                 for case let tab as [String: Any] in (container["archivedTabs"] as? [Any]) ?? [] {
                     guard let url = webAddress(tab["url"] as? String) else { continue }
                     found.append(.init(url: url, title: named(tab["title"] as? String) ?? url.host() ?? url.absoluteString,
-                                       archivedAt: date(tab["archiveDate"]), space: tab["spaceID"] as? String))
+                                       archivedAt: date(tab["archiveDate"]), space: tab["spaceID"] as? String, profile: profile))
                 }
             }
         }

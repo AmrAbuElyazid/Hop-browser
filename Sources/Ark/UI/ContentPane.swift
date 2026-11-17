@@ -30,13 +30,14 @@ struct ContentPane: View {
             if let peek = browser.peek {
                 PeekCard(tab: peek)
             }
-            if let page = browser.reader {
+            // A Little Ark window in front shows these itself.
+            if let page = browser.reader, browser.activeLittleID == nil {
                 ReaderCard(page: page)
             }
-            if let offer = browser.passwordOffer {
+            if let offer = browser.passwordOffer, browser.activeLittleID == nil {
                 PasswordBar(offer: offer)
             }
-            if browser.findVisible, browser.pageTab?.webView != nil {
+            if browser.findVisible, browser.activeLittleID == nil, browser.pageTab?.webView != nil {
                 FindBar()
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .trailing)

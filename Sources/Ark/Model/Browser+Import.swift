@@ -57,6 +57,8 @@ extension Browser {
             ? currentSpace : nil
 
         var spaceFor: [String: Space] = [:]
+        /// The first imported space of each source profile, for archived tabs known only by profile (Dia's).
+        var spaceForProfile: [String: Space] = [:]
         if let sidebar = bundle.sidebar {
             var used = Set(spaces.map(\.tint))
             for imported in sidebar.spaces {
@@ -65,11 +67,13 @@ extension Browser {
                 space.pinned = adopt(imported.pinned, into: space, count: &result.tabs)
                 spaces.append(space)
                 if let id = imported.sourceID { spaceFor[id] = space }
+                if spaceForProfile[imported.profile] == nil { spaceForProfile[imported.profile] = space }
                 result.spaces += 1
             }
             for (folder, items) in sidebar.favoritesByProfile where !items.isEmpty {
                 let profile = profileID(folder)
-                guard let home = spaces.first(where: { $0.profileID == profile }) else { continue }
+                guard let home = spaces.first(where: { $0.profileID == profile && $0 !== emptyStart })
+                        ?? spaces.first(where: { $0.profileID == profile }) else { continue }
                 let known = Set((favorites[profile] ?? []).compactMap { tabs[$0]?.pinnedURL })
                 for item in items where !known.contains(item.url) {
                     let tab = BrowserTab(spaceID: home.id, url: item.url, title: item.title, pinnedURL: item.url)
@@ -87,7 +91,9 @@ extension Browser {
             let fallback = spaceFor.values.first ?? currentSpace
             let added = bundle.archive.filter { !known.contains($0.url) }.map { item in
                 ArchivedTab(url: item.url, title: item.title, archivedAt: item.archivedAt,
-                            spaceID: (item.space.flatMap { spaceFor[$0] } ?? fallback).id)
+                            spaceID: (item.space.flatMap { spaceFor[$0] } ?? item.profile.flatMap { spaceForProfile[$0] }
+                                      ?? item.profile.flatMap { folder in spaces.first { $0.profileID == profileID(folder) } }
+                                      ?? fallback).id)
             }
             archive = Array((archive + added).sorted { $0.archivedAt > $1.archivedAt }.prefix(500))
             result.archived = added.count

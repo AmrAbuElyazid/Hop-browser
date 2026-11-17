@@ -171,3 +171,46 @@ enum Scratch {
         #expect(browser.archive.isEmpty)
     }
 }
+
+@MainActor @Suite(.serialized) struct NightReviewTests {
+    init() { ImportSource.testBase = ImportTests.fixtures }
+
+    /// N1: favorites brought into a fresh Ark survive the starting space being tidied away, and a relaunch.
+    @Test func favoritesSurviveTidyingAndRelaunch() {
+        let browser = Scratch.browser()
+        _ = browser.migrate(ImportBundle(source: .dia, sidebar: ImportSource.dia.sidebar()))
+        #expect(browser.currentFavorites.count == 2)
+        let homes = Set(browser.currentFavorites.map(\.spaceID))
+        #expect(homes.allSatisfy { id in browser.spaces.contains { $0.id == id } })
+        browser.saveNow()
+        #expect(Browser.load().currentFavorites.count == 2)
+    }
+
+    /// N5: Dia's archive says which profile each tab was in.
+    @Test func diaArchiveKnowsItsProfile() {
+        #expect(Import.archive(from: .dia).first?.profile == "Profile 2")
+    }
+
+    /// N10: ⌘D on a favorite moves it to the pinned tabs rather than doing nothing.
+    @Test func pinningAFavoriteMovesItToPinned() {
+        let browser = Scratch.browser()
+        let tab = browser.newTab(URL(string: "https://example.com/")!)
+        browser.addToFavorites(tab)
+        browser.togglePin(tab)
+        #expect(browser.currentFavorites.isEmpty)
+        #expect(browser.currentSpace.pinned.tabIDs == [tab.id])
+    }
+
+    /// N8: "library" is the Library command's whole name.
+    @Test func libraryIsNamedInFull() {
+        let browser = Scratch.browser()
+        let items = CommandSearch.items(for: CommandBarModel(typed: "library"), in: browser)
+        #expect(items.first?.id == "c-library")
+    }
+
+    /// N9: composed and decomposed accents match each other.
+    @Test func accentsMatchEitherWay() {
+        #expect(Fuzzy.score("cafe\u{301}", "Le Café") >= 10)
+        #expect(Fuzzy.score("café", "le cafe\u{301}") >= 10)
+    }
+}

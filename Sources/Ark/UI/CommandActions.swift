@@ -100,7 +100,9 @@ enum CommandAction: String, CaseIterable {
     func isNamed(by text: String) -> Bool {
         let typed = text.lowercased().trimmingCharacters(in: .whitespaces)
         let name = title.lowercased()
-        return name.hasPrefix(typed) && Double(typed.count) >= Double(name.count) * 0.6
+        // "Library: Archive and History" is called "Library".
+        let short = name.split(separator: ":").first.map(String.init) ?? name
+        return [name, short].contains { $0.hasPrefix(typed) && Double(typed.count) >= Double($0.count) * 0.6 }
     }
 
     /// Commands matching what's typed, best first.

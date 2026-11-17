@@ -161,7 +161,9 @@ final class Browser {
 
         let spaceIDs = Set(spaces.map(\.id))
         var tabs: [UUID: BrowserTab] = [:]
-        for record in snapshot.tabs where spaceIDs.contains(record.spaceID) && tabs[record.id] == nil {
+        // A favorite whose last space is gone is kept; it's given one of its profile's below.
+        let favoriteIDs = Set((snapshot.favorites ?? [:]).values.flatMap { $0 })
+        for record in snapshot.tabs where (spaceIDs.contains(record.spaceID) || favoriteIDs.contains(record.id)) && tabs[record.id] == nil {
             tabs[record.id] = BrowserTab(record: record)
         }
         var claimed = Set<UUID>()
@@ -536,6 +538,8 @@ final class Browser {
     // MARK: - Pinning, folders, dragging
 
     func togglePin(_ tab: BrowserTab) {
+        // A favorite's way down is to the pinned tabs.
+        if isFavorite(tab) { return moveFavoriteToPinned(tab) }
         move(tab.id, to: tab.isPinned ? .todayStart : .pinnedEnd)
     }
 
@@ -692,8 +696,10 @@ final class Browser {
         space.tint = tint
         if space.profileID != profileID {
             // Its pages were signed in under the old profile; they come back under the new one.
-            // A peek from the space goes too: it still has the old profile's sign-ins.
+            // A peek or a Little Ark window from the space goes too: it still
+            // has the old profile's sign-ins.
             if peek?.spaceID == space.id { closePeek() }
+            for (id, tab) in littleTabs where tab.spaceID == space.id { closeLittle(id) }
             // The old profile's favorites stay with it.
             if let selected = space.selectedTabID, (favorites[space.profileID] ?? []).contains(selected) {
                 if let tab = tabs[selected] { sleep(tab) }
@@ -713,6 +719,10 @@ final class Browser {
 
     func delete(_ space: Space) {
         guard spaces.count > 1 else { return }
+        // Favorites shown from it move to another space of their profile.
+        if let other = spaces.first(where: { $0.id != space.id && $0.profileID == space.profileID }) {
+            for id in favorites[space.profileID] ?? [] where tabs[id]?.spaceID == space.id { tabs[id]?.spaceID = other.id }
+        }
         for id in space.allTabIDs {
             if let tab = tabs[id] { teardown(tab) }
             tabs[id] = nil
@@ -937,6 +947,17 @@ final class Browser {
             }
         }
         return allowed ? .grant : .deny
+    }
+
+    /// The site panel's location answer. Blocking reloads the site's open
+    /// pages, which ends anything still watching where you are; WebKit has
+    /// no way to take back an answer from a page that has it.
+    func setLocation(_ value: Bool?, for key: String) {
+        updateSite(key) { $0.location = value }
+        guard value == false else { return }
+        for tab in Array(tabs.values) + [peek].compactMap({ $0 }) + Array(littleTabs.values) where Self.siteKey(tab.url) == key {
+            tab.webView?.reload()
+        }
     }
 
     /// A page asking for your location: remembered per site, else asked,

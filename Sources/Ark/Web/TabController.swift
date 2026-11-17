@@ -83,7 +83,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
         // ⇧-click, or a pinned tab's link to another site: Peek.
         if clicked, scheme == "http" || scheme == "https", action.targetFrame?.isMainFrame ?? true,
-           let tab, let browser, browser.peek !== tab,
+           let tab, let browser, browser.peek !== tab, !browser.littleTabs.values.contains(where: { $0 === tab }),
            action.modifierFlags.contains(.shift) || browser.peeksFromPin(url, in: tab, on: webView.url) {
             browser.peek(url, from: tab)
             return .cancel
