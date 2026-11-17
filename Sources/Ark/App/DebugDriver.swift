@@ -476,6 +476,7 @@ enum DebugDriver {
         }.sorted().joined(separator: " | ")
         out["peekBlocking"] = browser.peek?.webView.map { "\(Blocker.shared.isOn($0.configuration.userContentController))" } ?? "none"
         out["findMissed"] = "\(browser.findMissed)"
+        out["library"] = "\(browser.showingLibrary)"
         out["switcher"] = browser.switcher.map { s in s.tabs.compactMap { browser.tabs[$0]?.displayTitle }.enumerated()
             .map { $0.offset == s.index ? "[\($0.element)]" : $0.element }.joined(separator: " | ") } ?? "none"
         out["littleTabs"] = browser.littleTabs.values.map { $0.url?.absoluteString ?? "?" }.sorted().joined(separator: " | ")

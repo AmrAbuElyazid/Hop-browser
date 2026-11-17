@@ -47,6 +47,7 @@ struct MainView: View {
         .onAppear { if Browser.front == nil { Browser.front = browser } }
         .sheet(isPresented: $browser.creatingSpace) { SpaceEditor(space: nil) }
         .sheet(isPresented: $browser.importing) { ImportSheet() }
+        .sheet(isPresented: $browser.showingLibrary) { LibraryView() }
         .sheet(item: editingSpace) { SpaceEditor(space: $0) }
     }
 

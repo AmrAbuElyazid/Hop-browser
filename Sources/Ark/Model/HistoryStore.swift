@@ -61,6 +61,24 @@ final class HistoryStore {
         return added
     }
 
+    /// The most recently visited pages, newest first; filtered by `query` if given.
+    func recent(matching query: String = "", limit: Int = 300) -> [HistoryEntry] {
+        let query = query.trimmingCharacters(in: .whitespaces)
+        if !query.isEmpty { return search(query, limit: limit).sorted { $0.lastVisit > $1.lastVisit } }
+        return Array(entries.values.sorted { $0.lastVisit > $1.lastVisit }.prefix(limit))
+    }
+
+    func remove(_ url: URL) {
+        guard entries.removeValue(forKey: url) != nil else { return }
+        scheduleSave()
+    }
+
+    /// Forgets pages visited since `date` (all of them for nil).
+    func clear(since date: Date?) {
+        if let date { entries = entries.filter { $0.value.lastVisit < date } } else { entries = [:] }
+        scheduleSave()
+    }
+
     func updateTitle(_ url: URL, _ title: String) {
         guard !title.isEmpty, let key = Self.key(url), var entry = entries[key], entry.title != title else { return }
         entry.title = title

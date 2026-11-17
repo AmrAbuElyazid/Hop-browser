@@ -145,3 +145,28 @@ enum Scratch {
         #expect(partly.contains { $0.id == "c-newSpace" })
     }
 }
+
+@MainActor @Suite(.serialized) struct HistoryTests {
+    @Test func recentRemoveAndClear() {
+        let store = HistoryStore(profileID: UUID(), persistent: false)
+        store.merge([
+            HistoryEntry(url: URL(string: "https://old.example/")!, title: "Old", lastVisit: .now.addingTimeInterval(-7200), visits: 1),
+            HistoryEntry(url: URL(string: "https://new.example/")!, title: "New", lastVisit: .now.addingTimeInterval(-60), visits: 1),
+        ])
+        #expect(store.recent().map(\.title) == ["New", "Old"])
+        #expect(store.recent(matching: "old").map(\.title) == ["Old"])
+        store.clear(since: .now.addingTimeInterval(-3600))
+        #expect(store.recent().map(\.title) == ["Old"])
+        store.remove(URL(string: "https://old.example/")!)
+        #expect(store.recent().isEmpty)
+    }
+
+    @Test func archiveEntriesCanBeRemoved() {
+        let browser = Scratch.browser()
+        let tab = browser.newTab(URL(string: "https://example.com/")!)
+        browser.archiveTab(tab)
+        let archived = try? #require(browser.archive.first)
+        browser.removeFromArchive(archived!)
+        #expect(browser.archive.isEmpty)
+    }
+}

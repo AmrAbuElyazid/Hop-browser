@@ -511,6 +511,11 @@ final class Browser {
         scheduleSave()
     }
 
+    func removeFromArchive(_ archived: ArchivedTab) {
+        archive.removeAll { $0.id == archived.id }
+        scheduleSave()
+    }
+
     func restore(_ archived: ArchivedTab) {
         archive.removeAll { $0.id == archived.id }
         commandBar = nil

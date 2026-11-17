@@ -1,0 +1,14 @@
+# The Library opens from ⌘Y and from the command bar.
+activate
+key cmd+y
+wait 0.5
+expect library true
+key escape
+wait 0.5
+expect library false
+key cmd+t
+type "library"
+key return
+wait 0.5
+expect library true
+key escape

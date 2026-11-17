@@ -84,6 +84,9 @@ struct ArkCommands: Commands {
         }
 
         CommandMenu("History") {
+            Button("Show Library") { browser.showingLibrary = true }
+                .keyboardShortcut("y")
+            Divider()
             Button("Back") { browser.goBack() }
                 .keyboardShortcut("[")
             Button("Forward") { browser.goForward() }
