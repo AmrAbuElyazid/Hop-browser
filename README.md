@@ -81,7 +81,7 @@ Middle-click a tab to close it. Right-click a page for Inspect Element. Double-c
 Ark itself makes no connections beyond these. There's no telemetry, no analytics, and no account.
 
 - **The pages you open**, and whatever those pages load.
-- **Site icons**, fetched over https from the site you're visiting, without cookies, at most once a week per site.
+- **Site icons**, fetched over https from the site you're visiting (or have pinned, for pins brought over from another browser), without cookies, at most once a week per site.
 - **Your search engine**, when you search. While you type in the command bar, what you've typed is also sent to it for suggestions, without cookies; addresses with a scheme (`https://…`), local files and `localhost` aren't. Turn suggestions off in Settings › General.
 - **Apple's fraudulent-website check**, which WebKit provides, as in Safari.
 

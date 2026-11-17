@@ -29,7 +29,7 @@ enum Favicons {
 
     static func cached(host: String) -> NSImage? {
         if let image = memory[host] { return image }
-        guard let data = try? Data(contentsOf: file(for: host)), let image = NSImage(data: data) else { return nil }
+        guard let data = try? Data(contentsOf: file(for: host)), !data.isEmpty, let image = NSImage(data: data) else { return nil }
         memory[host] = image
         return image
     }
@@ -51,6 +51,23 @@ enum Favicons {
             Store.write(data, to: file(for: host))
             if let tab, tab.url?.host() == host { tab.favicon = image }
         }
+    }
+
+    /// An icon for a site no page has shown yet (a pin brought over from
+    /// another browser): its usual places, tried in turn. A miss is noted
+    /// (an empty file), so the site isn't asked again for a week.
+    static func prefetch(host: String) async -> NSImage? {
+        if let image = cached(host: host) { return image }
+        guard !isFresh(host) else { return nil }   // tried lately, nothing there
+        for path in ["/apple-touch-icon.png", "/favicon.ico"] {
+            guard let url = URL(string: "https://\(host)\(path)"), let data = await fetch(url),
+                  let image = NSImage(data: data), image.isValid, image.size.width >= 16 else { continue }
+            memory[host] = image
+            Store.write(data, to: file(for: host))
+            return image
+        }
+        Store.write(Data(), to: file(for: host))
+        return nil
     }
 
     /// Streams, and gives up as soon as the icon is bigger than an icon should be.

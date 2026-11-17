@@ -233,8 +233,12 @@ final class Browser {
         }
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(2))
-            // The command bar's search index, built before you first type.
-            if let self { self.history(for: self.currentSpace.profileID).warm() }
+            // The command bar's search index, built before you first type,
+            // and icons for pins no page has shown yet.
+            if let self {
+                self.history(for: self.currentSpace.profileID).warm()
+                self.prefetchIcons()
+            }
             try? await Task.sleep(for: .seconds(3))
             self?.tick()
         }
@@ -785,6 +789,32 @@ final class Browser {
                 }
             }
             self.scheduleSave()
+        }
+    }
+
+    // MARK: - Icons
+
+    /// Icons for pinned tabs and favorites no page has shown yet, such as
+    /// ones brought over from another browser; a few sites at a time.
+    func prefetchIcons() {
+        guard !isPrivate else { return }
+        let hosts = Set(tabs.values.filter { $0.favicon == nil && ($0.isPinned) }.compactMap { ($0.url ?? $0.pinnedURL)?.host() })
+        guard !hosts.isEmpty else { return }
+        Task { [weak self] in
+            var pending = Array(hosts)
+            while !pending.isEmpty {
+                let batch = pending.prefix(4)
+                pending.removeFirst(batch.count)
+                await withTaskGroup(of: (String, NSImage?).self) { group in
+                    for host in batch { group.addTask { @MainActor in (host, await Favicons.prefetch(host: host)) } }
+                    for await (host, image) in group {
+                        guard let image, let self else { continue }
+                        for tab in self.tabs.values where tab.favicon == nil && (tab.url ?? tab.pinnedURL)?.host() == host {
+                            tab.favicon = image
+                        }
+                    }
+                }
+            }
         }
     }
 

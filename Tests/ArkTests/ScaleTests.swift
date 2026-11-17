@@ -57,3 +57,14 @@ struct ScaleTests {
         _ = time("load state.json") { _ = Browser.load() }
     }
 }
+
+/// Opt in, needs the network: an icon for a site no page has shown.
+@MainActor @Suite(.enabled(if: ProcessInfo.processInfo.environment["ARK_REAL_DATA"] == "1"))
+struct IconTests {
+    @Test func prefetchFindsASiteIcon() async {
+        _ = Scratch.folder
+        let image = await Favicons.prefetch(host: "github.com")
+        #expect(image != nil)
+        #expect(Favicons.cached(host: "github.com") != nil)
+    }
+}

@@ -83,6 +83,7 @@ extension Browser {
             archive = Array((archive + added).sorted { $0.archivedAt > $1.archivedAt }.prefix(500))
             result.archived = added.count
         }
+        prefetchIcons()
         if let emptyStart, result.spaces > 0, emptyStart.allTabIDs.isEmpty,
            let first = spaces.first(where: { $0.id != emptyStart.id }) {
             switchToSpace(first)
