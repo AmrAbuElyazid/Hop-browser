@@ -14,5 +14,16 @@ let package = Package(
                 .swiftLanguageMode(.v5),
             ]
         ),
+        // Logic that needs no screen: `swift test`. Interface behaviour is
+        // tested by driving the app (Scripts/drive.sh Tests/UI/*.ark).
+        .testTarget(
+            name: "ArkTests",
+            dependencies: ["Ark"],
+            path: "Tests/ArkTests",
+            swiftSettings: [
+                .defaultIsolation(MainActor.self),
+                .swiftLanguageMode(.v5),
+            ]
+        ),
     ]
 )
