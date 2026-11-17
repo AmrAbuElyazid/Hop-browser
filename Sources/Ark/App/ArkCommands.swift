@@ -26,7 +26,7 @@ struct ArkCommands: Commands {
             Button("New Space…") { browser.creatingSpace = true }
                 .keyboardShortcut("n", modifiers: [.command, .control])
                 .disabled(browser.isPrivate)
-            Button("Import from Arc or Dia…") { main.importing = true }
+            Button("Move Over from Dia or Arc…") { main.importing = true }
                 .disabled(browser.isPrivate)
             Divider()
             Button("Close Tab") { browser.closeSelected() }

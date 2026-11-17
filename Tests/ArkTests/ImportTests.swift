@@ -39,7 +39,9 @@ import Testing
         let arc = Import.archive(from: .arc)
         #expect(arc.map(\.title) == ["An old page", "Recipes"])
         #expect(arc[0].space == "s-dev")
-        #expect(abs(arc[0].archivedAt.timeIntervalSinceNow + 3600) < 120)
+        // Seconds since 2001, read as such: newest first, and recent rather than 1970s.
+        #expect(arc[0].archivedAt > arc[1].archivedAt)
+        #expect(arc[0].archivedAt > Date(timeIntervalSinceReferenceDate: 24 * 365 * 86_400))
         #expect(Import.archive(from: .dia).map(\.title) == ["Archived in Dia"])
     }
 

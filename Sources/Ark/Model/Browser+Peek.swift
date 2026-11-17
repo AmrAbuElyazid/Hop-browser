@@ -10,7 +10,10 @@ import WebKit
 /// The peek is a tab of its own, only not in the sidebar and not saved.
 extension Browser {
     /// The page commands act on: the peek while it's open, else the selected tab.
-    var pageTab: BrowserTab? { peek ?? selectedTab }
+    var pageTab: BrowserTab? {
+        if let little = activeLittleID.flatMap({ littleTabs[$0] }) { return little }
+        return peek ?? selectedTab
+    }
 
     func peek(_ url: URL, from opener: BrowserTab) {
         closePeek()

@@ -131,6 +131,8 @@ nonisolated struct AppSettings: Codable, Equatable, Sendable {
     /// A pinned tab's links to other sites open in Peek, as in Arc.
     var peekFromPins = true
     var readerFontSize = 19
+    /// Links from other apps open in a small window (Little Ark), as in Arc.
+    var littleArk = true
 
     static let narrowestSidebar: Double = 220
     static let widestSidebar: Double = 420
@@ -149,6 +151,7 @@ nonisolated struct AppSettings: Codable, Equatable, Sendable {
         floatVideos = (try? c.decode(Bool.self, forKey: .floatVideos)) ?? true
         peekFromPins = (try? c.decode(Bool.self, forKey: .peekFromPins)) ?? true
         readerFontSize = min(30, max(13, (try? c.decode(Int.self, forKey: .readerFontSize)) ?? 19))
+        littleArk = (try? c.decode(Bool.self, forKey: .littleArk)) ?? true
         sidebarWidth = min(AppSettings.widestSidebar, max(AppSettings.narrowestSidebar,
                            (try? c.decode(Double.self, forKey: .sidebarWidth)) ?? 256))
     }

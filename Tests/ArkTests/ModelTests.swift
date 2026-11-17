@@ -82,3 +82,36 @@ enum Scratch {
         #expect(reloaded.currentFavorites.map(\.id) == [tab.id])
     }
 }
+
+@MainActor @Suite(.serialized) struct LittleArkTests {
+    @Test func keepingMovesThePageIntoTheMainWindow() {
+        let browser = Scratch.browser()
+        let id = browser.openLittle(URL(string: "https://example.com/")!)
+        let tab = browser.littleTab(id)
+        #expect(tab != nil)
+        #expect(browser.tabs[id] == nil)
+        browser.keepLittle(id)
+        #expect(browser.littleTab(id) == nil)
+        #expect(browser.currentSpace.today.first == id)
+        #expect(browser.selectedTab === tab)
+    }
+
+    @Test func closingLetsItGo() {
+        let browser = Scratch.browser()
+        let id = browser.openLittle(URL(string: "https://example.com/")!)
+        browser.closeLittle(id)
+        #expect(browser.littleTab(id) == nil)
+        #expect(browser.tabs[id] == nil)
+        #expect(browser.currentSpace.today.isEmpty)
+    }
+
+    @Test func pageCommandsGoToTheSmallWindowInFront() {
+        let browser = Scratch.browser()
+        let main = browser.newTab(URL(string: "https://example.org/")!)
+        let id = browser.openLittle(URL(string: "https://example.com/")!)
+        browser.activeLittleID = id
+        #expect(browser.pageTab === browser.littleTab(id))
+        browser.activeLittleID = nil
+        #expect(browser.pageTab === main)
+    }
+}

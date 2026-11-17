@@ -1,0 +1,22 @@
+# Little Ark: a link from another app opens in a small window.
+activate
+expect windows 1
+call openurl "https://example.com/"
+wait 2
+expect windows 2
+expect littleTabs "https://example.com/"
+expect today "Wikipedia | Example Domain | Hacker News"
+# "Open in Ark" moves it to the main window's Today.
+click little-keep
+wait 1
+expect littleTabs ""
+expect windows 1
+expect-has selectedURL "https://example.com/"
+# Closing the small window lets the page go.
+call openurl "https://example.org/"
+wait 2
+expect littleTabs "https://example.org/"
+key cmd+w
+wait 1
+expect littleTabs ""
+expect windows 1

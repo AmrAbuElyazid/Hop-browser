@@ -63,6 +63,10 @@ final class Browser {
     var importing = false
     /// A link open in Peek, over the page (see Browser+Peek).
     var peek: BrowserTab?
+    /// Little Ark windows' tabs, by window id (see Browser+Little).
+    var littleTabs: [UUID: BrowserTab] = [:]
+    /// The Little Ark window in front, whose page the page commands act on.
+    var activeLittleID: UUID?
     /// The article in front, in Reader.
     var reader: ReaderPage?
     /// The password bar over the page, if it's offering something.
@@ -389,6 +393,7 @@ final class Browser {
 
     func close(_ tab: BrowserTab) {
         if tab === peek { return closePeek() }
+        if let little = littleTabs.first(where: { $0.value === tab })?.key { return closeLittle(little) }
         guard let space = space(tab.spaceID) else { return }
         let wasSelected = space.selectedTabID == tab.id
         let next = wasSelected ? neighbor(of: tab, in: space) : nil
@@ -427,6 +432,10 @@ final class Browser {
     func closeSelected() {
         if commandBar != nil { commandBar = nil; return }
         if peek != nil { return closePeek() }
+        if let little = activeLittleID {
+            NSApp.keyWindow?.performClose(nil)
+            return closeLittle(little)
+        }
         if let tab = selectedTab { close(tab) }
     }
 

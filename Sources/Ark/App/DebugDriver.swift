@@ -315,6 +315,10 @@ enum DebugDriver {
             log("imported \(result.spaces) spaces, \(result.tabs) tabs, \(result.favorites) favorites, \(result.history) history, \(result.archived) archived")
         case "reader":
             browser.toggleReader()
+        case "openurl":
+            // A link handed over by another app, the way macOS hands them.
+            guard let url = args.first.flatMap(URL.init(string:)) else { throw Failure("openurl URL") }
+            NSWorkspace.shared.open([url], withApplicationAt: Bundle.main.bundleURL, configuration: NSWorkspace.OpenConfiguration())
         case "favorite":
             guard let title = args.first, let tab = browser.debugTab(title) else { throw Failure("no tab \(args)") }
             browser.addToFavorites(tab)
@@ -465,6 +469,7 @@ enum DebugDriver {
         }.sorted().joined(separator: " | ")
         out["peekBlocking"] = browser.peek?.webView.map { "\(Blocker.shared.isOn($0.configuration.userContentController))" } ?? "none"
         out["findMissed"] = "\(browser.findMissed)"
+        out["littleTabs"] = browser.littleTabs.values.map { $0.url?.absoluteString ?? "?" }.sorted().joined(separator: " | ")
         out["favorites"] = browser.currentFavorites.map(\.displayTitle).joined(separator: " | ")
         out["awake"] = browser.tabs.values.filter(\.isAwake).map(\.displayTitle).sorted().joined(separator: " | ")
         out["split"] = browser.visibleSplit.map { "\($0.first.displayTitle) | \($0.second.displayTitle) @ \(String(format: "%.2f", $0.fraction))" } ?? "none"
