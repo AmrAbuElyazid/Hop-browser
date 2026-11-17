@@ -46,6 +46,7 @@ struct SitePanel: View {
             .buttonStyle(.borderless)
             permission("Camera", value: prefs.camera) { value in browser.setCapture(camera: value, for: key) }
             permission("Microphone", value: prefs.microphone) { value in browser.setCapture(microphone: value, for: key) }
+            permission("Location", value: prefs.location) { value in browser.updateSite(key) { $0.location = value } }
             Divider()
             Button(cleared ? "Cookies and Site Data Cleared" : "Clear Cookies and Site Data…") { confirmingClear = true }
                 .disabled(cleared)

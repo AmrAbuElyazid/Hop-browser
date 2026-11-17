@@ -16,6 +16,7 @@ enum WebFactory {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = dataStore
         configuration.userContentController = makeContentController(browser: browser)
+        if let pool = configuration.value(forKey: "processPool") as AnyObject? { SiteLocation.provide(pool) }
         // Sites see Safari, which is what this engine is. Ark registers no
         // message handlers in the page's own world, so pages can't tell it's
         // an app (Google refuses sign-in to apps it spots that way).

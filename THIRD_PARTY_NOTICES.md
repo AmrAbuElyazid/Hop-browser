@@ -7,7 +7,8 @@ Ark adapts some code from these projects. Each adapted file says so at the top.
 https://github.com/driceroland/Search — used in `Sources/Ark/Web/Inspector.swift`,
 `Sources/Ark/Web/Blocker.swift` (from `Shield.swift` and `YouTubeAds.swift`) and
 `Sources/Ark/Model/Import.swift` (Arc's sidebar, from `ImportArc.swift`) and
-`Sources/Ark/Web/FloatingVideo.swift` (from `NativePiP.swift`).
+`Sources/Ark/Web/FloatingVideo.swift` (from `NativePiP.swift`) and
+`Sources/Ark/Web/SiteLocation.swift` (from `SiteLocation.swift`).
 
 ```
 MIT License

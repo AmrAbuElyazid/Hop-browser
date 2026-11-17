@@ -34,7 +34,7 @@ A small, fast WebKit browser for macOS 26, organized the way Arc was: a sidebar,
 - [x] Site panel from the lock in the address pill: blocker off for a site, remembered zoom, camera and microphone, clear site data
 - [x] Camera and microphone prompts, remembered per site; a tab shows when it's using them
 - [x] Browser shortcuts (⌘T, ⌘L, ⌘W, ⌘1–9…) answered before the page, as in Chrome
-- Location prompts (needs WebKit's private geolocation provider; adapt Search's `SiteLocation.swift`)
+- [x] Location prompts, remembered per site, with WebKit's geolocation provider (adapted from Search's `SiteLocation.swift`); macOS's own question comes only after a site is allowed
 - Fuller filter lists (EasyList-style), if the built-in list proves too short
 - [x] Private windows (⇧⌘N), as in Arc's incognito:
   - its own window, visibly marked, with a non-persistent `WKWebsiteDataStore` shared by its tabs, so its cookies and site data exist only in memory and are gone when it closes
@@ -65,7 +65,7 @@ Each item is its own commit. The screen locked overnight, so the UI scripts (Tes
 - [x] ⌃Tab switches to the most recent tab (hold ⌃ to go further back); the command bar runs commands too
 - [x] Library: browse archived tabs and history
 - [x] Real-size check: launch, drag, search and memory with a real-sized migrated session
-- [ ] Review follow-ups (below) and location prompts
+- [x] Review follow-ups (below) and location prompts
 - [ ] Sol review loop over the night's work, install, morning report
 
 ### Follow-ups from review (minor)

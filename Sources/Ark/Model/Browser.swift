@@ -909,6 +909,29 @@ final class Browser {
         return allowed ? .grant : .deny
     }
 
+    /// A page asking for your location: remembered per site, else asked,
+    /// for the page in front only. Private windows never remember.
+    func askForLocation(host: String, tab: BrowserTab, in webView: WKWebView) async -> WKPermissionDecision {
+        guard let key = Self.siteKey(URL(string: "https://" + host)) else { return .deny }
+        if let remembered = sites[key]?.location, !isPrivate { return remembered ? .grant : .deny }
+        guard pageTab === tab, !askingForCapture, let window = webView.window else { return .deny }
+        askingForCapture = true
+        defer { askingForCapture = false }
+        let alert = NSAlert()
+        alert.messageText = "Allow “\(key)” to know your location?"
+        alert.informativeText = "You can change this later from the lock in the address bar."
+        alert.addButton(withTitle: "Allow")
+        alert.addButton(withTitle: "Don’t Allow")
+        if !isPrivate {
+            alert.showsSuppressionButton = true
+            alert.suppressionButton?.title = "Remember for this site"
+            alert.suppressionButton?.state = .on
+        }
+        let allowed = await alert.beginSheetModal(for: window) == .alertFirstButtonReturn
+        if !isPrivate, alert.suppressionButton?.state == .on { updateSite(key) { $0.location = allowed } }
+        return allowed ? .grant : .deny
+    }
+
     /// Clears a site's cookies, storage and cache in the current space's profile.
     func clearData(for key: String) async {
         let store = dataStore(for: currentSpace.profileID)

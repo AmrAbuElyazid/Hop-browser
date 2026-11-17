@@ -145,6 +145,20 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         return await browser.askForCapture(type, host: origin.host, tab: tab, in: webView)
     }
 
+    // MARK: - Location
+
+    /// A page asking where you are. WebKit asks this through a method that
+    /// isn't public on the Mac; unanswered, every page is refused. Only the
+    /// page in front may ask, for itself (not a frame from another site).
+    @objc(_webView:requestGeolocationPermissionForOrigin:initiatedByFrame:decisionHandler:)
+    func askedForLocation(_ webView: WKWebView, origin: WKSecurityOrigin, frame: WKFrameInfo,
+                          decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        guard let tab, let browser, frame.securityOrigin.host == origin.host, frame.securityOrigin.protocol == origin.protocol else {
+            return decisionHandler(.deny)
+        }
+        Task { decisionHandler(await browser.askForLocation(host: origin.host, tab: tab, in: webView)) }
+    }
+
     // MARK: - Windows and dialogs
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
