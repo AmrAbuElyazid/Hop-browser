@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>com.amrabuelyazid.ark</string>
+  <key>CFBundleName</key><string>Ark</string>
+  <key>CFBundleDisplayName</key><string>Ark</string>
+  <key>CFBundleExecutable</key><string>Ark</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>__VERSION__</string>
+  <key>CFBundleVersion</key><string>__BUILD__</string>
+  <key>LSMinimumSystemVersion</key><string>26.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <!-- Plain-http sites load in pages; Ark's own requests stay https-only. -->
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsArbitraryLoadsInWebContent</key><true/>
+  </dict>
+  <!-- Lets Ark be chosen as the default browser. -->
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key><string>Web address</string>
+      <key>CFBundleURLSchemes</key><array><string>http</string><string>https</string></array>
+    </dict>
+  </array>
+  <!-- A tab or folder being dragged in the sidebar (UTType.arkSidebarItem). -->
+  <key>UTExportedTypeDeclarations</key>
+  <array>
+    <dict>
+      <key>UTTypeIdentifier</key><string>com.amrabuelyazid.ark.sidebar-item</string>
+      <key>UTTypeDescription</key><string>Ark sidebar item</string>
+      <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+    </dict>
+  </array>
+  <key>NSCameraUsageDescription</key><string>Websites you visit can ask to use your camera.</string>
+  <key>NSMicrophoneUsageDescription</key><string>Websites you visit can ask to use your microphone.</string>
+  <key>NSLocationUsageDescription</key><string>Websites you visit can ask for your location.</string>
+  <key>NSLocationWhenInUseUsageDescription</key><string>Websites you visit can ask for your location.</string>
+  <key>NSDownloadsFolderUsageDescription</key><string>Files you download are saved to your Downloads folder.</string>
+</dict>
+</plist>

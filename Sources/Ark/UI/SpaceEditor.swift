@@ -1,0 +1,88 @@
+import SwiftUI
+
+/// Creates a space, or edits one: its name, color and profile.
+struct SpaceEditor: View {
+    @Environment(Browser.self) private var browser
+    @Environment(\.dismiss) private var dismiss
+    let space: Space?
+
+    @State private var name = ""
+    @State private var tint = SpaceTint.blue
+    @State private var profileID: UUID?
+    @State private var newProfileName = ""
+    /// Stands for "New Profile…" in the picker.
+    private static let newProfile = UUID()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(space == nil ? "New Space" : "Edit Space")
+                .font(.title3.weight(.semibold))
+            TextField("Name", text: $name)
+                .textFieldStyle(.roundedBorder)
+            HStack(spacing: 10) {
+                ForEach(SpaceTint.allCases) { option in
+                    Circle()
+                        .fill(option.color)
+                        .frame(width: 22, height: 22)
+                        .overlay(Circle().strokeBorder(.primary.opacity(option == tint ? 0.75 : 0), lineWidth: 2).padding(-4))
+                        .onTapGesture { tint = option }
+                        .help(option.name)
+                }
+            }
+            .padding(.vertical, 4)
+            Picker("Profile", selection: $profileID) {
+                ForEach(browser.profiles) { profile in
+                    Text(profile.name).tag(Optional(profile.id))
+                }
+                Divider()
+                Text("New Profile…").tag(Optional(Self.newProfile))
+            }
+            if profileID == Self.newProfile {
+                TextField("New profile name", text: $newProfileName)
+                    .textFieldStyle(.roundedBorder)
+            }
+            Text("Spaces with the same profile share sign-ins, cookies and history.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            HStack {
+                if let space, browser.spaces.count > 1 {
+                    Button("Delete Space", role: .destructive) {
+                        browser.delete(space)
+                        dismiss()
+                    }
+                }
+                Spacer()
+                Button("Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button(space == nil ? "Create" : "Save") {
+                    save()
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(20)
+        .frame(width: 400)
+        .onAppear {
+            name = space?.name ?? ""
+            tint = space?.tint ?? nextFreeTint
+            profileID = space?.profileID ?? browser.currentSpace.profileID
+        }
+    }
+
+    private var nextFreeTint: SpaceTint {
+        let used = Set(browser.spaces.map(\.tint))
+        return SpaceTint.allCases.first { !used.contains($0) } ?? .blue
+    }
+
+    private func save() {
+        var chosen = profileID ?? browser.currentSpace.profileID
+        if chosen == Self.newProfile { chosen = browser.createProfile(named: newProfileName).id }
+        if let space {
+            browser.update(space, name: name, tint: tint, profileID: chosen)
+        } else {
+            browser.createSpace(name: name, tint: tint, profileID: chosen)
+        }
+    }
+}

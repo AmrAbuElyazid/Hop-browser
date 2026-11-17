@@ -1,0 +1,64 @@
+import AppKit
+import WebKit
+
+/// One tab. Its web view exists only while it is awake: a restored or sleeping
+/// tab is just an address, a title and its saved history.
+@Observable
+final class BrowserTab: Identifiable {
+    let id: UUID
+    var spaceID: UUID
+    var url: URL?
+    var title: String
+    var pinnedURL: URL?
+    var lastActive: Date
+    var isLoading = false
+    var progress = 0.0
+    var canGoBack = false
+    var canGoForward = false
+    var favicon: NSImage?
+    var webView: WKWebView?
+
+    @ObservationIgnored var interactionState: Data?
+    @ObservationIgnored var controller: TabController?
+    /// The tab that opened this one as a popup; it gets the focus back when this closes.
+    @ObservationIgnored var openerID: UUID?
+
+    init(id: UUID = UUID(), spaceID: UUID, url: URL?, title: String = "", pinnedURL: URL? = nil,
+         lastActive: Date = .now, interactionState: Data? = nil) {
+        self.id = id
+        self.spaceID = spaceID
+        self.url = url
+        self.title = title
+        self.pinnedURL = pinnedURL
+        self.lastActive = lastActive
+        self.interactionState = interactionState
+        if let host = url?.host() { favicon = Favicons.cached(host: host) }
+    }
+
+    convenience init(record: TabRecord) {
+        self.init(id: record.id, spaceID: record.spaceID, url: record.url, title: record.title,
+                  pinnedURL: record.pinnedURL, lastActive: record.lastActive,
+                  interactionState: record.interactionState)
+    }
+
+    var record: TabRecord {
+        TabRecord(id: id, spaceID: spaceID, url: url, title: title, pinnedURL: pinnedURL,
+                  lastActive: lastActive,
+                  interactionState: (webView?.interactionState as? Data) ?? interactionState)
+    }
+
+    var isPinned: Bool { pinnedURL != nil }
+    var isAwake: Bool { webView != nil }
+
+    var displayTitle: String {
+        if !title.isEmpty { return title }
+        if let url { return URLInput.display(url, hostOnly: true) }
+        return "New Tab"
+    }
+
+    /// A pinned tab that has wandered off to another site.
+    var hasLeftPinnedHome: Bool {
+        guard let pinnedURL, let url else { return false }
+        return url.host() != pinnedURL.host()
+    }
+}

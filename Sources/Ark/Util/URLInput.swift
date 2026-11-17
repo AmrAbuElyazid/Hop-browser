@@ -1,0 +1,54 @@
+import Foundation
+
+enum URLInput {
+    /// What was typed, as an address, if it looks like one.
+    static func directURL(_ raw: String) -> URL? {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !text.contains(" ") else { return nil }
+        let lower = text.lowercased()
+        // Never run script or open inline data from the address field.
+        if lower.hasPrefix("javascript:") || lower.hasPrefix("data:") { return nil }
+
+        if let url = URL(string: text), let scheme = url.scheme?.lowercased() {
+            switch scheme {
+            case "http", "https": if url.host() != nil { return url }
+            case "about", "file": return url
+            default: break
+            }
+        }
+
+        let hostAndPort = String(text.split(separator: "/", maxSplits: 1).first ?? "")
+        let host = String(hostAndPort.split(separator: ":").first ?? "").lowercased()
+        let isLocal = host == "localhost" || host.hasSuffix(".local") || isIPv4(host)
+        let looksLikeDomain: Bool = {
+            let labels = host.split(separator: ".")
+            guard labels.count >= 2, let tld = labels.last else { return false }
+            return tld.count >= 2 && tld.allSatisfy(\.isLetter)
+        }()
+        guard isLocal || looksLikeDomain else { return nil }
+        return URL(string: (isLocal ? "http://" : "https://") + text)
+    }
+
+    static func resolve(_ text: String, engine: SearchEngine) -> URL? {
+        directURL(text) ?? engine.url(for: text)
+    }
+
+    /// An address the way people read it: no scheme, no "www.".
+    static func display(_ url: URL, hostOnly: Bool = false) -> String {
+        if hostOnly, let host = url.host() {
+            return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        }
+        var text = url.absoluteString
+        for prefix in ["https://", "http://"] where text.hasPrefix(prefix) {
+            text.removeFirst(prefix.count)
+        }
+        if text.hasPrefix("www.") { text.removeFirst(4) }
+        if text.hasSuffix("/") { text.removeLast() }
+        return text
+    }
+
+    private static func isIPv4(_ host: String) -> Bool {
+        let parts = host.split(separator: ".")
+        return parts.count == 4 && parts.allSatisfy { UInt8($0) != nil }
+    }
+}
