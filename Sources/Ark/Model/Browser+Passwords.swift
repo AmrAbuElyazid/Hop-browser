@@ -65,9 +65,15 @@ extension Browser {
         withAnimation(.snappy(duration: 0.18)) { passwordOffer = .save(credential, password: password, update: saved != nil) }
     }
 
+    /// Saves the offered password. If the Keychain won't take it, the offer
+    /// stays, saying so, to try again.
     func savePassword() {
         guard case .save(let credential, let password, _) = passwordOffer else { return }
-        Passwords.save(password, for: credential)
+        guard Passwords.save(password, for: credential) else {
+            passwordSaveFailed = true
+            return
+        }
+        passwordSaveFailed = false
         withAnimation(.snappy(duration: 0.18)) { passwordOffer = nil }
     }
 

@@ -41,7 +41,8 @@ struct SidebarTopBar: View {
     @Environment(Browser.self) private var browser
 
     var body: some View {
-        let tab = browser.selectedTab
+        // The page the buttons act on: a peek's while one is open.
+        let tab = browser.pageTab
         let loading = tab?.isLoading == true
         HStack(spacing: 2) {
             Spacer()
@@ -73,7 +74,7 @@ struct AddressPill: View {
     @State private var showingSite = false
 
     var body: some View {
-        let url = browser.selectedTab?.url
+        let url = browser.pageTab?.url
         let site = Browser.siteKey(url) != nil ? url : nil
         HStack(spacing: 0) {
             if let site {
@@ -109,14 +110,14 @@ struct AddressPill: View {
                 }
                 .font(.system(size: 12.5))
                 .padding(.leading, site == nil ? 10 : 0)
-                .padding(.trailing, browser.selectedTab?.readerAvailable == true ? 22 : 0)
+                .padding(.trailing, browser.pageTab?.readerAvailable == true ? 22 : 0)
                 .padding(.trailing, 10)
                 .frame(height: 32)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .overlay(alignment: .trailing) {
-                if browser.selectedTab?.readerAvailable == true {
+                if browser.pageTab?.readerAvailable == true {
                     Button { browser.toggleReader() } label: {
                         Image(systemName: browser.reader == nil ? "doc.plaintext" : "doc.plaintext.fill")
                             .font(.system(size: 11))

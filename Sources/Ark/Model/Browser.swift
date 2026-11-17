@@ -74,7 +74,11 @@ final class Browser {
     /// The article in front, in Reader.
     var reader: ReaderPage?
     /// The password bar over the page, if it's offering something.
-    var passwordOffer: PasswordOffer?
+    var passwordOffer: PasswordOffer? {
+        didSet { if passwordOffer == nil { passwordSaveFailed = false } }
+    }
+    /// The Keychain refused the last save; the bar says so.
+    var passwordSaveFailed = false
     @ObservationIgnored var fillTarget: FillTarget?
     /// Reader's own view, for Find.
     @ObservationIgnored weak var readerWebView: WKWebView?
@@ -788,7 +792,7 @@ final class Browser {
 
     /// ⇧⌘P: the page's video floats, or comes back.
     func toggleFloatingVideo() {
-        guard let webView = selectedTab?.webView else { return }
+        guard let webView = pageTab?.webView else { return }
         Task { _ = await FloatingVideo.run(FloatingVideo.float(byHand: true), in: webView) }
     }
 

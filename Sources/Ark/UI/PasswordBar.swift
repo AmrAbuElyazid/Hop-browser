@@ -27,8 +27,14 @@ struct PasswordBar: View {
                 Spacer(minLength: 0)
                 RowButton(symbol: "xmark", help: "Not Now") { browser.dismissPasswordOffer() }
             case .save(let credential, _, let update):
-                Text(update ? "Update the saved password for \(credential.host)?" : "Save your password for \(credential.host)?")
-                    .lineLimit(1)
+                if browser.passwordSaveFailed {
+                    Text("Couldn’t save it to the Keychain. Try again?")
+                        .foregroundStyle(.red)
+                        .lineLimit(1)
+                } else {
+                    Text(update ? "Update the saved password for \(credential.host)?" : "Save your password for \(credential.host)?")
+                        .lineLimit(1)
+                }
                 if !credential.username.isEmpty {
                     Text(credential.username).foregroundStyle(.secondary).lineLimit(1)
                 }

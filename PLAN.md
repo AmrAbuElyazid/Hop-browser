@@ -69,9 +69,9 @@ Each item is its own commit. The screen locked overnight, so the UI scripts (Tes
 - [ ] Sol review loop over the night's work, install, morning report
 
 ### Follow-ups from review (minor)
-- Sidebar controls (back/forward, site settings) read the selected tab while their actions go to an open Peek; use one target for both
-- ⇧⌘P in Peek floats the tab underneath's video instead of the peek's
-- A failed Keychain save closes the offer silently; keep it open with an error
+- [x] Sidebar controls (back/forward, site settings) read the selected tab while their actions go to an open Peek; use one target for both
+- [x] ⇧⌘P in Peek floats the tab underneath's video instead of the peek's
+- [x] A failed Keychain save closes the offer silently; keep it open with an error
 
 ### Later
 - Signed, notarized releases with an auto-updater (adapt `Updater.swift`)
