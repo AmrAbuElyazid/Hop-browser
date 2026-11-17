@@ -228,7 +228,10 @@ final class Browser {
             MainActor.assumeIsolated { self?.willTerminate() }
         }
         Task { [weak self] in
-            try? await Task.sleep(for: .seconds(5))
+            try? await Task.sleep(for: .seconds(2))
+            // The command bar's search index, built before you first type.
+            if let self { self.history(for: self.currentSpace.profileID).warm() }
+            try? await Task.sleep(for: .seconds(3))
             self?.tick()
         }
         if !isPrivate { removePendingProfileData() }

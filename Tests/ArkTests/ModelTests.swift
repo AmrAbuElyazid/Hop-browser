@@ -165,8 +165,8 @@ enum Scratch {
         let browser = Scratch.browser()
         let tab = browser.newTab(URL(string: "https://example.com/")!)
         browser.archiveTab(tab)
-        let archived = try? #require(browser.archive.first)
-        browser.removeFromArchive(archived!)
+        guard let archived = browser.archive.first else { Issue.record("nothing archived"); return }
+        browser.removeFromArchive(archived)
         #expect(browser.archive.isEmpty)
     }
 }

@@ -12,6 +12,50 @@ nonisolated struct HistoryEntry: Codable, Hashable, Identifiable, Sendable {
 final class HistoryStore {
     let profileID: UUID
     private var entries: [URL: HistoryEntry] = [:]
+    /// What searching and completing compare against, worked out once per
+    /// page rather than on every keystroke (see `index`).
+    private var indexed: [URL: Indexed]?
+
+    struct Indexed {
+        var entry: HistoryEntry
+        var title: [UInt8]
+        var display: [UInt8]
+        /// The site as completion offers it ("github.com", "example.com:8443"), and where it goes.
+        var site: String
+        var siteBytes: [UInt8]
+        var siteURL: URL?
+        var displayString: String
+    }
+
+    private static func indexed(_ entry: HistoryEntry) -> Indexed {
+        let display = URLInput.display(entry.url)
+        var site = URLComponents()
+        site.scheme = entry.url.scheme
+        site.host = entry.url.host()
+        site.port = entry.url.port
+        site.path = "/"
+        let siteURL = site.url
+        let siteText = siteURL.map { URLInput.display($0) } ?? ""
+        return Indexed(entry: entry, title: Fuzzy.bytes(entry.title), display: Fuzzy.bytes(display), site: siteText,
+                       siteBytes: Fuzzy.bytes(siteText), siteURL: siteURL, displayString: display)
+    }
+
+    private var index: [URL: Indexed] {
+        if let indexed { return indexed }
+        let built = entries.mapValues(Self.indexed)
+        indexed = built
+        return built
+    }
+
+    /// Builds the search index ahead of the first keystroke that needs it.
+    func warm() { _ = index }
+
+    /// Keeps the index current for one changed page, without rebuilding it all.
+    private func reindex(_ key: URL) {
+        guard var current = indexed else { return }
+        current[key] = entries[key].map(Self.indexed)
+        indexed = current
+    }
     private var saveTask: Task<Void, Never>?
     private static let limit = 20_000
 
@@ -36,6 +80,7 @@ final class HistoryStore {
         entry.lastVisit = .now
         if !title.isEmpty { entry.title = title }
         entries[key] = entry
+        reindex(key)
         if entries.count > Self.limit { pruneOldest() }
         scheduleSave()
     }
@@ -57,6 +102,7 @@ final class HistoryStore {
             }
         }
         if entries.count > Self.limit { pruneOldest() }
+        indexed = nil
         scheduleSave()
         return added
     }
@@ -70,12 +116,14 @@ final class HistoryStore {
 
     func remove(_ url: URL) {
         guard entries.removeValue(forKey: url) != nil else { return }
+        reindex(url)
         scheduleSave()
     }
 
     /// Forgets pages visited since `date` (all of them for nil).
     func clear(since date: Date?) {
         if let date { entries = entries.filter { $0.value.lastVisit < date } } else { entries = [:] }
+        indexed = nil
         scheduleSave()
     }
 
@@ -83,19 +131,28 @@ final class HistoryStore {
         guard !title.isEmpty, let key = Self.key(url), var entry = entries[key], entry.title != title else { return }
         entry.title = title
         entries[key] = entry
+        reindex(key)
         scheduleSave()
     }
 
     func search(_ query: String, limit: Int) -> [HistoryEntry] {
         let now = Date.now
-        let scored = entries.values.compactMap { entry -> (HistoryEntry, Double)? in
-            let match = max(Fuzzy.score(query, entry.title), Fuzzy.score(query, URLInput.display(entry.url)))
-            guard match > 0 else { return nil }
+        let wanted = Fuzzy.bytes(query)
+        // The best `limit`, kept as it goes rather than sorting every match.
+        var best: [(entry: HistoryEntry, score: Double)] = []
+        best.reserveCapacity(limit + 1)
+        for known in index.values {
+            let match = max(Fuzzy.score(query: wanted, text: known.title), Fuzzy.score(query: wanted, text: known.display))
+            guard match > 0 else { continue }
+            let entry = known.entry
             let days = now.timeIntervalSince(entry.lastVisit) / 86_400
-            let frecency = log2(Double(entry.visits) + 1) * 2 + max(0, 6 - days / 5)
-            return (entry, match * 3 + frecency)
+            let score = match * 3 + log2(Double(entry.visits) + 1) * 2 + max(0, 6 - days / 5)
+            if best.count == limit, let last = best.last, score <= last.score { continue }
+            let at = best.firstIndex { $0.score < score } ?? best.count
+            best.insert((entry, score), at: at)
+            if best.count > limit { best.removeLast() }
         }
-        return scored.sorted { $0.1 > $1.1 }.prefix(limit).map { $0.0 }
+        return best.map(\.entry)
     }
 
     struct Completion {
@@ -118,23 +175,20 @@ final class HistoryStore {
         let now = Date.now
         var scores: [String: Double] = [:]
         var urls: [String: URL] = [:]
-        for entry in entries.values {
+        let wanted = Array(prefix.utf8)
+        for known in index.values {
+            let entry = known.entry
             let candidate: String
             let url: URL
             if wantsPath {
-                candidate = URLInput.display(entry.url)
+                guard known.display.starts(with: wanted) else { continue }
+                candidate = known.displayString
                 url = entry.url
             } else {
-                var site = URLComponents()
-                site.scheme = entry.url.scheme
-                site.host = entry.url.host()
-                site.port = entry.url.port
-                site.path = "/"
-                guard let siteURL = site.url else { continue }
-                candidate = URLInput.display(siteURL)
+                guard known.siteBytes.starts(with: wanted), let siteURL = known.siteURL else { continue }
+                candidate = known.site
                 url = siteURL
             }
-            guard candidate.lowercased().hasPrefix(prefix) else { continue }
             let days = now.timeIntervalSince(entry.lastVisit) / 86_400
             scores[candidate, default: 0] += log2(Double(entry.visits) + 1) + max(0, 4 - days / 7)
             // Several addresses can read the same (http and https): the https one wins.
@@ -160,6 +214,7 @@ final class HistoryStore {
     private func pruneOldest() {
         let keep = entries.values.sorted { $0.lastVisit > $1.lastVisit }.prefix(Self.limit * 9 / 10)
         entries = Dictionary(keep.map { ($0.url, $0) }) { a, _ in a }
+        indexed = nil
     }
 
     private func scheduleSave() {

@@ -58,13 +58,13 @@ A small, fast WebKit browser for macOS 26, organized the way Arc was: a sidebar,
 - [x] Resizable sidebar (220–420 pt, remembered)
 
 ### Overnight, 2026-11-17 → 18 (Arc and Dia parity)
-Each item is its own commit; UI tests run before each. The user's Dia and Arc data serve as read-only test material, copied to /tmp, never into the repo.
-- [ ] Favorites row: icons above the pinned tabs, shared by the spaces of a profile (Arc's and Dia's favorites land here)
-- [ ] Migrators the user runs: Dia (bookmarks bar = its sidebar: Favorites folder, one folder per space; history; auto-archive) and Arc (spaces, pins, favorites, space icons, history); checked against a copy of the real data
-- [ ] Little Ark: links from other apps open in a small window, with a button to move them into the main window
-- [ ] ⌃Tab switches to the most recent tab (hold ⌃ to go further back); the command bar runs commands too
-- [ ] Library: browse archived tabs and history
-- [ ] Real-size check: launch, drag, search and memory with a real-sized migrated session
+Each item is its own commit. The screen locked overnight, so the UI scripts (Tests/UI) are written for each feature but run in the morning; logic is checked headlessly (`swift test`) as it goes. The user's Dia and Arc data serve as read-only test material, copied to /tmp, never into the repo.
+- [x] Favorites row: icons above the pinned tabs, shared by the spaces of a profile (Arc's and Dia's favorites land here)
+- [x] Migrators the user runs: Dia (bookmarks bar = its sidebar: Favorites folder, one folder per space; history; auto-archive) and Arc (spaces, pins, favorites, space icons, history); checked against a copy of the real data
+- [x] Little Ark: links from other apps open in a small window, with a button to move them into the main window
+- [x] ⌃Tab switches to the most recent tab (hold ⌃ to go further back); the command bar runs commands too
+- [x] Library: browse archived tabs and history
+- [x] Real-size check: launch, drag, search and memory with a real-sized migrated session
 - [ ] Review follow-ups (below) and location prompts
 - [ ] Sol review loop over the night's work, install, morning report
 

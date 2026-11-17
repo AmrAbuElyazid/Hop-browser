@@ -1,34 +1,51 @@
 import Foundation
 
-enum Fuzzy {
+nonisolated enum Fuzzy {
     /// How well `query` matches `text`: 0 for not at all, higher is better.
     /// A substring beats scattered letters; the start of a word beats the middle.
     static func score(_ query: String, _ text: String) -> Double {
-        let q = query.lowercased()
-        let t = text.lowercased()
-        guard !q.isEmpty, !t.isEmpty else { return 0 }
+        score(query: bytes(query), text: bytes(text))
+    }
 
-        if let range = t.range(of: q) {
+    /// Lowercased UTF-8, the form matching works on; worth keeping for text
+    /// that's searched again and again (history).
+    static func bytes(_ text: String) -> [UInt8] { Array(text.lowercased().utf8) }
+
+    static func score(query q: [UInt8], text t: [UInt8]) -> Double {
+        guard !q.isEmpty, !t.isEmpty, q.count <= t.count else { return 0 }
+        // A substring, found with the system's fast search.
+        let found: Int? = t.withUnsafeBytes { (haystack: UnsafeRawBufferPointer) -> Int? in
+            q.withUnsafeBytes { (needle: UnsafeRawBufferPointer) -> Int? in
+                guard let start = haystack.baseAddress,
+                      let hit = memmem(start, haystack.count, needle.baseAddress, needle.count) else { return nil }
+                return start.distance(to: UnsafeRawPointer(hit))
+            }
+        }
+        if let at = found {
             var score = 10.0
-            if range.lowerBound == t.startIndex {
+            if at == 0 {
                 score += 6
-            } else {
-                let before = t[t.index(before: range.lowerBound)]
-                if !before.isLetter && !before.isNumber { score += 3 }
+            } else if !isWordByte(t[at - 1]) {
+                score += 3
             }
             return score + Double(q.count) / Double(t.count)
         }
-
         // Every letter in order, with gaps.
-        var index = t.startIndex
+        var index = 0
         var gaps = 0
-        var previous: String.Index?
-        for character in q {
-            guard let found = t[index...].firstIndex(of: character) else { return 0 }
-            if let previous, t.index(after: previous) != found { gaps += 1 }
-            previous = found
-            index = t.index(after: found)
+        var previous = -1
+        for byte in q {
+            while index < t.count, t[index] != byte { index += 1 }
+            guard index < t.count else { return 0 }
+            if previous >= 0, index != previous + 1 { gaps += 1 }
+            previous = index
+            index += 1
         }
         return max(0.5, 5 - Double(gaps) * 0.6)
+    }
+
+    /// Letters and digits (and anything beyond ASCII, which is part of a word).
+    private static func isWordByte(_ byte: UInt8) -> Bool {
+        (byte >= 48 && byte <= 57) || (byte >= 97 && byte <= 122) || (byte >= 65 && byte <= 90) || byte >= 128
     }
 }
