@@ -8,7 +8,8 @@ https://github.com/driceroland/Search — used in `Sources/Ark/Web/Inspector.swi
 `Sources/Ark/Web/Blocker.swift` (from `Shield.swift` and `YouTubeAds.swift`) and
 `Sources/Ark/Model/Import.swift` (Arc's sidebar, from `ImportArc.swift`) and
 `Sources/Ark/Web/FloatingVideo.swift` (from `NativePiP.swift`) and
-`Sources/Ark/Web/SiteLocation.swift` (from `SiteLocation.swift`).
+`Sources/Ark/Web/SiteLocation.swift` (from `SiteLocation.swift`) and
+`Sources/Ark/Model/ImportPasswords.swift` (Chromium's password recipe, from `Import.swift`).
 
 ```
 MIT License

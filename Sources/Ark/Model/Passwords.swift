@@ -19,9 +19,17 @@ enum Passwords {
     private static let kind = testing ? "Ark test password" : "Ark password"
     private static let prefix = testing ? "arktest:" : "ark:"
 
+    #if DEBUG
+    /// Set by unit tests before they touch the Keychain at all.
+    nonisolated(unsafe) static var forTests = false
+    #endif
+
+    /// Any run on a throwaway data folder (UI scripts, unit tests) works on
+    /// test items only, never the real ones.
     private static var testing: Bool {
         #if DEBUG
-        ProcessInfo.processInfo.environment["ARK_SCRIPT"] != nil
+        forTests || ProcessInfo.processInfo.environment["ARK_DATA_DIR"] != nil
+            || ProcessInfo.processInfo.environment["ARK_SCRIPT"] != nil
         #else
         false
         #endif
@@ -46,8 +54,9 @@ enum Passwords {
         guard SecItemCopyMatching(query as CFDictionary, &found) == errSecSuccess,
               let items = found as? [[String: Any]] else { return [] }
         return items.compactMap { item in
-            guard let service = item[kSecAttrService as String] as? String, service.hasPrefix(prefix),
-                  let account = item[kSecAttrAccount as String] as? String else { return nil }
+            // A sign-in with no name is kept without an account.
+            guard let service = item[kSecAttrService as String] as? String, service.hasPrefix(prefix) else { return nil }
+            let account = item[kSecAttrAccount as String] as? String ?? ""
             return Credential(host: String(service.dropFirst(prefix.count)), username: account)
         }
         .sorted { ($0.host, $0.username) < ($1.host, $1.username) }

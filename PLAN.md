@@ -47,7 +47,7 @@ A small, fast WebKit browser for macOS 26, organized the way Arc was: a sidebar,
 - Apple Passwords (iCloud Keychain) through Apple's helper, as Search does (`ApplePasswords*.swift`, ~1,400 lines with its pairing)
 - Passkeys (needs Apple's `web-browser.public-key-credential` entitlement, applied for under team WK36M23SMM)
 - [x] Import from Arc (spaces, pinned tabs, folders, favorites, history) and Dia (bookmarks bar, history)
-- Import passwords from Arc and Dia (with the password manager; macOS asks before handing over their key)
+- [x] Import passwords from Arc and Dia (macOS asks before handing over their key; ones already in Ark are kept)
 
 ### Phase 4: power features
 - [x] Split view: two tabs side by side, draggable divider, click a pane to focus it

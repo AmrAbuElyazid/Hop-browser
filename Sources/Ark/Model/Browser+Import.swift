@@ -6,6 +6,9 @@ struct ImportResult: Equatable {
     var favorites = 0
     var history = 0
     var archived = 0
+    var passwords = 0
+    /// Passwords that couldn't be read (macOS didn't hand over the key, say).
+    var passwordsMissed = 0
 }
 
 /// What was read from another browser, ready to bring in.
@@ -14,15 +17,21 @@ struct ImportBundle {
     var sidebar: ArcSidebar?
     var history: [String: [HistoryEntry]] = [:]
     var archive: [Import.ArchivedItem] = []
+    var logins: [ImportedLogin] = []
+    var loginsMissed = 0
 
     /// Reads everything asked for. History and archive files can be large,
     /// so this runs off the main thread.
-    nonisolated static func read(_ source: ImportSource, sidebar: Bool, history: Bool, archive: Bool) async -> ImportBundle {
+    nonisolated static func read(_ source: ImportSource, sidebar: Bool, history: Bool, archive: Bool,
+                                 passwords: Bool = false) async -> ImportBundle {
         let sidebarData = sidebar ? await MainActor.run { source.sidebar() } : nil
         let profiles = await MainActor.run { source.profiles }
         let pages = history ? Dictionary(uniqueKeysWithValues: profiles.map { ($0, Import.history(from: source, profile: $0)) }) : [:]
         let archived = archive ? await MainActor.run { Import.archive(from: source) } : []
-        return ImportBundle(source: source, sidebar: sidebarData, history: pages, archive: archived)
+        // Asks macOS for the browser's key: you'll be asked to allow it.
+        let found: (logins: [ImportedLogin], undecrypted: Int) = passwords ? ImportPasswords.read(source) : ([], 0)
+        return ImportBundle(source: source, sidebar: sidebarData, history: pages, archive: archived,
+                            logins: found.logins, loginsMissed: found.undecrypted)
     }
 }
 
@@ -83,6 +92,13 @@ extension Browser {
             archive = Array((archive + added).sorted { $0.archivedAt > $1.archivedAt }.prefix(500))
             result.archived = added.count
         }
+        // Passwords into Ark's Keychain items; one already saved in Ark is kept.
+        for login in bundle.logins {
+            let credential = Credential(host: login.host, username: login.username)
+            guard Passwords.password(for: credential) == nil else { continue }
+            if Passwords.save(login.password, for: credential) { result.passwords += 1 } else { result.passwordsMissed += 1 }
+        }
+        result.passwordsMissed += bundle.loginsMissed
         prefetchIcons()
         if let emptyStart, result.spaces > 0, emptyStart.allTabIDs.isEmpty,
            let first = spaces.first(where: { $0.id != emptyStart.id }) {

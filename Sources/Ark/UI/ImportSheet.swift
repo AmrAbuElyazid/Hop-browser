@@ -10,6 +10,7 @@ struct ImportSheet: View {
     @State private var takeSidebar = true
     @State private var takeHistory = true
     @State private var takeArchive = true
+    @State private var takePasswords = true
     @State private var working = false
     @State private var result: ImportResult?
     @State private var preview: Preview?
@@ -17,7 +18,7 @@ struct ImportSheet: View {
     /// What's there to bring in, counted when the source is chosen.
     struct Preview: Equatable {
         var source: ImportSource
-        var spaces = 0, pinned = 0, favorites = 0, archived = 0, profiles = 0
+        var spaces = 0, pinned = 0, favorites = 0, archived = 0, profiles = 0, passwords = 0
     }
 
     var body: some View {
@@ -49,7 +50,12 @@ struct ImportSheet: View {
                     Text(counts.map { "The latest \($0.archived), findable from the command bar." } ?? "Reading…")
                 }
                 .disabled(counts?.archived == 0)
-                Text("Passwords will come later. Open tabs and sign-ins stay in \(source.rawValue): sites will ask you to sign in again in Ark.")
+                Toggle(isOn: $takePasswords) {
+                    Text("Passwords")
+                    Text(counts.map { "\($0.passwords) saved. macOS will ask you to let Ark read \(source.rawValue)’s password key; they go into your Keychain for Ark." } ?? "Reading…")
+                }
+                .disabled(counts?.passwords == 0)
+                Text("Open tabs and sign-ins stay in \(source.rawValue): sites will ask you to sign in again in Ark.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -63,7 +69,7 @@ struct ImportSheet: View {
                     Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                     Button(working ? "Bringing It Over…" : "Move Over") { run() }
                         .keyboardShortcut(.defaultAction)
-                        .disabled(installed.isEmpty || working || !(takeSidebar || takeHistory || takeArchive))
+                        .disabled(installed.isEmpty || working || !(takeSidebar || takeHistory || takeArchive || takePasswords))
                 } else {
                     Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
                 }
@@ -78,14 +84,14 @@ struct ImportSheet: View {
         let sidebar = source.sidebar()
         return Preview(source: source, spaces: sidebar?.spaces.count ?? 0, pinned: sidebar?.pinnedCount ?? 0,
                        favorites: sidebar?.favoritesCount ?? 0, archived: Import.archive(from: source).count,
-                       profiles: source.profiles.count)
+                       profiles: source.profiles.count, passwords: ImportPasswords.count(in: source))
     }
 
     private func run() {
         working = true
-        let source = source, sidebar = takeSidebar, history = takeHistory, archive = takeArchive
+        let source = source, sidebar = takeSidebar, history = takeHistory, archive = takeArchive, passwords = takePasswords
         Task {
-            let bundle = await ImportBundle.read(source, sidebar: sidebar, history: history, archive: archive)
+            let bundle = await ImportBundle.read(source, sidebar: sidebar, history: history, archive: archive, passwords: passwords)
             result = browser.migrate(bundle)
             working = false
         }
@@ -98,6 +104,8 @@ struct ImportSheet: View {
         if result.favorites > 0 { parts.append("\(result.favorites) favorites") }
         if result.history > 0 { parts.append("\(result.history) pages of history") }
         if result.archived > 0 { parts.append("\(result.archived) archived tabs") }
+        if result.passwords > 0 { parts.append("\(result.passwords) passwords") }
+        if result.passwordsMissed > 0 { parts.append("(\(result.passwordsMissed) passwords couldn’t be read)") }
         return parts.isEmpty ? "Nothing new to bring over." : "Brought over " + parts.joined(separator: ", ") + "."
     }
 }

@@ -11,6 +11,7 @@ enum Scratch {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ark-tests-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         setenv("ARK_DATA_DIR", folder.path, 1)
+        Passwords.forTests = true
         _ = NSApplication.shared
         return folder
     }()
