@@ -1,0 +1,116 @@
+import SwiftUI
+
+/// Things the command bar can do, found by typing what they're called.
+enum CommandAction: String, CaseIterable {
+    case newPrivateWindow, newSpace, newFolder, archiveTab, pinTab, addToFavorites, copyURL
+    case toggleSidebar, reader, floatVideo, closeSplit, reopenClosed, clearToday, moveOver, library, settings
+
+    var title: String {
+        switch self {
+        case .newPrivateWindow: "New Private Window"
+        case .newSpace: "New Space"
+        case .newFolder: "New Folder"
+        case .archiveTab: "Archive Tab"
+        case .pinTab: "Pin or Unpin Tab"
+        case .addToFavorites: "Add Tab to Favorites"
+        case .copyURL: "Copy URL"
+        case .toggleSidebar: "Toggle Sidebar"
+        case .reader: "Reader"
+        case .floatVideo: "Float Video"
+        case .closeSplit: "Close Split View"
+        case .reopenClosed: "Reopen Closed Tab"
+        case .clearToday: "Archive Today’s Tabs"
+        case .moveOver: "Move Over from Dia or Arc"
+        case .library: "Library: Archive and History"
+        case .settings: "Settings"
+        }
+    }
+
+    /// Other words people type for it.
+    var keywords: String {
+        switch self {
+        case .newPrivateWindow: "incognito private"
+        case .archiveTab: "close"
+        case .copyURL: "link address"
+        case .toggleSidebar: "hide show"
+        case .reader: "read article"
+        case .floatVideo: "picture in picture pip"
+        case .clearToday: "clear"
+        case .moveOver: "import migrate"
+        case .library: "archived history"
+        case .settings: "preferences"
+        default: ""
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .newPrivateWindow: "eye.slash"
+        case .newSpace: "square.stack"
+        case .newFolder: "folder.badge.plus"
+        case .archiveTab, .clearToday: "archivebox"
+        case .pinTab: "pin"
+        case .addToFavorites: "star"
+        case .copyURL: "link"
+        case .toggleSidebar: "sidebar.left"
+        case .reader: "doc.plaintext"
+        case .floatVideo: "pip"
+        case .closeSplit: "rectangle.split.2x1"
+        case .reopenClosed: "arrow.uturn.backward"
+        case .moveOver: "square.and.arrow.down"
+        case .library: "clock"
+        case .settings: "gearshape"
+        }
+    }
+
+    var shortcut: String {
+        switch self {
+        case .newPrivateWindow: "⇧⌘N"
+        case .newSpace: "⌃⌘N"
+        case .newFolder: "⌥⌘N"
+        case .pinTab: "⌘D"
+        case .copyURL: "⇧⌘C"
+        case .toggleSidebar: "⌘S"
+        case .reader: "⇧⌘R"
+        case .floatVideo: "⇧⌘P"
+        case .reopenClosed: "⇧⌘T"
+        case .library: "⌘Y"
+        case .settings: "⌘,"
+        default: ""
+        }
+    }
+
+    /// Whether it makes sense right now.
+    func available(in browser: Browser) -> Bool {
+        let tab = browser.selectedTab
+        switch self {
+        case .newSpace, .moveOver: return !browser.isPrivate
+        case .archiveTab: return tab.map { !$0.isPinned && !browser.isFavorite($0) } ?? false
+        case .pinTab: return tab?.url != nil
+        case .addToFavorites: return !browser.isPrivate && tab.map { !browser.isFavorite($0) && $0.url != nil } ?? false
+        case .copyURL: return browser.pageTab?.url != nil
+        case .reader: return browser.pageTab?.readerAvailable == true || browser.reader != nil
+        case .closeSplit: return browser.visibleSplit != nil
+        case .clearToday: return !browser.currentSpace.today.isEmpty
+        default: return true
+        }
+    }
+
+    /// What's typed is most of the command's name, from its start.
+    func isNamed(by text: String) -> Bool {
+        let typed = text.lowercased().trimmingCharacters(in: .whitespaces)
+        let name = title.lowercased()
+        return name.hasPrefix(typed) && Double(typed.count) >= Double(name.count) * 0.6
+    }
+
+    /// Commands matching what's typed, best first.
+    static func matching(_ text: String, in browser: Browser) -> [CommandAction] {
+        guard text.count >= 2 else { return [] }
+        return allCases.filter { $0.available(in: browser) }
+            .map { ($0, max(Fuzzy.score(text, $0.title), Fuzzy.score(text, $0.keywords) * 0.8)) }
+            .filter { $0.1 >= 10 }   // a real match, not scattered letters
+            .sorted { $0.1 > $1.1 }
+            .prefix(3)
+            .map(\.0)
+    }
+}

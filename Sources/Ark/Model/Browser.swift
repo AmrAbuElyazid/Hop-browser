@@ -61,12 +61,16 @@ final class Browser {
     var creatingSpace = false
     /// The import sheet is open.
     var importing = false
+    /// The Library (archive and history) is open.
+    var showingLibrary = false
     /// A link open in Peek, over the page (see Browser+Peek).
     var peek: BrowserTab?
     /// Little Ark windows' tabs, by window id (see Browser+Little).
     var littleTabs: [UUID: BrowserTab] = [:]
     /// The Little Ark window in front, whose page the page commands act on.
     var activeLittleID: UUID?
+    /// ⌃Tab held: the recent tabs and the one chosen (see Browser+Switcher).
+    var switcher: Switcher?
     /// The article in front, in Reader.
     var reader: ReaderPage?
     /// The password bar over the page, if it's offering something.
@@ -210,6 +214,8 @@ final class Browser {
     private func start() {
         Blocker.shared.compile()
         ReservedShortcuts.install()
+        // ⌃Tab goes to the browser of the window in front.
+        if !isPrivate { SwitcherKeys.install { Browser.front } }
         if let tab = selectedTab {
             wake(tab)
             if let split = split(of: tab) { split.tabIDs.compactMap { tabs[$0] }.forEach(wake) }

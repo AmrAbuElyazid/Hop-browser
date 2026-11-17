@@ -178,6 +178,13 @@ enum DebugDriver {
                 try await Task.sleep(for: .milliseconds(16))
             }
             try await Task.sleep(for: .milliseconds(400))
+        case "holdctrl", "releasekeys":
+            // A modifier pressed or let go on its own, as when ⌃ is released after ⌃Tab.
+            guard let cg = CGEvent(keyboardEventSource: nil, virtualKey: 59, keyDown: command == "holdctrl") else { break }
+            cg.type = .flagsChanged
+            cg.flags = command == "holdctrl" ? .maskControl : []
+            if let event = NSEvent(cgEvent: cg) { send(event) }
+            try await Task.sleep(for: .milliseconds(150))
         case "middleclick":
             let point = try point(for: arg(0))
             mouse(.otherMouseDown, at: point)
@@ -469,6 +476,8 @@ enum DebugDriver {
         }.sorted().joined(separator: " | ")
         out["peekBlocking"] = browser.peek?.webView.map { "\(Blocker.shared.isOn($0.configuration.userContentController))" } ?? "none"
         out["findMissed"] = "\(browser.findMissed)"
+        out["switcher"] = browser.switcher.map { s in s.tabs.compactMap { browser.tabs[$0]?.displayTitle }.enumerated()
+            .map { $0.offset == s.index ? "[\($0.element)]" : $0.element }.joined(separator: " | ") } ?? "none"
         out["littleTabs"] = browser.littleTabs.values.map { $0.url?.absoluteString ?? "?" }.sorted().joined(separator: " | ")
         out["favorites"] = browser.currentFavorites.map(\.displayTitle).joined(separator: " | ")
         out["awake"] = browser.tabs.values.filter(\.isAwake).map(\.displayTitle).sorted().joined(separator: " | ")

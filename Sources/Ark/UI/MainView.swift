@@ -40,6 +40,11 @@ struct MainView: View {
             }
         }
         .focusedSceneValue(\.browser, browser)
+        .overlay {
+            if let switcher = browser.switcher { TabSwitcherView(switcher: switcher) }
+        }
+        .background(KeyWindowWatch { key in if key { Browser.front = browser } })
+        .onAppear { if Browser.front == nil { Browser.front = browser } }
         .sheet(isPresented: $browser.creatingSpace) { SpaceEditor(space: nil) }
         .sheet(isPresented: $browser.importing) { ImportSheet() }
         .sheet(item: editingSpace) { SpaceEditor(space: $0) }

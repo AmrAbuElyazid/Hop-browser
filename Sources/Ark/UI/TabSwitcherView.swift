@@ -1,0 +1,33 @@
+import SwiftUI
+
+/// The ⌃Tab list, over the window while ⌃ is held.
+struct TabSwitcherView: View {
+    @Environment(Browser.self) private var browser
+    let switcher: Switcher
+
+    var body: some View {
+        let tabs = switcher.tabs.compactMap { browser.tabs[$0] }
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(Array(tabs.prefix(10).enumerated()), id: \.element.id) { index, tab in
+                HStack(spacing: 10) {
+                    Favicon(tab: tab)
+                    Text(tab.displayTitle).font(.system(size: 13)).lineLimit(1)
+                    Spacer(minLength: 0)
+                    if let url = tab.url {
+                        Text(URLInput.display(url, hostOnly: true)).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 32)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color.accentColor.opacity(index == switcher.index ? 0.25 : 0)))
+            }
+        }
+        .padding(8)
+        .frame(width: 420)
+        .glassEffect(.regular, in: .rect(cornerRadius: 16))
+        .shadow(color: .black.opacity(0.18), radius: 24, y: 10)
+        .allowsHitTesting(false)
+        .accessibilityLabel("Recent tabs")
+    }
+}

@@ -115,3 +115,33 @@ enum Scratch {
         #expect(browser.pageTab === main)
     }
 }
+
+@MainActor @Suite(.serialized) struct KeyboardTests {
+    @Test func recentTabsComeInTheOrderUsed() {
+        let browser = Scratch.browser()
+        let a = browser.newTab(URL(string: "https://a.example/")!)
+        let b = browser.newTab(URL(string: "https://b.example/")!)
+        let c = browser.newTab(URL(string: "https://c.example/")!)
+        browser.select(a)
+        browser.select(c)
+        // ⌃Tab once: back to a. Twice while held: b.
+        browser.switcherStep(backwards: false)
+        #expect(browser.switcher.map { $0.tabs[$0.index] } == a.id)
+        browser.switcherStep(backwards: false)
+        #expect(browser.switcher.map { $0.tabs[$0.index] } == b.id)
+        browser.switcherCommit()
+        #expect(browser.selectedTab === b)
+        #expect(browser.switcher == nil)
+    }
+
+    @Test func commandsNamedInFullComeFirst() {
+        let browser = Scratch.browser()
+        _ = browser.newTab(URL(string: "https://example.com/")!)
+        let model = CommandBarModel(typed: "copy url")
+        let items = CommandSearch.items(for: model, in: browser)
+        #expect(items.first?.id == "c-copyURL")
+        let partly = CommandSearch.items(for: CommandBarModel(typed: "new"), in: browser)
+        #expect(partly.first?.id == "search")
+        #expect(partly.contains { $0.id == "c-newSpace" })
+    }
+}

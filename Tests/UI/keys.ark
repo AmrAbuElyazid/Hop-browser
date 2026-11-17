@@ -1,0 +1,34 @@
+# ⌃Tab and commands in the command bar.
+activate
+call select "Hacker News"
+wait 0.3
+call select "Wikipedia"
+wait 0.3
+holdctrl
+key ctrl+tab
+expect-has switcher "[Hacker News]"
+key ctrl+tab
+releasekeys
+expect switcher none
+expect-not selected "Wikipedia"
+expect-not selected "Hacker News"
+# A quick ⌃Tab goes straight back.
+call select "Wikipedia"
+wait 0.3
+holdctrl
+key ctrl+tab
+releasekeys
+expect-has selected "Hacker News"
+
+# Typing a command's name runs it from the command bar.
+key cmd+t
+type "copy url"
+waitfor fieldText "copy url"
+expect-has commandItems "Copy URL"
+key escape
+key cmd+t
+type "toggle sidebar"
+key return
+wait 0.5
+expect sidebar hidden
+key cmd+s

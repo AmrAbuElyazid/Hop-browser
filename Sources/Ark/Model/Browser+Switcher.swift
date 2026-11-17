@@ -1,0 +1,75 @@
+import AppKit
+import SwiftUI
+
+/// ⌃Tab, as in Arc: back to the tab you were on last. Holding ⌃ and
+/// pressing Tab again walks further back through the space's tabs in the
+/// order you used them (⇧ goes the other way); letting go of ⌃ picks one.
+extension Browser {
+    /// The browser of the main or private window in front.
+    nonisolated(unsafe) static weak var front: Browser?
+
+    /// The current space's tabs, most recently used first.
+    var recentTabs: [BrowserTab] {
+        let space = currentSpace
+        let candidates = space.allTabIDs + (favorites[space.profileID] ?? [])
+        return candidates.compactMap { tabs[$0] }.sorted { $0.lastActive > $1.lastActive }
+    }
+
+    /// ⌃Tab pressed (again): one step further back, or forward with ⇧.
+    func switcherStep(backwards: Bool) {
+        let recent = recentTabs
+        guard recent.count > 1 else { return }
+        if switcher == nil {
+            // The tab in front counts as the most recent, whatever its clock says.
+            let ordered = selectedTab.map { tab in [tab] + recent.filter { $0 !== tab } } ?? recent
+            switcher = Switcher(tabs: ordered.map(\.id), index: 0)
+        }
+        guard var current = switcher else { return }
+        current.index = (current.index + (backwards ? -1 : 1) + current.tabs.count) % current.tabs.count
+        switcher = current
+    }
+
+    /// ⌃ let go: the chosen tab comes forward.
+    func switcherCommit() {
+        guard let chosen = switcher else { return }
+        switcher = nil
+        if let tab = tabs[chosen.tabs[chosen.index]], tab !== selectedTab { select(tab) }
+    }
+
+    func switcherCancel() { switcher = nil }
+}
+
+/// The ⌃Tab list: the tabs in the order you used them, and where you are in it.
+struct Switcher: Equatable {
+    var tabs: [UUID]
+    var index: Int
+}
+
+/// Watches the keyboard for ⌃Tab and the release of ⌃, before the page sees them.
+enum SwitcherKeys {
+    private static var monitor: Any?
+
+    static func install(_ browser: @escaping @MainActor () -> Browser?) {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { event in
+            let consumed = MainActor.assumeIsolated { () -> Bool in
+                guard let browser = browser() else { return false }
+                if event.type == .flagsChanged {
+                    if browser.switcher != nil, !event.modifierFlags.contains(.control) { browser.switcherCommit() }
+                    return false
+                }
+                let flags = event.modifierFlags.intersection([.command, .control, .option])
+                if event.keyCode == 48, flags == .control {   // Tab
+                    browser.switcherStep(backwards: event.modifierFlags.contains(.shift))
+                    return true
+                }
+                if browser.switcher != nil, event.keyCode == 53 {   // Escape
+                    browser.switcherCancel()
+                    return true
+                }
+                return false
+            }
+            return consumed ? nil : event
+        }
+    }
+}

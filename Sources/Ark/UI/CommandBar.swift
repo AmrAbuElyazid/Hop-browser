@@ -3,6 +3,7 @@ import SwiftUI
 struct CommandItem: Identifiable {
     enum Kind {
         case go(URL), search(URL), suggestion(URL), history(URL)
+        case command(CommandAction)
         case tab(BrowserTab)
         case archived(ArchivedTab)
     }
@@ -99,10 +100,20 @@ enum CommandSearch {
                                      subtitle: "Open", symbol: "globe",
                                      icon: url.host().flatMap(Favicons.cached)))
         }
+        // A command named nearly in full goes first, so Return runs it; one
+        // only partly typed ("new") comes after the search, so Return still searches.
+        let commands = goURL == nil ? CommandAction.matching(text, in: browser) : []
+        func item(_ action: CommandAction) -> CommandItem {
+            CommandItem(id: "c-" + action.rawValue, kind: .command(action), title: action.title,
+                        subtitle: action.shortcut, symbol: action.symbol)
+        }
+        let named = commands.filter { $0.isNamed(by: text) }
+        items += named.map(item)
         if let url = engine.url(for: text) {
             items.append(CommandItem(id: "search", kind: .search(url), title: text,
                                      subtitle: "Search \(engine.name)", symbol: "magnifyingglass"))
         }
+        items += commands.filter { !named.contains($0) }.map(item)
 
         // Last answer's suggestions stay up while the next load, if they still fit.
         let lower = text.lowercased()
@@ -158,6 +169,8 @@ enum CommandSearch {
 
 struct CommandBar: View {
     @Environment(Browser.self) private var browser
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
     let mode: CommandBarMode
     /// The current address, for ⌘L.
     let initialText: String
@@ -269,6 +282,31 @@ struct CommandBar: View {
             browser.select(tab)
         case .archived(let archived):
             browser.restore(archived)
+        case .command(let action):
+            browser.commandBar = nil
+            perform(action)
+        }
+    }
+
+    private func perform(_ action: CommandAction) {
+        let tab = browser.selectedTab
+        switch action {
+        case .newPrivateWindow: openWindow(id: "private")
+        case .newSpace: browser.creatingSpace = true
+        case .newFolder: browser.newFolder()
+        case .archiveTab: if let tab { browser.archiveTab(tab) }
+        case .pinTab: browser.togglePinSelected()
+        case .addToFavorites: if let tab { browser.addToFavorites(tab) }
+        case .copyURL: browser.copySelectedURL()
+        case .toggleSidebar: browser.toggleSidebar()
+        case .reader: browser.toggleReader()
+        case .floatVideo: browser.toggleFloatingVideo()
+        case .closeSplit: browser.closeSplit()
+        case .reopenClosed: browser.reopenClosed()
+        case .clearToday: browser.clearToday()
+        case .moveOver: browser.importing = true
+        case .library: browser.showingLibrary = true
+        case .settings: openSettings()
         }
     }
 }
@@ -311,6 +349,7 @@ struct CommandRow: View {
     private var hint: String {
         switch item.kind {
         case .tab: "Switch to Tab"
+        case .command: "Run"
         case .archived: "Reopen"
         case .suggestion: "Search"
         default: "↩"
