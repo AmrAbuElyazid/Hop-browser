@@ -249,6 +249,9 @@ final class Browser {
 
     // MARK: - Lookups
 
+    /// Every page with a tab: the window's tabs, a peek, Little Ark windows'.
+    var allPages: [BrowserTab] { Array(tabs.values) + [peek].compactMap { $0 } + Array(littleTabs.values) }
+
     var currentSpace: Space { space(currentSpaceID) ?? spaces[0] }
     var selectedTab: BrowserTab? { currentSpace.selectedTabID.flatMap { tabs[$0] } }
 
@@ -273,6 +276,8 @@ final class Browser {
     /// Gives a tab its web view, restoring where it was.
     func wake(_ tab: BrowserTab) {
         guard tab.webView == nil, let space = space(tab.spaceID) else { return }
+        // Never under another profile's sign-ins.
+        if let owner = favorites.first(where: { $0.value.contains(tab.id) })?.key, owner != space.profileID { return }
         let webView = WebFactory.makeWebView(dataStore: dataStore(for: space.profileID), browser: self)
         attach(webView, to: tab)
         if let state = tab.interactionState {
@@ -318,7 +323,8 @@ final class Browser {
     // MARK: - Opening and selecting
 
     func select(_ tab: BrowserTab) {
-        adoptFavorite(tab)
+        // A favorite can only be shown from a space of its own profile.
+        guard adoptFavorite(tab) else { return }
         if peek !== tab { closePeek() }
         passwordOffer = nil
         if reader?.tabID != tab.id { reader = nil }
@@ -450,11 +456,12 @@ final class Browser {
 
     func closeSelected() {
         if commandBar != nil { commandBar = nil; return }
-        if peek != nil { return closePeek() }
+        // The Little Ark window in front comes first; a peek in the main window waits.
         if let little = activeLittleID {
             NSApp.keyWindow?.performClose(nil)
             return closeLittle(little)
         }
+        if peek != nil { return closePeek() }
         if let tab = selectedTab { close(tab) }
     }
 
@@ -661,6 +668,8 @@ final class Browser {
         selectedTab?.lastActive = .now
         currentSpaceID = space.id
         findVisible = false
+        // A favorite this space shows is shown from here now.
+        if let tab = selectedTab, isFavorite(tab), !adoptFavorite(tab) { space.selectedTabID = space.allTabIDs.first }
         if let tab = selectedTab {
             wake(tab)
             tab.lastActive = .now
@@ -719,6 +728,8 @@ final class Browser {
 
     func delete(_ space: Space) {
         guard spaces.count > 1 else { return }
+        if peek?.spaceID == space.id { closePeek() }
+        for (id, tab) in littleTabs where tab.spaceID == space.id { closeLittle(id) }
         // Favorites shown from it move to another space of their profile.
         if let other = spaces.first(where: { $0.id != space.id && $0.profileID == space.profileID }) {
             for id in favorites[space.profileID] ?? [] where tabs[id]?.spaceID == space.id { tabs[id]?.spaceID = other.id }
@@ -882,7 +893,7 @@ final class Browser {
     /// The blocker switched on or off for a site: its open pages reload under the new choice.
     func setBlocker(_ on: Bool, for key: String) {
         updateSite(key) { $0.blockerOff = !on }
-        for tab in Array(tabs.values) + [peek].compactMap({ $0 }) where Self.siteKey(tab.url) == key {
+        for tab in allPages where Self.siteKey(tab.url) == key {
             guard let webView = tab.webView else { continue }
             Blocker.shared.tune(webView.configuration.userContentController, on: blocksAds(on: tab.url))
             webView.reload()
@@ -890,7 +901,7 @@ final class Browser {
     }
 
     private func retuneBlocker() {
-        for tab in Array(tabs.values) + [peek].compactMap({ $0 }) {
+        for tab in allPages {
             guard let webView = tab.webView else { continue }
             Blocker.shared.tune(webView.configuration.userContentController, on: blocksAds(on: tab.url))
         }
@@ -903,7 +914,7 @@ final class Browser {
             if case .some(let value) = camera { prefs.camera = value }
             if case .some(let value) = microphone { prefs.microphone = value }
         }
-        for tab in Array(tabs.values) + [peek].compactMap({ $0 }) where Self.siteKey(tab.url) == key {
+        for tab in allPages where Self.siteKey(tab.url) == key {
             guard let webView = tab.webView else { continue }
             if case .some(false) = camera { webView.setCameraCaptureState(.none) }
             if case .some(false) = microphone { webView.setMicrophoneCaptureState(.none) }
@@ -955,7 +966,7 @@ final class Browser {
     func setLocation(_ value: Bool?, for key: String) {
         updateSite(key) { $0.location = value }
         guard value == false else { return }
-        for tab in Array(tabs.values) + [peek].compactMap({ $0 }) + Array(littleTabs.values) where Self.siteKey(tab.url) == key {
+        for tab in allPages where Self.siteKey(tab.url) == key {
             tab.webView?.reload()
         }
     }
@@ -1005,6 +1016,12 @@ final class Browser {
     func reload() {
         guard let tab = pageTab else { return }
         if let webView = tab.webView { webView.reload() } else { wake(tab) }
+    }
+
+    /// The tab an article in Reader came from: a window's tab, a Little Ark
+    /// window's, or the peek, whichever it is.
+    func readerTab(_ id: UUID) -> BrowserTab? {
+        tabs[id] ?? littleTabs[id] ?? (peek?.id == id ? peek : nil)
     }
 
     /// ⇧⌘R: the article in front in Reader, or back to the page.

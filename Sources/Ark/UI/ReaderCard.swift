@@ -49,7 +49,7 @@ struct ReaderWeb: NSViewRepresentable {
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
         // The article's pictures go through the blocker as its page's did.
         if browser.blocksAds(on: page.baseURL) { Blocker.shared.applyRules(to: configuration.userContentController) }
-        if let tab = browser.tabs[page.tabID] ?? browser.peek, let space = browser.space(tab.spaceID) {
+        if let tab = browser.readerTab(page.tabID), let space = browser.space(tab.spaceID) {
             configuration.websiteDataStore = browser.dataStore(for: space.profileID)
         }
         let webView = WKWebView(frame: .zero, configuration: configuration)
@@ -76,7 +76,7 @@ struct ReaderWeb: NSViewRepresentable {
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
             guard action.navigationType == .linkActivated, let url = action.request.url else { return .allow }
             await MainActor.run {
-                guard let browser, let tab = tabID.flatMap({ browser.tabs[$0] }) ?? browser.peek else { return }
+                guard let browser, let tab = tabID.flatMap(browser.readerTab) else { return }
                 browser.reader = nil
                 browser.load(url, in: tab)
             }

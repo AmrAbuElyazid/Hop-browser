@@ -16,13 +16,18 @@ extension Browser {
     }
 
     /// A favorite is shown in whichever space of its profile you're in.
-    func adoptFavorite(_ tab: BrowserTab) {
-        guard let profileID = favorites.first(where: { $0.value.contains(tab.id) })?.key else { return }
+    /// False when its profile has no space left to show it from; it then
+    /// isn't shown at all, rather than under another profile's sign-ins.
+    @discardableResult
+    func adoptFavorite(_ tab: BrowserTab) -> Bool {
+        guard let profileID = favorites.first(where: { $0.value.contains(tab.id) })?.key else { return true }
         if currentSpace.profileID == profileID {
             tab.spaceID = currentSpaceID
-        } else if space(tab.spaceID)?.profileID != profileID, let home = spaces.first(where: { $0.profileID == profileID }) {
+        } else if space(tab.spaceID)?.profileID != profileID {
+            guard let home = spaces.first(where: { $0.profileID == profileID }) else { return false }
             tab.spaceID = home.id
         }
+        return true
     }
 
     /// A pinned or Today tab becomes a favorite of its space's profile.

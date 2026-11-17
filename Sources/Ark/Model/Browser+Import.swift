@@ -56,11 +56,22 @@ extension Browser {
         let emptyStart = spaces.count == 1 && currentSpace.allTabIDs.isEmpty && (favorites[currentSpace.profileID] ?? []).isEmpty
             ? currentSpace : nil
 
+        var used = Set(spaces.map(\.tint))
+        /// A space of the profile a source profile maps to, made (named after
+        /// it) if that profile has none, so its favorites and archive have a home.
+        func home(for folder: String) -> Space {
+            let profile = profileID(folder)
+            if let space = spaces.first(where: { $0.profileID == profile && $0 !== emptyStart })
+                ?? spaces.first(where: { $0.profileID == profile }) { return space }
+            let space = Space(name: uniqueSpaceName(names[folder] ?? folder, ignoring: emptyStart), tint: nextTint(&used), profileID: profile)
+            spaces.append(space)
+            result.spaces += 1
+            return space
+        }
         var spaceFor: [String: Space] = [:]
         /// The first imported space of each source profile, for archived tabs known only by profile (Dia's).
         var spaceForProfile: [String: Space] = [:]
         if let sidebar = bundle.sidebar {
-            var used = Set(spaces.map(\.tint))
             for imported in sidebar.spaces {
                 let space = Space(name: uniqueSpaceName(imported.name, ignoring: emptyStart), tint: nextTint(&used),
                                   profileID: profileID(imported.profile))
@@ -72,8 +83,7 @@ extension Browser {
             }
             for (folder, items) in sidebar.favoritesByProfile where !items.isEmpty {
                 let profile = profileID(folder)
-                guard let home = spaces.first(where: { $0.profileID == profile && $0 !== emptyStart })
-                        ?? spaces.first(where: { $0.profileID == profile }) else { continue }
+                let home = home(for: folder)
                 let known = Set((favorites[profile] ?? []).compactMap { tabs[$0]?.pinnedURL })
                 for item in items where !known.contains(item.url) {
                     let tab = BrowserTab(spaceID: home.id, url: item.url, title: item.title, pinnedURL: item.url)
@@ -92,8 +102,7 @@ extension Browser {
             let added = bundle.archive.filter { !known.contains($0.url) }.map { item in
                 ArchivedTab(url: item.url, title: item.title, archivedAt: item.archivedAt,
                             spaceID: (item.space.flatMap { spaceFor[$0] } ?? item.profile.flatMap { spaceForProfile[$0] }
-                                      ?? item.profile.flatMap { folder in spaces.first { $0.profileID == profileID(folder) } }
-                                      ?? fallback).id)
+                                      ?? item.profile.map(home(for:)) ?? fallback).id)
             }
             archive = Array((archive + added).sorted { $0.archivedAt > $1.archivedAt }.prefix(500))
             result.archived = added.count

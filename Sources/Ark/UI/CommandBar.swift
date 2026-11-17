@@ -187,7 +187,9 @@ struct CommandBar: View {
         GeometryReader { geometry in
             panel(items: items,
                   // What's left of the window below the field, so the list scrolls instead of running off it.
-                  room: max(120, geometry.size.height - 110 - 54 - 40))
+                  room: max(120, geometry.size.height - 110 - 54 - 40),
+                  // As wide as fits, up to 640 (a Little Ark window can be narrow).
+                  width: min(640, max(280, geometry.size.width - 40)))
         }
         .onAppear {
             #if DEBUG
@@ -197,7 +199,7 @@ struct CommandBar: View {
         .onDisappear { model.cancel() }
     }
 
-    private func panel(items: [CommandItem], room: CGFloat) -> some View {
+    private func panel(items: [CommandItem], room: CGFloat, width: CGFloat) -> some View {
         ZStack(alignment: .top) {
             Color.black.opacity(0.08)
                 .contentShape(Rectangle())
@@ -244,7 +246,7 @@ struct CommandBar: View {
                     }
                 }
             }
-            .frame(width: 640)
+            .frame(width: width)
             .glassEffect(.regular, in: .rect(cornerRadius: 18))
             .shadow(color: .black.opacity(0.18), radius: 30, y: 12)
             .padding(.top, 110)

@@ -214,3 +214,87 @@ enum Scratch {
         #expect(Fuzzy.score("café", "le cafe\u{301}") >= 10)
     }
 }
+
+@MainActor @Suite(.serialized) struct NightReviewRound2Tests {
+    /// A Dia with a second profile holding only favorites and archived tabs.
+    func twoProfileDia() throws -> URL {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("ark-dia2-\(UUID().uuidString)")
+        let users = base.appendingPathComponent("Dia/User Data")
+        for (profile, bar) in [("Default", [["type": "folder", "name": "Home", "children": [["type": "url", "name": "A", "url": "https://a.example/"]]]]),
+                               ("Profile 3", [["type": "folder", "name": "Favorites", "children": [["type": "url", "name": "W", "url": "https://w.example/"]]]])] {
+            let folder = users.appendingPathComponent(profile)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            FileManager.default.createFile(atPath: folder.appendingPathComponent("History").path, contents: Data())
+            let bookmarks: [String: Any] = ["roots": ["bookmark_bar": ["type": "folder", "children": bar]]]
+            try JSONSerialization.data(withJSONObject: bookmarks).write(to: folder.appendingPathComponent("Bookmarks"))
+        }
+        let state: [String: Any] = ["profile": ["info_cache": ["Default": ["name": "Me"], "Profile 3": ["name": "Work"]]]]
+        try JSONSerialization.data(withJSONObject: state).write(to: users.appendingPathComponent("Local State"))
+        let archive: [String: Any] = ["version": 1, "containers": [["archivedTabs": [["url": "https://old-work.example/", "title": "Old work",
+                                       "archiveDate": 800_000_000.0, "spaceID": "x", "id": "y"]],
+                                      "id": ["profile": ["_0": "Profile 3"]]]]]
+        try JSONSerialization.data(withJSONObject: archive).write(to: base.appendingPathComponent("Dia/StorableAutoArchive.json"))
+        return base
+    }
+
+    /// N15, N5: a profile with only favorites, or only archived tabs, gets a space of its own.
+    @Test func profilesWithoutSpacesGetOne() throws {
+        ImportSource.testBase = try twoProfileDia()
+        defer { ImportSource.testBase = ImportTests.fixtures }
+        let browser = Scratch.browser()
+        let result = browser.migrate(ImportBundle(source: .dia, sidebar: ImportSource.dia.sidebar(), archive: Import.archive(from: .dia)))
+        #expect(result.favorites == 1)
+        let work = try #require(browser.profiles.first { $0.name == "Work" })
+        let workSpace = try #require(browser.spaces.first { $0.profileID == work.id })
+        #expect(browser.favorites[work.id]?.count == 1)
+        #expect(browser.archive.first?.spaceID == workSpace.id)
+    }
+
+    /// N12: a favorite whose profile has no space isn't shown under another profile.
+    @Test func orphanedFavoriteIsNotShownElsewhere() {
+        let browser = Scratch.browser()
+        let tab = browser.newTab(URL(string: "https://example.com/")!)
+        browser.addToFavorites(tab)
+        let other = browser.createProfile(named: "Work")
+        browser.update(browser.currentSpace, name: browser.currentSpace.name, tint: .blue, profileID: other.id)
+        browser.select(tab)
+        #expect(browser.selectedTab !== tab)
+        #expect(tab.webView == nil)
+    }
+
+    /// N14: coming back to a space that shows a favorite shows it from there.
+    @Test func favoriteFollowsTheSpaceShowingIt() {
+        let browser = Scratch.browser()
+        let a = browser.currentSpace
+        let tab = browser.newTab(URL(string: "https://example.com/")!)
+        browser.addToFavorites(tab)
+        browser.select(tab)
+        let b = browser.createSpace(name: "B", tint: .green, profileID: a.profileID)
+        browser.select(tab)
+        #expect(tab.spaceID == b.id)
+        browser.switchToSpace(a)
+        #expect(tab.spaceID == a.id)
+    }
+
+    /// N11: deleting a space lets its Little Ark windows go.
+    @Test func deletingASpaceClosesItsLittleArk() {
+        let browser = Scratch.browser()
+        let work = browser.createSpace(name: "Work", tint: .green, profileID: browser.currentSpace.profileID)
+        let id = browser.openLittle(URL(string: "https://example.com/")!)
+        #expect(browser.littleTab(id)?.spaceID == work.id)
+        browser.delete(work)
+        #expect(browser.littleTab(id) == nil)
+    }
+
+    /// N18: ⌘W in Little Ark closes it, not a peek in the main window.
+    @Test func closeGoesToLittleArkFirst() {
+        let browser = Scratch.browser()
+        let opener = browser.newTab(URL(string: "https://example.org/")!)
+        browser.peek(URL(string: "https://example.net/")!, from: opener)
+        let id = browser.openLittle(URL(string: "https://example.com/")!)
+        browser.activeLittleID = id
+        browser.closeSelected()
+        #expect(browser.littleTab(id) == nil)
+        #expect(browser.peek != nil)
+    }
+}
