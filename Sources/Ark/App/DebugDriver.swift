@@ -314,6 +314,12 @@ enum DebugDriver {
             log("imported \(result.spaces) spaces, \(result.tabs) tabs, \(result.history) history")
         case "reader":
             browser.toggleReader()
+        case "favorite":
+            guard let title = args.first, let tab = browser.debugTab(title) else { throw Failure("no tab \(args)") }
+            browser.addToFavorites(tab)
+        case "unfavorite":
+            guard let title = args.first, let tab = browser.debugTab(title) else { throw Failure("no tab \(args)") }
+            browser.moveFavoriteToPinned(tab)
         case "siteblocker":
             // siteblocker HOST on|off
             guard args.count == 2 else { throw Failure("siteblocker HOST on|off") }
@@ -458,6 +464,7 @@ enum DebugDriver {
         }.sorted().joined(separator: " | ")
         out["peekBlocking"] = browser.peek?.webView.map { "\(Blocker.shared.isOn($0.configuration.userContentController))" } ?? "none"
         out["findMissed"] = "\(browser.findMissed)"
+        out["favorites"] = browser.currentFavorites.map(\.displayTitle).joined(separator: " | ")
         out["awake"] = browser.tabs.values.filter(\.isAwake).map(\.displayTitle).sorted().joined(separator: " | ")
         out["split"] = browser.visibleSplit.map { "\($0.first.displayTitle) | \($0.second.displayTitle) @ \(String(format: "%.2f", $0.fraction))" } ?? "none"
         out["readerAvailable"] = "\(browser.selectedTab?.readerAvailable ?? false)"

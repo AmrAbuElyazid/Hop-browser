@@ -60,6 +60,10 @@ struct TabMenu: View {
     var body: some View {
         Button(tab.isPinned ? "Unpin" : "Pin") { browser.togglePin(tab) }
             .disabled(tab.url == nil)
+        if !browser.isPrivate {
+            Button("Add to Favorites") { browser.addToFavorites(tab) }
+                .disabled(tab.url == nil && tab.pinnedURL == nil)
+        }
         if tab.hasLeftPinnedHome {
             Button("Back to Pinned Page") { browser.returnHome(tab) }
         }

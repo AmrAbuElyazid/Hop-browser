@@ -110,6 +110,8 @@ nonisolated struct Snapshot: Codable, Sendable {
     /// Deleted profiles whose site data WebKit hasn't confirmed removing yet.
     var pendingRemovals: [UUID]?
     var sites: [String: SitePrefs]?
+    /// Each profile's favorites (the icons above the pinned tabs), by profile id.
+    var favorites: [String: [UUID]]?
 }
 
 // MARK: - Settings

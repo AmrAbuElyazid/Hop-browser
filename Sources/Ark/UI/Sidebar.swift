@@ -7,6 +7,7 @@ struct Sidebar: View {
         VStack(spacing: 8) {
             SidebarTopBar()
             AddressPill()
+            FavoritesGrid()
             SidebarList()
             SidebarBottomBar()
         }

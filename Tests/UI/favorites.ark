@@ -1,0 +1,26 @@
+# Favorites: icons above the pinned tabs, shared by the spaces of a profile.
+activate
+call favorite "Hacker News"
+call favorite "GitHub"
+expect favorites "Hacker News | GitHub"
+expect today "Wikipedia | Example Domain"
+expect-not pinned "GitHub"
+# Clicking one shows it in this space.
+click "fav:Hacker News"
+expect-has selected "Hacker News"
+expect space Personal
+# Another space on the same profile has the same favorites.
+call space Work
+expect favorites ""
+# (Work is on another profile in the fixture.)
+call space Personal
+expect favorites "Hacker News | GitHub"
+# Closing a favorite unloads it; it stays a favorite.
+call select "Hacker News"
+key cmd+w
+expect favorites "Hacker News | GitHub"
+expect-not awake "Hacker News"
+# Back to the pinned tabs.
+call unfavorite "GitHub"
+expect favorites "Hacker News"
+expect-has pinned "GitHub"
