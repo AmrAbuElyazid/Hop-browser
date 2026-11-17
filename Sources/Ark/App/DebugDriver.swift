@@ -307,42 +307,12 @@ enum DebugDriver {
         case "import":
             // import arc|dia: everything, from the fixtures' made-up browser data.
             let source: ImportSource = args.first == "dia" ? .dia : .arc
-            let history = Dictionary(uniqueKeysWithValues: source.profiles.map { ($0, Import.history(from: source, profile: $0)) })
-            let result = source == .arc
-                ? browser.importFromArc(sidebar: Import.arcSidebar(), history: history)
-                : browser.importFromDia(bookmarks: Import.bookmarksBar(from: source, profile: "Default"), history: history)
-            log("imported \(result.spaces) spaces, \(result.tabs) tabs, \(result.history) history")
-        case "reader":
-            browser.toggleReader()
-        case "favorite":
-            guard let title = args.first, let tab = browser.debugTab(title) else { throw Failure("no tab \(args)") }
-            browser.addToFavorites(tab)
-        case "unfavorite":
-            guard let title = args.first, let tab = browser.debugTab(title) else { throw Failure("no tab \(args)") }
-            browser.moveFavoriteToPinned(tab)
-        case "siteblocker":
-            // siteblocker HOST on|off
-            guard args.count == 2 else { throw Failure("siteblocker HOST on|off") }
-            browser.setBlocker(args[1] != "off", for: args[0])
-        case "find":
-            browser.findQuery = args.first ?? ""
-            browser.showFind()
-            browser.find(backwards: false)
-        case "closewindow":
-            window?.performClose(nil)
-        case "deletepasswords":
-            Passwords.all().forEach(Passwords.delete)
-        case "privateopen":
-            let data = ProcessInfo.processInfo.environment["ARK_DATA_DIR"] ?? ""
-            guard let text = args.first?.replacingOccurrences(of: "{data}", with: data), let url = URL(string: text),
-                  let privateBrowser = Browser.debugPrivate else { throw Failure("no private window, or no URL") }
-            privateBrowser.newTab(url)
-        case "split":
-            // split A B: select A, then split it with B.
-            guard args.count == 2, let a = browser.debugTab(args[0]),
-                  let b = browser.debugTab(args[1]) else { throw Failure("split A B") }
-            browser.select(a)
-            browser.splitWithCurrent(b)
+            let profiles = source.profiles
+            let bundle = ImportBundle(source: source, sidebar: source.sidebar(),
+                                      history: Dictionary(uniqueKeysWithValues: profiles.map { ($0, Import.history(from: source, profile: $0)) }),
+                                      archive: Import.archive(from: source))
+            let result = browser.migrate(bundle)
+            log("imported \(result.spaces) spaces, \(result.tabs) tabs, \(result.favorites) favorites, \(result.history) history, \(result.archived) archived")
         case "space":
             guard let name = args.first, let space = browser.spaces.first(where: { $0.name == name }) else { throw Failure("no space \(args)") }
             browser.switchToSpace(space)

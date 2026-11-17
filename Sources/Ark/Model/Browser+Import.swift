@@ -3,54 +3,101 @@ import Foundation
 struct ImportResult: Equatable {
     var spaces = 0
     var tabs = 0
+    var favorites = 0
     var history = 0
+    var archived = 0
+}
+
+/// What was read from another browser, ready to bring in.
+struct ImportBundle {
+    var source: ImportSource
+    var sidebar: ArcSidebar?
+    var history: [String: [HistoryEntry]] = [:]
+    var archive: [Import.ArchivedItem] = []
+
+    /// Reads everything asked for. History and archive files can be large,
+    /// so this runs off the main thread.
+    nonisolated static func read(_ source: ImportSource, sidebar: Bool, history: Bool, archive: Bool) async -> ImportBundle {
+        let sidebarData = sidebar ? await MainActor.run { source.sidebar() } : nil
+        let profiles = await MainActor.run { source.profiles }
+        let pages = history ? Dictionary(uniqueKeysWithValues: profiles.map { ($0, Import.history(from: source, profile: $0)) }) : [:]
+        let archived = archive ? await MainActor.run { Import.archive(from: source) } : []
+        return ImportBundle(source: source, sidebar: sidebarData, history: pages, archive: archived)
+    }
 }
 
 extension Browser {
-    /// Arc's spaces become Ark spaces, pinned tabs and folders as they were,
-    /// its favorites a folder at the top of each space of their profile.
-    /// Arc's main profile goes into the profile you use now; another Arc
-    /// profile into an Ark profile of the same name, made if needed.
-    func importFromArc(sidebar arc: ArcSidebar?, history: [String: [HistoryEntry]]) -> ImportResult {
+    /// Brings in another browser's setup. Its spaces come in as new spaces,
+    /// pinned tabs and folders as they were, favorites into the favorites
+    /// row, history into the matching profile, archived tabs into the
+    /// archive. The browser's main profile goes into the profile you use
+    /// now; another into an Ark profile of the same name, made if needed.
+    /// An untouched, empty starting space is tidied away.
+    func migrate(_ bundle: ImportBundle) -> ImportResult {
         var result = ImportResult()
-        let names = ImportSource.arc.profileNames()
-        if let arc {
+        let source = bundle.source
+        let names = source.profileNames()
+        let primary = Self.primaryProfile(of: source, among: Array(Set((bundle.sidebar?.spaces.map(\.profile) ?? []) + bundle.history.keys)))
+        func profileID(_ folder: String) -> UUID {
+            if folder == primary { return currentSpace.profileID }
+            let name = names[folder] ?? folder
+            if let existing = profiles.first(where: { $0.name == name }) { return existing.id }
+            return createProfile(named: name).id
+        }
+        let emptyStart = spaces.count == 1 && currentSpace.allTabIDs.isEmpty && (favorites[currentSpace.profileID] ?? []).isEmpty
+            ? currentSpace : nil
+
+        var spaceFor: [String: Space] = [:]
+        if let sidebar = bundle.sidebar {
             var used = Set(spaces.map(\.tint))
-            for arcSpace in arc.spaces {
-                let space = Space(name: uniqueSpaceName(arcSpace.name), tint: nextTint(&used),
-                                  profileID: profileID(forImported: arcSpace.profile, names: names))
-                var pinned = adopt(arcSpace.pinned, into: space, count: &result.tabs)
-                if let favorites = arc.favoritesByProfile[arcSpace.profile], !favorites.isEmpty {
-                    let tabs = adopt(favorites.map { .item($0) }, into: space, count: &result.tabs)
-                    pinned.insert(.folder(Folder(name: "Favorites", children: tabs)), at: 0)
-                }
-                space.pinned = pinned
+            for imported in sidebar.spaces {
+                let space = Space(name: uniqueSpaceName(imported.name, ignoring: emptyStart), tint: nextTint(&used),
+                                  profileID: profileID(imported.profile))
+                space.pinned = adopt(imported.pinned, into: space, count: &result.tabs)
                 spaces.append(space)
+                if let id = imported.sourceID { spaceFor[id] = space }
                 result.spaces += 1
             }
+            for (folder, items) in sidebar.favoritesByProfile where !items.isEmpty {
+                let profile = profileID(folder)
+                guard let home = spaces.first(where: { $0.profileID == profile }) else { continue }
+                let known = Set((favorites[profile] ?? []).compactMap { tabs[$0]?.pinnedURL })
+                for item in items where !known.contains(item.url) {
+                    let tab = BrowserTab(spaceID: home.id, url: item.url, title: item.title, pinnedURL: item.url)
+                    tabs[tab.id] = tab
+                    favorites[profile, default: []].append(tab.id)
+                    result.favorites += 1
+                }
+            }
         }
-        for (profile, entries) in history {
-            result.history += self.history(for: profileID(forImported: profile, names: names)).merge(entries)
+        for (folder, entries) in bundle.history {
+            result.history += history(for: profileID(folder)).merge(entries)
+        }
+        if !bundle.archive.isEmpty {
+            let known = Set(archive.map(\.url))
+            let fallback = spaceFor.values.first ?? currentSpace
+            let added = bundle.archive.filter { !known.contains($0.url) }.map { item in
+                ArchivedTab(url: item.url, title: item.title, archivedAt: item.archivedAt,
+                            spaceID: (item.space.flatMap { spaceFor[$0] } ?? fallback).id)
+            }
+            archive = Array((archive + added).sorted { $0.archivedAt > $1.archivedAt }.prefix(500))
+            result.archived = added.count
+        }
+        if let emptyStart, result.spaces > 0, emptyStart.allTabIDs.isEmpty,
+           let first = spaces.first(where: { $0.id != emptyStart.id }) {
+            switchToSpace(first)
+            delete(emptyStart)
         }
         scheduleSave()
         return result
     }
 
-    /// Dia's bookmarks bar becomes a folder in the current space; its history
-    /// goes to the matching profile, as Arc's does.
-    func importFromDia(bookmarks: [ArcSidebar.Node], history: [String: [HistoryEntry]]) -> ImportResult {
-        var result = ImportResult()
-        let names = ImportSource.dia.profileNames()
-        if !bookmarks.isEmpty {
-            let space = currentSpace
-            let children = adopt(bookmarks, into: space, count: &result.tabs)
-            space.pinned.append(.folder(Folder(name: "Dia Bookmarks", isOpen: false, children: children)))
-        }
-        for (profile, entries) in history {
-            result.history += self.history(for: profileID(forImported: profile, names: names)).merge(entries)
-        }
-        scheduleSave()
-        return result
+    /// The source's profile that maps to the one you use now: its only
+    /// profile, or Chromium's "Default".
+    private static func primaryProfile(of source: ImportSource, among used: [String]) -> String {
+        let all = Set(source.profiles + used)
+        if all.count == 1, let only = all.first { return only }
+        return all.contains("Default") ? "Default" : (all.sorted().first ?? "Default")
     }
 
     /// Imported pages as pinned tabs, asleep until opened.
@@ -68,15 +115,9 @@ extension Browser {
         }
     }
 
-    private func profileID(forImported folder: String, names: [String: String]) -> UUID {
-        if folder == "Default" { return currentSpace.profileID }
-        let name = names[folder] ?? folder
-        if let existing = profiles.first(where: { $0.name == name }) { return existing.id }
-        return createProfile(named: name).id
-    }
-
-    private func uniqueSpaceName(_ name: String) -> String {
-        let taken = Set(spaces.map(\.name))
+    /// `ignoring`: the empty starting space about to be tidied away, whose name is free.
+    private func uniqueSpaceName(_ name: String, ignoring: Space? = nil) -> String {
+        let taken = Set(spaces.filter { $0 !== ignoring }.map(\.name))
         guard taken.contains(name) else { return name }
         var n = 2
         while taken.contains("\(name) \(n)") { n += 1 }

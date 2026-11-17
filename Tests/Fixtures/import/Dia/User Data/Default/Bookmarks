@@ -1,1 +1,0 @@
-{"roots": {"bookmark_bar": {"type": "folder", "children": [{"type": "url", "name": "Hacker News", "url": "https://news.ycombinator.com/"}, {"type": "folder", "name": "Work", "children": [{"type": "url", "name": "Jira", "url": "https://jira.example.com/"}]}]}}}

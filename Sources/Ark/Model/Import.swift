@@ -13,6 +13,8 @@ nonisolated struct ArcSidebar: Equatable, Sendable {
     indirect enum Node: Equatable, Sendable { case item(Item), folder(Folder) }
     struct Space: Equatable, Sendable {
         var name: String
+        /// The source browser's own id for it, to place its archived tabs.
+        var sourceID: String? = nil
         /// The Chromium profile folder it signs in with: "Default" or "Profile 1".
         var profile: String
         var pinned: [Node]
@@ -39,24 +41,46 @@ nonisolated enum ImportSource: String, CaseIterable, Identifiable, Sendable {
     case arc = "Arc", dia = "Dia"
     var id: String { rawValue }
 
-    /// Its Chromium data folder (profiles, Local State).
-    var folder: URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    /// The browser's own folder, beside Application Support's others.
+    var root: URL {
         #if DEBUG
         // Test runs bring in made-up data from their own folder.
+        if let base = ImportSource.testBase { return base.appendingPathComponent(rawValue) }
         if let data = ProcessInfo.processInfo.environment["ARK_DATA_DIR"],
            ProcessInfo.processInfo.environment["ARK_SCRIPT"] != nil {
-            return URL(fileURLWithPath: data).appendingPathComponent("import/\(rawValue)/User Data")
+            return URL(fileURLWithPath: data).appendingPathComponent("import/\(rawValue)")
         }
         #endif
-        return base.appendingPathComponent("\(rawValue)/User Data")
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent(rawValue)
     }
+
+    #if DEBUG
+    /// Unit tests point the sources at a folder of their own.
+    nonisolated(unsafe) static var testBase: URL?
+    #endif
+
+    /// Its Chromium data folder (profiles, Local State).
+    var folder: URL { root.appendingPathComponent("User Data") }
 
     var isInstalled: Bool { FileManager.default.fileExists(atPath: folder.path) }
 
     /// Arc's sidebar file sits beside its profiles.
     var sidebarFile: URL? {
-        self == .arc ? folder.deletingLastPathComponent().appendingPathComponent("StorableSidebar.json") : nil
+        self == .arc ? root.appendingPathComponent("StorableSidebar.json") : nil
+    }
+
+    /// Its archived tabs: Arc's archive, Dia's auto-archive.
+    var archiveFile: URL {
+        root.appendingPathComponent(self == .arc ? "StorableArchiveItems.json" : "StorableAutoArchive.json")
+    }
+
+    /// The sidebar, whichever way the browser keeps it.
+    func sidebar() -> ArcSidebar? {
+        switch self {
+        case .arc: Import.arcSidebar(from: self)
+        case .dia: Import.diaSidebar(from: self)
+        }
     }
 
     /// Profile folders that have a history: "Default", "Profile 1"…
@@ -143,6 +167,7 @@ nonisolated enum Import {
             let pinned = container("pinned", in: space["newContainerIDs"] as? [Any])
                 ?? container("pinned", in: space["containerIDs"] as? [Any])
             spaces.append(.init(name: named(space["title"] as? String) ?? "Space",
+                                sourceID: space["id"] as? String,
                                 profile: profileName(space["profile"]),
                                 pinned: pinned.map { nodes(under: $0, depth: 0) } ?? []))
         }
@@ -188,6 +213,96 @@ nonisolated enum Import {
     private static func named(_ text: String?) -> String? {
         guard let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
         return String(trimmed.prefix(300))
+    }
+
+    // MARK: Dia's sidebar
+
+    /// Dia keeps its sidebar in each profile's bookmarks bar: a "Favorites"
+    /// folder for the icons on top, then a folder per space holding its
+    /// pinned tabs and folders. Links loose in the bar go with the first space.
+    static func diaSidebar(from source: ImportSource = .dia) -> ArcSidebar? {
+        var favorites: [String: [ArcSidebar.Item]] = [:]
+        var spaces: [ArcSidebar.Space] = []
+        let names = source.profileNames()
+        for profile in source.profiles {
+            let bar = bookmarksBar(from: source, profile: profile)
+            guard !bar.isEmpty else { continue }
+            var loose: [ArcSidebar.Node] = []
+            var mine: [ArcSidebar.Space] = []
+            for node in bar {
+                switch node {
+                case .folder(let folder) where folder.title.lowercased() == "favorites":
+                    favorites[profile, default: []] += folder.items.flatMap(items)
+                case .folder(let folder):
+                    mine.append(.init(name: folder.title, profile: profile, pinned: folder.items))
+                case .item:
+                    loose.append(node)
+                }
+            }
+            if !loose.isEmpty {
+                if mine.isEmpty {
+                    mine.append(.init(name: names[profile] ?? "Dia", profile: profile, pinned: loose))
+                } else {
+                    mine[0].pinned += loose
+                }
+            }
+            spaces += mine
+        }
+        guard !spaces.isEmpty || !favorites.isEmpty else { return nil }
+        return ArcSidebar(favoritesByProfile: favorites, spaces: spaces)
+    }
+
+    /// Every page in nodes, folders flattened.
+    private static func items(_ node: ArcSidebar.Node) -> [ArcSidebar.Item] {
+        switch node {
+        case .item(let item): [item]
+        case .folder(let folder): folder.items.flatMap(items)
+        }
+    }
+
+    // MARK: Archived tabs
+
+    struct ArchivedItem: Equatable, Sendable {
+        var url: URL
+        var title: String
+        var archivedAt: Date
+        /// The source's id for the space it was in, when known.
+        var space: String?
+    }
+
+    /// Archived tabs, newest first, at most `limit` of them.
+    static func archive(from source: ImportSource, limit: Int = 500) -> [ArchivedItem] {
+        guard let data = read(source.archiveFile, limit: 64 << 20),
+              let top = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }
+        var found: [ArchivedItem] = []
+        switch source {
+        case .arc:
+            // {"items": [id, {archivedAt, source: {space: {_0}}, sidebarItem: {data: {tab: {savedURL, savedTitle}}}}, …]}
+            for case let item as [String: Any] in (top["items"] as? [Any]) ?? [] {
+                guard let tab = ((item["sidebarItem"] as? [String: Any])?["data"] as? [String: Any])?["tab"] as? [String: Any],
+                      let url = webAddress(tab["savedURL"] as? String) else { continue }
+                let space = ((item["source"] as? [String: Any])?["space"] as? [String: Any])?["_0"] as? String
+                found.append(.init(url: url, title: named(tab["savedTitle"] as? String) ?? url.host() ?? url.absoluteString,
+                                   archivedAt: date(item["archivedAt"]), space: space))
+            }
+        case .dia:
+            // {"containers": [{"archivedTabs": [{url, title, archiveDate, spaceID}], "id": {...}}]}
+            for case let container as [String: Any] in (top["containers"] as? [Any]) ?? [] {
+                for case let tab as [String: Any] in (container["archivedTabs"] as? [Any]) ?? [] {
+                    guard let url = webAddress(tab["url"] as? String) else { continue }
+                    found.append(.init(url: url, title: named(tab["title"] as? String) ?? url.host() ?? url.absoluteString,
+                                       archivedAt: date(tab["archiveDate"]), space: tab["spaceID"] as? String))
+                }
+            }
+        }
+        return Array(found.sorted { $0.archivedAt > $1.archivedAt }.prefix(limit))
+    }
+
+    /// The Browser Company writes dates as seconds since 2001 (Apple's
+    /// reference date); a number that large is taken as seconds since 1970.
+    private static func date(_ value: Any?) -> Date {
+        guard let seconds = (value as? NSNumber)?.doubleValue, seconds > 0 else { return .distantPast }
+        return seconds > 1_500_000_000 ? Date(timeIntervalSince1970: seconds) : Date(timeIntervalSinceReferenceDate: seconds)
     }
 
     // MARK: History

@@ -1,14 +1,17 @@
-# Bringing in Arc's spaces and pins, and history from Arc and Dia (made-up data).
+# Moving over from Arc and Dia (made-up data shaped like theirs).
 activate
 call import arc
 expect spaces "Personal | Work | Dev | Personal 2"
 expect profiles "Personal | Work | Home"
 call space Dev
 expect spaceProfile Personal
-# Favorites as a folder on top, then the pins; a javascript: address is left
-# out, and Arc's Today stays behind.
-expect pinned "[Favorites] | >Mail | GitHub | [Docs closed] | >MDN Web Docs"
+# Pins as they were (a javascript: address left out, Arc's Today left behind);
+# its favorites in the favorites row, shared with the profile's other spaces.
+expect pinned "GitHub | [Docs closed] | >MDN Web Docs"
 expect today ""
+expect favorites "Mail"
+call space Personal
+expect favorites "Mail"
 call space "Personal 2"
 expect spaceProfile Home
 expect pinned "YouTube"
@@ -16,12 +19,15 @@ expect pinned "YouTube"
 call space Personal
 key cmd+t
 type "lin"
-expect fieldText linear.app
+waitfor fieldText linear.app
 key escape
 
+# Dia: its bookmarks bar is its sidebar.
 call import dia
-expect-has pinned "[Dia Bookmarks closed] | >Hacker News | >[Work closed] | >>Jira"
+call space MySpace
+expect pinned "[Work closed] | >Jira | >[Docs closed] | >>Spec | Hacker News | Loose link"
+expect favorites "Mail | Calendar"
 key cmd+t
 type "noti"
-expect fieldText notion.so
+waitfor fieldText notion.so
 key escape

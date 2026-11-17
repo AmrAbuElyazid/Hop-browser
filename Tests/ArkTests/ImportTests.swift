@@ -1,0 +1,64 @@
+import Foundation
+import Testing
+@testable import Ark
+
+/// Reading Arc's and Dia's files: made-up copies in Tests/Fixtures/import,
+/// shaped like the real ones.
+@Suite(.serialized) struct ImportTests {
+    static let fixtures = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Fixtures/import")
+
+    init() { ImportSource.testBase = Self.fixtures }
+
+    @Test func arcSidebar() throws {
+        let sidebar = try #require(ImportSource.arc.sidebar())
+        #expect(sidebar.spaces.map(\.name) == ["Dev", "Personal"])
+        #expect(sidebar.spaces[0].sourceID == "s-dev")
+        #expect(sidebar.spaces.map(\.profile) == ["Default", "Profile 1"])
+        // The javascript: address is dropped; the empty-after-filtering folder stays with its page.
+        #expect(sidebar.pinnedCount == 3)
+        #expect(sidebar.favoritesByProfile["Default"]?.map(\.title) == ["Mail"])
+    }
+
+    @Test func passwordsInAddressesAreDropped() throws {
+        let sidebar = try #require(ImportSource.arc.sidebar())
+        guard case .item(let item) = sidebar.spaces[1].pinned.first else { Issue.record("no tab"); return }
+        #expect(item.url.user() == nil && item.url.password() == nil)
+    }
+
+    @Test func diaSidebarFromItsBookmarks() throws {
+        let sidebar = try #require(ImportSource.dia.sidebar())
+        #expect(sidebar.spaces.map(\.name) == ["MySpace"])
+        #expect(sidebar.spaces[0].profile == "Profile 2")
+        #expect(sidebar.favoritesByProfile["Profile 2"]?.map(\.title) == ["Mail", "Calendar"])
+        // Work › Jira, Work › Docs › Spec, Hacker News, and the loose link.
+        #expect(sidebar.pinnedCount == 4)
+    }
+
+    @Test func archives() {
+        let arc = Import.archive(from: .arc)
+        #expect(arc.map(\.title) == ["An old page", "Recipes"])
+        #expect(arc[0].space == "s-dev")
+        #expect(abs(arc[0].archivedAt.timeIntervalSinceNow + 3600) < 120)
+        #expect(Import.archive(from: .dia).map(\.title) == ["Archived in Dia"])
+    }
+
+    @Test func history() {
+        #expect(Import.history(from: .dia, profile: "Profile 2").map(\.title) == ["Notion"])
+        #expect(ImportSource.dia.profiles == ["Profile 2"])
+    }
+
+    /// Opt-in: reads the real Arc and Dia data on this Mac and checks it
+    /// parses. Prints counts only. `ARK_REAL_DATA=1 swift test --filter realData`
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["ARK_REAL_DATA"] == "1"))
+    func realData() {
+        ImportSource.testBase = nil
+        defer { ImportSource.testBase = Self.fixtures }
+        for source in ImportSource.allCases where source.isInstalled {
+            let sidebar = source.sidebar()
+            let history = source.profiles.map { Import.history(from: source, profile: $0).count }
+            print("\(source.rawValue): \(sidebar?.spaces.count ?? 0) spaces, \(sidebar?.pinnedCount ?? 0) pinned, \(sidebar?.favoritesCount ?? 0) favorites, history \(history), archive \(Import.archive(from: source).count)")
+            #expect(sidebar != nil)
+        }
+    }
+}

@@ -1,23 +1,31 @@
 import SwiftUI
 
-/// Bringing in what you had in Arc or Dia. Everything is read from their
-/// files on this Mac; nothing is sent anywhere, and they're left as they were.
+/// Moving over from Dia or Arc: their spaces, pinned tabs, favorites,
+/// history and archived tabs. Everything is read from their files on this
+/// Mac; nothing is sent anywhere, and they're left as they were.
 struct ImportSheet: View {
     @Environment(Browser.self) private var browser
     @Environment(\.dismiss) private var dismiss
-    @State private var source: ImportSource = ImportSource.allCases.first(where: \.isInstalled) ?? .arc
+    @State private var source: ImportSource = ImportSource.allCases.first(where: \.isInstalled) ?? .dia
     @State private var takeSidebar = true
     @State private var takeHistory = true
+    @State private var takeArchive = true
     @State private var working = false
     @State private var result: ImportResult?
+    @State private var preview: Preview?
+
+    /// What's there to bring in, counted when the source is chosen.
+    struct Preview: Equatable {
+        var source: ImportSource
+        var spaces = 0, pinned = 0, favorites = 0, archived = 0, profiles = 0
+    }
 
     var body: some View {
         let installed = ImportSource.allCases.filter(\.isInstalled)
-        let arc = source == .arc ? Import.arcSidebar() : nil
         VStack(alignment: .leading, spacing: 14) {
-            Text("Import from Another Browser").font(.title3.weight(.semibold))
+            Text("Move Over from Another Browser").font(.title3.weight(.semibold))
             if installed.isEmpty {
-                Text("Neither Arc nor Dia is on this Mac.").foregroundStyle(.secondary)
+                Text("Neither Dia nor Arc is on this Mac.").foregroundStyle(.secondary)
             } else {
                 Picker("From", selection: $source) {
                     ForEach(installed) { Text($0.rawValue).tag($0) }
@@ -25,24 +33,23 @@ struct ImportSheet: View {
                 .pickerStyle(.segmented)
                 .disabled(working || result != nil)
 
-                if source == .arc {
-                    Toggle(isOn: $takeSidebar) {
-                        Text("Spaces, pinned tabs and folders")
-                        Text(arc.map { "\($0.spaces.count) spaces, \($0.pinnedCount) pinned tabs and \($0.favoritesCount) favorites. Each space comes in as a new space; favorites become a folder at the top." }
-                             ?? "Arc’s sidebar file couldn’t be read.")
-                    }
-                    .disabled(arc == nil)
-                } else {
-                    Toggle(isOn: $takeSidebar) {
-                        Text("Bookmarks bar")
-                        Text("As a folder in the current space.")
-                    }
+                let counts = preview?.source == source ? preview : nil
+                Toggle(isOn: $takeSidebar) {
+                    Text("Spaces, pinned tabs and favorites")
+                    Text(counts.map { "\($0.spaces) spaces with \($0.pinned) pinned tabs, and \($0.favorites) favorites. Each space comes in as a new space." }
+                         ?? "Reading…")
                 }
+                .disabled(counts?.spaces == 0 && counts?.favorites == 0)
                 Toggle(isOn: $takeHistory) {
                     Text("History")
-                    Text("Helps the address bar complete sites you visit. Each \(source.rawValue) profile’s history goes to the Ark profile of the same name.")
+                    Text("Helps the address bar complete sites you visit. Each \(source.rawValue) profile’s history goes to the matching Ark profile.")
                 }
-                Text("Passwords will come with Ark’s password manager.")
+                Toggle(isOn: $takeArchive) {
+                    Text("Archived tabs")
+                    Text(counts.map { "The latest \($0.archived), findable from the command bar." } ?? "Reading…")
+                }
+                .disabled(counts?.archived == 0)
+                Text("Passwords will come later. Open tabs and sign-ins stay in \(source.rawValue): sites will ask you to sign in again in Ark.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -54,35 +61,32 @@ struct ImportSheet: View {
                 Spacer()
                 if result == nil {
                     Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                    Button(working ? "Importing…" : "Import") { run(arc: arc) }
+                    Button(working ? "Bringing It Over…" : "Move Over") { run() }
                         .keyboardShortcut(.defaultAction)
-                        .disabled(installed.isEmpty || working || !(takeSidebar || takeHistory))
+                        .disabled(installed.isEmpty || working || !(takeSidebar || takeHistory || takeArchive))
                 } else {
                     Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
                 }
             }
         }
         .padding(20)
-        .frame(width: 440)
+        .frame(width: 460)
+        .task(id: source) { preview = Self.count(source) }
     }
 
-    private func run(arc: ArcSidebar?) {
+    static func count(_ source: ImportSource) -> Preview {
+        let sidebar = source.sidebar()
+        return Preview(source: source, spaces: sidebar?.spaces.count ?? 0, pinned: sidebar?.pinnedCount ?? 0,
+                       favorites: sidebar?.favoritesCount ?? 0, archived: Import.archive(from: source).count,
+                       profiles: source.profiles.count)
+    }
+
+    private func run() {
         working = true
-        let source = source
-        let wantsHistory = takeHistory
-        let wantsSidebar = takeSidebar
+        let source = source, sidebar = takeSidebar, history = takeHistory, archive = takeArchive
         Task {
-            // History files can be large; they're read off the main thread.
-            let history = wantsHistory ? await Task.detached {
-                Dictionary(uniqueKeysWithValues: source.profiles.map { ($0, Import.history(from: source, profile: $0)) })
-            }.value : [:]
-            switch source {
-            case .arc:
-                result = browser.importFromArc(sidebar: wantsSidebar ? arc : nil, history: history)
-            case .dia:
-                let bookmarks = wantsSidebar ? source.profiles.prefix(1).flatMap { Import.bookmarksBar(from: source, profile: $0) } : []
-                result = browser.importFromDia(bookmarks: bookmarks, history: history)
-            }
+            let bundle = await ImportBundle.read(source, sidebar: sidebar, history: history, archive: archive)
+            result = browser.migrate(bundle)
             working = false
         }
     }
@@ -91,7 +95,9 @@ struct ImportSheet: View {
         var parts: [String] = []
         if result.spaces > 0 { parts.append("\(result.spaces) spaces") }
         if result.tabs > 0 { parts.append("\(result.tabs) pinned tabs") }
+        if result.favorites > 0 { parts.append("\(result.favorites) favorites") }
         if result.history > 0 { parts.append("\(result.history) pages of history") }
-        return parts.isEmpty ? "Nothing new to bring in." : "Brought in " + parts.joined(separator: ", ") + "."
+        if result.archived > 0 { parts.append("\(result.archived) archived tabs") }
+        return parts.isEmpty ? "Nothing new to bring over." : "Brought over " + parts.joined(separator: ", ") + "."
     }
 }

@@ -1,0 +1,84 @@
+import AppKit
+import Foundation
+import Testing
+@testable import Ark
+
+/// A browser on a throwaway data folder, for model tests. The folder is set
+/// once per test run, before anything reads where Ark keeps its data.
+@MainActor
+enum Scratch {
+    static let folder: URL = {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ark-tests-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        setenv("ARK_DATA_DIR", folder.path, 1)
+        _ = NSApplication.shared
+        return folder
+    }()
+
+    /// A fresh browser: one empty "Personal" space, nothing saved.
+    static func browser() -> Browser {
+        _ = folder
+        try? FileManager.default.removeItem(at: Store.stateURL)
+        return Browser.load()
+    }
+}
+
+@MainActor @Suite(.serialized) struct ModelTests {
+    init() { ImportSource.testBase = ImportTests.fixtures }
+
+    @Test func migratingFromDiaRebuildsItsSidebar() {
+        let browser = Scratch.browser()
+        let bundle = ImportBundle(source: .dia, sidebar: ImportSource.dia.sidebar(),
+                                  history: ["Profile 2": Import.history(from: .dia, profile: "Profile 2")],
+                                  archive: Import.archive(from: .dia))
+        let result = browser.migrate(bundle)
+        #expect(result == ImportResult(spaces: 1, tabs: 4, favorites: 2, history: 1, archived: 1))
+        // The empty starting space is tidied away; Dia's main profile is the one in use.
+        #expect(browser.spaces.map(\.name) == ["MySpace"])
+        #expect(browser.profiles.count == 1)
+        #expect(browser.currentFavorites.map(\.displayTitle) == ["Mail", "Calendar"])
+        #expect(browser.archive.map(\.title) == ["Archived in Dia"])
+        #expect(browser.history(for: browser.currentSpace.profileID).completion(for: "noti")?.text == "notion.so")
+    }
+
+    @Test func migratingFromArcMakesItsOtherProfiles() {
+        let browser = Scratch.browser()
+        let result = browser.migrate(ImportBundle(source: .arc, sidebar: ImportSource.arc.sidebar(), archive: Import.archive(from: .arc)))
+        #expect(result.spaces == 2)
+        #expect(browser.spaces.map(\.name) == ["Dev", "Personal"])
+        #expect(Set(browser.profiles.map(\.name)) == ["Personal", "Home"])
+        // Archived tabs go to the space they were archived from.
+        let dev = browser.spaces.first { $0.name == "Dev" }!
+        #expect(browser.archive.first { $0.title == "An old page" }?.spaceID == dev.id)
+    }
+
+    @Test func migratingTwiceAddsNoDuplicateFavoritesOrArchive() {
+        let browser = Scratch.browser()
+        let bundle = ImportBundle(source: .dia, sidebar: ImportSource.dia.sidebar(), archive: Import.archive(from: .dia))
+        _ = browser.migrate(bundle)
+        let again = browser.migrate(bundle)
+        #expect(again.favorites == 0)
+        #expect(again.archived == 0)
+    }
+
+    @Test func favoritesComeAndGo() throws {
+        let browser = Scratch.browser()
+        let tab = browser.newTab(URL(string: "https://example.com/")!)
+        browser.addToFavorites(tab)
+        #expect(browser.currentFavorites.map(\.id) == [tab.id])
+        #expect(browser.currentSpace.today.isEmpty)
+        #expect(tab.pinnedURL == URL(string: "https://example.com/"))
+        browser.moveFavoriteToPinned(tab)
+        #expect(browser.currentFavorites.isEmpty)
+        #expect(browser.currentSpace.pinned.tabIDs == [tab.id])
+    }
+
+    @Test func favoritesSurviveASaveAndLoad() throws {
+        let browser = Scratch.browser()
+        let tab = browser.newTab(URL(string: "https://example.com/")!)
+        browser.addToFavorites(tab)
+        browser.saveNow()
+        let reloaded = Browser.load()
+        #expect(reloaded.currentFavorites.map(\.id) == [tab.id])
+    }
+}
