@@ -1,0 +1,73 @@
+# Middle-click, title-bar double-click, developer tools.
+activate
+
+# The middle button closes a tab; a pinned one is unloaded and stays.
+middleclick "tab:Hacker News"
+expect today "Wikipedia | Example Domain"
+middleclick "tab:GitHub"
+expect-has pinned "GitHub"
+
+# The sidebar's edge resizes it, within limits.
+expect sidebarWidth 256
+dragby sidebar-resizer 60 0
+expect sidebarWidth 316
+dragby sidebar-resizer 400 0
+expect sidebarWidth 420
+dragby sidebar-resizer -400 0
+expect sidebarWidth 220
+dragby sidebar-resizer 36 0
+expect sidebarWidth 256
+
+# Double-clicking the top of the sidebar zooms the window (System Settings'
+# title-bar choice on this Mac is Maximize), and again puts it back.
+expect zoomed false
+click topbar 0.45 0.5 2
+wait 0.8
+expect zoomed true
+click topbar 0.45 0.5 2
+wait 0.8
+expect zoomed false
+
+# The Web Inspector, from the Develop menu's keys.
+key cmd+opt+i
+waitfor inspector visible 5
+key cmd+opt+i
+waitfor inspector hidden 5
+
+# A docked inspector stays with its tab: away and back, it's still there.
+key cmd+opt+i
+waitfor inspector visible 5
+call select "Example Domain"
+wait 1
+expect inspector hidden
+call select "Wikipedia"
+wait 1
+expect inspector visible
+expect inspectorShown true
+
+# An empty space in between doesn't lose it.
+key ctrl+2
+wait 0.8
+expect space Work
+expect inspectorShown false
+key ctrl+1
+wait 1
+expect inspector visible
+expect inspectorShown true
+
+# Closing a tab that's parked with its inspector lets it go.
+call select "Example Domain"
+wait 0.8
+expect parked 1
+call close "Wikipedia"
+wait 0.5
+expect parked 0
+
+# Two fingers across the sidebar switch spaces; it stops at the ends.
+call space Personal
+swipe sidebar left
+expect space Work
+swipe sidebar left
+expect space Work
+swipe sidebar right
+expect space Personal

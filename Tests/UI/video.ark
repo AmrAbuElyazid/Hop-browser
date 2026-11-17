@@ -1,0 +1,20 @@
+# Floating video: by hand, and by itself when leaving the tab.
+activate
+call open "file://{data}/video.html"
+waitfor loading false 5
+wait 1.5
+expectjs "document.getElementById('v').paused" 0
+key cmd+shift+p
+wait 1.5
+expectjs "document.getElementById('v').webkitPresentationMode" picture-in-picture
+key cmd+shift+p
+wait 1.5
+expectjs "document.getElementById('v').webkitPresentationMode" inline
+
+# Leaving the tab floats it; coming back puts it back in the page.
+call select "Wikipedia"
+wait 1.5
+expectjsin "Video fixture" "document.getElementById('v').webkitPresentationMode" picture-in-picture
+call select "Video fixture"
+wait 1.5
+expectjs "document.getElementById('v').webkitPresentationMode" inline

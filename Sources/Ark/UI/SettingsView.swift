@@ -4,6 +4,7 @@ struct SettingsView: View {
     var body: some View {
         TabView {
             SwiftUI.Tab("General", systemImage: "gearshape") { GeneralSettings() }
+            SwiftUI.Tab("Passwords", systemImage: "key") { PasswordsSettings() }
             SwiftUI.Tab("Profiles", systemImage: "person.2") { ProfilesSettings() }
         }
         .frame(width: 500)
@@ -18,6 +19,29 @@ struct GeneralSettings: View {
         Form {
             Picker("Search engine", selection: $browser.settings.searchEngine) {
                 ForEach(SearchEngine.allCases) { Text($0.name).tag($0) }
+            }
+            Toggle(isOn: $browser.settings.completeAddresses) {
+                Text("Complete addresses as you type")
+                Text("Typing “g” fills in a site you visit often, like google.com, with the added part selected: keep typing to replace it, or press Return to go there.")
+            }
+            Toggle(isOn: $browser.settings.searchSuggestions) {
+                Text("Search suggestions")
+                Text(browser.settings.searchEngine.suggestionURL(for: "a") == nil
+                     ? "\(browser.settings.searchEngine.name) doesn’t offer them."
+                     : "What you type in the command bar is sent to \(browser.settings.searchEngine.name) as you type, without cookies.")
+            }
+            Toggle(isOn: $browser.settings.blockAds) {
+                Text("Block ads and trackers")
+                Text(Blocker.shared.trouble.map { "Not blocking: \($0)" }
+                     ?? "A short list of ad and tracking networks, built in; nothing is downloaded. Turn it off for one site from the lock in the address bar.")
+            }
+            Toggle(isOn: $browser.settings.floatVideos) {
+                Text("Float videos when you switch tabs")
+                Text("A playing video moves to picture in picture as you leave its tab, and back when you return. ⇧⌘P floats one by hand.")
+            }
+            Toggle(isOn: $browser.settings.peekFromPins) {
+                Text("Open pinned tabs’ links to other sites in Peek")
+                Text("The pinned tab stays on its page. ⇧-click any link to peek at it.")
             }
             Picker("Archive unpinned tabs after", selection: $browser.settings.archiveAfter) {
                 ForEach(ArchiveAfter.allCases) { Text($0.label).tag($0) }

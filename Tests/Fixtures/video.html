@@ -1,0 +1,13 @@
+<!doctype html>
+<html><head><title>Video fixture</title></head>
+<body>
+<canvas id="c" width="320" height="180"></canvas>
+<video id="v" width="640" height="360" muted autoplay playsinline></video>
+<script>
+  var c = document.getElementById('c'), x = c.getContext('2d'), n = 0;
+  setInterval(function () { x.fillStyle = 'hsl(' + (n++ % 360) + ',70%,50%)'; x.fillRect(0, 0, 320, 180); }, 33);
+  var v = document.getElementById('v');
+  v.srcObject = c.captureStream(30);
+  v.play();
+</script>
+</body></html>

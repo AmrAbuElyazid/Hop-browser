@@ -7,6 +7,7 @@ struct ArkApp: App {
     init() {
         #if DEBUG
         DebugSnapshot.scheduleIfAsked()
+        DebugDriver.runIfAsked()
         #endif
     }
 
@@ -19,11 +20,35 @@ struct ArkApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1280, height: 820)
-        .commands { ArkCommands(browser: browser) }
+        .commands { ArkCommands(main: browser) }
+
+        WindowGroup("Private", id: "private") {
+            PrivateWindow(main: browser)
+                .frame(minWidth: 760, minHeight: 480)
+        }
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1180, height: 780)
 
         Settings {
             SettingsView()
                 .environment(browser)
+        }
+    }
+}
+
+/// A private window: its own browser, made once when the window opens and
+/// emptied when it closes.
+struct PrivateWindow: View {
+    let main: Browser
+    @State private var browser: Browser?
+
+    var body: some View {
+        if let browser {
+            MainView()
+                .environment(browser)
+                .onDisappear { browser.closeEverything() }
+        } else {
+            Color.clear.onAppear { browser = Browser.makePrivate(settings: main.settings) }
         }
     }
 }

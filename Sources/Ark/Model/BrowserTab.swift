@@ -15,6 +15,11 @@ final class BrowserTab: Identifiable {
     var progress = 0.0
     var canGoBack = false
     var canGoForward = false
+    /// The page looks like an article Reader can show.
+    var readerAvailable = false
+    /// The page has the camera or microphone on right now.
+    var usingCamera = false
+    var usingMicrophone = false
     var favicon: NSImage?
     var webView: WKWebView?
 

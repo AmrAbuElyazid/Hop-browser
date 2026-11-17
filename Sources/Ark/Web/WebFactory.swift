@@ -2,9 +2,20 @@ import AppKit
 import WebKit
 
 enum WebFactory {
-    static func makeWebView(dataStore: WKWebsiteDataStore) -> WKWebView {
+    /// A page's own scripts and handlers. Every page gets its own, popups
+    /// included, so the blocker can be on for one and off for another.
+    static func makeContentController(browser: Browser) -> WKUserContentController {
+        let controller = WKUserContentController()
+        // Sign-in forms (see Forms), heard only in Ark's own world.
+        controller.add(FormsHandler(browser: browser), contentWorld: .defaultClient, name: Forms.handlerName)
+        standardScripts.forEach(controller.addUserScript)
+        return controller
+    }
+
+    static func makeWebView(dataStore: WKWebsiteDataStore, browser: Browser) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = dataStore
+        configuration.userContentController = makeContentController(browser: browser)
         // Sites see Safari, which is what this engine is. Ark registers no
         // message handlers in the page's own world, so pages can't tell it's
         // an app (Google refuses sign-in to apps it spots that way).
@@ -17,13 +28,27 @@ enum WebFactory {
         return prepare(WKWebView(frame: .zero, configuration: configuration))
     }
 
+    /// Scripts every page gets, in Ark's own world. The blocker adds its own
+    /// on top, and puts these back when it changes a page's set.
+    static let standardScripts: [WKUserScript] = [Forms.script]
+
     /// What every page's view gets, popups included (WebKit configures those itself).
     @discardableResult
     static func prepare(_ webView: WKWebView) -> WKWebView {
         webView.allowsBackForwardNavigationGestures = true
         webView.allowsMagnification = true
         webView.isInspectable = true
+        enableInspectElement(webView.configuration.preferences)
+        FloatingVideo.allow(webView.configuration.preferences)
         return webView
+    }
+
+    /// "Inspect Element" in a page's right-click menu. WebKit keeps this
+    /// switch outside its public interface, so it's asked for before use;
+    /// a WebKit without it just leaves the menu item out.
+    private static func enableInspectElement(_ preferences: WKPreferences) {
+        guard preferences.responds(to: NSSelectorFromString("_setDeveloperExtrasEnabled:")) else { return }
+        preferences.setValue(true, forKey: "developerExtrasEnabled")
     }
 
     static func load(_ url: URL, in webView: WKWebView) {

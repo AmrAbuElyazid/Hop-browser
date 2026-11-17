@@ -30,7 +30,7 @@ enum DebugSnapshot {
         }
     }
 
-    private static func capture(to url: URL) async {
+    static func capture(to url: URL) async {
         guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil && $0.level == .normal }),
               let frameView = window.contentView?.superview
         else { NSLog("Ark snapshot: no window"); return }
@@ -39,7 +39,7 @@ enum DebugSnapshot {
         // see. Each visible page is pictured and its picture laid over it, in
         // place, so overlays above the page still come out on top.
         var standIns: [NSView] = []
-        for webView in webViews(in: frameView) {
+        for webView in webViews(in: frameView) where !webView.isHiddenOrHasHiddenAncestor {
             guard let image = try? await webView.takeSnapshot(configuration: nil) else { continue }
             let standIn = NSImageView(frame: webView.frame)
             standIn.image = image

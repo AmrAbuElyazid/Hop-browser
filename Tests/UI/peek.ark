@@ -1,0 +1,51 @@
+# Peek: ⇧-click any link; a pinned tab's link to another site.
+activate
+call open "file://{data}/ads.html"
+waitfor loading false 5
+js "var a = document.createElement('a'); a.href = 'https://example.com/'; a.id = 'far'; a.textContent = 'A link to another site'; a.style.fontSize = '30px'; document.body.prepend(a);"
+clickjs "#far" shift
+waitfor peek https://example.com/ 3
+expect selected "Ads fixture"
+# ⌘W closes the peek, not the tab.
+key cmd+w
+expect peek none
+expect selected "Ads fixture"
+
+# Again, and keep it: it becomes a tab at the top of Today, already loaded.
+clickjs "#far" shift
+waitfor peek https://example.com/ 3
+wait 1.5
+click peek-keep
+expect peek none
+expect selectedURL https://example.com/
+expect-has today "Example Domain | Ads fixture"
+
+# A pinned tab: a link to another site peeks, the tab stays where it was.
+call select "GitHub"
+wait 2
+waitfor loading false 8
+js "var a = document.createElement('a'); a.href = 'https://www.wikipedia.org/'; document.body.appendChild(a); a.click();"
+waitfor peek https://www.wikipedia.org/ 3
+expect-has selectedURL github.com
+click peek-outside 0.5 0.02
+expect peek none
+
+# ⌘L while peeking changes the peek's page, not the tab under it.
+call select "Wikipedia"
+wait 1
+js "var a = document.createElement('a'); a.href = 'https://example.com/'; a.id = 'far2'; a.textContent = 'Elsewhere'; a.style.cssText = 'position:fixed;top:20px;left:20px;z-index:2147483647;font-size:30px;background:white'; document.body.appendChild(a);"
+clickjs "#far2" shift
+waitfor peek https://example.com/ 4
+key cmd+l
+expect-has fieldText "example.com"
+type "example.org"
+key return
+waitfor peek https://example.org/ 4
+expect selectedURL https://www.wikipedia.org/
+
+# Turning the blocker on in Settings reaches an open peek too.
+expect peekBlocking true
+call blockads off noreload
+expect peekBlocking false
+call blockads on noreload
+expect peekBlocking true

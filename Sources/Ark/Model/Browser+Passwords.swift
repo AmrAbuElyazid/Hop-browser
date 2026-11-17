@@ -1,0 +1,94 @@
+import SwiftUI
+import WebKit
+
+/// What the password bar over the page is offering.
+enum PasswordOffer: Equatable {
+    /// Saved sign-ins for the focused form's site.
+    case fill(host: String, accounts: [Credential])
+    /// A sign-in just sent: save it, or update the one saved.
+    case save(Credential, password: String, update: Bool)
+}
+
+/// Where a fill would go: the page and the frame whose form asked.
+struct FillTarget {
+    weak var webView: WKWebView?
+    let frame: WKFrameInfo
+}
+
+extension Browser {
+    func signInFocused(host: String, frame: WKFrameInfo, in webView: WKWebView) {
+        guard webView === pageTab?.webView else { return }
+        let accounts = Passwords.credentials(for: host)
+        guard !accounts.isEmpty else { return }
+        if case .save = passwordOffer { return }
+        fillTarget = FillTarget(webView: webView, frame: frame)
+        hidingFillOffer?.cancel()
+        withAnimation(.snappy(duration: 0.18)) { passwordOffer = .fill(host: host, accounts: accounts) }
+    }
+
+    /// The focus left the form; the offer goes a moment later, unless the
+    /// focus comes back or the bar is used.
+    func signInBlurred() {
+        guard case .fill = passwordOffer else { return }
+        hidingFillOffer?.cancel()
+        hidingFillOffer = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled, let self, case .fill = self.passwordOffer else { return }
+            withAnimation(.snappy(duration: 0.18)) { self.passwordOffer = nil }
+        }
+    }
+
+    /// Fills the frame that asked, if it's still the page in front and still
+    /// on the site the password is for.
+    func fill(_ credential: Credential) {
+        defer { withAnimation(.snappy(duration: 0.18)) { passwordOffer = nil } }
+        guard let target = fillTarget, let webView = target.webView, webView === pageTab?.webView,
+              target.frame.securityOrigin.host.lowercased() == credential.host, Forms.allowed(target.frame.securityOrigin),
+              let secret = Passwords.password(for: credential) else { return }
+        let frame = target.frame
+        Task {
+            _ = try? await webView.callAsyncJavaScript(Forms.fill,
+                                                       arguments: ["username": credential.username, "secret": secret,
+                                                                   "host": credential.host],
+                                                       in: frame, contentWorld: .defaultClient)
+        }
+    }
+
+    func signInSent(host: String, username: String, password: String, in webView: WKWebView) {
+        // Private windows keep nothing; sites you said never to stay that way.
+        guard !isPrivate, !prefs(for: URL(string: "https://" + host)).neverSavePasswords else { return }
+        let credential = Credential(host: host, username: username)
+        let saved = Passwords.password(for: credential)
+        guard saved != password else { return }
+        if case .save(let pending, let pendingPassword, _) = passwordOffer, pending == credential, pendingPassword == password { return }
+        hidingFillOffer?.cancel()
+        withAnimation(.snappy(duration: 0.18)) { passwordOffer = .save(credential, password: password, update: saved != nil) }
+    }
+
+    func savePassword() {
+        guard case .save(let credential, let password, _) = passwordOffer else { return }
+        Passwords.save(password, for: credential)
+        withAnimation(.snappy(duration: 0.18)) { passwordOffer = nil }
+    }
+
+    func neverSavePasswords() {
+        guard case .save(let credential, _, _) = passwordOffer else { return }
+        if let key = Self.siteKey(URL(string: "https://" + credential.host)) {
+            updateSite(key) { $0.neverSavePasswords = true }
+        }
+        withAnimation(.snappy(duration: 0.18)) { passwordOffer = nil }
+    }
+
+    /// The page moved on: an offer to fill its old form goes, and so does
+    /// its article in Reader.
+    func pageNavigated(_ tab: BrowserTab) {
+        if reader?.tabID == tab.id { reader = nil }
+        guard tab === pageTab, case .fill = passwordOffer else { return }
+        fillTarget = nil
+        passwordOffer = nil
+    }
+
+    func dismissPasswordOffer() {
+        withAnimation(.snappy(duration: 0.18)) { passwordOffer = nil }
+    }
+}

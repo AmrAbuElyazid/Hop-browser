@@ -1,0 +1,124 @@
+import WebKit
+
+/// Sign-in forms: noticing a password field getting the focus (to offer a
+/// saved password) and a sign-in being sent (to offer saving it).
+///
+/// The script runs in Ark's own world, in every frame; pages can neither
+/// see it nor post to its handler. It fills nothing by itself: filling is
+/// only ever the answer to a click on Ark's bar, into the frame that asked.
+enum Forms {
+    static let handlerName = "arkForms"
+
+    static let script = WKUserScript(source: """
+        (function () {
+          if (window.__arkForms) return;
+          window.__arkForms = true;
+          function post(message) { try { window.webkit.messageHandlers.arkForms.postMessage(message); } catch (e) {} }
+          function shown(e) { var r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; }
+          function passwords(scope) {
+            return Array.prototype.filter.call((scope || document).querySelectorAll('input[type=password]'), shown);
+          }
+          function nameFor(password) {
+            if (!password) return null;
+            var scope = password.form || document;
+            var inputs = Array.prototype.filter.call(scope.querySelectorAll('input'), function (i) {
+              return shown(i) && /^(text|email|tel|)$/.test(i.type) && !/search/i.test((i.name || '') + (i.id || ''));
+            });
+            var hinted = inputs.filter(function (i) { return /username|email/.test(i.autocomplete || ''); })[0];
+            if (hinted) return hinted;
+            var before = inputs.filter(function (i) { return i.compareDocumentPosition(password) & Node.DOCUMENT_POSITION_FOLLOWING; });
+            return before.length ? before[before.length - 1] : null;
+          }
+          function signInField(t) {
+            if (!(t instanceof HTMLInputElement)) return false;
+            if (t.type === 'password') return true;
+            var password = passwords(t.form || document)[0];
+            return !!password && nameFor(password) === t;
+          }
+          // The field you focused, so a fill goes to its form and no other.
+          document.addEventListener('focusin', function (e) {
+            if (!signInField(e.target)) return;
+            window.__arkSignIn = e.target;
+            post({ type: 'focus' });
+          }, true);
+          document.addEventListener('focusout', function (e) { if (signInField(e.target)) post({ type: 'blur' }); }, true);
+          function sent(scope) {
+            var password = passwords(scope).filter(function (p) { return p.value; })[0];
+            if (!password) return;
+            var name = nameFor(password);
+            post({ type: 'submit', username: name ? name.value : '', password: password.value });
+          }
+          document.addEventListener('submit', function (e) { sent(e.target); }, true);
+          document.addEventListener('click', function (e) {
+            var button = e.target.closest && e.target.closest('button, input[type=submit], [role=button]');
+            if (button) sent(button.form || button.closest('form') || document);
+          }, true);
+          document.addEventListener('keydown', function (e) {
+            if (e.key === 'Enter' && signInField(e.target)) sent(e.target.form || document);
+          }, true);
+        })();
+        """, injectionTime: .atDocumentEnd, forMainFrameOnly: false, in: .defaultClient)
+
+    /// Puts a name and password into the form whose field was focused, as
+    /// typing would; only if the frame is still on the site the password is
+    /// for (it may have moved on since the offer).
+    static let fill = """
+        var here = location.hostname.toLowerCase();
+        var local = here === 'localhost' || here === '127.0.0.1';
+        if (here !== host || !(location.protocol === 'https:' || local)) return false;
+        function shown(e) { var r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; }
+        var focused = window.__arkSignIn;
+        if (!focused || !focused.isConnected) return false;
+        var password = focused.type === 'password' ? focused
+          : Array.prototype.filter.call((focused.form || document).querySelectorAll('input[type=password]'), shown)[0];
+        if (!password) return false;
+        function set(input, value) {
+          var setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+          setter.call(input, value);
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+          input.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        var scope = password.form || document;
+        var inputs = Array.prototype.filter.call(scope.querySelectorAll('input'), function (i) {
+          return shown(i) && /^(text|email|tel|)$/.test(i.type) && !/search/i.test((i.name || '') + (i.id || ''));
+        });
+        var name = inputs.filter(function (i) { return /username|email/.test(i.autocomplete || ''); })[0]
+          || inputs.filter(function (i) { return i.compareDocumentPosition(password) & Node.DOCUMENT_POSITION_FOLLOWING; }).pop();
+        if (name && username) set(name, username);
+        set(password, secret);
+        return true;
+        """
+
+    /// Where passwords are offered and saved: https, or this Mac.
+    static func allowed(_ origin: WKSecurityOrigin) -> Bool {
+        let host = origin.host.lowercased()
+        return !host.isEmpty && (origin.protocol == "https" || host == "localhost" || host == "127.0.0.1")
+    }
+}
+
+/// Hears the form script for one page and hands what it says to the browser.
+final class FormsHandler: NSObject, WKScriptMessageHandler {
+    weak var browser: Browser?
+
+    init(browser: Browser) { self.browser = browser }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let body = message.body as? [String: Any], let type = body["type"] as? String,
+              let webView = message.webView, Forms.allowed(message.frameInfo.securityOrigin) else { return }
+        let frame = message.frameInfo
+        let host = frame.securityOrigin.host.lowercased()
+        guard let browser else { return }
+        switch type {
+        case "focus":
+            browser.signInFocused(host: host, frame: frame, in: webView)
+        case "blur":
+            browser.signInBlurred()
+        case "submit":
+            guard let password = body["password"] as? String, !password.isEmpty else { return }
+            let username = (body["username"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            browser.signInSent(host: host, username: username, password: password, in: webView)
+        default:
+            break
+        }
+    }
+}

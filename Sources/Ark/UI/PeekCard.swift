@@ -1,0 +1,79 @@
+import SwiftUI
+import WebKit
+
+/// A peeked link's page, on a card over the page underneath.
+struct PeekCard: View {
+    @Environment(Browser.self) private var browser
+    let tab: BrowserTab
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.18)
+                .contentShape(Rectangle())
+                .onTapGesture { browser.closePeek() }
+                .testLabel("peek-outside")
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    Favicon(tab: tab)
+                    Text(tab.displayTitle)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .lineLimit(1)
+                    if let url = tab.url {
+                        Text(URLInput.display(url, hostOnly: true))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    Button { browser.keepPeek() } label: {
+                        Label("Open in Tab", systemImage: "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 12))
+                    }
+                    .buttonStyle(.glass)
+                    .testLabel("peek-keep")
+                    RowButton(symbol: "xmark", help: "Close (⌘W)") { browser.closePeek() }
+                        .testLabel("peek-close")
+                }
+                .padding(.horizontal, 12)
+                .frame(height: 40)
+                ZStack(alignment: .top) {
+                    Color(nsColor: .textBackgroundColor)
+                    if let webView = tab.webView { PeekWeb(webView: webView) }
+                    if tab.isLoading {
+                        ProgressLine(progress: tab.progress, tint: browser.currentSpace.tint.color)
+                    }
+                }
+            }
+            .background(.regularMaterial)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .shadow(color: .black.opacity(0.3), radius: 24, y: 8)
+            .padding(.horizontal, 44)
+            .padding(.vertical, 26)
+        }
+        .transition(.scale(scale: 0.97).combined(with: .opacity))
+    }
+}
+
+/// Holds the peek's web view. Keeping the peek moves the view to the main
+/// page area, so this lets go of it only if it's still here.
+struct PeekWeb: NSViewRepresentable {
+    let webView: WKWebView
+
+    func makeNSView(context: Context) -> NSView { NSView() }
+
+    func updateNSView(_ container: NSView, context: Context) {
+        guard webView.superview !== container else { return }
+        container.subviews.forEach { $0.removeFromSuperview() }
+        webView.frame = container.bounds
+        webView.autoresizingMask = [.width, .height]
+        container.addSubview(webView)
+        DispatchQueue.main.async { [weak webView] in
+            guard let webView, let window = webView.window, !(window.firstResponder is NSTextView) else { return }
+            window.makeFirstResponder(webView)
+        }
+    }
+
+    static func dismantleNSView(_ container: NSView, coordinator: ()) {
+        container.subviews.forEach { $0.removeFromSuperview() }
+    }
+}

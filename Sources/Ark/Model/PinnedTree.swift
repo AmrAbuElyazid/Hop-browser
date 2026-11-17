@@ -62,9 +62,10 @@ extension Array where Element == PinnedNode {
         return nil
     }
 
-    /// Inserts into the folder `parent` (nil: the top level), opening it.
+    /// Inserts into the folder `parent` (nil: the top level), opening it
+    /// unless told not to.
     @discardableResult
-    mutating func insert(_ node: PinnedNode, parent: UUID?, at index: Int) -> Bool {
+    mutating func insert(_ node: PinnedNode, parent: UUID?, at index: Int, opening: Bool = true) -> Bool {
         guard let parent else {
             insert(node, at: Swift.min(Swift.max(index, 0), count))
             return true
@@ -73,11 +74,11 @@ extension Array where Element == PinnedNode {
             guard case .folder(var folder) = self[i] else { continue }
             if folder.id == parent {
                 folder.children.insert(node, at: Swift.min(Swift.max(index, 0), folder.children.count))
-                folder.isOpen = true
+                if opening { folder.isOpen = true }
                 self[i] = .folder(folder)
                 return true
             }
-            if folder.children.insert(node, parent: parent, at: index) {
+            if folder.children.insert(node, parent: parent, at: index, opening: opening) {
                 self[i] = .folder(folder)
                 return true
             }

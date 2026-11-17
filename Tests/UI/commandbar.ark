@@ -1,0 +1,138 @@
+# ⌘T: typing lands in the field at once, addresses complete inline,
+# arrows move, Return opens, Escape closes.
+activate
+call suggestions off
+key cmd+t
+type "git"
+expect responder field:commandbar
+expect fieldText github.com
+expect fieldSelection hub.com
+expect-has commandItems "github.com | git | GitHub"
+key down
+expect commandSelection 1
+key up
+expect commandSelection 0
+key escape
+expect commandBar none
+
+# A letter completes to the site visited most; the next key replaces the added part.
+key cmd+t
+type "y"
+waitfor fieldText youtube.com
+expect fieldSelection outube.com
+expect fieldAids off
+# Even if something drops that selection first (macOS's own typing aids can).
+deselect
+type "o"
+expect fieldText youtube.com
+expect fieldSelection utube.com
+# Clicking in the field takes the completion as typed.
+click commandfield 0.9
+type "/feed"
+expect fieldText youtube.com/feed
+key escape
+
+# Keys typed in a rush right after ⌘T or ⌘L, before the field is up, arrive whole and in order.
+key cmd+t
+typefast "news"
+expect fieldText news.ycombinator.com
+key escape
+key cmd+t
+typefast "intra"
+expect fieldText intranet.example.org:8443
+key escape
+key cmd+l
+typefast "wik"
+expect fieldText wikipedia.org
+key escape
+
+# With the page holding the keyboard, ⌘T still beats keys typed right after it.
+call select "Wikipedia"
+wait 1.5
+click content 0.5 0.9
+expect responder WKWebView
+key cmd+t
+typefast "news"
+expect commandBar newTab
+expect fieldText news.ycombinator.com
+key escape
+
+# Deleting doesn't complete again.
+key cmd+t
+type "gi"
+expect fieldText github.com
+key delete
+expect fieldText gi
+type "t"
+expect fieldText github.com
+# A path completes when one is being typed.
+key right
+type "/a"
+expect fieldText github.com/apple/swift
+key return
+wait 0.5
+expect commandBar none
+# (GitHub may redirect it to swiftlang/swift.)
+expect-has selectedURL https://github.com/
+
+# ⌘L starts with the current address, all selected; typing replaces it.
+key cmd+l
+expect responder field:commandbar
+expect-has fieldSelection https://github.com/
+type "news"
+expect fieldText news.ycombinator.com
+key escape
+
+# Keys typed in a burst, Return included, act on what was typed.
+key cmd+t
+type "wik"
+key return
+wait 0.5
+expect-has selectedURL wikipedia.org
+
+# A site visited on another port completes with it.
+key cmd+t
+type "intra"
+expect fieldText intranet.example.org:8443
+expect-has commandItems "intranet.example.org:8443 | intra"
+key escape
+
+# Clicking in a completion keeps where it goes: this site was visited over plain http.
+key cmd+t
+type "leg"
+expect fieldText legacy.example.net:8080
+click commandfield 0.9
+key return
+wait 0.5
+expect selectedURL http://legacy.example.net:8080/
+
+# A middle-click doesn't reach the sidebar through the command bar.
+key cmd+t
+middleclick "tab:Example Domain"
+expect commandBar newTab
+expect-has today "Example Domain"
+key escape
+
+# Clicking the sidebar's New Tab, and the empty-tab button, focus it too.
+click newtab
+expect commandBar newTab
+expect responder field:commandbar
+key escape
+click address
+expect commandBar editCurrent
+expect responder field:commandbar
+key escape
+
+# Live suggestions from the search engine.
+call suggestions on
+key cmd+t
+type "swift ui"
+wait 1.5
+expect-has commandItems "swift ui | swift ui "
+key escape
+# Anything with a scheme isn't sent for suggestions.
+key cmd+t
+type "mailto:alice"
+wait 1.5
+expect commandItems "mailto:alice"
+key escape

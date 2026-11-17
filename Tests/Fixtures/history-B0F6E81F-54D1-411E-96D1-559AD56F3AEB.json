@@ -1,0 +1,68 @@
+[
+ {
+  "url": "https://example.com/",
+  "title": "Example Domain",
+  "visits": 2,
+  "lastVisit": 816618690.5713191
+ },
+ {
+  "url": "https://www.wikipedia.org/",
+  "title": "Wikipedia",
+  "visits": 3,
+  "lastVisit": 816615090.5713191
+ },
+ {
+  "url": "https://github.com/",
+  "title": "GitHub",
+  "visits": 12,
+  "lastVisit": 816611490.5713191
+ },
+ {
+  "url": "https://github.com/apple/swift",
+  "title": "apple/swift: The Swift Programming Language",
+  "visits": 4,
+  "lastVisit": 816607890.5713191
+ },
+ {
+  "url": "https://github.com/notifications",
+  "title": "Notifications",
+  "visits": 6,
+  "lastVisit": 816604290.5713191
+ },
+ {
+  "url": "https://developer.apple.com/documentation/webkit",
+  "title": "WebKit | Apple Developer Documentation",
+  "visits": 3,
+  "lastVisit": 816600690.5713191
+ },
+ {
+  "url": "https://news.ycombinator.com/",
+  "title": "Hacker News",
+  "visits": 9,
+  "lastVisit": 816597090.5713191
+ },
+ {
+  "url": "https://www.youtube.com/",
+  "title": "YouTube",
+  "visits": 7,
+  "lastVisit": 816593490.5713191
+ },
+ {
+  "url": "https://intranet.example.org:8443/dashboard",
+  "title": "Dashboard",
+  "visits": 5,
+  "lastVisit": 816618590.5713191
+ },
+ {
+  "url": "https://www.google.com/",
+  "title": "Google",
+  "visits": 20,
+  "lastVisit": 816618640.5713191
+ },
+ {
+  "url": "http://legacy.example.net:8080/",
+  "title": "Legacy",
+  "visits": 3,
+  "lastVisit": 816618490.5713191
+ }
+]

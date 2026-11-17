@@ -2,9 +2,9 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleIdentifier</key><string>com.amrabuelyazid.ark</string>
-  <key>CFBundleName</key><string>Ark</string>
-  <key>CFBundleDisplayName</key><string>Ark</string>
+  <key>CFBundleIdentifier</key><string>__BUNDLE_ID__</string>
+  <key>CFBundleName</key><string>__NAME__</string>
+  <key>CFBundleDisplayName</key><string>__NAME__</string>
   <key>CFBundleExecutable</key><string>Ark</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>__VERSION__</string>
@@ -23,15 +23,6 @@
     <dict>
       <key>CFBundleURLName</key><string>Web address</string>
       <key>CFBundleURLSchemes</key><array><string>http</string><string>https</string></array>
-    </dict>
-  </array>
-  <!-- A tab or folder being dragged in the sidebar (UTType.arkSidebarItem). -->
-  <key>UTExportedTypeDeclarations</key>
-  <array>
-    <dict>
-      <key>UTTypeIdentifier</key><string>com.amrabuelyazid.ark.sidebar-item</string>
-      <key>UTTypeDescription</key><string>Ark sidebar item</string>
-      <key>UTTypeConformsTo</key><array><string>public.data</string></array>
     </dict>
   </array>
   <key>NSCameraUsageDescription</key><string>Websites you visit can ask to use your camera.</string>

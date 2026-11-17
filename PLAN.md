@@ -22,23 +22,45 @@ A small, fast WebKit browser for macOS 26, organized the way Arc was: a sidebar,
 - [x] Command bar (⌘T new tab, ⌘L current tab): addresses, search, open tabs, history, archive
 - [x] Find in page, downloads, JavaScript dialogs, file uploads, popups as tabs
 - [x] Settings: search engine, archive and sleep timing, profiles
+- [x] Sidebar drag rebuilt: rows step aside, folders open when held over, sideways picks depth, edge auto-scroll
+- [x] Command bar: keys typed right after ⌘T are kept, addresses complete inline, live search suggestions
+- [x] Hidden sidebar slides out from the window's left edge
+- [x] UI test driver (`Scripts/drive.sh Tests/UI/*.ark`): real input into the window, no permissions needed
+- [x] Middle-click closes a tab; double-clicking the top of the window zooms it (follows System Settings)
+- [x] Web Inspector: Inspect Element in the page menu, Develop menu (⌥⌘I, ⌥⌘J, ⌥⌘C, ⌥⌘R)
 
 ### Phase 2: privacy
-- Ad and tracker blocking, compiled once and run inside WebKit (adapt Search's `Shield.swift`, MIT)
-- Per-site switches (blocker off, zoom)
-- Camera, microphone and location prompts, remembered per site
+- [x] Ad and tracker blocking, compiled once and run inside WebKit (adapted from Search's `Shield.swift`); YouTube ads that play anyway go by muted at 16×. Search's page-world `JSON.parse` patch for YouTube isn't taken: it would break the isolated-world rule.
+- [x] Site panel from the lock in the address pill: blocker off for a site, remembered zoom, camera and microphone, clear site data
+- [x] Camera and microphone prompts, remembered per site; a tab shows when it's using them
+- [x] Browser shortcuts (⌘T, ⌘L, ⌘W, ⌘1–9…) answered before the page, as in Chrome
+- Location prompts (needs WebKit's private geolocation provider; adapt Search's `SiteLocation.swift`)
+- Fuller filter lists (EasyList-style), if the built-in list proves too short
+- [x] Private windows (⇧⌘N), as in Arc's incognito:
+  - its own window, visibly marked, with a non-persistent `WKWebsiteDataStore` shared by its tabs, so its cookies and site data exist only in memory and are gone when it closes
+  - nothing written: no history, no session in `state.json`, no favicon cache, no command-bar memory; downloads still save, as in Safari
+  - suggestions and inline completion off by default there; the blocker always on
+  - needs Ark to support more than one window first (the window and its tabs become a unit the Browser holds several of)
 
 ### Phase 3: passwords
-- Keychain password storage and an autofill offer under sign-in fields (adapt `Vault.swift`)
+- [x] Passwords in the login Keychain: a bar offers to save on sign-in and to fill when a sign-in field is focused (filling only on a click, into the frame that asked, on https or localhost); Settings › Passwords lists them, showing or copying behind Touch ID
+- Apple Passwords (iCloud Keychain) through Apple's helper, as Search does (`ApplePasswords*.swift`, ~1,400 lines with its pairing)
 - Passkeys (needs Apple's `web-browser.public-key-credential` entitlement, applied for under team WK36M23SMM)
-- Import passwords, bookmarks and pinned tabs from Dia and Arc (adapt `Import.swift`, `ImportArc.swift`)
+- [x] Import from Arc (spaces, pinned tabs, folders, favorites, history) and Dia (bookmarks bar, history)
+- Import passwords from Arc and Dia (with the password manager; macOS asks before handing over their key)
 
 ### Phase 4: power features
-- Split view
-- Peek: preview a link without leaving the page
-- Reader mode
-- Floating video (picture in picture)
-- Swipe between spaces; resizable sidebar
+- [x] Split view: two tabs side by side, draggable divider, click a pane to focus it
+- [x] Peek: ⇧-click, or a pinned tab's link to another site, opens a card over the page; "Open in Tab" keeps it
+- [x] Reader (⇧⌘R): the article in a view of its own with JavaScript off
+- [x] Floating video: ⇧⌘P, and automatically when leaving a tab whose video plays
+- [x] Swipe between spaces (two fingers across the sidebar)
+- [x] Resizable sidebar (220–420 pt, remembered)
+
+### Follow-ups from review (minor)
+- Sidebar controls (back/forward, site settings) read the selected tab while their actions go to an open Peek; use one target for both
+- ⇧⌘P in Peek floats the tab underneath's video instead of the peek's
+- A failed Keychain save closes the offer silently; keep it open with an error
 
 ### Later
 - Signed, notarized releases with an auto-updater (adapt `Updater.swift`)

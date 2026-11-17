@@ -55,6 +55,13 @@ nonisolated struct TabRecord: Codable, Sendable {
     var interactionState: Data?
 }
 
+/// Two tabs of a space shown side by side.
+nonisolated struct SplitRecord: Codable, Equatable, Sendable {
+    var tabIDs: [UUID]
+    /// How much of the width the first one has.
+    var fraction: Double = 0.5
+}
+
 nonisolated struct SpaceRecord: Codable, Sendable {
     var id: UUID
     var name: String
@@ -63,6 +70,33 @@ nonisolated struct SpaceRecord: Codable, Sendable {
     var pinned: [PinnedNode]
     var today: [UUID]
     var selectedTabID: UUID?
+    var split: SplitRecord?
+}
+
+/// What's remembered for one site (its host, without "www.").
+nonisolated struct SitePrefs: Codable, Equatable, Sendable {
+    /// The ad blocker is off here: a checkout or video it broke.
+    var blockerOff = false
+    /// The page zoom, when not 100%.
+    var zoom: Double?
+    /// Answers to the site asking for these; nil asks.
+    var camera: Bool?
+    var microphone: Bool?
+    /// Don't offer to save passwords here.
+    var neverSavePasswords = false
+
+    var isEmpty: Bool { self == SitePrefs() }
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        blockerOff = (try? c.decode(Bool.self, forKey: .blockerOff)) ?? false
+        zoom = try? c.decode(Double.self, forKey: .zoom)
+        camera = try? c.decode(Bool.self, forKey: .camera)
+        microphone = try? c.decode(Bool.self, forKey: .microphone)
+        neverSavePasswords = (try? c.decode(Bool.self, forKey: .neverSavePasswords)) ?? false
+    }
 }
 
 nonisolated struct Snapshot: Codable, Sendable {
@@ -75,6 +109,7 @@ nonisolated struct Snapshot: Codable, Sendable {
     var settings: AppSettings
     /// Deleted profiles whose site data WebKit hasn't confirmed removing yet.
     var pendingRemovals: [UUID]?
+    var sites: [String: SitePrefs]?
 }
 
 // MARK: - Settings
@@ -83,6 +118,20 @@ nonisolated struct AppSettings: Codable, Equatable, Sendable {
     var searchEngine: SearchEngine = .google
     var archiveAfter: ArchiveAfter = .twelveHours
     var sleepAfter: SleepAfter = .thirtyMinutes
+    /// Sends what's typed in the command bar to the search engine for suggestions.
+    var searchSuggestions = true
+    /// Fills in a site you visit often as you type its name.
+    var completeAddresses = true
+    var blockAds = true
+    var sidebarWidth: Double = 256
+    /// A playing video floats in picture in picture when you leave its tab.
+    var floatVideos = true
+    /// A pinned tab's links to other sites open in Peek, as in Arc.
+    var peekFromPins = true
+    var readerFontSize = 19
+
+    static let narrowestSidebar: Double = 220
+    static let widestSidebar: Double = 420
 
     init() {}
 
@@ -92,6 +141,14 @@ nonisolated struct AppSettings: Codable, Equatable, Sendable {
         searchEngine = (try? c.decode(SearchEngine.self, forKey: .searchEngine)) ?? .google
         archiveAfter = (try? c.decode(ArchiveAfter.self, forKey: .archiveAfter)) ?? .twelveHours
         sleepAfter = (try? c.decode(SleepAfter.self, forKey: .sleepAfter)) ?? .thirtyMinutes
+        searchSuggestions = (try? c.decode(Bool.self, forKey: .searchSuggestions)) ?? true
+        completeAddresses = (try? c.decode(Bool.self, forKey: .completeAddresses)) ?? true
+        blockAds = (try? c.decode(Bool.self, forKey: .blockAds)) ?? true
+        floatVideos = (try? c.decode(Bool.self, forKey: .floatVideos)) ?? true
+        peekFromPins = (try? c.decode(Bool.self, forKey: .peekFromPins)) ?? true
+        readerFontSize = min(30, max(13, (try? c.decode(Int.self, forKey: .readerFontSize)) ?? 19))
+        sidebarWidth = min(AppSettings.widestSidebar, max(AppSettings.narrowestSidebar,
+                           (try? c.decode(Double.self, forKey: .sidebarWidth)) ?? 256))
     }
 }
 

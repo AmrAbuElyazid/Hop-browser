@@ -1,18 +1,13 @@
 import SwiftUI
 
 struct Sidebar: View {
+    @Environment(Browser.self) private var browser
+
     var body: some View {
         VStack(spacing: 8) {
             SidebarTopBar()
             AddressPill()
-            ScrollView(.vertical) {
-                VStack(alignment: .leading, spacing: 1) {
-                    PinnedSection()
-                    TodaySection()
-                }
-                .padding(.bottom, 16)
-            }
-            .scrollIndicators(.never)
+            SidebarList()
             SidebarBottomBar()
         }
         .padding(.horizontal, 8)
@@ -20,6 +15,24 @@ struct Sidebar: View {
         .padding(.bottom, 8)
         // Empty parts of the sidebar move the window, as a title bar would.
         .background { Color.clear.contentShape(Rectangle()).gesture(WindowDragGesture()) }
+        .background(SpaceSwipe { forward in browser.switchSpace(by: forward ? 1 : -1) })
+        .contextMenu { SidebarMenu() }
+        .testLabel("sidebar")
+    }
+}
+
+/// Right-clicking empty sidebar.
+struct SidebarMenu: View {
+    @Environment(Browser.self) private var browser
+
+    var body: some View {
+        Button("New Tab") { browser.showCommandBar(.newTab) }
+        Button("New Folder") { browser.newFolder() }
+        if !browser.isPrivate {
+            Divider()
+            Button("Edit Space…") { browser.editingSpaceID = browser.currentSpaceID }
+            Button("New Space…") { browser.creatingSpace = true }
+        }
     }
 }
 
@@ -31,7 +44,11 @@ struct SidebarTopBar: View {
         let loading = tab?.isLoading == true
         HStack(spacing: 2) {
             Spacer()
-            SidebarIconButton(symbol: "sidebar.left", help: "Hide Sidebar (⌘S)") { browser.toggleSidebar() }
+            SidebarIconButton(symbol: "sidebar.left",
+                              help: browser.sidebarVisible ? "Hide Sidebar (⌘S)" : "Keep Sidebar Open (⌘S)") {
+                browser.toggleSidebar()
+            }
+            .testLabel("sidebar-toggle")
             SidebarIconButton(symbol: "arrow.left", help: "Back (⌘[)", disabled: !(tab?.canGoBack ?? false)) {
                 browser.goBack()
             }
@@ -45,63 +62,377 @@ struct SidebarTopBar: View {
         }
         .padding(.leading, 72)   // the window's traffic lights sit here
         .frame(height: 30)
+        .background(TitleBarArea())
+        .testLabel("topbar")
     }
 }
 
 struct AddressPill: View {
     @Environment(Browser.self) private var browser
+    @State private var showingSite = false
 
     var body: some View {
         let url = browser.selectedTab?.url
-        Button { browser.showCommandBar(.editCurrent) } label: {
-            HStack(spacing: 7) {
-                if let url {
-                    Image(systemName: url.scheme == "https" ? "lock.fill" : "globe")
+        let site = Browser.siteKey(url) != nil ? url : nil
+        HStack(spacing: 0) {
+            if let site {
+                // The site's own settings: blocker, zoom, camera, data.
+                Button { showingSite = true } label: {
+                    Image(systemName: site.scheme == "https" ? "lock.fill" : "globe")
                         .font(.system(size: 10))
                         .foregroundStyle(.secondary)
-                    Text(URLInput.display(url))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                } else {
-                    Image(systemName: "magnifyingglass")
-                        .foregroundStyle(.secondary)
-                    Text("Search or enter address")
-                        .foregroundStyle(.secondary)
+                        .frame(width: 26, height: 32)
+                        .contentShape(Rectangle())
                 }
-                Spacer(minLength: 0)
+                .buttonStyle(.plain)
+                .help("Site Settings")
+                .testLabel("site-button")
+                .popover(isPresented: $showingSite, arrowEdge: .bottom) { SitePanel(url: site) }
             }
-            .font(.system(size: 12.5))
-            .padding(.horizontal, 10)
-            .frame(height: 32)
-            .contentShape(Rectangle())
+            Button { browser.showCommandBar(.editCurrent) } label: {
+                HStack(spacing: 7) {
+                    if let url {
+                        if site == nil {
+                            Image(systemName: "globe").font(.system(size: 10)).foregroundStyle(.secondary)
+                        }
+                        Text(URLInput.display(url))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    } else {
+                        Image(systemName: "magnifyingglass")
+                            .foregroundStyle(.secondary)
+                        Text("Search or enter address")
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .font(.system(size: 12.5))
+                .padding(.leading, site == nil ? 10 : 0)
+                .padding(.trailing, browser.selectedTab?.readerAvailable == true ? 22 : 0)
+                .padding(.trailing, 10)
+                .frame(height: 32)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .overlay(alignment: .trailing) {
+                if browser.selectedTab?.readerAvailable == true {
+                    Button { browser.toggleReader() } label: {
+                        Image(systemName: browser.reader == nil ? "doc.plaintext" : "doc.plaintext.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(browser.reader == nil ? Color.secondary : Color.accentColor)
+                            .frame(width: 26, height: 32)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Reader (⇧⌘R)")
+                    .testLabel("reader-button")
+                }
+            }
         }
-        .buttonStyle(.plain)
         .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 10))
         .help("Open Location (⌘L)")
+        .testLabel("address")
         .contextMenu {
             Button("Copy URL") { browser.copySelectedURL() }
         }
     }
 }
 
-struct PinnedSection: View {
+// MARK: - The list
+
+/// Pinned tabs and folders, then Today's tabs, in one list so a drag can
+/// carry a row anywhere in it. While dragging, the row lifts out, the rest
+/// close up, and a slot opens where it would land.
+struct SidebarList: View {
     @Environment(Browser.self) private var browser
+    @State private var drag: DragState?
+    /// A press that didn't start on a row; ignored until released.
+    @State private var ignoringPress = false
+    @State private var scroll = ScrollPosition(edge: .top)
+    @State private var metrics = ScrollMetrics()
+    @State private var width: CGFloat = 240
+    /// Where the list and its visible part are in the window, for clicks
+    /// that don't come through SwiftUI (the middle button).
+    @State private var contentFrame = CGRect.zero
+    @State private var visibleFrame = CGRect.zero
+    @State private var autoScrollSpeed: CGFloat = 0
+    @State private var autoScroll: Task<Void, Never>?
+    @State private var springLoad: Task<Void, Never>?
+    /// True while the mouse is down for a drag. It resets on its own if the
+    /// drag is cancelled rather than ended (the sidebar hid under it, say).
+    @GestureState private var pressing = false
+
+    struct DragState: Equatable {
+        var id: UUID
+        var isFolder: Bool
+        var startDepth: Int
+        /// The pointer's distance below the row's top when it was picked up.
+        var grab: CGFloat
+        var startX: CGFloat
+        /// The pointer, in list coordinates.
+        var location: CGPoint
+        var placement: SidebarPlacement?
+    }
+
+    struct ScrollMetrics: Equatable {
+        var offset: CGFloat = 0
+        var viewport: CGFloat = 0
+        var content: CGFloat = 0
+    }
 
     var body: some View {
-        let space = browser.currentSpace
-        VStack(alignment: .leading, spacing: 1) {
-            SpaceHeader(space: space)
-            if space.pinned.isEmpty {
-                Text("Drag tabs here to pin them")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.tertiary)
-                    .frame(maxWidth: .infinity, minHeight: 30)
-                    .contentShape(Rectangle())
-                    .onDrop(of: [.arkSidebarItem], delegate: SectionDropDelegate(browser: browser, target: .pinnedEnd))
-            } else {
-                NodeList(nodes: space.pinned, depth: 0)
+        let layout = layout(hiding: drag?.id)
+        let elements = layout.elements(gap: drag?.placement?.gap, highlightEmpty: drag?.placement == .emptyPinned)
+        ScrollView(.vertical) {
+            VStack(spacing: 0) {
+                ForEach(elements) { element in
+                    view(for: element)
+                        .frame(height: element.height, alignment: .top)
+                }
+            }
+            .padding(.bottom, 16)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .coordinateSpace(.named(SidebarLayout.coordinateSpace))
+            .overlay(alignment: .topLeading) {
+                if let drag { lifted(drag) }
+            }
+            .simultaneousGesture(dragGesture)
+            .onChange(of: pressing) { if !pressing, drag != nil { cancelDrag() } }
+            .animation(.snappy(duration: 0.22), value: elements.map(\.id))
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { contentFrame = $0 }
+        }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { visibleFrame = $0 }
+        .background(WindowEventWatch(kinds: [.otherMouseUp]) { event, window in middleClicked(event, in: window) })
+        .scrollPosition($scroll)
+        .scrollIndicators(.never)
+        .onChange(of: browser.currentSpaceID) { cancelDrag() }
+        .onDisappear { cancelDrag() }
+        .onScrollGeometryChange(for: ScrollMetrics.self) { geometry in
+            ScrollMetrics(offset: geometry.contentOffset.y, viewport: geometry.containerSize.height,
+                          content: geometry.contentSize.height)
+        } action: { old, new in
+            metrics = new
+            // The list moved under a still pointer: it's now over something else.
+            if drag != nil, old.offset != new.offset {
+                drag?.location.y += new.offset - old.offset
+                place()
             }
         }
+    }
+
+    private func layout(hiding id: UUID?) -> SidebarLayout {
+        let space = browser.currentSpace
+        return SidebarLayout(pinned: space.pinned, today: space.today, hiding: id) { browser.tabs[$0] != nil }
+    }
+
+    @ViewBuilder
+    private func view(for element: SidebarElement) -> some View {
+        let space = browser.currentSpace
+        switch element {
+        case .header:
+            SpaceHeader(space: space)
+                .testLabel("header")
+        case .emptyPinned(let highlighted):
+            Text("Drag tabs here to pin them")
+                .font(.system(size: 11.5))
+                .foregroundStyle(.tertiary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Color.accentColor.opacity(highlighted ? 0.8 : 0), lineWidth: 1.5))
+                .padding(.bottom, 2)
+                .testLabel("empty-pinned")
+        case .row(let row):
+            Group {
+                if row.isFolder {
+                    if case .folder(let folder)? = space.pinned.node(row.id) {
+                        FolderRow(folder: folder, depth: row.depth, targeted: drag?.placement == .into(row.id))
+                    }
+                } else if let tab = browser.tabs[row.id] {
+                    TabRow(tab: tab, depth: row.depth)
+                }
+            }
+            .padding(.bottom, 1)
+            .transition(.opacity)
+        case .gap(let depth):
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.primary.opacity(0.06))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Color.accentColor.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
+                .padding(.leading, CGFloat(depth) * SidebarLayout.indent)
+                .padding(.bottom, 1)
+                .transition(.opacity)
+        case .divider:
+            TodayDivider()
+        case .newTab:
+            NewTabRow()
+                .padding(.bottom, 1)
+        }
+    }
+
+    /// The row being dragged, following the pointer up and down and showing
+    /// how deep it would land.
+    @ViewBuilder
+    private func lifted(_ drag: DragState) -> some View {
+        let depth = drag.placement?.gap?.depth ?? 0
+        Group {
+            if drag.isFolder {
+                if case .folder(let folder)? = browser.currentSpace.pinned.node(drag.id) {
+                    FolderRow(folder: folder, depth: 0, targeted: false, lifted: true)
+                }
+            } else if let tab = browser.tabs[drag.id] {
+                TabRow(tab: tab, depth: 0, lifted: true)
+            }
+        }
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .fill(.regularMaterial)
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.primary.opacity(0.08)))
+            .shadow(color: .black.opacity(0.22), radius: 10, y: 4))
+        .frame(width: width - CGFloat(depth) * SidebarLayout.indent, height: SidebarLayout.rowHeight - 1)
+        .scaleEffect(1.02)
+        .opacity(drag.placement == nil ? 0.55 : 1)
+        .offset(x: CGFloat(depth) * SidebarLayout.indent, y: drag.location.y - drag.grab)
+        .animation(.snappy(duration: 0.18), value: depth)
+        .allowsHitTesting(false)
+    }
+
+    /// The middle button closes the tab it's on, as in other browsers.
+    private func middleClicked(_ event: NSEvent, in window: NSWindow) -> Bool {
+        // Not through something covering the sidebar (the command bar, a sheet).
+        guard event.buttonNumber == 2, drag == nil, browser.commandBar == nil, !browser.creatingSpace,
+              browser.editingSpaceID == nil, let content = window.contentView else { return false }
+        let point = CGPoint(x: event.locationInWindow.x, y: content.bounds.height - event.locationInWindow.y)
+        guard visibleFrame.contains(point),
+              let row = layout(hiding: nil).row(at: point.y - contentFrame.minY)?.row, !row.isFolder,
+              let tab = browser.tabs[row.id] else { return false }
+        withAnimation(.snappy(duration: 0.22)) { browser.close(tab) }
+        return true
+    }
+
+    // MARK: Dragging
+
+    private var dragGesture: some Gesture {
+        DragGesture(minimumDistance: 4, coordinateSpace: .named(SidebarLayout.coordinateSpace))
+            .updating($pressing) { _, pressing, _ in pressing = true }
+            .onChanged { value in
+                if drag == nil {
+                    guard !ignoringPress else { return }
+                    let full = layout(hiding: nil)
+                    guard let picked = full.row(at: value.startLocation.y),
+                          browser.renamingFolderID != picked.row.id
+                    else {
+                        ignoringPress = true
+                        return
+                    }
+                    let row = picked.row
+                    // It starts with its own place held open, so the rest don't jump.
+                    let siblings = row.section == .pinned ? full.pinned : full.today
+                    let held = SidebarGap(section: row.section, index: siblings.firstIndex(of: row) ?? 0, depth: row.depth)
+                    let start = layout(hiding: row.id).placement(y: picked.top + SidebarLayout.rowHeight / 2,
+                                                                 depthHint: row.depth, isFolder: row.isFolder,
+                                                                 current: .gap(held, .pinnedEnd))
+                    drag = DragState(id: row.id, isFolder: row.isFolder, startDepth: row.depth,
+                                     grab: value.startLocation.y - picked.top, startX: value.startLocation.x,
+                                     location: value.location, placement: start)
+                    browser.sidebarDragging = true
+                }
+                drag?.location = value.location
+                place()
+                updateAutoScroll()
+            }
+            .onEnded { _ in finish() }
+    }
+
+    /// Works out where the dragged row would land now.
+    private func place() {
+        guard let current = drag else { return }
+        // The row went away under the drag (closed, archived).
+        guard current.isFolder ? browser.currentSpace.pinned.node(current.id) != nil : browser.tabs[current.id] != nil else {
+            cancelDrag()
+            return
+        }
+        let layout = layout(hiding: current.id)
+        let middle = current.location.y - current.grab + SidebarLayout.rowHeight / 2
+        let depthHint = current.startDepth + Int(((current.location.x - current.startX) / SidebarLayout.indent).rounded())
+        // Carried well out of the sidebar: letting go puts it back.
+        let outside = current.location.x < -30 || current.location.x > width + 40
+        func placement(at y: CGFloat) -> SidebarPlacement? {
+            outside ? nil : layout.placement(y: y, depthHint: depthHint, isFolder: current.isFolder,
+                                             current: current.placement)
+        }
+        let next = placement(at: middle)
+        guard next != current.placement else { return }
+        // A pointer resting on a boundary doesn't make the slot flicker:
+        // it has to go a few points past.
+        if current.placement != nil, next != nil,
+           placement(at: middle - 4) == current.placement || placement(at: middle + 4) == current.placement { return }
+        drag?.placement = next
+        scheduleSpringLoad(next)
+    }
+
+    /// Holding a row over a closed folder opens it.
+    private func scheduleSpringLoad(_ placement: SidebarPlacement?) {
+        springLoad?.cancel()
+        guard case .into(let id)? = placement, case .folder(let folder)? = browser.currentSpace.pinned.node(id),
+              !folder.isOpen else { return }
+        springLoad = Task {
+            try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled, drag?.placement == .into(id) else { return }
+            browser.toggleFolder(id)
+            place()
+        }
+    }
+
+    private func updateAutoScroll() {
+        guard let drag else { return }
+        let y = drag.location.y - metrics.offset
+        let edge: CGFloat = 30
+        if y < edge {
+            autoScrollSpeed = -min(14, (edge - y) / 2.5)
+        } else if y > metrics.viewport - edge {
+            autoScrollSpeed = min(14, (y - (metrics.viewport - edge)) / 2.5)
+        } else {
+            autoScrollSpeed = 0
+        }
+        guard autoScrollSpeed != 0, autoScroll == nil else { return }
+        autoScroll = Task {
+            while !Task.isCancelled, self.drag != nil, autoScrollSpeed != 0 {
+                let limit = max(0, metrics.content - metrics.viewport)
+                let next = min(max(0, metrics.offset + autoScrollSpeed), limit)
+                if next != metrics.offset { scroll.scrollTo(y: next) }
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+            autoScroll = nil
+        }
+    }
+
+    private func finish() {
+        let done = drag
+        stopTasks()
+        guard let done else { return }
+        withAnimation(.snappy(duration: 0.25)) {
+            if let placement = done.placement { browser.move(done.id, to: placement.target) }
+            drag = nil
+            browser.sidebarDragging = false
+        }
+    }
+
+    /// Puts a drag back without moving anything.
+    private func cancelDrag() {
+        stopTasks()
+        guard drag != nil || browser.sidebarDragging else { return }
+        withAnimation(.snappy(duration: 0.25)) {
+            drag = nil
+            browser.sidebarDragging = false
+        }
+    }
+
+    private func stopTasks() {
+        ignoringPress = false
+        springLoad?.cancel()
+        autoScroll?.cancel()
+        autoScroll = nil
+        autoScrollSpeed = 0
     }
 }
 
@@ -112,72 +443,55 @@ struct SpaceHeader: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Circle().fill(space.tint.color).frame(width: 7, height: 7)
+            if browser.isPrivate {
+                Image(systemName: "eye.slash").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+            } else {
+                Circle().fill(space.tint.color).frame(width: 7, height: 7)
+            }
             Text(space.name)
                 .font(.system(size: 11.5, weight: .semibold))
                 .foregroundStyle(.secondary)
             Spacer()
-            Menu {
-                Button("New Folder") { browser.newFolder() }
-                Button("Edit Space…") { browser.editingSpaceID = space.id }
-            } label: {
-                Image(systemName: "ellipsis")
+            HStack(spacing: 0) {
+                RowButton(symbol: "folder.badge.plus", help: "New Folder (⌥⌘N)") { browser.newFolder() }
+                    .testLabel("new-folder")
+                Menu {
+                    Button("New Folder") { browser.newFolder() }
+                    if !browser.isPrivate { Button("Edit Space…") { browser.editingSpaceID = space.id } }
+                } label: {
+                    Image(systemName: "ellipsis")
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
             .opacity(hovering ? 1 : 0)
         }
-        .padding(.horizontal, 8)
-        .frame(height: 24)
+        .padding(.leading, 8)
+        .padding(.trailing, 4)
+        .frame(maxHeight: .infinity)
+        .contentShape(Rectangle())
         .onHover { hovering = $0 }
+        .contextMenu { SidebarMenu() }
     }
 }
 
-/// A level of the pinned tree; folders show their contents one level deeper.
-struct NodeList: View {
-    @Environment(Browser.self) private var browser
-    let nodes: [PinnedNode]
-    let depth: Int
-
-    var body: some View {
-        ForEach(nodes) { node in
-            switch node {
-            case .tab(let id):
-                if let tab = browser.tabs[id] { TabRow(tab: tab, depth: depth) }
-            case .folder(let folder):
-                FolderRow(folder: folder, depth: depth)
-                if folder.isOpen {
-                    AnyView(NodeList(nodes: folder.children, depth: depth + 1))
-                }
-            }
-        }
-    }
-}
-
-struct TodaySection: View {
+struct TodayDivider: View {
     @Environment(Browser.self) private var browser
 
     var body: some View {
-        let space = browser.currentSpace
-        VStack(alignment: .leading, spacing: 1) {
-            HStack(spacing: 8) {
-                Rectangle().fill(.primary.opacity(0.12)).frame(height: 1)
-                if !space.today.isEmpty {
-                    Button("Clear") { browser.clearToday() }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .help("Archive today’s tabs")
-                }
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 8)
-            NewTabRow()
-            ForEach(space.today, id: \.self) { id in
-                if let tab = browser.tabs[id] { TabRow(tab: tab, depth: 0) }
+        HStack(spacing: 8) {
+            Rectangle().fill(.primary.opacity(0.12)).frame(height: 1)
+            if !browser.currentSpace.today.isEmpty {
+                Button("Clear") { browser.clearToday() }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .help("Archive today’s tabs")
             }
         }
+        .padding(.horizontal, 8)
+        .frame(maxHeight: .infinity)
     }
 }
 
@@ -195,11 +509,11 @@ struct NewTabRow: View {
         .foregroundStyle(.secondary)
         .padding(.horizontal, 8)
         .frame(height: 30)
-        .background(RowBackground(selected: false, hovering: hovering))
+        .background(RowBackground(selected: false, hovering: hovering && !browser.sidebarDragging))
         .contentShape(Rectangle())
         .onTapGesture { browser.showCommandBar(.newTab) }
         .onHover { hovering = $0 }
-        .onDrop(of: [.arkSidebarItem], delegate: SectionDropDelegate(browser: browser, target: .todayStart))
+        .testLabel("newtab")
     }
 }
 
@@ -210,12 +524,20 @@ struct SidebarBottomBar: View {
         HStack(spacing: 4) {
             DownloadsButton()
             Spacer()
-            ForEach(browser.spaces) { space in
-                SpaceDot(space: space)
+            if browser.isPrivate {
+                Text("Nothing is kept after this window closes")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+            } else {
+                ForEach(browser.spaces) { space in
+                    SpaceDot(space: space)
+                }
+                SidebarIconButton(symbol: "plus", help: "New Space") { browser.creatingSpace = true }
             }
-            SidebarIconButton(symbol: "plus", help: "New Space") { browser.creatingSpace = true }
         }
         .frame(height: 28)
+        .testLabel("bottombar")
     }
 }
 

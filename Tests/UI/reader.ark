@@ -1,0 +1,51 @@
+# Reader: an article, without what was around it.
+activate
+call open "file://{data}/article.html"
+waitfor readerAvailable true 5
+key cmd+shift+r
+waitfor reader "A Long Article | The Daily Fixture | Ada Lovelace" 3
+expect-has readerHTML "8. The quick brown fox"
+expect-has readerHTML "https://example.com/more"
+# Navigation, the related rail, share buttons, scripts and the footer stay behind.
+expect-not readerHTML "Sport"
+expect-not readerHTML "Related"
+expect-not readerHTML "Tweet"
+expect-not readerHTML "Copyright footer"
+expect-not readerHTML "document.title"
+key cmd+shift+r
+expect reader none
+# A page that isn't an article offers no reader.
+call select "Example Domain"
+wait 2
+expect readerAvailable false
+
+# Find searches the article while Reader is up, not the page behind it.
+call select "A Long Article"
+wait 0.5
+key cmd+shift+r
+waitfor reader "A Long Article | The Daily Fixture | Ada Lovelace" 3
+wait 0.5
+call find "Sport"
+wait 0.5
+expect findMissed true
+call find "brown fox"
+wait 0.5
+expect findMissed false
+key escape
+# Going somewhere else from the tab closes Reader.
+key cmd+l
+type "example.com"
+key return
+wait 0.5
+expect reader none
+
+# The exact address typed, no redirect: Reader still goes.
+call open "file://{data}/article.html"
+waitfor readerAvailable true 5
+key cmd+shift+r
+waitfor reader "A Long Article | The Daily Fixture | Ada Lovelace" 3
+key cmd+l
+type "https://example.com/"
+key return
+wait 1
+expect reader none

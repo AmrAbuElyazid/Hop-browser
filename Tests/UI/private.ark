@@ -1,0 +1,24 @@
+# A private window: nothing it does is kept.
+activate
+expect windows 1
+key cmd+shift+n
+wait 1
+expect windows 2
+# ⌘T in the front window opens there.
+key cmd+t
+type "example.com"
+key return
+wait 2
+expect-has privateTabs "Example Domain"
+expect today "Wikipedia | Example Domain | Hacker News"
+expect mainTabs 6
+call privateopen "file://{data}/article.html"
+wait 1
+expect-has privateTabs "A Long Article"
+# Nothing of it reached the main window's history or tabs.
+expect mainHistoryArticle ""
+expect mainTabs 6
+# Closing the window lets everything go.
+call closewindow
+expect windows 1
+expect privateTabs ""

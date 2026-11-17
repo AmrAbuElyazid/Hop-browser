@@ -1,0 +1,88 @@
+# Dragging in the sidebar. The slot opens under the dragged row; passing a
+# row's middle makes it step aside. So: a row's upper part puts the dragged
+# row before it, its lower part after it, a folder's middle inside it.
+# Starts with:
+#   pinned  GitHub | [Reading] | >WebKit Documentation | >[Docs] | >>Swift.org
+#   today   Wikipedia | Example Domain | Hacker News
+activate
+expect pinned "GitHub | [Reading] | >WebKit Documentation | >[Docs] | >>Swift.org"
+
+# Picked up and moved only sideways, a tab right above a closed folder stays put.
+click "folder:Reading"
+dragby "tab:GitHub" 30 0
+expect pinned "GitHub | [Reading closed] | >WebKit Documentation | >[Docs] | >>Swift.org"
+click "folder:Reading"
+
+# Reorder Today.
+drag "tab:Hacker News" "tab:Wikipedia" 0.2
+expect today "Hacker News | Wikipedia | Example Domain"
+
+# Pin by dragging up to just above a folder.
+drag "tab:Example Domain" "folder:Reading" 0.1
+expect pinned "GitHub | Example Domain | [Reading] | >WebKit Documentation | >[Docs] | >>Swift.org"
+expect today "Hacker News | Wikipedia"
+
+# Onto a folder's middle: in at the end, folder stays as it was.
+dragonto "tab:GitHub" "folder:Reading"
+expect pinned "Example Domain | [Reading] | >WebKit Documentation | >[Docs] | >>Swift.org | >GitHub"
+
+# Unpin by dragging down to Today.
+drag "tab:Example Domain" "tab:Hacker News" 0.2
+expect today "Example Domain | Hacker News | Wikipedia"
+expect pinned "[Reading] | >WebKit Documentation | >[Docs] | >>Swift.org | >GitHub"
+
+# Out of a folder to the top level, above it.
+drag "tab:WebKit Documentation" "folder:Reading" 0.1
+expect pinned "WebKit Documentation | [Reading] | >[Docs] | >>Swift.org | >GitHub"
+
+# Onto a row inside a folder goes into that folder.
+drag "tab:Wikipedia" "tab:GitHub" 0.2
+expect pinned "WebKit Documentation | [Reading] | >[Docs] | >>Swift.org | >Wikipedia | >GitHub"
+
+# At the end of a folder, sideways picks the depth: left for outside it…
+drag "tab:Wikipedia" "tab:GitHub" 0.8 -30
+expect pinned "WebKit Documentation | [Reading] | >[Docs] | >>Swift.org | >GitHub | Wikipedia"
+# …right for inside.
+dragby "tab:Wikipedia" 30 0
+expect pinned "WebKit Documentation | [Reading] | >[Docs] | >>Swift.org | >GitHub | >Wikipedia"
+
+# A folder into another folder, and back out.
+call newFolder
+waitfor responder field:rename
+key return
+expect renaming none
+expect pinned "WebKit Documentation | [Reading] | >[Docs] | >>Swift.org | >GitHub | >Wikipedia | [New Folder]"
+dragonto "folder:New Folder" "folder:Docs"
+expect pinned "WebKit Documentation | [Reading] | >[Docs] | >>Swift.org | >>[New Folder] | >GitHub | >Wikipedia"
+drag "folder:New Folder" "tab:WebKit Documentation" 0.2
+expect pinned "[New Folder] | WebKit Documentation | [Reading] | >[Docs] | >>Swift.org | >GitHub | >Wikipedia"
+
+# Into an empty folder.
+dragonto "tab:WebKit Documentation" "folder:New Folder"
+expect pinned "[New Folder] | >WebKit Documentation | [Reading] | >[Docs] | >>Swift.org | >GitHub | >Wikipedia"
+
+# A folder can't go into Today.
+drag "folder:Reading" "tab:Hacker News" 0.5
+expect today "Example Domain | Hacker News"
+expect-has pinned "[Reading]"
+
+# Carried out of the sidebar and let go: nothing moves.
+dragby "tab:Hacker News" 500 0
+expect today "Example Domain | Hacker News"
+
+# Hiding the sidebar mid-drag drops nothing and leaves nothing stuck.
+press "tab:Hacker News"
+moveto "tab:Example Domain" 0.2
+key cmd+s
+wait 0.6
+release
+expect dragging false
+expect today "Example Domain | Hacker News"
+key cmd+s
+wait 0.5
+
+# Holding over a closed folder opens it.
+click "folder:Docs"
+expect-has pinned "[Docs closed]"
+dragonto "tab:Hacker News" "folder:Docs" 0.5 0 1.2
+expect-has pinned ">[Docs] | >>Swift.org | >>Hacker News"

@@ -1,0 +1,36 @@
+# Split view.
+activate
+call split "Wikipedia" "Example Domain"
+wait 1.5
+expect split "Wikipedia | Example Domain @ 0.50"
+expect selected Wikipedia
+# Clicking the other pane makes it the selected tab.
+click "pane:Example Domain" 0.5 0.6
+expect selected "Example Domain"
+expect split "Wikipedia | Example Domain @ 0.50"
+# The divider resizes, within limits.
+dragby split-divider -100 0
+expect-has split "Wikipedia | Example Domain @ 0.4"
+# Another tab shows alone; back to the pair shows both again.
+call select "Hacker News"
+wait 0.8
+expect split none
+call select "Wikipedia"
+wait 0.8
+expect-has split "Wikipedia | Example Domain"
+# Closing one half ends the split.
+call close "Example Domain"
+expect split none
+expect selected Wikipedia
+
+# Peek from one pane: "Open in Tab" over the other pane keeps the peek, it doesn't pick that pane.
+call split "Wikipedia" "Hacker News"
+wait 1.5
+call select "Wikipedia"
+js "var a = document.createElement('a'); a.href = 'https://example.org/'; a.id = 'far'; a.textContent = 'Somewhere else'; a.style.cssText = 'position:fixed;top:20px;left:20px;z-index:2147483647;font-size:30px;background:white'; document.body.appendChild(a);"
+clickjs "#far" shift
+waitfor peek https://example.org/ 4
+wait 1
+click peek-keep
+expect peek none
+expect selectedURL https://example.org/

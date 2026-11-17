@@ -1,0 +1,27 @@
+# Bringing in Arc's spaces and pins, and history from Arc and Dia (made-up data).
+activate
+call import arc
+expect spaces "Personal | Work | Dev | Personal 2"
+expect profiles "Personal | Work | Home"
+call space Dev
+expect spaceProfile Personal
+# Favorites as a folder on top, then the pins; a javascript: address is left
+# out, and Arc's Today stays behind.
+expect pinned "[Favorites] | >Mail | GitHub | [Docs closed] | >MDN Web Docs"
+expect today ""
+call space "Personal 2"
+expect spaceProfile Home
+expect pinned "YouTube"
+# History came too: the address bar completes from it.
+call space Personal
+key cmd+t
+type "lin"
+expect fieldText linear.app
+key escape
+
+call import dia
+expect-has pinned "[Dia Bookmarks closed] | >Hacker News | >[Work closed] | >>Jira"
+key cmd+t
+type "noti"
+expect fieldText notion.so
+key escape

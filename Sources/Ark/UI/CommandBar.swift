@@ -2,7 +2,7 @@ import SwiftUI
 
 struct CommandItem: Identifiable {
     enum Kind {
-        case go(URL), search(URL), history(URL)
+        case go(URL), search(URL), suggestion(URL), history(URL)
         case tab(BrowserTab)
         case archived(ArchivedTab)
     }
@@ -15,11 +15,71 @@ struct CommandItem: Identifiable {
     var icon: NSImage?
 }
 
-/// What the command bar offers for what's been typed: the address itself, a
-/// search, open tabs, history, and archived tabs.
+/// What's been typed, and what the search engine suggests for it.
+@Observable
+final class CommandBarModel {
+    #if DEBUG
+    nonisolated(unsafe) static weak var debugCurrent: CommandBarModel?
+    #endif
+
+    var typed = ""
+    /// The address it completes to, showing in the field with the added part selected.
+    var completed: String?
+    /// Where that completion goes (its real scheme and port).
+    @ObservationIgnored var completion: HistoryStore.Completion?
+    /// The chosen row, by identity: results arriving later don't move it
+    /// onto something else. Nil: the top one.
+    var selectedID: String?
+    var suggestions: [String] = []
+    /// What `suggestions` were for; they're shown while the next ones load.
+    var suggestionsFor = ""
+    @ObservationIgnored private var suggestTask: Task<Void, Never>?
+
+    init(typed: String = "") { self.typed = typed }
+
+    func update(typed: String, completed: String?, browser: Browser) {
+        self.typed = typed
+        self.completed = completed
+        selectedID = nil
+        suggestTask?.cancel()
+        let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard browser.settings.searchSuggestions, SearchSuggestions.shouldAsk(text) else {
+            suggestions = []
+            return
+        }
+        let engine = browser.settings.searchEngine
+        suggestTask = Task { [weak self] in
+            // Fast typists don't send a request per letter.
+            try? await Task.sleep(for: .milliseconds(80))
+            guard !Task.isCancelled else { return }
+            let results = await SearchSuggestions.fetch(text, engine: engine)
+            guard !Task.isCancelled, let self else { return }
+            self.suggestions = results
+            self.suggestionsFor = text
+        }
+    }
+
+    func cancel() { suggestTask?.cancel() }
+
+    /// The chosen row's place in `items`; the top one if it's gone.
+    func selection(in items: [CommandItem]) -> Int {
+        selectedID.flatMap { id in items.firstIndex { $0.id == id } } ?? 0
+    }
+
+    /// The URL for the completion showing, if one is.
+    var completedURL: URL? {
+        guard let completed, let completion, completion.text.lowercased() == completed.lowercased() else {
+            return completed.flatMap(URLInput.directURL)
+        }
+        return completion.url
+    }
+}
+
+/// What the command bar offers for what's been typed: the address, a search,
+/// the engine's suggestions, open tabs, history, and archived tabs.
 enum CommandSearch {
-    static func items(for raw: String, in browser: Browser) -> [CommandItem] {
-        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    static func items(for model: CommandBarModel, in browser: Browser) -> [CommandItem] {
+        let text = model.typed.trimmingCharacters(in: .whitespacesAndNewlines)
         let space = browser.currentSpace
 
         guard !text.isEmpty else {
@@ -32,25 +92,43 @@ enum CommandSearch {
 
         var items: [CommandItem] = []
         let engine = browser.settings.searchEngine
-        if let url = URLInput.directURL(text) {
+        var goURL: URL?
+        if let url = model.completedURL ?? URLInput.directURL(text) {
+            goURL = url
             items.append(CommandItem(id: "go", kind: .go(url), title: URLInput.display(url),
-                                     subtitle: "Open", symbol: "globe"))
+                                     subtitle: "Open", symbol: "globe",
+                                     icon: url.host().flatMap(Favicons.cached)))
         }
         if let url = engine.url(for: text) {
             items.append(CommandItem(id: "search", kind: .search(url), title: text,
                                      subtitle: "Search \(engine.name)", symbol: "magnifyingglass"))
         }
 
+        // Last answer's suggestions stay up while the next load, if they still fit.
+        let lower = text.lowercased()
+        let asked = model.suggestionsFor.lowercased()
+        if !asked.isEmpty, lower.hasPrefix(asked) || asked.hasPrefix(lower) {
+            var seen: Set<String> = [lower]
+            for suggestion in model.suggestions {
+                let key = suggestion.lowercased()
+                guard seen.insert(key).inserted, let url = engine.url(for: suggestion) else { continue }
+                items.append(CommandItem(id: "s-" + key, kind: .suggestion(url), title: suggestion,
+                                         subtitle: "", symbol: "magnifyingglass"))
+                if seen.count > 5 { break }
+            }
+        }
+
         let matchingTabs = browser.tabs.values.compactMap { tab -> (BrowserTab, Double)? in
             let score = max(Fuzzy.score(text, tab.displayTitle), Fuzzy.score(text, tab.url.map { URLInput.display($0) } ?? ""))
             return score > 0 ? (tab, score) : nil
         }
-        items += matchingTabs.sorted { $0.1 > $1.1 }.prefix(5).map { tabItem($0.0, in: browser) }
+        items += matchingTabs.sorted { $0.1 > $1.1 }.prefix(4).map { tabItem($0.0, in: browser) }
 
-        let open = Set(browser.tabs.values.compactMap { $0.url.flatMap(HistoryStore.key) })
+        var shown = Set(browser.tabs.values.compactMap { $0.url.flatMap(HistoryStore.key) })
+        if let goURL, let key = HistoryStore.key(goURL) { shown.insert(key) }
         items += browser.history(for: space.profileID).search(text, limit: 10)
-            .filter { !open.contains($0.url) }
-            .prefix(6)
+            .filter { !shown.contains($0.url) }
+            .prefix(5)
             .map { entry in
                 CommandItem(id: "h-" + entry.url.absoluteString, kind: .history(entry.url),
                             title: entry.title.isEmpty ? URLInput.display(entry.url) : entry.title,
@@ -81,21 +159,29 @@ enum CommandSearch {
 struct CommandBar: View {
     @Environment(Browser.self) private var browser
     let mode: CommandBarMode
-    @State private var text = ""
-    @State private var selection = 0
-    @FocusState private var focused: Bool
+    /// The current address, for ⌘L.
+    let initialText: String
+    @State private var model: CommandBarModel
+
+    init(mode: CommandBarMode, initialText: String) {
+        self.mode = mode
+        self.initialText = initialText
+        _model = State(initialValue: CommandBarModel(typed: initialText))
+    }
 
     var body: some View {
+        let items = CommandSearch.items(for: model, in: browser)
         GeometryReader { geometry in
-            panel(items: CommandSearch.items(for: text, in: browser),
+            panel(items: items,
                   // What's left of the window below the field, so the list scrolls instead of running off it.
                   room: max(120, geometry.size.height - 110 - 54 - 40))
         }
         .onAppear {
-            if mode == .editCurrent, let url = browser.selectedTab?.url { text = url.absoluteString }
-            focused = true
+            #if DEBUG
+            CommandBarModel.debugCurrent = model
+            #endif
         }
-        .onChange(of: text) { selection = 0 }
+        .onDisappear { model.cancel() }
     }
 
     private func panel(items: [CommandItem], room: CGFloat) -> some View {
@@ -108,14 +194,18 @@ struct CommandBar: View {
                     Image(systemName: mode == .editCurrent ? "globe" : "magnifyingglass")
                         .font(.system(size: 16))
                         .foregroundStyle(.secondary)
-                    TextField("Search or enter address", text: $text)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 19))
-                        .focused($focused)
-                        .onSubmit { run(items) }
-                        .onKeyPress(.downArrow) { move(1, in: items); return .handled }
-                        .onKeyPress(.upArrow) { move(-1, in: items); return .handled }
-                        .onKeyPress(.escape) { browser.commandBar = nil; return .handled }
+                    FocusField(name: "commandbar", text: initialText, placeholder: "Search or enter address",
+                               fontSize: 19,
+                               complete: { typed in
+                                   guard browser.settings.completeAddresses else { return nil }
+                                   let completion = browser.history(for: browser.currentSpace.profileID).completion(for: typed)
+                                   model.completion = completion
+                                   return completion?.text
+                               },
+                               onChange: { typed, completed in model.update(typed: typed, completed: completed, browser: browser) },
+                               // Keys typed fast can arrive before a redraw, so they read the results afresh.
+                               onCommand: { selector in handle(selector, items: CommandSearch.items(for: model, in: browser)) })
+                        .testLabel("commandfield")
                 }
                 .padding(.horizontal, 16)
                 .frame(height: 54)
@@ -124,6 +214,7 @@ struct CommandBar: View {
                     ScrollViewReader { scroller in
                         ScrollView(.vertical) {
                             VStack(spacing: 2) {
+                                let selection = model.selection(in: items)
                                 ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                                     CommandRow(item: item, selected: index == selection)
                                         .id(item.id)
@@ -134,8 +225,8 @@ struct CommandBar: View {
                         }
                         .scrollIndicators(.never)
                         .frame(height: min(CGFloat(items.count) * 36 + 12, room))
-                        .onChange(of: selection) {
-                            if items.indices.contains(selection) { scroller.scrollTo(items[selection].id) }
+                        .onChange(of: model.selectedID) {
+                            if let id = model.selectedID { scroller.scrollTo(id) }
                         }
                     }
                 }
@@ -147,19 +238,31 @@ struct CommandBar: View {
         }
     }
 
-    private func move(_ step: Int, in items: [CommandItem]) {
-        guard !items.isEmpty else { return }
-        selection = (selection + step + items.count) % items.count
+    private func handle(_ selector: Selector, items: [CommandItem]) -> Bool {
+        switch selector {
+        case #selector(NSResponder.moveDown(_:)):
+            move(1, in: items)
+        case #selector(NSResponder.moveUp(_:)):
+            move(-1, in: items)
+        case #selector(NSResponder.insertNewline(_:)):
+            if items.indices.contains(model.selection(in: items)) { run(items[model.selection(in: items)]) }
+        case #selector(NSResponder.cancelOperation(_:)):
+            browser.commandBar = nil
+        default:
+            return false
+        }
+        return true
     }
 
-    private func run(_ items: [CommandItem]) {
-        guard items.indices.contains(selection) else { return }
-        run(items[selection])
+    private func move(_ step: Int, in items: [CommandItem]) {
+        guard !items.isEmpty else { return }
+        let current = model.selection(in: items)
+        model.selectedID = items[(current + step + items.count) % items.count].id
     }
 
     private func run(_ item: CommandItem) {
         switch item.kind {
-        case .go(let url), .search(let url), .history(let url):
+        case .go(let url), .search(let url), .suggestion(let url), .history(let url):
             browser.open(url, mode: mode)
         case .tab(let tab):
             browser.commandBar = nil
@@ -187,10 +290,12 @@ struct CommandRow: View {
             Text(item.title)
                 .font(.system(size: 13.5))
                 .lineLimit(1)
-            Text(item.subtitle)
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            if !item.subtitle.isEmpty {
+                Text(item.subtitle)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
             Spacer(minLength: 0)
             if selected {
                 Text(hint).font(.system(size: 11)).foregroundStyle(.secondary)
@@ -207,6 +312,7 @@ struct CommandRow: View {
         switch item.kind {
         case .tab: "Switch to Tab"
         case .archived: "Reopen"
+        case .suggestion: "Search"
         default: "↩"
         }
     }

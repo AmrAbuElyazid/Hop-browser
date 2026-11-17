@@ -1,0 +1,253 @@
+// Arc's sidebar reading is adapted from Search (https://github.com/driceroland/Search),
+// ImportArc.swift. Copyright (c) 2026 Office Commun. MIT License; see THIRD_PARTY_NOTICES.md.
+
+import Foundation
+import SQLite3
+
+/// Arc's sidebar: its spaces, what's pinned in each (folders kept as
+/// folders), and the favorites above them. Arc keeps them in one plain JSON
+/// file, StorableSidebar.json: nothing encrypted, nothing signed in.
+nonisolated struct ArcSidebar: Equatable, Sendable {
+    struct Item: Equatable, Sendable { var title: String; var url: URL }
+    struct Folder: Equatable, Sendable { var title: String; var items: [Node] }
+    indirect enum Node: Equatable, Sendable { case item(Item), folder(Folder) }
+    struct Space: Equatable, Sendable {
+        var name: String
+        /// The Chromium profile folder it signs in with: "Default" or "Profile 1".
+        var profile: String
+        var pinned: [Node]
+    }
+    /// The icons at the top, by the profile they belong to.
+    var favoritesByProfile: [String: [Item]]
+    var spaces: [Space]
+
+    var pinnedCount: Int { spaces.reduce(0) { $0 + Self.count($1.pinned) } }
+    var favoritesCount: Int { favoritesByProfile.values.reduce(0) { $0 + $1.count } }
+
+    static func count(_ nodes: [Node]) -> Int {
+        nodes.reduce(0) { total, node in
+            switch node {
+            case .item: total + 1
+            case .folder(let folder): total + count(folder.items)
+            }
+        }
+    }
+}
+
+/// A browser Ark can bring things in from.
+nonisolated enum ImportSource: String, CaseIterable, Identifiable, Sendable {
+    case arc = "Arc", dia = "Dia"
+    var id: String { rawValue }
+
+    /// Its Chromium data folder (profiles, Local State).
+    var folder: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        #if DEBUG
+        // Test runs bring in made-up data from their own folder.
+        if let data = ProcessInfo.processInfo.environment["ARK_DATA_DIR"],
+           ProcessInfo.processInfo.environment["ARK_SCRIPT"] != nil {
+            return URL(fileURLWithPath: data).appendingPathComponent("import/\(rawValue)/User Data")
+        }
+        #endif
+        return base.appendingPathComponent("\(rawValue)/User Data")
+    }
+
+    var isInstalled: Bool { FileManager.default.fileExists(atPath: folder.path) }
+
+    /// Arc's sidebar file sits beside its profiles.
+    var sidebarFile: URL? {
+        self == .arc ? folder.deletingLastPathComponent().appendingPathComponent("StorableSidebar.json") : nil
+    }
+
+    /// Profile folders that have a history: "Default", "Profile 1"…
+    var profiles: [String] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        return names.filter { ($0 == "Default" || $0.hasPrefix("Profile ")) &&
+            FileManager.default.fileExists(atPath: folder.appendingPathComponent("\($0)/History").path) }
+            .sorted()
+    }
+
+    /// The names the browser shows for its profiles ("Profile 1" → "Work"), from Local State.
+    func profileNames() -> [String: String] {
+        let state = folder.appendingPathComponent("Local State")
+        guard let data = Import.read(state, limit: 16 << 20),
+              let top = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let cache = (top["profile"] as? [String: Any])?["info_cache"] as? [String: Any]
+        else { return [:] }
+        var names: [String: String] = [:]
+        for (folder, info) in cache {
+            guard let name = ((info as? [String: Any])?["name"] as? String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { continue }
+            names[folder] = String(name.prefix(60))
+        }
+        return names
+    }
+}
+
+nonisolated enum Import {
+    /// A file's bytes, unless it's missing or bigger than any real one.
+    static func read(_ url: URL, limit: Int) -> Data? {
+        guard let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber,
+              size.intValue <= limit else { return nil }
+        return try? Data(contentsOf: url)
+    }
+
+    // MARK: Arc's sidebar
+
+    static func arcSidebar(from source: ImportSource = .arc) -> ArcSidebar? {
+        guard let file = source.sidebarFile, let data = read(file, limit: 32 << 20) else { return nil }
+        return parseArc(data)
+    }
+
+    /// The file keeps everything in flat lists of an id followed by its
+    /// object, joined by parentID and childrenIds. A space names its
+    /// containers the same way: "pinned" is what's taken; "unpinned" is
+    /// Arc's Today, which is left behind. Read as damaged files are: each
+    /// item once, no deeper than 64 folders, at most 5000 tabs, http and
+    /// https only, any password in an address dropped.
+    static func parseArc(_ data: Data) -> ArcSidebar? {
+        guard let top = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let containers = (top["sidebar"] as? [String: Any])?["containers"] as? [Any],
+              let main = containers.compactMap({ $0 as? [String: Any] }).first(where: { $0["spaces"] != nil })
+        else { return nil }
+
+        var items: [String: [String: Any]] = [:]
+        for case let item as [String: Any] in (main["items"] as? [Any]) ?? [] {
+            if let id = item["id"] as? String { items[id] = item }
+        }
+        var taken = Set<String>()
+        var total = 0
+        func nodes(under id: String, depth: Int) -> [ArcSidebar.Node] {
+            guard depth < 64, let children = items[id]?["childrenIds"] as? [Any] else { return [] }
+            return children.compactMap { child -> ArcSidebar.Node? in
+                guard let childID = child as? String, total < 5000, taken.insert(childID).inserted,
+                      let item = items[childID], let data = item["data"] as? [String: Any] else { return nil }
+                if let tab = data["tab"] as? [String: Any] {
+                    guard let url = webAddress(tab["savedURL"] as? String) else { return nil }
+                    total += 1
+                    let title = named(item["title"] as? String) ?? named(tab["savedTitle"] as? String)
+                        ?? url.host() ?? url.absoluteString
+                    return .item(.init(title: title, url: url))
+                }
+                if data["list"] != nil {
+                    let inside = nodes(under: childID, depth: depth + 1)
+                    guard !inside.isEmpty else { return nil }
+                    return .folder(.init(title: named(item["title"] as? String) ?? "Folder", items: inside))
+                }
+                return nil
+            }
+        }
+
+        var spaces: [ArcSidebar.Space] = []
+        for case let space as [String: Any] in (main["spaces"] as? [Any]) ?? [] {
+            let pinned = container("pinned", in: space["newContainerIDs"] as? [Any])
+                ?? container("pinned", in: space["containerIDs"] as? [Any])
+            spaces.append(.init(name: named(space["title"] as? String) ?? "Space",
+                                profile: profileName(space["profile"]),
+                                pinned: pinned.map { nodes(under: $0, depth: 0) } ?? []))
+        }
+
+        // The favorites: a profile followed by its container's id.
+        var favorites: [String: [ArcSidebar.Item]] = [:]
+        let tops = (main["topAppsContainerIDs"] as? [Any]) ?? []
+        for (index, entry) in tops.enumerated() where !(entry is String) {
+            guard index + 1 < tops.count, let id = tops[index + 1] as? String else { continue }
+            let profile = profileName(entry)
+            for case .item(let item) in nodes(under: id, depth: 0) { favorites[profile, default: []].append(item) }
+        }
+        return ArcSidebar(favoritesByProfile: favorites, spaces: spaces)
+    }
+
+    /// The id after `label` in a space's containers; Arc has written the
+    /// label as a string and, lately, as an object keyed by it.
+    private static func container(_ label: String, in list: [Any]?) -> String? {
+        guard let list else { return nil }
+        for (index, entry) in list.enumerated() where index + 1 < list.count {
+            if (entry as? String) == label || (entry as? [String: Any])?[label] != nil, let id = list[index + 1] as? String {
+                return id
+            }
+        }
+        return nil
+    }
+
+    /// {"default": {}} or {"custom": {"_0": {"directoryBasename": "Profile 1"}}}.
+    private static func profileName(_ value: Any?) -> String {
+        guard let custom = (value as? [String: Any])?["custom"] as? [String: Any] else { return "Default" }
+        let inner = (custom["_0"] as? [String: Any]) ?? custom
+        return (inner["directoryBasename"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Default"
+    }
+
+    nonisolated static func webAddress(_ text: String?) -> URL? {
+        guard let text, var parts = URLComponents(string: text),
+              let scheme = parts.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return nil }
+        parts.user = nil
+        parts.password = nil
+        return parts.url
+    }
+
+    private static func named(_ text: String?) -> String? {
+        guard let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+        return String(trimmed.prefix(300))
+    }
+
+    // MARK: History
+
+    /// A Chromium profile's history: the most recently visited http and
+    /// https pages, newest first. Read from a copy, since the browser keeps
+    /// its own open and locked.
+    nonisolated static func history(from source: ImportSource, profile: String, limit: Int = 20_000) -> [HistoryEntry] {
+        let original = source.folder.appendingPathComponent("\(profile)/History")
+        let copy = FileManager.default.temporaryDirectory.appendingPathComponent("ark-import-\(UUID().uuidString).sqlite")
+        guard (try? FileManager.default.copyItem(at: original, to: copy)) != nil else { return [] }
+        defer { try? FileManager.default.removeItem(at: copy) }
+
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(copy.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
+            sqlite3_close(db)
+            return []
+        }
+        defer { sqlite3_close(db) }
+        let query = "SELECT url, title, visit_count, last_visit_time FROM urls WHERE hidden = 0 ORDER BY last_visit_time DESC LIMIT \(limit)"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, query, -1, &statement, nil) == SQLITE_OK else { return [] }
+        defer { sqlite3_finalize(statement) }
+
+        var entries: [HistoryEntry] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            guard let raw = sqlite3_column_text(statement, 0),
+                  let url = webAddress(String(cString: raw)).flatMap(HistoryStore.key) else { continue }
+            let title = sqlite3_column_text(statement, 1).map { String(cString: $0) } ?? ""
+            let visits = max(1, Int(sqlite3_column_int64(statement, 2)))
+            // Microseconds since 1601.
+            let microseconds = Double(sqlite3_column_int64(statement, 3))
+            let date = Date(timeIntervalSince1970: microseconds / 1_000_000 - 11_644_473_600)
+            entries.append(HistoryEntry(url: url, title: String(title.prefix(300)), lastVisit: date, visits: visits))
+        }
+        return entries
+    }
+
+    // MARK: Bookmarks
+
+    /// A Chromium profile's bookmarks bar, folders kept.
+    static func bookmarksBar(from source: ImportSource, profile: String) -> [ArcSidebar.Node] {
+        let file = source.folder.appendingPathComponent("\(profile)/Bookmarks")
+        guard let data = read(file, limit: 32 << 20),
+              let top = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let bar = (top["roots"] as? [String: Any])?["bookmark_bar"] as? [String: Any] else { return [] }
+        var total = 0
+        func nodes(_ folder: [String: Any], depth: Int) -> [ArcSidebar.Node] {
+            guard depth < 64 else { return [] }
+            return ((folder["children"] as? [Any]) ?? []).compactMap { child in
+                guard let child = child as? [String: Any], total < 5000 else { return nil }
+                if child["type"] as? String == "folder" {
+                    let inside = nodes(child, depth: depth + 1)
+                    return inside.isEmpty ? nil : .folder(.init(title: named(child["name"] as? String) ?? "Folder", items: inside))
+                }
+                guard let url = webAddress(child["url"] as? String) else { return nil }
+                total += 1
+                return .item(.init(title: named(child["name"] as? String) ?? url.host() ?? url.absoluteString, url: url))
+            }
+        }
+        return nodes(bar, depth: 0)
+    }
+}

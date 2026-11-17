@@ -1,0 +1,6 @@
+<!doctype html>
+<html><head><title>Popup opener</title></head>
+<body>
+<button id="open" style="font-size:24px" onclick="window.open('child.html', '_blank', 'width=400,height=300')">Open</button>
+<script>window.addEventListener('message', function (e) { document.body.dataset.got = e.data; });</script>
+</body></html>

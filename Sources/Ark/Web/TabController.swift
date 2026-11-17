@@ -35,6 +35,12 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
             webView.observe(\.canGoForward, options: [.new]) { [weak self] view, _ in
                 MainActor.assumeIsolated { self?.tab?.canGoForward = view.canGoForward }
             },
+            webView.observe(\.cameraCaptureState, options: [.new]) { [weak self] view, _ in
+                MainActor.assumeIsolated { self?.tab?.usingCamera = view.cameraCaptureState == .active }
+            },
+            webView.observe(\.microphoneCaptureState, options: [.new]) { [weak self] view, _ in
+                MainActor.assumeIsolated { self?.tab?.usingMicrophone = view.microphoneCaptureState == .active }
+            },
         ]
     }
 
@@ -53,6 +59,8 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     private func urlChanged(_ url: URL?) {
         guard let tab, let url, tab.url != url else { return }
+        tab.readerAvailable = false
+        browser?.pageNavigated(tab)
         let hostChanged = tab.url?.host() != url.host()
         tab.url = url
         if hostChanged { tab.favicon = url.host().flatMap(Favicons.cached) }
@@ -73,7 +81,22 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
             browser.openInBackground(url, from: tab)
             return .cancel
         }
-        if ["http", "https", "about", "blob", "data", "file"].contains(scheme) { return .allow }
+        // ⇧-click, or a pinned tab's link to another site: Peek.
+        if clicked, scheme == "http" || scheme == "https", action.targetFrame?.isMainFrame ?? true,
+           let tab, let browser, browser.peek !== tab,
+           action.modifierFlags.contains(.shift) || browser.peeksFromPin(url, in: tab, on: webView.url) {
+            browser.peek(url, from: tab)
+            return .cancel
+        }
+        if ["http", "https", "about", "blob", "data", "file"].contains(scheme) {
+            // The blocker on or off for where the page is going, before it
+            // loads. Not for a link opening a window (no target frame): that
+            // page gets its own controller, tuned when it navigates.
+            if action.targetFrame?.isMainFrame == true, let browser {
+                Blocker.shared.tune(webView.configuration.userContentController, on: browser.blocksAds(on: url))
+            }
+            return .allow
+        }
 
         // A link to another app. Only the page itself may ask, never a frame inside it.
         if action.targetFrame?.isMainFrame ?? true {
@@ -100,12 +123,26 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         browser?.downloads.track(download)
     }
 
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        browser?.applySiteZoom(webView, url: webView.url)
+        // Whatever the address, a new page means the article in Reader is gone.
+        if let tab, let browser, browser.reader?.tabID == tab.id { browser.reader = nil }
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         if let tab { browser?.didFinishLoading(tab, in: webView) }
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         webView.reload()
+    }
+
+    // MARK: - Camera and microphone
+
+    func webView(_ webView: WKWebView, decideMediaCapturePermissionsFor origin: WKSecurityOrigin,
+                 initiatedBy frame: WKFrameInfo, type: WKMediaCaptureType) async -> WKPermissionDecision {
+        guard let tab, let browser else { return .deny }
+        return await browser.askForCapture(type, host: origin.host, tab: tab, in: webView)
     }
 
     // MARK: - Windows and dialogs
@@ -116,6 +153,13 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         // With javaScriptCanOpenWindowsAutomatically off (WebFactory), WebKit
         // only asks for a window after a click, so this is someone's choice.
         // It opens as a tab.
+        // A pinned tab's link that opens a window, to another site: Peek, as a plain link would.
+        if let url = action.request.url, browser.peeksFromPin(url, in: tab, on: webView.url) {
+            return browser.peekPopup(configuration, from: tab, url: url)
+        }
+        // Its own scripts and blocker, so tuning it for its site leaves its opener's alone.
+        configuration.userContentController = WebFactory.makeContentController(browser: browser)
+        Blocker.shared.tune(configuration.userContentController, on: browser.blocksAds(on: action.request.url))
         let popup = WebFactory.prepare(WKWebView(frame: .zero, configuration: configuration))
         browser.adopt(popup, openedBy: tab, url: action.request.url,
                       background: action.modifierFlags.contains(.command))

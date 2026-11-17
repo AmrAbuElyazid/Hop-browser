@@ -1,18 +1,33 @@
 import SwiftUI
 
+extension FocusedValues {
+    /// The browser of the window in front: the main one or a private one.
+    @Entry var browser: Browser?
+}
+
 struct ArkCommands: Commands {
-    let browser: Browser
+    let main: Browser
+    @FocusedValue(\.browser) private var focused: Browser?
+    @Environment(\.openWindow) private var openWindow
+
+    /// Menu commands act on the window in front.
+    private var browser: Browser { focused ?? main }
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
             Button("New Tab") { browser.showCommandBar(.newTab) }
                 .keyboardShortcut("t")
+            Button("New Private Window") { openWindow(id: "private") }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
             Button("Open Location…") { browser.showCommandBar(.editCurrent) }
                 .keyboardShortcut("l")
             Button("New Folder") { browser.newFolder() }
                 .keyboardShortcut("n", modifiers: [.command, .option])
             Button("New Space…") { browser.creatingSpace = true }
                 .keyboardShortcut("n", modifiers: [.command, .control])
+                .disabled(browser.isPrivate)
+            Button("Import from Arc or Dia…") { main.importing = true }
+                .disabled(browser.isPrivate)
             Divider()
             Button("Close Tab") { browser.closeSelected() }
                 .keyboardShortcut("w")
@@ -37,17 +52,35 @@ struct ArkCommands: Commands {
         }
 
         CommandGroup(replacing: .sidebar) {
-            Button("Toggle Sidebar") { browser.toggleSidebar() }
+            Button(browser.sidebarVisible ? "Hide Sidebar" : "Show Sidebar") { browser.toggleSidebar() }
                 .keyboardShortcut("s")
             Divider()
             Button("Reload Page") { browser.reload() }
                 .keyboardShortcut("r")
+            Button(browser.reader == nil ? "Show Reader" : "Hide Reader") { browser.toggleReader() }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+            Button("Close Split View") { browser.closeSplit() }
+                .disabled(browser.visibleSplit == nil)
+            Button("Float Video") { browser.toggleFloatingVideo() }
+                .keyboardShortcut("p", modifiers: [.command, .shift])
             Button("Actual Size") { browser.zoom(to: 1) }
                 .keyboardShortcut("0")
             Button("Zoom In") { browser.zoom(by: 0.1) }
                 .keyboardShortcut("=")
             Button("Zoom Out") { browser.zoom(by: -0.1) }
                 .keyboardShortcut("-")
+        }
+
+        CommandMenu("Develop") {
+            Button("Show Web Inspector") { browser.toggleInspector() }
+                .keyboardShortcut("i", modifiers: [.command, .option])
+            Button("Show JavaScript Console") { browser.showConsole() }
+                .keyboardShortcut("j", modifiers: [.command, .option])
+            Button("Inspect Element") { browser.inspectElement() }
+                .keyboardShortcut("c", modifiers: [.command, .option])
+            Divider()
+            Button("Reload Ignoring Cache") { browser.reloadFromOrigin() }
+                .keyboardShortcut("r", modifiers: [.command, .option])
         }
 
         CommandMenu("History") {

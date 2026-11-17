@@ -110,17 +110,3 @@ struct RowBackground: View {
                 .strokeBorder(Color.accentColor.opacity(targeted ? 0.85 : 0), lineWidth: 1.5))
     }
 }
-
-/// Where a dragged row will land.
-struct InsertionLine: View {
-    let visible: Bool
-
-    var body: some View {
-        Capsule()
-            .fill(Color.accentColor)
-            .frame(height: 2)
-            .padding(.horizontal, 6)
-            .opacity(visible ? 1 : 0)
-            .allowsHitTesting(false)
-    }
-}

@@ -1,0 +1,41 @@
+# The blocker, and what's remembered per site.
+activate
+call open "file://{data}/ads.html"
+wait 0.5
+waitfor loading false 5
+wait 0.5
+expectjs "getComputedStyle(document.getElementById('content')).display" block
+expectjs "getComputedStyle(document.getElementById('ad')).display" none
+expectjs "getComputedStyle(document.getElementById('slot')).display" none
+
+# Off in Settings: the slots show again.
+call blockads off
+wait 0.5
+waitfor loading false 5
+wait 0.5
+expectjs "getComputedStyle(document.getElementById('ad')).display" inline
+call blockads on
+wait 0.5
+waitfor loading false 5
+wait 0.5
+expectjs "getComputedStyle(document.getElementById('ad')).display" none
+
+# Zoom is remembered per site and comes back on the next visit.
+call select "Wikipedia"
+wait 1
+expect siteZoom none
+key cmd+=
+wait 0.3
+key cmd+=
+wait 0.3
+expect siteZoom 1.2
+expect pageZoom 1.2
+call select "Example Domain"
+wait 1.5
+expect pageZoom 1.0
+call select "Wikipedia"
+wait 0.5
+expect pageZoom 1.2
+key cmd+0
+wait 0.3
+expect siteZoom none

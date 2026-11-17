@@ -1,0 +1,55 @@
+#!/bin/bash
+# Debug builds only. Plays a test script against Ark: real key presses and
+# mouse drags sent into its window, with checks on what happened. Runs on a
+# throwaway copy of Tests/Fixtures, so your real Ark data is never touched.
+#
+#   Scripts/drive.sh Tests/UI/commandbar.ark [more scripts…]
+#
+# Script commands (one per line, # for comments):
+#   activate                       bring Ark forward (needed for real key routing)
+#   key cmd+t | down | escape      press a key or shortcut
+#   type "text"                    type characters
+#   click LABEL [fx fy [count]]    click a labeled view (fx/fy: where inside it, 0–1)
+#   drag FROM TO [fy [dx [hold]]]  drag one labeled view to another (fy: how far down TO)
+#   dragby LABEL DX DY             drag a labeled view by an offset
+#   call ACTION [args]             set something up directly (open URL, newFolder, peek…)
+#   expect NAME VALUE              check the state; `dump` lists every NAME
+#   waitfor NAME VALUE [SECONDS]   wait (up to 2s) for the state to become VALUE
+#   expect-has NAME TEXT           check NAME contains TEXT
+#   snapshot OUT.png | dump | labels | wait SECONDS | log TEXT
+set -uo pipefail
+cd "$(dirname "$0")/.."
+[[ $# -ge 1 ]] || { sed -n '2,20p' "$0"; exit 2; }
+
+status=0
+for script in "$@"; do
+  data=$(mktemp -d /tmp/ark-drive.XXXXXX)
+  cp -R Tests/Fixtures/. "$data/"
+  echo "▶ $script"
+  [[ -r "$script" ]] || { echo "  can't read $script"; status=1; continue; }
+  [[ "$script" = /* ]] || script="$PWD/$script"
+  # Opened the way you'd open it, so macOS lets it come to the front even
+  # when another app is there. It's the debug build ("Ark Debug"), a separate
+  # app from your Ark.
+  # A local web server over the fixtures, for pages that must be http(s).
+  port=$((20000 + RANDOM % 20000))
+  python3 -m http.server "$port" --bind 127.0.0.1 --directory "$data" >/dev/null 2>&1 &
+  server=$!
+  open -n -W --env ARK_DATA_DIR="$data" --env ARK_SCRIPT="$script" --env ARK_TEST_PORT="$port" \
+    --stdout "$data/log.txt" --stderr "$data/log.txt" build/Ark.app &
+  opener=$!
+  for _ in $(seq 1 720); do kill -0 "$opener" 2>/dev/null || break; sleep 0.25; done
+  if kill -0 "$opener" 2>/dev/null; then
+    # Only the copy started here: the debug build, on this run's data folder.
+    pid=$(pgrep -f "$PWD/build/Ark.app/Contents/MacOS/Ark" | head -1)
+    [[ -n "$pid" ]] && kill "$pid"
+    echo "  timed out"; status=1
+  fi
+  wait "$opener" 2>/dev/null
+  kill "$server" 2>/dev/null; wait "$server" 2>/dev/null
+  grep '\[drive\]' "$data/log.txt" | sed 's/^.*\[drive\] /  /'
+  if grep -q '\[drive\] PASS' "$data/log.txt"; then rm -rf "$data"
+  elif grep -q '\[drive\] STOPPED' "$data/log.txt"; then rm -rf "$data"; status=3; break
+  else status=1; echo "  (log kept in $data)"; fi
+done
+exit $status

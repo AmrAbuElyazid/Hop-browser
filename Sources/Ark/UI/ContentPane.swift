@@ -12,16 +12,31 @@ struct ContentPane: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(Color(nsColor: .textBackgroundColor))
                 .shadow(color: .black.opacity(0.16), radius: 5, y: 1)
-            if let webView = tab?.webView {
-                WebContent(webView: webView)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            if let split = browser.visibleSplit {
+                SplitContent(first: split.first, second: split.second, fraction: split.fraction)
             } else {
-                EmptyTabView()
+                // Always there, even with no page to show: it keeps pages parked
+                // with their inspector open while another space is empty.
+                WebContent(webView: tab?.webView)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                if tab?.webView == nil {
+                    EmptyTabView()
+                }
+                if let tab, tab.isLoading {
+                    ProgressLine(progress: tab.progress, tint: browser.currentSpace.tint.color)
+                }
             }
-            if let tab, tab.isLoading {
-                ProgressLine(progress: tab.progress, tint: browser.currentSpace.tint.color)
+            Color.clear.allowsHitTesting(false).testLabel("content")
+            if let peek = browser.peek {
+                PeekCard(tab: peek)
             }
-            if browser.findVisible, tab?.webView != nil {
+            if let page = browser.reader {
+                ReaderCard(page: page)
+            }
+            if let offer = browser.passwordOffer {
+                PasswordBar(offer: offer)
+            }
+            if browser.findVisible, browser.pageTab?.webView != nil {
                 FindBar()
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .trailing)
@@ -33,7 +48,7 @@ struct ContentPane: View {
 /// Holds the selected tab's web view. Switching tabs swaps the view in place,
 /// so a tab's page is never rebuilt just because you looked away.
 struct WebContent: NSViewRepresentable {
-    let webView: WKWebView
+    let webView: WKWebView?
 
     func makeNSView(context: Context) -> WebHost { WebHost() }
 
@@ -47,16 +62,58 @@ final class WebHost: NSView {
         layer?.cornerRadius = 10
         layer?.cornerCurve = .continuous
         layer?.masksToBounds = true
+        NotificationCenter.default.addObserver(self, selector: #selector(pageClosed(_:)),
+                                               name: WebHost.pageClosed, object: nil)
     }
 
     required init?(coder: NSCoder) { fatalError("WebHost is made in code") }
 
-    func show(_ webView: WKWebView) {
-        guard webView.superview !== self else { return }
-        subviews.forEach { $0.removeFromSuperview() }
-        webView.frame = bounds
-        webView.autoresizingMask = [.width, .height]
-        addSubview(webView)
+    /// Posted with a page's web view as it's let go (tab closed or asleep).
+    static let pageClosed = Notification.Name("ArkPageClosed")
+
+    @objc private func pageClosed(_ notification: Notification) {
+        guard let page = notification.object as? WKWebView,
+              let entry = parked.removeValue(forKey: ObjectIdentifier(page)) else { return }
+        entry.inspector.forEach { $0.removeFromSuperview() }
+    }
+
+    private static func isInspector(_ view: NSView) -> Bool {
+        String(describing: type(of: view)).hasPrefix("WKInspector")
+    }
+
+    /// Pages with their Web Inspector open, kept here hidden with it while
+    /// another tab shows. An inspector taken out of the window doesn't come
+    /// back, so its page stays and is only put out of sight.
+    private var parked: [ObjectIdentifier: (page: WKWebView, inspector: [NSView])] = [:]
+
+    /// Shows a page, or none.
+    func show(_ webView: WKWebView?) {
+        let current = subviews.first { $0 is WKWebView && !$0.isHidden && !Self.isInspector($0) } as? WKWebView
+        guard current !== webView || (webView != nil && webView?.superview !== self) else { return }
+        // A page that went away (slept, closed) takes its inspector with it.
+        for (key, entry) in parked where entry.page.superview !== self {
+            entry.inspector.forEach { $0.removeFromSuperview() }
+            parked[key] = nil
+        }
+        let showing = subviews.filter { !$0.isHidden && $0 !== webView }
+        if let current, let inspector = Browser.inspector(of: current), Browser.isVisible(inspector) {
+            let docked = showing.filter { $0 !== current }
+            parked[ObjectIdentifier(current)] = (current, docked)
+            current.isHidden = true
+            docked.forEach { $0.isHidden = true }
+        } else {
+            showing.forEach { $0.removeFromSuperview() }
+        }
+        guard let webView else { return }
+        if let entry = parked.removeValue(forKey: ObjectIdentifier(webView)), webView.superview === self {
+            webView.isHidden = false
+            entry.inspector.forEach { $0.isHidden = false }
+        } else {
+            webView.isHidden = false
+            webView.frame = bounds
+            webView.autoresizingMask = [.width, .height]
+            addSubview(webView)
+        }
         DispatchQueue.main.async { [weak webView] in
             guard let webView, let window = webView.window, !(window.firstResponder is NSTextView) else { return }
             window.makeFirstResponder(webView)
@@ -77,6 +134,7 @@ struct EmptyTabView: View {
                     .padding(.horizontal, 6)
             }
             .buttonStyle(.glass)
+            .testLabel("open-something")
             Text("⌘T").font(.caption).foregroundStyle(.tertiary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -103,18 +161,27 @@ struct ProgressLine: View {
 
 struct FindBar: View {
     @Environment(Browser.self) private var browser
-    @FocusState private var focused: Bool
 
     var body: some View {
-        @Bindable var browser = browser
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Find on page", text: $browser.findQuery)
-                .textFieldStyle(.plain)
+            FocusField(name: "find", text: browser.findQuery, placeholder: "Find on page", fontSize: 13,
+                       onChange: { typed, _ in
+                           browser.findQuery = typed
+                           browser.find(backwards: false)
+                       },
+                       onCommand: { selector in
+                           switch selector {
+                           case #selector(NSResponder.insertNewline(_:)):
+                               browser.find(backwards: NSEvent.modifierFlags.contains(.shift))
+                           case #selector(NSResponder.cancelOperation(_:)):
+                               browser.findVisible = false
+                           default:
+                               return false
+                           }
+                           return true
+                       })
                 .frame(width: 180)
-                .focused($focused)
-                .onSubmit { browser.find(backwards: NSEvent.modifierFlags.contains(.shift)) }
-                .onChange(of: browser.findQuery) { browser.find(backwards: false) }
             if browser.findMissed, !browser.findQuery.isEmpty {
                 Text("Not found").font(.caption).foregroundStyle(.secondary)
             }
@@ -125,7 +192,5 @@ struct FindBar: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
         .glassEffect(.regular, in: .capsule)
-        .onAppear { focused = true }
-        .onExitCommand { browser.findVisible = false }
     }
 }

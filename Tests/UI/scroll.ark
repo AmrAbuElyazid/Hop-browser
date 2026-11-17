@@ -1,0 +1,10 @@
+# A short window: holding a dragged row at the bottom edge scrolls the list.
+activate
+call resize 900 440
+wait 0.5
+drag "tab:GitHub" "bottombar" 0.0 0 2.0
+expect today "Wikipedia | Example Domain | Hacker News | GitHub"
+expect pinned "[Reading] | >WebKit Documentation | >[Docs] | >>Swift.org"
+# And back up from the bottom.
+drag "tab:GitHub" "address" 1.0 0 2.0
+expect pinned "GitHub | [Reading] | >WebKit Documentation | >[Docs] | >>Swift.org"

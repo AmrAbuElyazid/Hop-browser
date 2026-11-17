@@ -1,0 +1,43 @@
+# Making and naming folders, and the hidden sidebar.
+activate
+key cmd+opt+n
+expect renaming "New Folder"
+waitfor responder field:rename
+expect fieldSelection "New Folder"
+type "Projects"
+key return
+expect renaming none
+expect-has pinned "[Projects]"
+
+# Escape keeps the old name.
+key cmd+opt+n
+type "Nope"
+key escape
+expect renaming none
+expect-has pinned "[Projects] | [New Folder]"
+
+# Typing a name then clicking elsewhere keeps it.
+key cmd+opt+n
+type "Later"
+click "tab:Wikipedia"
+expect renaming none
+expect-has pinned "[Later]"
+
+# Hiding the sidebar hides the window buttons; the left edge brings it back.
+key cmd+s
+expect sidebar hidden
+expect buttons hidden
+move peek-edge 0.2
+expect sidebar peeking
+expect buttons shown
+move content
+wait 0.6
+expect sidebar hidden
+move peek-edge 0.2
+expect sidebar peeking
+click sidebar-toggle
+expect sidebar visible
+key cmd+s
+expect sidebar hidden
+key cmd+s
+expect sidebar visible

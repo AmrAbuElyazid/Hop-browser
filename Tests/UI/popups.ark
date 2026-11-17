@@ -1,0 +1,29 @@
+# A page's popup opens as a tab and can still talk to the page that opened it.
+activate
+call open "{web}/popup.html"
+waitfor loading false 5
+wait 0.5
+clickjs "#open"
+wait 2
+expect selected "Popup child"
+expectjsin "Popup opener" "document.body.dataset.got" "hello from the popup"
+
+# Closing the pinned half of a split ends the split and leaves it unloaded.
+call split "GitHub" "Wikipedia"
+wait 1.5
+call select "GitHub"
+call close "GitHub"
+expect split none
+expect-not selected "GitHub"
+expect-not awake "GitHub"
+
+# A popup to a site the blocker is off for leaves its opener's blocker on.
+call siteblocker 127.0.0.1 off
+call open "{web}/popup2.html"
+waitfor loading false 5
+wait 0.5
+expect-has blocking "Popup opener 2=true"
+clickjs "#open"
+wait 2
+expect-has blocking "Popup opener 2=true"
+expect-has blocking "Popup child=false"
