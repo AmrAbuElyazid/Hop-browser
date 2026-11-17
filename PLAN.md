@@ -57,6 +57,17 @@ A small, fast WebKit browser for macOS 26, organized the way Arc was: a sidebar,
 - [x] Swipe between spaces (two fingers across the sidebar)
 - [x] Resizable sidebar (220–420 pt, remembered)
 
+### Overnight, 2026-11-17 → 18 (Arc and Dia parity)
+Each item is its own commit; UI tests run before each. The user's Dia and Arc data serve as read-only test material, copied to /tmp, never into the repo.
+- [ ] Favorites row: icons above the pinned tabs, shared by the spaces of a profile (Arc's and Dia's favorites land here)
+- [ ] Migrators the user runs: Dia (bookmarks bar = its sidebar: Favorites folder, one folder per space; history; auto-archive) and Arc (spaces, pins, favorites, space icons, history); checked against a copy of the real data
+- [ ] Little Ark: links from other apps open in a small window, with a button to move them into the main window
+- [ ] ⌃Tab switches to the most recent tab (hold ⌃ to go further back); the command bar runs commands too
+- [ ] Library: browse archived tabs and history
+- [ ] Real-size check: launch, drag, search and memory with a real-sized migrated session
+- [ ] Review follow-ups (below) and location prompts
+- [ ] Sol review loop over the night's work, install, morning report
+
 ### Follow-ups from review (minor)
 - Sidebar controls (back/forward, site settings) read the selected tab while their actions go to an open Peek; use one target for both
 - ⇧⌘P in Peek floats the tab underneath's video instead of the peek's
