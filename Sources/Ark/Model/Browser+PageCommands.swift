@@ -1,9 +1,10 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 import WebKit
 
 /// Commands on the page itself, from the menu bar, the command bar and the
-/// page's right-click menu: Print and View Page Source.
+/// page's right-click menu: Print, View Page Source and Save As.
 extension Browser {
     /// ⌘P: prints what's showing (the article while Reader is up) through
     /// macOS's print sheet. A page's own Print button comes here too.
@@ -99,5 +100,127 @@ extension Browser {
     /// The page in front, or either side of the split on screen.
     func isShowing(_ tab: BrowserTab) -> Bool {
         pageTab === tab || visibleSplit.map { $0.first === tab || $0.second === tab } == true
+    }
+}
+
+/// Save As's formats: Safari's two, and a PDF.
+enum SaveFormat: String, CaseIterable {
+    case webArchive, pageSource, pdf
+
+    var title: String {
+        switch self {
+        case .webArchive: "Web Archive"
+        case .pageSource: "Page Source"
+        case .pdf: "PDF"
+        }
+    }
+
+    var type: UTType {
+        switch self {
+        case .webArchive: .webArchive
+        case .pageSource: .html
+        case .pdf: .pdf
+        }
+    }
+}
+
+extension Browser {
+    /// The format Save As offers first: the one last used.
+    nonisolated(unsafe) static var lastSaveFormat = SaveFormat.webArchive
+
+    /// ⇧⌘S: the page as a web archive (with its pictures, as Safari saves
+    /// it), its source as it arrived, or a PDF in pages.
+    func savePage(_ tab: BrowserTab? = nil) {
+        guard let tab = tab ?? pageTab, let webView = tab.webView, let window = webView.window,
+              window.attachedSheet == nil else { return }
+        let chooser = SaveChooser(name: Self.fileName(for: tab), format: Self.lastSaveFormat)
+        Task {
+            guard let (url, format) = await chooser.run(over: window) else { return }
+            Self.lastSaveFormat = format
+            do {
+                try await writePage(of: tab, webView: webView, as: format, to: url)
+            } catch {
+                let alert = NSAlert()
+                alert.messageText = "Couldn’t save “\(url.lastPathComponent)”."
+                alert.informativeText = error.localizedDescription
+                _ = await alert.beginSheetModal(for: window)
+            }
+        }
+    }
+
+    func writePage(of tab: BrowserTab, webView: WKWebView, as format: SaveFormat, to url: URL) async throws {
+        switch format {
+        case .webArchive:
+            let data = try await withCheckedThrowingContinuation { continuation in
+                webView.createWebArchiveData { continuation.resume(with: $0) }
+            }
+            try data.write(to: url, options: .atomic)
+        case .pageSource:
+            // A larger cap than the view's: a saved page shouldn't be cut.
+            guard let fetched = await PageSource.fetch(webView, limit: 256 << 20) else { throw SaveFailure.noSource }
+            try fetched.data.write(to: url, options: .atomic)
+        case .pdf:
+            guard await PagePrinter.savePDF(of: webView, title: tab.displayTitle, to: url) else { throw SaveFailure.noPDF }
+        }
+    }
+
+    enum SaveFailure: LocalizedError {
+        case noSource, noPDF
+
+        var errorDescription: String? {
+            switch self {
+            case .noSource: "The page’s source couldn’t be read."
+            case .noPDF: "The page couldn’t be made into a PDF."
+            }
+        }
+    }
+
+    /// The tab's title as a file name, without what file names can't hold.
+    static func fileName(for tab: BrowserTab) -> String {
+        let title = tab.displayTitle.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+            .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
+        return title.isEmpty ? "Page" : String(title.prefix(120))
+    }
+}
+
+/// The save panel, with a choice of format under it that keeps the name's
+/// extension in step.
+final class SaveChooser: NSObject {
+    private let panel = NSSavePanel()
+    private let popup = NSPopUpButton()
+    private var format: SaveFormat
+
+    init(name: String, format: SaveFormat) {
+        self.format = format
+        super.init()
+        panel.canCreateDirectories = true
+        panel.isExtensionHidden = false
+        popup.addItems(withTitles: SaveFormat.allCases.map(\.title))
+        popup.selectItem(at: SaveFormat.allCases.firstIndex(of: format) ?? 0)
+        popup.target = self
+        popup.action = #selector(formatChanged)
+        let label = NSTextField(labelWithString: "Format:")
+        let row = NSStackView(views: [label, popup])
+        row.edgeInsets = NSEdgeInsets(top: 10, left: 16, bottom: 10, right: 16)
+        panel.accessoryView = row
+        panel.allowedContentTypes = [format.type]
+        panel.nameFieldStringValue = name + "." + (format.type.preferredFilenameExtension ?? "")
+    }
+
+    @objc private func formatChanged() {
+        let old = format
+        format = SaveFormat.allCases[popup.indexOfSelectedItem]
+        // The name you typed stays; only its extension follows the format.
+        var name = panel.nameFieldStringValue
+        if let ext = old.type.preferredFilenameExtension, name.lowercased().hasSuffix("." + ext) {
+            name.removeLast(ext.count + 1)
+        }
+        panel.allowedContentTypes = [format.type]
+        panel.nameFieldStringValue = name + "." + (format.type.preferredFilenameExtension ?? "")
+    }
+
+    func run(over window: NSWindow) async -> (URL, SaveFormat)? {
+        guard await panel.beginSheetModal(for: window) == .OK, let url = panel.url else { return nil }
+        return (url, format)
     }
 }

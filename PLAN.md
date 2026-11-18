@@ -90,7 +90,7 @@ Each item is its own commit. The screen locked overnight, so the UI scripts (Tes
 
 ### Page menu (roadmap, from Arc and Dia)
 WebKit's own page menu already has Back, Forward, Reload and Inspect Element. Still to add, with the shortcuts other browsers use:
-- Save As… (⌘S is the sidebar here, so the menu and File menu only): the page as a web archive or its source
+- [x] Save Page As… (⇧⌘S, since ⌘S is the sidebar): a web archive, the page's source as it arrived (the same fetch as View Page Source), or a PDF in pages (Print's layout)
 - [x] Print… (⌘P, and the page's own Print button): `printOperation(with:)` on the page's view; UI scripts print to a PDF, since the print sheet looks for printers and macOS asks about that first
 - Cast… (AirPlay): WebKit plays video over AirPlay already; a whole-tab cast needs screen mirroring, so this may be a pointer to Control Center
 - Translate to English: macOS's Translation framework on the page's text, as Safari does (WebKit's own "Translate" item covers a selection only)

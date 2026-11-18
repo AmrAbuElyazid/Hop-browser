@@ -57,7 +57,7 @@ The UI scripts need an unlocked screen. Each script in `Tests/UI` plays real key
 | `⌥⌘I` Web Inspector · `⌥⌘J` console · `⌥⌘C` pick an element | `⌥⌘R` reload ignoring the cache |
 | `⇧⌘R` Reader · `⇧⌘P` float the video | ⇧-click a link to Peek at it |
 | `⌃Tab` back to the last tab (hold ⌃ for more) | `⌘Y` Library · `⇧⌘N` private window |
-| `⌘P` print | `⌥⌘U` view the page's source |
+| `⌘P` print · `⇧⌘S` save the page | `⌥⌘U` view the page's source |
 
 Middle-click a tab to close it. Links open as in other browsers: middle-click or ⌘-click opens a tab behind the page (add ⇧ for one in front), ⌥-click downloads, and right-click offers a new tab, a new window (a Little Hop window) or a private window. A mouse's side buttons go back and forward; ⌫ never does. Right-click a page for Inspect Element. Double-click the top of the sidebar (or the window's margin) to zoom the window, or whatever System Settings › Desktop & Dock sets a title bar's double-click to do.
 
@@ -75,6 +75,7 @@ Middle-click a tab to close it. Links open as in other browsers: middle-click or
 - **Split view**: right-click a tab › Split with Current Tab. Drag the divider; click a side to use it.
 - **Reader** (`⇧⌘R`, or the page icon in the address pill): the article alone, in a view where no page script runs.
 - **Printing** (`⌘P`, or right-click the page): prints what's showing, the article while Reader is up. A page's own Print button works too. A site with its own printing (a document editor) gets `⌘P` first.
+- **Save Page As** (`⇧⌘S`, or right-click the page): a web archive (the page as it is now, with its pictures, as Safari saves it), the page's source as it arrived, or a PDF in pages.
 - **View Page Source** (`⌥⌘U`, or right-click the page): the page's HTML as it arrived, not as its scripts have changed it since, coloured and numbered, on a card over the page. ⌘F searches it. To get it, the page asks for its own address again, the way it would itself (WebKit answers from its cache when it has the page).
 - **Floating video**: a playing video floats in picture in picture when you leave its tab (`⇧⌘P` by hand).
 - **Spaces**: swipe two fingers across the sidebar to move between them.
@@ -101,7 +102,7 @@ Middle-click a tab to close it. Links open as in other browsers: middle-click or
 
 Hop itself makes no connections beyond these. There's no telemetry, no analytics, and no account.
 
-- **The pages you open**, and whatever those pages load. View Page Source asks the page you're on for itself again.
+- **The pages you open**, and whatever those pages load. View Page Source, and Save Page As's Page Source, ask the page you're on for itself again.
 - **Site icons**, fetched over https from the site you're visiting (or have pinned, for pins brought over from another browser), without cookies, at most once a week per site.
 - **Your search engine**, when you search. While you type in the command bar, what you've typed is also sent to it for suggestions, without cookies; addresses with a scheme (`https://…`), local files and `localhost` aren't. Turn suggestions off in Settings › General.
 - **Apple's fraudulent-website check**, which WebKit provides, as in Safari.

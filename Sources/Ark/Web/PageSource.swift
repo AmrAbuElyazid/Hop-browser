@@ -22,12 +22,14 @@ struct SourcePage: Equatable {
 
 enum PageSource {
     /// Longer sources are cut here, as they stream in.
-    static let limit = 8 << 20
+    nonisolated static let limit = 8 << 20
 
     struct Fetched {
         var data: Data
         var contentType: String?
         var truncated: Bool
+        /// Not the page as it arrived: the page as it is now, as UTF-8.
+        var live = false
     }
 
     /// Fetches the page's address as the page would, and hands back its bytes.
@@ -64,25 +66,28 @@ enum PageSource {
         """
 
     static func page(for tab: BrowserTab, in webView: WKWebView) async -> SourcePage? {
+        guard let fetched = await fetch(webView) else { return nil }
+        return SourcePage(tabID: tab.id, url: webView.url, text: decode(fetched.data, contentType: fetched.contentType),
+                          truncated: fetched.truncated, live: fetched.live)
+    }
+
+    /// The page's bytes as they arrived (a local file's, read directly), up
+    /// to `limit`; else the page as it is now.
+    static func fetch(_ webView: WKWebView, limit: Int = limit) async -> Fetched? {
         guard let url = webView.url else { return nil }
-        if url.isFileURL, let fetched = read(url) {
-            return SourcePage(tabID: tab.id, url: url, text: decode(fetched.data, contentType: nil),
-                              truncated: fetched.truncated, live: false)
-        }
+        if url.isFileURL, let fetched = read(url, limit: limit) { return fetched }
         guard let found = try? await webView.callAsyncJavaScript(fetchScript, arguments: ["limit": limit],
                                                                  contentWorld: .defaultClient) as? [String: Any] else { return nil }
         if let bytes = found["bytes"] as? String, let data = Data(base64Encoded: bytes) {
-            return SourcePage(tabID: tab.id, url: url, text: decode(data, contentType: found["type"] as? String),
-                              truncated: found["truncated"] as? Bool ?? false, live: false)
+            return Fetched(data: data, contentType: found["type"] as? String, truncated: found["truncated"] as? Bool ?? false)
         }
         guard let live = found["live"] as? String else { return nil }
-        let cut = live.utf8.count > limit
-        return SourcePage(tabID: tab.id, url: url, text: cut ? String(live.utf8.prefix(limit)) ?? "" : live,
-                          truncated: cut, live: true)
+        let data = Data(live.utf8)
+        return Fetched(data: data.prefix(limit), contentType: "text/html; charset=utf-8", truncated: data.count > limit, live: true)
     }
 
     /// A local file the page shows, read up to the cap.
-    static func read(_ url: URL) -> Fetched? {
+    static func read(_ url: URL, limit: Int = limit) -> Fetched? {
         guard let handle = try? FileHandle(forReadingFrom: url), let data = try? handle.read(upToCount: limit + 1) else { return nil }
         try? handle.close()
         return Fetched(data: data.prefix(limit), contentType: nil, truncated: data.count > limit)

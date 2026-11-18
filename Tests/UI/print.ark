@@ -12,7 +12,7 @@ expect-has printedText "Flight HP 404, seat 12A"
 
 # The right-click menu on the page itself has it, after Reload.
 rightclickjs "#blank"
-expect-has menu "Reload | Print…"
+expect-has menu "Reload | Save Page As… | Print…"
 menupick "Print…"
 waitfor printed 2 5
 

@@ -37,6 +37,8 @@ enum DebugDriver {
     private static var eventNumber = 0
     private static var pressed = NSPoint.zero
     private static var printed: [URL] = []
+    /// The last file `saveas` wrote.
+    private static var saved: URL?
 
     /// While a script runs, printing makes a PDF in its data folder instead
     /// of showing the print sheet (see Browser.printPage).
@@ -373,6 +375,24 @@ enum DebugDriver {
             browser.newTab(url)
         case "reader":
             browser.toggleReader()
+        case "saveas":
+            // saveas webarchive|source|pdf: what Save As writes, into this run's
+            // data folder, without the panel.
+            let formats: [String: SaveFormat] = ["webarchive": .webArchive, "source": .pageSource, "pdf": .pdf]
+            guard let format = args.first.flatMap({ formats[$0] }), let tab = browser.pageTab, let webView = tab.webView,
+                  let data = ProcessInfo.processInfo.environment["ARK_DATA_DIR"] else { throw Failure("saveas webarchive|source|pdf") }
+            let folder = URL(fileURLWithPath: data).appendingPathComponent("saved", isDirectory: true)
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let file = folder.appendingPathComponent(Browser.fileName(for: tab) + "." + (format.type.preferredFilenameExtension ?? ""))
+            Task {
+                try? await browser.writePage(of: tab, webView: webView, as: format, to: file)
+                saved = file
+            }
+        case "cancelsheet":
+            // Dismisses the sheet over the main window (the save panel runs out
+            // of the app, so keys don't reach it).
+            guard let window, let sheet = window.attachedSheet else { throw Failure("no sheet") }
+            if let panel = sheet as? NSSavePanel { panel.cancel(nil) } else { window.endSheet(sheet, returnCode: .cancel) }
         case "openurl":
             // A link handed over by another app, the way macOS hands them.
             guard let url = args.first.flatMap(URL.init(string:)) else { throw Failure("openurl URL") }
@@ -466,6 +486,23 @@ enum DebugDriver {
         }
         if let key = NSApp.keyWindow, ours(key) { return key }
         return NSApp.windows.first(where: ours)
+    }
+
+    /// What a saved file says: a PDF's text, a web archive's page, a page's source.
+    private static func savedText(_ file: URL) -> String {
+        let text: String
+        switch file.pathExtension {
+        case "pdf":
+            text = PDFDocument(url: file)?.string ?? ""
+        case "webarchive":
+            let archive = (try? Data(contentsOf: file)).flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) } as? [String: Any]
+            let main = archive?["WebMainResource"] as? [String: Any]
+            let url = main?["WebResourceURL"] as? String ?? ""
+            text = url + " " + ((main?["WebResourceData"] as? Data).map { PageSource.decode($0, contentType: nil) } ?? "")
+        default:
+            text = (try? Data(contentsOf: file)).map { PageSource.decode($0, contentType: nil) } ?? ""
+        }
+        return text.replacingOccurrences(of: "\n", with: " ")
     }
 
     static func state() -> [String: String] {
@@ -564,6 +601,14 @@ enum DebugDriver {
         out["printed"] = "\(prints.count)"
         out["printedPages"] = prints.last.map { "\($0.pageCount)" } ?? "0"
         out["printedText"] = prints.last?.string?.replacingOccurrences(of: "\n", with: " ") ?? ""
+        out["saved"] = saved?.lastPathComponent ?? "none"
+        out["savedText"] = saved.map(savedText) ?? ""
+        // Page Source saves the bytes the server sent: the fixture's own.
+        if let saved, saved.pathExtension == "html", let page = browser.pageTab?.url,
+           let data = ProcessInfo.processInfo.environment["ARK_DATA_DIR"] {
+            let served = URL(fileURLWithPath: data).appendingPathComponent(page.lastPathComponent)
+            out["savedSameAsServed"] = "\(FileManager.default.contentsEqual(atPath: saved.path, andPath: served.path))"
+        }
         // A sheet over the main window: the print sheet, a save panel.
         out["sheetOpen"] = "\(window?.attachedSheet != nil)"
         out["buttons"] = (window?.standardWindowButton(.closeButton)?.isHidden ?? true) ? "hidden" : "shown"

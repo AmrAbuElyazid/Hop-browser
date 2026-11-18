@@ -45,9 +45,13 @@ struct ArkCommands: Commands {
                 .keyboardShortcut("t", modifiers: [.command, .shift])
         }
 
-        // ⌘P isn't reserved: a page with its own printing (a document
-        // editor) answers it first.
+        // Save Page As goes with Print: the File menu's save slot exists only
+        // in apps with documents. Neither shortcut is reserved, so a page with
+        // its own saving or printing (a document editor) answers it first.
         CommandGroup(replacing: .printItem) {
+            Button("Save Page As…") { browser.savePage() }
+                .keyboardShortcut("s", modifiers: [.command, .shift])
+                .disabled(browser.pageTab?.webView == nil)
             Button("Print…") { browser.printPage() }
                 .keyboardShortcut("p")
                 .disabled(browser.frontWebView == nil)

@@ -179,6 +179,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     func perform(_ command: PageView.PageCommand) {
         guard let browser, let tab, let webView else { return }
         switch command {
+        case .savePage: browser.savePage(tab)
         case .print: browser.printPage(webView, title: tab.displayTitle)
         case .viewSource: browser.toggleSource(for: tab)
         }

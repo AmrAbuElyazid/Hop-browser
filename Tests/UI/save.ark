@@ -1,0 +1,32 @@
+# Save As: the save panel, and what each format writes. Scripts write into
+# their data folder without the panel, which runs outside the app.
+activate
+call open "{web}/source.html"
+waitfor loading false 5
+wait 0.5
+key cmd+shift+s
+waitfor sheetOpen true 3
+call cancelsheet
+waitfor sheetOpen false 3
+# From the page's right-click menu too.
+rightclickjs "#blank"
+expect-has menu "Reload | Save Page As… | Print… | View Page Source"
+menupick "Save Page As…"
+waitfor sheetOpen true 3
+call cancelsheet
+waitfor sheetOpen false 3
+
+# A web archive: the page as it is now, its script's work included.
+call saveas webarchive
+waitfor saved "Source fixture.webarchive" 5
+expect-has savedText "/source.html"
+expect-has savedText "added by script"
+# Page Source: the very bytes the server sent.
+call saveas source
+waitfor saved "Source fixture.html" 5
+expect savedSameAsServed true
+expect-not savedText "added by script"
+# PDF: in pages, with the page's text.
+call saveas pdf
+waitfor saved "Source fixture.pdf" 8
+expect-has savedText "Café crème"
