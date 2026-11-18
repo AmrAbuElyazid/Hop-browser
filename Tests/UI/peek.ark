@@ -6,10 +6,13 @@ js "var a = document.createElement('a'); a.href = 'https://example.com/'; a.id =
 clickjs "#far" shift
 waitfor peek https://example.com/ 3
 expect selected "Ads fixture"
+# The page under it ignores the pointer: no hovers through the dimming.
+expect pointerIgnored true
 # ⌘W closes the peek, not the tab.
 key cmd+w
 expect peek none
 expect selected "Ads fixture"
+expect pointerIgnored false
 
 # Again, and keep it: it becomes a tab at the top of Today, already loaded.
 clickjs "#far" shift

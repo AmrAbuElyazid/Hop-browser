@@ -63,7 +63,11 @@ final class Browser {
     /// The Library (archive and history) is open.
     var showingLibrary = false
     /// A link open in Peek, over the page (see Browser+Peek).
-    var peek: BrowserTab?
+    var peek: BrowserTab? {
+        didSet { if (peek == nil) != (oldValue == nil) { coverPages(peek != nil) } }
+    }
+    /// The pages a peek covers, ignoring the pointer until it closes.
+    @ObservationIgnored var coveredPages = NSHashTable<WKWebView>.weakObjects()
     /// Little Ark windows' tabs, by window id (see Browser+Little).
     var littleTabs: [UUID: BrowserTab] = [:]
     /// The Little Ark window in front, whose page the page commands act on.

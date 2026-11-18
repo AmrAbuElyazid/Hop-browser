@@ -62,6 +62,15 @@ enum WebFactory {
         preferences.setValue(false, forKey: "backspaceKeyNavigationEnabled")
     }
 
+    /// Whether a page ignores the pointer moving over it: hovers, the
+    /// cursor. For a page under something else (a peek), which WebKit
+    /// otherwise keeps answering as if nothing covered it. Outside
+    /// WebKit's public interface, so asked for before use.
+    static func ignoresPointer(_ webView: WKWebView, _ ignores: Bool) {
+        guard webView.responds(to: NSSelectorFromString("_setIgnoresMouseMoveEvents:")) else { return }
+        webView.setValue(ignores, forKey: "ignoresMouseMoveEvents")
+    }
+
     static func load(_ url: URL, in webView: WKWebView) {
         if url.isFileURL {
             webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())

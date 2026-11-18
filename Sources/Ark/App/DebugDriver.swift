@@ -529,6 +529,7 @@ enum DebugDriver {
         out["reader"] = browser.reader.map { "\($0.title) | \($0.site) | \($0.byline)" } ?? "none"
         out["readerHTML"] = browser.reader?.html.replacingOccurrences(of: "\n", with: " ") ?? ""
         out["peek"] = browser.peek?.url?.absoluteString ?? "none"
+        out["pointerIgnored"] = browser.selectedTab?.webView.map { "\(($0.value(forKey: "ignoresMouseMoveEvents") as? Bool) ?? false)" } ?? "none"
         out["menu"] = PageView.openMenu?.items.map(\.title).filter { !$0.isEmpty }.joined(separator: " | ") ?? "none"
         out["announced"] = browser.downloads.announced.map { "\($0.filename) \($0.state)" } ?? "none"
         out["downloads"] = browser.downloads.items.map { "\($0.filename) \($0.state)" }.joined(separator: " | ")

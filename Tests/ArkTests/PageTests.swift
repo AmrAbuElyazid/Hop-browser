@@ -86,6 +86,22 @@ extension AllTests {
             #expect(page.configuration.preferences.value(forKey: "backspaceKeyNavigationEnabled") as? Bool == false)
         }
 
+        @Test func aPeekCoversThePageUnderIt() throws {
+            let browser = Scratch.browser()
+            let tab = browser.newTab(URL(string: "about:blank"))
+            let page = try #require(tab.webView)
+            func ignoring() -> Bool? { page.value(forKey: "ignoresMouseMoveEvents") as? Bool }
+            #expect(ignoring() == false)
+            browser.peek(URL(string: "about:blank#peek")!, from: tab)
+            #expect(ignoring() == true)
+            browser.closePeek()
+            #expect(ignoring() == false)
+            // Kept as a tab, it uncovers the page too.
+            browser.peek(URL(string: "about:blank#again")!, from: tab)
+            browser.keepPeek()
+            #expect(ignoring() == false)
+        }
+
         @Test func theMiddleButtonOpensBehindAndShiftInFront() {
             let browser = Scratch.browser()
             let page = browser.newTab(URL(string: "about:blank"))

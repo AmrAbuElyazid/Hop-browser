@@ -53,6 +53,21 @@ extension Browser {
         sleep(tab, keepingState: false)
     }
 
+    /// The pages on screen under a peek ignore the pointer while it's open:
+    /// WebKit would otherwise keep showing their hovers and cursors, for
+    /// pages a click doesn't reach.
+    func coverPages(_ covered: Bool) {
+        if covered {
+            for page in shownTabs(in: currentSpace).compactMap({ tabs[$0]?.webView }) {
+                WebFactory.ignoresPointer(page, true)
+                coveredPages.add(page)
+            }
+        } else {
+            coveredPages.allObjects.forEach { WebFactory.ignoresPointer($0, false) }
+            coveredPages.removeAllObjects()
+        }
+    }
+
     /// Whether a plain click in a pinned tab should peek: a web link to
     /// another site. Links within the site stay in the tab, so moving
     /// around Gmail or Notion is undisturbed.
