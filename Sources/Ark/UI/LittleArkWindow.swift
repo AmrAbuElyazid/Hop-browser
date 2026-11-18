@@ -59,6 +59,9 @@ struct LittleArkWindow: View {
             .background(KeyWindowWatch { key in
                 if key { browser.activeLittleID = id } else if browser.activeLittleID == id { browser.activeLittleID = nil }
             })
+            .background(WindowEventWatch(kinds: [.otherMouseDown, .otherMouseUp]) { event, _ in
+                MouseSideButtons.handle(event, browser: browser)
+            })
             .onDisappear { browser.closeLittle(id) }
         } else {
             Color.clear.onAppear { dismissWindow() }

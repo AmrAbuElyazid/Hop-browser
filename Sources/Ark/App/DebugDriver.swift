@@ -191,6 +191,15 @@ enum DebugDriver {
             try await Task.sleep(for: .milliseconds(30))
             mouse(.otherMouseUp, at: point)
             try await Task.sleep(for: .milliseconds(300))
+        case "sidebutton":
+            // sidebutton back|forward: a mouse's side button, over the page.
+            guard let webView = Browser.debugShared?.pageTab?.webView else { throw Failure("no page in front") }
+            let point = webView.convert(NSPoint(x: webView.bounds.midX, y: webView.bounds.midY), to: nil)
+            let button = try arg(0) == "back" ? 3 : 4
+            mouse(.otherMouseDown, at: point, button: button)
+            try await Task.sleep(for: .milliseconds(30))
+            mouse(.otherMouseUp, at: point, button: button)
+            try await Task.sleep(for: .milliseconds(300))
         case "deselect":
             // What the system's typing aids can do to a selection.
             guard let editor = window?.firstResponder as? NSTextView else { throw Failure("no field editing") }
@@ -208,13 +217,13 @@ enum DebugDriver {
         case "dump":
             for (name, value) in state().sorted(by: { $0.key < $1.key }) { log("  \(name) = \(value)") }
         case "expect":
-            let name = try arg(0), expected = try arg(1)
+            let name = try arg(0), expected = expand(try arg(1))
             let actual = state()[name] ?? "<none>"
             guard actual == expected else { throw Failure("\(name) is “\(actual)”, expected “\(expected)”") }
             log("ok \(name) = \(actual)")
         case "waitfor":
             // waitfor NAME VALUE [seconds]: for things that take a moment to appear.
-            let name = try arg(0), expected = try arg(1)
+            let name = try arg(0), expected = expand(try arg(1))
             let deadline = Date.now.addingTimeInterval(number(2, 2))
             while state()[name] != expected {
                 guard Date.now < deadline else { throw Failure("\(name) is “\(state()[name] ?? "<none>")”, waited for “\(expected)”") }
@@ -222,7 +231,7 @@ enum DebugDriver {
             }
             log("ok \(name) = \(expected)")
         case "clickjs":
-            // clickjs CSS-SELECTOR [shift|cmd|opt]: a real click on that element of the page in front.
+            // clickjs CSS-SELECTOR [shift|cmd|opt|cmdshift|middle]: a real click on that element of the page in front.
             guard let webView = Browser.debugShared?.pageTab?.webView else { throw Failure("no page in front") }
             let found = try await webView.callAsyncJavaScript(
                 "var e = document.querySelector(selector); if (!e) return null; var r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2];",
@@ -231,15 +240,18 @@ enum DebugDriver {
             let inView = NSPoint(x: found[0], y: webView.isFlipped ? found[1] : webView.bounds.height - found[1])
             let point = webView.convert(inView, to: nil)
             var flags: NSEvent.ModifierFlags = []
+            var kinds: (down: NSEvent.EventType, up: NSEvent.EventType) = (.leftMouseDown, .leftMouseUp)
             switch args.count > 1 ? args[1] : "" {
             case "shift": flags = .shift
             case "cmd": flags = .command
             case "opt": flags = .option
+            case "cmdshift": flags = [.command, .shift]
+            case "middle": kinds = (.otherMouseDown, .otherMouseUp)
             default: break
             }
-            mouse(.leftMouseDown, at: point, flags: flags)
+            mouse(kinds.down, at: point, flags: flags)
             try await Task.sleep(for: .milliseconds(40))
-            mouse(.leftMouseUp, at: point, flags: flags)
+            mouse(kinds.up, at: point, flags: flags)
             try await Task.sleep(for: .milliseconds(400))
         case "js":
             // js EXPRESSION: run in the page in front (counts as a click, as Ark's own scripts do).
@@ -260,7 +272,7 @@ enum DebugDriver {
             guard actual == expected else { throw Failure("\(expression) is “\(actual)”, expected “\(expected)”") }
             log("ok \(expression) = \(actual)")
         case "expect-has":
-            let name = try arg(0), expected = try arg(1)
+            let name = try arg(0), expected = expand(try arg(1))
             let actual = state()[name] ?? "<none>"
             guard actual.contains(expected) else { throw Failure("\(name) is “\(actual)”, expected it to contain “\(expected)”") }
             log("ok \(name) contains \(expected)")
@@ -319,10 +331,7 @@ enum DebugDriver {
         case "open":
             // {data} is this run's data folder, where the fixtures are;
             // {web} the local server drive.sh runs over it.
-            let data = ProcessInfo.processInfo.environment["ARK_DATA_DIR"] ?? ""
-            let web = "http://localhost:" + (ProcessInfo.processInfo.environment["ARK_TEST_PORT"] ?? "0")
-            guard let text = args.first?.replacingOccurrences(of: "{data}", with: data).replacingOccurrences(of: "{web}", with: web),
-                  let url = URL(string: text) else { throw Failure("open needs a URL") }
+            guard let text = args.first.map(expand), let url = URL(string: text) else { throw Failure("open needs a URL") }
             browser.newTab(url)
         case "reader":
             browser.toggleReader()
@@ -405,6 +414,14 @@ enum DebugDriver {
     // MARK: - What's on screen
 
     /// The window in front, or the first one there is.
+    /// {data} is this run's data folder, where the fixtures are; {web} the
+    /// local server drive.sh runs over it.
+    private static func expand(_ text: String) -> String {
+        let data = ProcessInfo.processInfo.environment["ARK_DATA_DIR"] ?? ""
+        let web = "http://localhost:" + (ProcessInfo.processInfo.environment["ARK_TEST_PORT"] ?? "0")
+        return text.replacingOccurrences(of: "{data}", with: data).replacingOccurrences(of: "{web}", with: web)
+    }
+
     private static var window: NSWindow? {
         func ours(_ window: NSWindow) -> Bool {
             window.isVisible && window.level == .normal && window.contentView != nil && !(window is NSPanel)
@@ -623,7 +640,8 @@ enum DebugDriver {
         return (codes[Character(character.lowercased())] ?? 0, String(character), false)
     }
 
-    private static func mouse(_ type: NSEvent.EventType, at point: NSPoint, count: Int = 1, flags: NSEvent.ModifierFlags = []) {
+    private static func mouse(_ type: NSEvent.EventType, at point: NSPoint, count: Int = 1, flags: NSEvent.ModifierFlags = [],
+                              button: Int = 2) {
         guard let window else { return }
         eventNumber += 1
         guard var event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: flags,
@@ -632,9 +650,9 @@ enum DebugDriver {
                                              eventNumber: eventNumber, clickCount: count,
                                              pressure: type == .leftMouseUp ? 0 : 1)
         else { return }
-        // The middle button is button 2, which an event made this way doesn't say.
+        // The middle button is button 2 (the side ones 3 and 4), which an event made this way doesn't say.
         if type == .otherMouseDown || type == .otherMouseUp, let cg = event.cgEvent {
-            cg.setIntegerValueField(.mouseEventButtonNumber, value: 2)
+            cg.setIntegerValueField(.mouseEventButtonNumber, value: Int64(button))
             event = NSEvent(cgEvent: cg) ?? event
         }
         send(event)

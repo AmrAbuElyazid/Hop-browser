@@ -75,18 +75,24 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         let scheme = url.scheme?.lowercased() ?? ""
         let clicked = action.navigationType == .linkActivated
 
-        // ⌘-click or middle-click: a background tab.
-        if clicked, action.modifierFlags.contains(.command) || action.buttonNumber == 2,
-           scheme == "http" || scheme == "https", let tab, let browser {
-            browser.openInBackground(url, from: tab)
-            return .cancel
-        }
-        // ⇧-click, or a pinned tab's link to another site: Peek.
-        if clicked, scheme == "http" || scheme == "https", action.targetFrame?.isMainFrame ?? true,
-           let tab, let browser, browser.peek !== tab, !browser.littleTabs.values.contains(where: { $0 === tab }),
-           action.modifierFlags.contains(.shift) || browser.peeksFromPin(url, in: tab, on: webView.url) {
-            browser.peek(url, from: tab)
-            return .cancel
+        if clicked, scheme == "http" || scheme == "https", let tab, let browser {
+            let click = LinkClick(buttons: action.buttonNumber, flags: action.modifierFlags)
+            switch click {
+            case .backgroundTab, .foregroundTab:
+                browser.openInNewTab(url, from: tab, background: click == .backgroundTab)
+                return .cancel
+            case .download:
+                return .download
+            case .peek, .plain:
+                // ⇧-click, or a pinned tab's link to another site: Peek.
+                // Not from a frame, a peek or a Little Ark window.
+                if action.targetFrame?.isMainFrame ?? true, browser.peek !== tab,
+                   !browser.littleTabs.values.contains(where: { $0 === tab }),
+                   click == .peek || browser.peeksFromPin(url, in: tab, on: webView.url) {
+                    browser.peek(url, from: tab)
+                    return .cancel
+                }
+            }
         }
         if ["http", "https", "about", "blob", "data", "file"].contains(scheme) {
             // The blocker on or off for where the page is going, before it
@@ -234,6 +240,27 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     private func present(_ alert: NSAlert, over webView: WKWebView) async -> NSApplication.ModalResponse {
         if let window = webView.window { return await alert.beginSheetModal(for: window) }
         return alert.runModal()
+    }
+}
+
+/// What a click on a link does, from its mouse button and keys, as in
+/// other browsers: ⌘ or the middle button, a tab behind the page (⇧ too:
+/// a tab in front); ⌥, a download; ⇧, a peek.
+enum LinkClick: Equatable {
+    case plain, backgroundTab, foregroundTab, download, peek
+
+    /// `buttons` as WebKit gives them: a mask, 1 for the main button, 4
+    /// for the middle one.
+    init(buttons: Int, flags: NSEvent.ModifierFlags) {
+        if flags.contains(.command) || buttons & 4 != 0 {
+            self = flags.contains(.shift) ? .foregroundTab : .backgroundTab
+        } else if flags.contains(.option) {
+            self = .download
+        } else if flags.contains(.shift) {
+            self = .peek
+        } else {
+            self = .plain
+        }
     }
 }
 

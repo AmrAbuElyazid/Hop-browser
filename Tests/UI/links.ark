@@ -1,0 +1,35 @@
+# Links open as in other browsers: the middle button and ⌘ behind the
+# page, ⇧⌘ in front; ⌫ never goes back; the mouse's side buttons do.
+activate
+call open "{web}/links.html"
+waitfor loading false 5
+wait 0.5
+
+# The middle button: a tab behind the page. Before, it went nowhere.
+clickjs "#child" middle
+wait 1
+expect selected "Links fixture"
+expect-has today "Popup child"
+# A link that opens a window too.
+clickjs "#blank" middle
+wait 1
+expect selected "Links fixture"
+expect-has today "Sign in fixture"
+# ⇧⌘: a tab in front.
+clickjs "#article" cmdshift
+wait 1
+expect-has selected "A Long Article"
+call select "Links fixture"
+wait 0.5
+
+# ⌫ outside a text field stays on the page.
+clickjs "#welcome"
+waitfor selectedURL "{web}/welcome.html" 4
+key delete
+wait 1
+expect selectedURL "{web}/welcome.html"
+# The side buttons go back and forward.
+sidebutton back
+waitfor selectedURL "{web}/links.html" 3
+sidebutton forward
+waitfor selectedURL "{web}/welcome.html" 3

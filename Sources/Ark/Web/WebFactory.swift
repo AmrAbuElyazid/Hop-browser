@@ -42,6 +42,7 @@ enum WebFactory {
         webView.allowsMagnification = true
         webView.isInspectable = true
         enableInspectElement(webView.configuration.preferences)
+        disableBackspaceNavigation(webView.configuration.preferences)
         FloatingVideo.allow(webView.configuration.preferences)
         return webView
     }
@@ -52,6 +53,13 @@ enum WebFactory {
     private static func enableInspectElement(_ preferences: WKPreferences) {
         guard preferences.responds(to: NSSelectorFromString("_setDeveloperExtrasEnabled:")) else { return }
         preferences.setValue(true, forKey: "developerExtrasEnabled")
+    }
+
+    /// WebKit goes back a page when ⌫ is pressed outside a text field,
+    /// which loses what you were on to a stray key. ⌘[ goes back.
+    private static func disableBackspaceNavigation(_ preferences: WKPreferences) {
+        guard preferences.responds(to: NSSelectorFromString("_setBackspaceKeyNavigationEnabled:")) else { return }
+        preferences.setValue(false, forKey: "backspaceKeyNavigationEnabled")
     }
 
     static func load(_ url: URL, in webView: WKWebView) {

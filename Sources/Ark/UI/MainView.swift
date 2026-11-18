@@ -45,6 +45,9 @@ struct MainView: View {
             if let switcher = browser.switcher { TabSwitcherView(switcher: switcher) }
         }
         .background(KeyWindowWatch { key in if key { Browser.front = browser } })
+        .background(WindowEventWatch(kinds: [.otherMouseDown, .otherMouseUp]) { event, _ in
+            MouseSideButtons.handle(event, browser: browser)
+        })
         .onAppear { if Browser.front == nil { Browser.front = browser } }
         .sheet(isPresented: $browser.creatingSpace) { SpaceEditor(space: nil) }
         .sheet(isPresented: $browser.importing) { ImportSheet() }
@@ -273,6 +276,20 @@ struct WindowEventWatch: NSViewRepresentable {
         weak var view: NSView?
         var handle: (NSEvent, NSWindow) -> Bool = { _, _ in false }
         var monitor: Any?
+    }
+}
+
+/// A mouse's side buttons go back and forward, as in other browsers.
+/// WebKit leaves them to the app.
+enum MouseSideButtons {
+    /// True if the event was one of them, and taken.
+    static func handle(_ event: NSEvent, browser: Browser) -> Bool {
+        guard event.buttonNumber == 3 || event.buttonNumber == 4 else { return false }
+        // Acted on when let go, as a click is; the press goes nowhere either.
+        if event.type == .otherMouseUp {
+            if event.buttonNumber == 3 { browser.goBack() } else { browser.goForward() }
+        }
+        return true
     }
 }
 

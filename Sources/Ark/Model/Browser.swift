@@ -397,10 +397,11 @@ final class Browser {
     /// A link from another app.
     func openExternal(_ url: URL) { newTab(url) }
 
-    /// ⌘-click: a new tab that loads without taking the focus.
-    func openInBackground(_ url: URL, from opener: BrowserTab) {
+    /// ⌘-click or the middle button: a new tab in the link's space, which
+    /// loads behind the page; with ⇧, in front.
+    func openInNewTab(_ url: URL, from opener: BrowserTab, background: Bool) {
         guard let space = space(opener.spaceID) else { return }
-        newTab(url, in: space, select: false)
+        newTab(url, in: space, select: !background)
     }
 
     /// A popup the page opened becomes a tab, keeping its link to its opener
