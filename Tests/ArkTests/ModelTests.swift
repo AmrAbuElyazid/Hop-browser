@@ -68,6 +68,24 @@ extension AllTests {
             #expect(browser.spaces.map(\.name) == names)
         }
 
+        /// Moving over again from a space of another profile still brings
+        /// Dia's main profile into the profile it went into the first time.
+        @Test func movingOverAgainKeepsItsProfile() throws {
+            let browser = Scratch.browser()
+            let bundle = ImportBundle(source: .dia, sidebar: ImportSource.dia.sidebar(),
+                                      history: ["Profile 2": Import.history(from: .dia, profile: "Profile 2")])
+            _ = browser.migrate(bundle)
+            let first = browser.currentSpace.profileID
+            let work = browser.createProfile(named: "Work")
+            _ = browser.createSpace(name: "Work", tint: .green, profileID: work.id)
+            _ = browser.migrate(bundle)
+            #expect(browser.importedProfiles["dia:Profile 2"] == first)
+            #expect(browser.history(for: work.id).completion(for: "noti") == nil)
+            #expect(browser.history(for: first).completion(for: "noti")?.text == "notion.so")
+            browser.saveNow()
+            #expect(Browser.load().importedProfiles["dia:Profile 2"] == first)
+        }
+
         /// A favorite moved to the pinned tabs, or a pin unpinned, isn't
         /// brought back as a second copy.
         @Test func movedTabsArentBroughtTwice() throws {
@@ -247,11 +265,13 @@ extension AllTests {
 
     @MainActor @Suite(.serialized) struct NightReviewRound2Tests {
         /// A Dia with a second profile holding only favorites and archived tabs.
-        func twoProfileDia() throws -> URL {
+        func twoProfileDia(sharedSpace: Bool = false) throws -> URL {
             let base = FileManager.default.temporaryDirectory.appendingPathComponent("ark-dia2-\(UUID().uuidString)")
             let users = base.appendingPathComponent("Dia/User Data")
-            for (profile, bar) in [("Default", [["type": "folder", "name": "Home", "children": [["type": "url", "name": "A", "url": "https://a.example/"]]]]),
-                                   ("Profile 3", [["type": "folder", "name": "Favorites", "children": [["type": "url", "name": "W", "url": "https://w.example/"]]]])] {
+            var second: [[String: Any]] = [["type": "folder", "name": "Favorites", "children": [["type": "url", "name": "W", "url": "https://w.example/"]]]]
+            if sharedSpace { second.append(["type": "folder", "name": "Home", "children": [["type": "url", "name": "B", "url": "https://b.example/"]]]) }
+            for (profile, bar) in [("Default", [["type": "folder", "name": "Home", "children": [["type": "url", "name": "A", "url": "https://a.example/"]]]] as [[String: Any]]),
+                                   ("Profile 3", second)] {
                 let folder = users.appendingPathComponent(profile)
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 FileManager.default.createFile(atPath: folder.appendingPathComponent("History").path, contents: Data())
@@ -265,6 +285,19 @@ extension AllTests {
                                           "id": ["profile": ["_0": "Profile 3"]]]]]
             try JSONSerialization.data(withJSONObject: archive).write(to: base.appendingPathComponent("Dia/StorableAutoArchive.json"))
             return base
+        }
+
+        /// Dia names a pinned tab's space, not its profile: with two profiles,
+        /// a space name both have, or a space with only pinned tabs, isn't guessed at.
+        @Test func diaPinnedTabsArentGuessedAcrossProfiles() throws {
+            ImportSource.testBase = try twoProfileDia(sharedSpace: true)
+            defer { ImportSource.testBase = ImportTests.fixtures }
+            let pinned = ["Home": [ArcSidebar.Item(title: "P", url: URL(string: "https://p.example/")!)],
+                          "Loose": [ArcSidebar.Item(title: "L", url: URL(string: "https://l.example/")!)]]
+            let sidebar = try #require(ImportSource.dia.sidebar(pinned: pinned))
+            #expect(sidebar.spaces.filter { $0.name == "Home" }.count == 2)
+            #expect(sidebar.spaces.allSatisfy { $0.favorites.isEmpty })
+            #expect(!sidebar.spaces.contains { $0.name == "Loose" })
         }
 
         /// N15, N5: a profile with only favorites, or only archived tabs, gets a space of its own.

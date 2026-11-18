@@ -234,7 +234,8 @@ nonisolated enum Import {
     nonisolated static func pageKey(_ url: URL) -> String {
         var host = url.host()?.lowercased() ?? ""
         if host.hasPrefix("www.") { host.removeFirst(4) }
-        let standard = url.port == nil || url.port == 443 || url.port == 80
+        let scheme = url.scheme?.lowercased()
+        let standard = url.port == nil || (scheme == "https" && url.port == 443) || (scheme == "http" && url.port == 80)
         var path = url.path()
         while path.hasSuffix("/") { path.removeLast() }
         return host + (standard ? "" : ":\(url.port!)") + path + (url.query().map { "?" + $0 } ?? "")
@@ -291,11 +292,16 @@ nonisolated enum Import {
             }
             spaces += mine
         }
-        // A space with pinned tabs but no folders or links of its own.
+        // Dia says which space a pinned tab is in, not which profile: a name
+        // two profiles' spaces share is left without them, rather than guessed.
+        let counts = Dictionary(spaces.map { ($0.name, 1) }, uniquingKeysWith: +)
+        for index in spaces.indices where counts[spaces[index].name] != 1 { spaces[index].favorites = [] }
+        // A space with pinned tabs but no folders or links of its own: its
+        // profile is known only when Dia has just one.
         let named = Set(spaces.map(\.name))
-        if let profile = source.profiles.first {
+        if source.profiles.count == 1, let profile = source.profiles.first {
             for (name, items) in pinned.sorted(by: { $0.key < $1.key }) where !named.contains(name) && !items.isEmpty {
-                spaces.append(.init(name: name, profile: spaces.first?.profile ?? profile, pinned: [], favorites: items))
+                spaces.append(.init(name: name, profile: profile, pinned: [], favorites: items))
             }
         }
         guard !spaces.isEmpty || !favorites.isEmpty else { return nil }

@@ -37,6 +37,7 @@ enum DiaScripting {
 
         // A Dia that has just started takes a moment to answer, and to open its window.
         for _ in 0..<30 {
+            if Task.isCancelled { return .unavailable }
             switch await permission() {
             case noErr:
                 if let found = ask() { return .found(found) }

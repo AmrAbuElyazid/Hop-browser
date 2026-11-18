@@ -328,6 +328,7 @@ final class PasskeysHandler: NSObject, WKScriptMessageHandlerWithReply {
                 case .failure(let name): request.answer(nil, name.rawValue)
                 }
             }
+            ceremony.wantsCredProps = (options["extensions"] as? [String: Any])?["credProps"] as? Bool == true
             request.ceremony = ceremony
             ceremony.start()
         }
@@ -455,6 +456,8 @@ final class PasskeyCeremony: NSObject, ASAuthorizationControllerDelegate, ASAuth
 
     private let controller: ASAuthorizationController
     private weak var window: NSWindow?
+    /// The page asked whether a new credential is discoverable.
+    var wantsCredProps = false
     /// Called once, whatever happens; the page waits on it.
     private var done: ((Outcome) -> Void)?
 
@@ -501,8 +504,9 @@ final class PasskeyCeremony: NSObject, ASAuthorizationControllerDelegate, ASAuth
             ]
             if let data = parsed?.authenticatorData { response["authenticatorData"] = Base64URL.encode(data) }
             if let key = parsed?.publicKey { response["publicKey"] = Base64URL.encode(key) }
-            reply = ["id": Base64URL.encode(made.credentialID), "authenticatorAttachment": attachment(platform),
-                     "response": response, "extensions": ["credProps": ["rk": platform]]]
+            reply = ["id": Base64URL.encode(made.credentialID), "authenticatorAttachment": attachment(platform), "response": response]
+            // Apple's passkeys are always discoverable; what a security key did isn't reported, so nothing's said.
+            if platform && wantsCredProps { reply?["extensions"] = ["credProps": ["rk": true]] }
         case let used as ASAuthorizationPublicKeyCredentialAssertion:
             guard let data = used.rawAuthenticatorData, let signature = used.signature else { break }
             var response: [String: Any] = [

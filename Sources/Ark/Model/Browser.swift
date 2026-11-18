@@ -44,6 +44,8 @@ final class Browser {
     }
     /// Per-site choices: blocker, zoom, camera and microphone.
     var sites: [String: SitePrefs]
+    /// Which Ark profile each browser profile was brought into ("dia:Profile 2").
+    @ObservationIgnored var importedProfiles: [String: UUID] = [:]
 
     // On screen right now; never saved.
     var commandBar: CommandBarMode?
@@ -224,6 +226,7 @@ final class Browser {
         self.archive = snapshot.archive
         self.settings = snapshot.settings
         self.sites = (snapshot.sites ?? [:]).filter { !$0.key.isEmpty && !$0.value.isEmpty }
+        self.importedProfiles = (snapshot.importedProfiles ?? [:]).filter { profileIDs.contains($0.value) }
         start()
         #if DEBUG
         if isPrivate { Browser.debugPrivate = self } else { Browser.debugShared = self }
@@ -1180,7 +1183,8 @@ final class Browser {
         let snapshot = Snapshot(profiles: profiles, spaces: spaces.map(\.record), tabs: tabs.values.map(\.record),
                                 currentSpaceID: currentSpaceID, archive: archive, settings: settings,
                                 pendingRemovals: pendingRemovals.isEmpty ? nil : Array(pendingRemovals),
-                                sites: sites.isEmpty ? nil : sites)
+                                sites: sites.isEmpty ? nil : sites,
+                                importedProfiles: importedProfiles.isEmpty ? nil : importedProfiles)
         guard let data = try? JSONEncoder().encode(snapshot) else { return }
         Store.write(data, to: Store.stateURL)
     }

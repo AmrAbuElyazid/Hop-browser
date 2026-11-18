@@ -120,7 +120,9 @@ nonisolated struct Snapshot: Codable, Sendable {
     var sites: [String: SitePrefs]?
     /// Favorites as older versions kept them: per profile, by profile id.
     /// Read once and given to spaces; never written now.
-    var favorites: [String: [UUID]]?
+    var favorites: [String: [UUID]]? = nil
+    /// Which Ark profile each browser profile was brought into.
+    var importedProfiles: [String: UUID]? = nil
 }
 
 // MARK: - Settings

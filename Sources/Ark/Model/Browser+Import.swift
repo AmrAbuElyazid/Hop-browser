@@ -38,13 +38,17 @@ struct ImportBundle {
     nonisolated static func read(_ source: ImportSource, sidebar: Bool, history: Bool, archive: Bool,
                                  passwords: Bool = false, cookies: Bool = false) async -> ImportBundle {
         // Dia's pinned tabs aren't in its files: Dia is asked for them.
+        // Cancelled (the sheet's Cancel), it stops at the next step, and
+        // above all before asking macOS for the key.
         let diaPinned = sidebar && source == .dia ? await DiaScripting.pinnedTabs() : nil
+        if Task.isCancelled { return ImportBundle(source: source) }
         let pinned: [String: [ArcSidebar.Item]] = if case .found(let found)? = diaPinned { found } else { [:] }
         let sidebarData = sidebar ? await MainActor.run { source.sidebar(pinned: pinned) } : nil
         let icons = sidebarData.map { ImportIcons.read(source, hosts: ImportIcons.hosts(in: $0)) } ?? [:]
         let profiles = await MainActor.run { source.profiles }
         let pages = history ? Dictionary(uniqueKeysWithValues: profiles.map { ($0, Import.history(from: source, profile: $0)) }) : [:]
         let archived = archive ? await MainActor.run { Import.archive(from: source) } : []
+        if Task.isCancelled { return ImportBundle(source: source) }
         // Asks macOS for the browser's key, once: you'll be asked to allow it.
         let key = passwords || cookies ? ImportPasswords.key(for: source) : nil
         let found: (logins: [ImportedLogin], undecrypted: Int) = passwords ? ImportPasswords.read(source, key: key) : ([], 0)
@@ -69,11 +73,17 @@ extension Browser {
         let source = bundle.source
         let names = source.profileNames()
         let primary = Self.primaryProfile(of: source, among: Array(Set((bundle.sidebar?.spaces.map(\.profile) ?? []) + bundle.history.keys)))
+        /// The Ark profile a source profile goes into: the one it went into
+        /// before, if it still exists, so moving over again from another
+        /// space doesn't pour its sign-ins into that space's profile.
         func profileID(_ folder: String) -> UUID {
-            if folder == primary { return currentSpace.profileID }
+            let key = "\(source.rawValue.lowercased()):\(folder)"
+            if let known = importedProfiles[key], profiles.contains(where: { $0.id == known }) { return known }
             let name = names[folder] ?? folder
-            if let existing = profiles.first(where: { $0.name == name }) { return existing.id }
-            return createProfile(named: name).id
+            let chosen = folder == primary ? currentSpace.profileID
+                : profiles.first(where: { $0.name == name })?.id ?? createProfile(named: name).id
+            importedProfiles[key] = chosen
+            return chosen
         }
         let emptyStart = spaces.count == 1 && currentSpace.allTabIDs.isEmpty ? currentSpace : nil
 
