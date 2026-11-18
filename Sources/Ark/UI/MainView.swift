@@ -35,7 +35,7 @@ struct MainView: View {
         .background(WindowButtons(visible: browser.sidebarVisible || browser.sidebarPeeking))
         .ignoresSafeArea()
         .overlay {
-            // A Little Ark window in front shows its own.
+            // A Little Hop window in front shows its own.
             if let mode = browser.commandBar, browser.activeLittleID == nil {
                 CommandBar(mode: mode, initialText: mode == .editCurrent ? browser.pageTab?.url?.absoluteString ?? "" : "")
                     .id(mode)

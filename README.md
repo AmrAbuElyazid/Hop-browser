@@ -1,18 +1,18 @@
-# Ark
+# Hop
 
 A small, fast browser for macOS 26, built on the WebKit engine that ships with macOS. It's organized the way Arc was: a sidebar of tabs, spaces with their own profiles, pinned tabs in nested folders, and unpinned tabs that archive themselves.
 
-Working name. Rename before sharing it publicly: "Ark" sounds like Arc, a trademark of The Browser Company.
+The code still calls itself Ark, its working name (the Swift package, its folders and types); the app is Hop.
 
 ## Build and run
 
 Requires macOS 26 and Xcode 26 (Swift 6.2 or later).
 
 ```
-Scripts/build.sh          # build/Ark.app, signed with your Apple Development certificate
-Scripts/build.sh run      # build, quit any running Ark, open the new one
+Scripts/build.sh          # build/Hop.app, signed with your Apple Development certificate
+Scripts/build.sh run      # build, quit any running Hop, open the new one
 Scripts/build.sh release  # optimized build
-Scripts/build.sh install  # optimized build, copied to ~/Applications/Ark.app and opened
+Scripts/build.sh install  # optimized build, copied to ~/Applications/Hop.app and opened
 ```
 
 Use `install` for the copy you browse with: `build/` is rebuilt by every test run.
@@ -23,8 +23,8 @@ Use `install` for the copy you browse with: `build/` is rebuilt by every test ru
 (`com.apple.developer.web-browser.public-key-credential`, requested at
 developer.apple.com/contact/request/macos-browsers-passkeys). Once it's granted,
 make a provisioning profile for the bundle id with it (Developer ID for
-`com.amrabuelyazid.ark`) and save it as
-`~/Library/Developer/Ark/<bundle id>.provisionprofile`, or point `ARK_PROFILE`
+`sh.amr.hop`) and save it as
+`~/Library/Developer/Hop/<bundle id>.provisionprofile`, or point `ARK_PROFILE`
 at it. The build embeds it and signs with the entitlement (with Developer ID for
 a Developer ID profile); without one, passkeys stay off and pages get WebKit's
 own WebAuthn.
@@ -39,7 +39,7 @@ swift test                      # logic that needs no screen
 ARK_REAL_DATA=1 swift test      # also read this Mac's Dia and Arc data, and time a real-sized session
 ```
 
-The UI scripts need an unlocked screen. Each script in `Tests/UI` plays real key presses, clicks and drags into Ark's window and checks what happened: what has the keyboard, what the command bar offers, where a dragged tab ended up. Ark comes to the front for a few seconds per script, runs on a throwaway copy of `Tests/Fixtures`, and quits; your real data is never touched. `Scripts/drive.sh` with no arguments lists the script commands (including `snapshot` to save a picture of the window). Nothing needs screen-recording or accessibility permission, and release builds don't contain the driver.
+The UI scripts need an unlocked screen. Each script in `Tests/UI` plays real key presses, clicks and drags into Hop's window and checks what happened: what has the keyboard, what the command bar offers, where a dragged tab ended up. Hop comes to the front for a few seconds per script, runs on a throwaway copy of `Tests/Fixtures`, and quits; your real data is never touched. `Scripts/drive.sh` with no arguments lists the script commands (including `snapshot` to save a picture of the window). Nothing needs screen-recording or accessibility permission, and release builds don't contain the driver.
 
 `Scripts/snapshot.sh /tmp/shot.png [commandbar|find] [DATA_DIR]` saves a single picture of the window without a script.
 
@@ -55,12 +55,12 @@ The UI scripts need an unlocked screen. Each script in `Tests/UI` plays real key
 | `⇧⌘R` Reader · `⇧⌘P` float the video | ⇧-click a link to Peek at it |
 | `⌃Tab` back to the last tab (hold ⌃ for more) | `⌘Y` Library · `⇧⌘N` private window |
 
-Middle-click a tab to close it. Links open as in other browsers: middle-click or ⌘-click opens a tab behind the page (add ⇧ for one in front), ⌥-click downloads, and right-click offers a new tab, a new window (a Little Ark window) or a private window. A mouse's side buttons go back and forward; ⌫ never does. Right-click a page for Inspect Element. Double-click the top of the sidebar (or the window's margin) to zoom the window, or whatever System Settings › Desktop & Dock sets a title bar's double-click to do.
+Middle-click a tab to close it. Links open as in other browsers: middle-click or ⌘-click opens a tab behind the page (add ⇧ for one in front), ⌥-click downloads, and right-click offers a new tab, a new window (a Little Hop window) or a private window. A mouse's side buttons go back and forward; ⌫ never does. Right-click a page for Inspect Element. Double-click the top of the sidebar (or the window's margin) to zoom the window, or whatever System Settings › Desktop & Dock sets a title bar's double-click to do.
 
-- **Moving over**: File › Move Over from Dia or Arc rebuilds your sidebar: Dia's spaces (the folders of its bookmarks bar, nested as they were) with their pinned tabs as favorites (asked from Dia itself, which macOS checks with you), Arc's spaces, pinned tabs, folders and favorites, plus history, archived tabs, passwords and sign-ins (cookies). Moving over again only adds what's new. With more than one Ark profile, the sheet asks which one the browser's main profile goes into, and remembers. Your other browser is left as it was.
+- **Moving over**: File › Move Over from Dia or Arc rebuilds your sidebar: Dia's spaces (the folders of its bookmarks bar, nested as they were) with their pinned tabs as favorites (asked from Dia itself, which macOS checks with you), Arc's spaces, pinned tabs, folders and favorites, plus history, archived tabs, passwords and sign-ins (cookies). Moving over again only adds what's new. With more than one Hop profile, the sheet asks which one the browser's main profile goes into, and remembers. Your other browser is left as it was.
 - **Favorites**: the icons above the pinned tabs, each space's own (as in Dia). Right-click a tab › Add to Favorites; drag icons to reorder.
 - **Going back**: closing a tab goes back to the one you were on before, and ⌃Tab walks back through the tabs you've used. Neither ever opens a tab you haven't: an imported bookmark stays asleep until you click it.
-- **Little Ark**: a link from another app opens in a small window; "Open in Ark" (`⌘O`) moves it into the main window. Off in Settings › General.
+- **Little Hop**: a link from another app opens in a small window; "Open in Hop" (`⌘O`) moves it into the main window. Off in Settings › General.
 - **Command bar**: besides addresses and searches, it runs commands: type "archive", "split", "reader", "library", "private"…
 - **Library** (`⌘Y`): archived tabs and history, by day. Double-click to reopen; clear history for the last hour, today or all.
 - **Pinned tabs** stay until you remove them. Closing one unloads it and sends it back to its pinned page. Right-click for more.
@@ -74,8 +74,8 @@ Middle-click a tab to close it. Links open as in other browsers: middle-click or
 - **Spaces**: swipe two fingers across the sidebar to move between them.
 - **Private windows** (`⇧⌘N`): site data kept only in memory, no history, nothing saved; closing the window (or `⌘W` once it's empty) leaves nothing. Each private window is a session of its own.
 - **Downloads** go to your Downloads folder. A card in the window's corner shows each one's progress, then lets you open it or show it in Finder; the Downloads button keeps the list.
-- **Passkeys and security keys**, once Ark is built with Apple's entitlement (see Build and run): a site's request opens macOS's passkey sheet. Ark checks the request against the page's real origin. Passkeys in sign-in fields' autofill aren't offered.
-- **Passwords**: Ark offers to save a password when you sign in, and to fill it when you focus that site's sign-in form (it fills only when you choose). They live in your login Keychain; Settings › Passwords lists them.
+- **Passkeys and security keys**, once Hop is built with Apple's entitlement (see Build and run): a site's request opens macOS's passkey sheet. Hop checks the request against the page's real origin. Passkeys in sign-in fields' autofill aren't offered.
+- **Passwords**: Hop offers to save a password when you sign in, and to fill it when you focus that site's sign-in form (it fills only when you choose). They live in your login Keychain; Settings › Passwords lists them.
 - **Site settings**: click the lock in the address pill to turn the blocker off for a site, reset its zoom (remembered per site), allow or block its camera, microphone and location, or clear its cookies and data.
 - **Command bar**: typing a site's first letters fills in one you visit often, with the added part selected; keep typing to replace it, or press Return to go. Turn it off in Settings › General.
 - **Unpinned tabs** sit under New Tab and archive after 12 hours unused (adjustable in Settings). Archived tabs come back from the command bar or the Library.
@@ -86,21 +86,21 @@ Middle-click a tab to close it. Links open as in other browsers: middle-click or
 
 | What | Where |
 |---|---|
-| Spaces, tabs, folders, archive, settings | `~/Library/Application Support/Ark/state.json` |
-| History, one file per profile | `~/Library/Application Support/Ark/history-<profile>.json` |
+| Spaces, tabs, folders, archive, settings | `~/Library/Application Support/Hop/state.json` |
+| History, one file per profile | `~/Library/Application Support/Hop/history-<profile>.json` |
 | Cookies and site data, per profile | WebKit's own store for the app |
-| Site icons | `~/Library/Caches/com.amrabuelyazid.ark/favicons` |
+| Site icons | `~/Library/Caches/sh.amr.hop/favicons` |
 
-## What Ark connects to
+## What Hop connects to
 
-Ark itself makes no connections beyond these. There's no telemetry, no analytics, and no account.
+Hop itself makes no connections beyond these. There's no telemetry, no analytics, and no account.
 
 - **The pages you open**, and whatever those pages load.
 - **Site icons**, fetched over https from the site you're visiting (or have pinned, for pins brought over from another browser), without cookies, at most once a week per site.
 - **Your search engine**, when you search. While you type in the command bar, what you've typed is also sent to it for suggestions, without cookies; addresses with a scheme (`https://…`), local files and `localhost` aren't. Turn suggestions off in Settings › General.
 - **Apple's fraudulent-website check**, which WebKit provides, as in Safari.
 
-The ad and tracker blocker's list is built into Ark; it downloads nothing. Imports read Arc's and Dia's files on this Mac and send nothing anywhere. Passwords stay in your Keychain.
+The ad and tracker blocker's list is built into Hop; it downloads nothing. Imports read Arc's and Dia's files on this Mac and send nothing anywhere. Passwords stay in your Keychain.
 
 ## Plan
 

@@ -1,9 +1,9 @@
 import SwiftUI
 import WebKit
 
-/// Little Ark, as Arc's Little Arc: a link opened from another app (a chat,
+/// Little Hop, as Arc's Little Arc: a link opened from another app (a chat,
 /// mail) comes up in a small window of its own instead of piling into a
-/// space. "Open in Ark" moves it into the main window, loaded as it is;
+/// space. "Open in Hop" moves it into the main window, loaded as it is;
 /// closing the small window lets it go. Its page uses the current space's
 /// profile, so it's signed in as you are there.
 extension Browser {

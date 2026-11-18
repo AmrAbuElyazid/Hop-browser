@@ -142,7 +142,7 @@ nonisolated struct AppSettings: Codable, Equatable, Sendable {
     /// A pinned tab's links to other sites open in Peek, as in Arc.
     var peekFromPins = true
     var readerFontSize = 19
-    /// Links from other apps open in a small window (Little Ark), as in Arc.
+    /// Links from other apps open in a small window (Little Hop), as in Arc.
     var littleArk = true
 
     static let narrowestSidebar: Double = 220

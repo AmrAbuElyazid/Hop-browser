@@ -44,7 +44,7 @@ struct ImportSheet: View {
                         ForEach(browser.profiles) { Text($0.name).tag(Optional($0.id)) }
                     }
                     .disabled(working || result != nil)
-                    Text("\(source.rawValue)’s main profile, with its sign-ins and history, goes into this one. Its other profiles go into Ark profiles of the same name.")
+                    Text("\(source.rawValue)’s main profile, with its sign-ins and history, goes into this one. Its other profiles go into Hop profiles of the same name.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -59,7 +59,7 @@ struct ImportSheet: View {
                 .disabled(source == .arc && counts?.spaces == 0 && counts?.favorites == 0)
                 Toggle(isOn: $takeHistory) {
                     Text("History")
-                    Text("Helps the address bar complete sites you visit. Each \(source.rawValue) profile’s history goes to the matching Ark profile.")
+                    Text("Helps the address bar complete sites you visit. Each \(source.rawValue) profile’s history goes to the matching Hop profile.")
                 }
                 Toggle(isOn: $takeArchive) {
                     Text("Archived tabs")
@@ -68,7 +68,7 @@ struct ImportSheet: View {
                 .disabled(counts?.archived == 0)
                 Toggle(isOn: $takePasswords) {
                     Text("Passwords")
-                    Text(counts.map { "\($0.passwords) saved. macOS will ask you to let Ark read \(source.rawValue)’s password key; they go into your Keychain for Ark." } ?? "Reading…")
+                    Text(counts.map { "\($0.passwords) saved. macOS will ask you to let Hop read \(source.rawValue)’s password key; they go into your Keychain for Hop." } ?? "Reading…")
                 }
                 .disabled(counts?.passwords == 0)
                 Toggle(isOn: $takeCookies) {
@@ -116,7 +116,7 @@ struct ImportSheet: View {
         case .arc:
             "\(counts.spaces) spaces with \(counts.pinned) pinned tabs, and \(counts.favorites) favorites, which each of their profile’s spaces gets."
         case .dia:
-            "\(counts.spaces) spaces with \(counts.pinned) links in folders. Each space’s pinned tabs become its favorites: Ark asks Dia for them, opening it hidden if needed, and macOS asks you to allow that."
+            "\(counts.spaces) spaces with \(counts.pinned) links in folders. Each space’s pinned tabs become its favorites: Hop asks Dia for them, opening it hidden if needed, and macOS asks you to allow that."
         }
     }
 
@@ -159,7 +159,7 @@ struct ImportSheet: View {
         var text = parts.isEmpty ? "Nothing new to bring over." : "Brought over " + parts.joined(separator: ", ") + "."
         switch result.pinnedMissed {
         case .notAllowed?:
-            text += " Dia’s pinned tabs need your OK: allow Ark under System Settings › Privacy & Security › Automation, then move over again."
+            text += " Dia’s pinned tabs need your OK: allow Hop under System Settings › Privacy & Security › Automation, then move over again."
         case .unavailable?:
             text += " Dia didn’t answer, so its pinned tabs didn’t come: open a Dia window and move over again."
         default: break

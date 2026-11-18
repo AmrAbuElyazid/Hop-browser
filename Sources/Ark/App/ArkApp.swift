@@ -12,7 +12,7 @@ struct ArkApp: App {
     }
 
     var body: some Scene {
-        Window("Ark", id: "main") {
+        Window("Hop", id: "main") {
             MainView()
                 .environment(browser)
                 .frame(minWidth: 760, minHeight: 480)
@@ -35,7 +35,7 @@ struct ArkApp: App {
         .handlesExternalEvents(matching: [])
         .restorationBehavior(.disabled)
 
-        WindowGroup("Little Ark", id: "little", for: UUID.self) { $id in
+        WindowGroup("Little Hop", id: "little", for: UUID.self) { $id in
             LittleArkWindow(id: id)
                 .environment(browser)
                 .frame(minWidth: 420, minHeight: 300)
@@ -75,7 +75,7 @@ struct PrivateWindow: View {
     }
 }
 
-/// A link from another app: in a Little Ark window, or as a new tab.
+/// A link from another app: in a Little Hop window, or as a new tab.
 struct OpensExternalLinks: ViewModifier {
     let browser: Browser
     @Environment(\.openWindow) private var openWindow

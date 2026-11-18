@@ -68,9 +68,9 @@ final class Browser {
     }
     /// The pages a peek covers, ignoring the pointer until it closes.
     @ObservationIgnored var coveredPages = NSHashTable<WKWebView>.weakObjects()
-    /// Little Ark windows' tabs, by window id (see Browser+Little).
+    /// Little Hop windows' tabs, by window id (see Browser+Little).
     var littleTabs: [UUID: BrowserTab] = [:]
-    /// The Little Ark window in front, whose page the page commands act on.
+    /// The Little Hop window in front, whose page the page commands act on.
     var activeLittleID: UUID?
     /// ⌃Tab held: the recent tabs and the one chosen (see Browser+Switcher).
     var switcher: Switcher?
@@ -90,7 +90,7 @@ final class Browser {
     var sidebarDragging = false
     /// Cookies brought over from another browser, still going into WebKit.
     @ObservationIgnored var cookieImport: Task<Void, Never>?
-    /// Opens Ark's other windows (Little Ark, private); its window sets it.
+    /// Opens Ark's other windows (Little Hop, private); its window sets it.
     @ObservationIgnored var openWindow: OpenWindowAction?
     /// The window this browser shows in, once it has been in front.
     @ObservationIgnored weak var window: NSWindow?
@@ -281,7 +281,7 @@ final class Browser {
 
     // MARK: - Lookups
 
-    /// Every page with a tab: the window's tabs, a peek, Little Ark windows'.
+    /// Every page with a tab: the window's tabs, a peek, Little Hop windows'.
     var allPages: [BrowserTab] { Array(tabs.values) + [peek].compactMap { $0 } + Array(littleTabs.values) }
 
     var currentSpace: Space { space(currentSpaceID) ?? spaces[0] }
@@ -499,7 +499,7 @@ final class Browser {
 
     func closeSelected() {
         if commandBar != nil { commandBar = nil; return }
-        // The Little Ark window in front comes first; a peek in the main window waits.
+        // The Little Hop window in front comes first; a peek in the main window waits.
         if let little = activeLittleID {
             NSApp.keyWindow?.performClose(nil)
             return closeLittle(little)
@@ -738,7 +738,7 @@ final class Browser {
         space.tint = tint
         if space.profileID != profileID {
             // Its pages were signed in under the old profile; they come back under the new one.
-            // A peek or a Little Ark window from the space goes too: it still
+            // A peek or a Little Hop window from the space goes too: it still
             // has the old profile's sign-ins.
             if peek?.spaceID == space.id { closePeek() }
             for (id, tab) in littleTabs where tab.spaceID == space.id { closeLittle(id) }
@@ -816,7 +816,7 @@ final class Browser {
                 }
                 WKWebsiteDataStore.remove(forIdentifier: id) { [weak self] error in
                     if let error {
-                        NSLog("Ark: a deleted profile's data is still in use; will retry (%@)", error.localizedDescription)
+                        NSLog("Hop: a deleted profile's data is still in use; will retry (%@)", error.localizedDescription)
                         return
                     }
                     self?.pendingRemovals.remove(id)
@@ -1032,7 +1032,7 @@ final class Browser {
         if let webView = tab.webView { webView.reload() } else { wake(tab) }
     }
 
-    /// The tab an article in Reader came from: a window's tab, a Little Ark
+    /// The tab an article in Reader came from: a window's tab, a Little Hop
     /// window's, or the peek, whichever it is.
     func readerTab(_ id: UUID) -> BrowserTab? {
         tabs[id] ?? littleTabs[id] ?? (peek?.id == id ? peek : nil)

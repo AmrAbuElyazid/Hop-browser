@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// A Little Ark window: one page, a slim bar, and a way into the main window.
+/// A Little Hop window: one page, a slim bar, and a way into the main window.
 struct LittleArkWindow: View {
     @Environment(Browser.self) private var browser
     @Environment(\.dismissWindow) private var dismissWindow
@@ -25,7 +25,7 @@ struct LittleArkWindow: View {
                         openWindow(id: "main")
                         dismissWindow()
                     } label: {
-                        Label("Open in Ark", systemImage: "arrow.up.left.and.arrow.down.right").font(.system(size: 12))
+                        Label("Open in Hop", systemImage: "arrow.up.left.and.arrow.down.right").font(.system(size: 12))
                     }
                     .buttonStyle(.glass)
                     .keyboardShortcut("o", modifiers: [.command])

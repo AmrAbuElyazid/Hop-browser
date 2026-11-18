@@ -1,6 +1,6 @@
 #!/bin/bash
-# Debug builds only. Launches build/Ark.app on a throwaway data folder, saves a
-# picture of its window, then quits it. Your real Ark data is never touched.
+# Debug builds only. Launches build/Hop.app on a throwaway data folder, saves a
+# picture of its window, then quits it. Your real Hop data is never touched.
 #
 #   Scripts/snapshot.sh OUT.png [commandbar|find] [DATA_DIR]
 #
@@ -15,7 +15,7 @@ mkdir -p "$DATA"
 rm -f "$OUT"
 
 ARK_DATA_DIR="$DATA" ARK_SNAPSHOT="$OUT" ARK_SNAPSHOT_SHOW="$SHOW" ARK_SNAPSHOT_DELAY="${ARK_SNAPSHOT_DELAY:-5}" \
-  build/Ark.app/Contents/MacOS/Ark >"$DATA/log.txt" 2>&1 &
+  build/Hop.app/Contents/MacOS/Hop >"$DATA/log.txt" 2>&1 &
 PID=$!
 for _ in $(seq 1 80); do [[ -s "$OUT" ]] && break; sleep 0.25; done
 kill "$PID" 2>/dev/null || true

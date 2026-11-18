@@ -1,4 +1,4 @@
-# Little Ark: a link from another app opens in a small window.
+# Little Hop: a link from another app opens in a small window.
 activate
 expect windows 1
 call openurl "https://example.com/"
@@ -7,8 +7,8 @@ expect windows 2
 expect littleTabs "https://example.com/"
 expect today "Wikipedia | Example Domain | Hacker News"
 # It's in front, taking keys (not the main window Ark brought forward).
-expect keyWindow "Little Ark"
-# "Open in Ark" moves it to the main window's Today.
+expect keyWindow "Little Hop"
+# "Open in Hop" moves it to the main window's Today.
 click little-keep
 wait 1
 expect littleTabs ""

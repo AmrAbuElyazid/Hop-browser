@@ -76,7 +76,7 @@ struct PasswordsSettings: View {
             Section {
                 TextField("Search", text: $search)
                 if list.isEmpty {
-                    Text(accounts.isEmpty ? "No saved passwords yet. Ark offers to save one when you sign in to a site."
+                    Text(accounts.isEmpty ? "No saved passwords yet. Hop offers to save one when you sign in to a site."
                                           : "Nothing matches.")
                         .foregroundStyle(.secondary)
                 }
@@ -100,7 +100,7 @@ struct PasswordsSettings: View {
                     }
                 }
             } footer: {
-                Text("Kept in your login Keychain, readable only by Ark. Nothing leaves this Mac.")
+                Text("Kept in your login Keychain, readable only by Hop. Nothing leaves this Mac.")
                     .foregroundStyle(.secondary)
             }
         }

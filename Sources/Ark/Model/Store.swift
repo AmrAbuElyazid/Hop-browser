@@ -1,11 +1,11 @@
 import Foundation
 
-/// Where Ark keeps things: ~/Library/Application Support/Ark for what matters,
+/// Where Hop keeps things: ~/Library/Application Support/Hop for what matters,
 /// ~/Library/Caches for what can be fetched again.
 enum Store {
     /// Where your data lives in a normal run.
     static let realFolder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("Ark", isDirectory: true)
+        .appendingPathComponent("Hop", isDirectory: true)
 
     static let folder: URL = {
         var base = realFolder
@@ -21,7 +21,7 @@ enum Store {
 
     static let caches: URL = {
         var base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent(Bundle.main.bundleIdentifier ?? "com.amrabuelyazid.ark", isDirectory: true)
+            .appendingPathComponent(Bundle.main.bundleIdentifier ?? "sh.amr.hop", isDirectory: true)
         #if DEBUG
         // Test runs (unit tests have no bundle id of Ark's) keep theirs with their data.
         if let other = ProcessInfo.processInfo.environment["ARK_DATA_DIR"] {
@@ -54,7 +54,7 @@ enum Store {
         do {
             try data.write(to: url, options: .atomic)
         } catch {
-            NSLog("Ark: couldn't save %@: %@", url.lastPathComponent, error.localizedDescription)
+            NSLog("Hop: couldn't save %@: %@", url.lastPathComponent, error.localizedDescription)
         }
     }
 

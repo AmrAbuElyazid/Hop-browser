@@ -3,7 +3,7 @@ import WebKit
 
 /// Every page's view. It puts Ark's choices into WebKit's right-click menu:
 /// WebKit offers "Open Link in New Window", which in Ark opens a tab, so it
-/// says "New Tab", and a link also gets a real window (a Little Ark window;
+/// says "New Tab", and a link also gets a real window (a Little Hop window;
 /// from a private window, another private window) and a private window.
 final class PageView: WKWebView {
     /// Where a link picked from the right-click menu opens.

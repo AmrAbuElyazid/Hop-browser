@@ -40,8 +40,8 @@ struct GeneralSettings: View {
                 Text("A playing video moves to picture in picture as you leave its tab, and back when you return. ⇧⌘P floats one by hand.")
             }
             Toggle(isOn: $browser.settings.littleArk) {
-                Text("Open links from other apps in Little Ark")
-                Text("A small window of their own; “Open in Ark” moves one into the main window.")
+                Text("Open links from other apps in Little Hop")
+                Text("A small window of their own; “Open in Hop” moves one into the main window.")
             }
             Toggle(isOn: $browser.settings.peekFromPins) {
                 Text("Open pinned tabs’ links to other sites in Peek")

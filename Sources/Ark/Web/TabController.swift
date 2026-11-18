@@ -85,7 +85,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
                 return .download
             case .peek, .plain:
                 // ⇧-click, or a pinned tab's link to another site: Peek.
-                // Not from a frame, a peek or a Little Ark window.
+                // Not from a frame, a peek or a Little Hop window.
                 if action.targetFrame?.isMainFrame ?? true, browser.peek !== tab,
                    !browser.littleTabs.values.contains(where: { $0 === tab }),
                    click == .peek || browser.peeksFromPin(url, in: tab, on: webView.url) {

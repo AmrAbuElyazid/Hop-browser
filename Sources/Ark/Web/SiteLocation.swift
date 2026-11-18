@@ -120,7 +120,7 @@ final class SiteLocation {
         guard !explained, let window = NSApp.keyWindow else { return }
         explained = true
         let alert = NSAlert()
-        alert.messageText = "macOS isn’t sharing your location with Ark"
+        alert.messageText = "macOS isn’t sharing your location with Hop"
         alert.informativeText = "Turn it on in System Settings › Privacy & Security › Location Services."
         alert.beginSheetModal(for: window)
     }

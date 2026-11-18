@@ -424,11 +424,11 @@ enum DebugDriver {
             try? await Task.sleep(for: .milliseconds(50))
         }
         guard NSApp.keyWindow !== window else {
-            log("(Ark lost the front and got it back)")
+            log("(Hop lost the front and got it back)")
             return
         }
         let front = NSWorkspace.shared.frontmostApplication?.localizedName ?? "another app"
-        log("STOPPED: Ark can't come to the front while \(front) is in use. Run again from the app that starts the test, without using other apps meanwhile.")
+        log("STOPPED: Hop can't come to the front while \(front) is in use. Run again from the app that starts the test, without using other apps meanwhile.")
         exit(3)
     }
 

@@ -484,7 +484,7 @@ extension AllTests {
             #expect(reloaded.currentSpace.favorites == [tab.id])
         }
 
-        /// N11: deleting a space lets its Little Ark windows go.
+        /// N11: deleting a space lets its Little Hop windows go.
         @Test func deletingASpaceClosesItsLittleArk() {
             let browser = Scratch.browser()
             let work = browser.createSpace(name: "Work", tint: .green, profileID: browser.currentSpace.profileID)
@@ -494,7 +494,7 @@ extension AllTests {
             #expect(browser.littleTab(id) == nil)
         }
 
-        /// N18: ⌘W in Little Ark closes it, not a peek in the main window.
+        /// N18: ⌘W in Little Hop closes it, not a peek in the main window.
         @Test func closeGoesToLittleArkFirst() {
             let browser = Scratch.browser()
             let opener = browser.newTab(URL(string: "https://example.org/")!)
@@ -522,7 +522,7 @@ extension AllTests {
             #expect(tab.webView == nil)
         }
 
-        /// N20: tab actions aren't offered from a Little Ark window.
+        /// N20: tab actions aren't offered from a Little Hop window.
         @Test func littleArkOffersNoMainTabActions() {
             let browser = Scratch.browser()
             _ = browser.newTab(URL(string: "https://example.org/")!)

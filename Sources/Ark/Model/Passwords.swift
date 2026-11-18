@@ -10,14 +10,15 @@ struct Credential: Identifiable, Hashable {
     var id: String { host + "\n" + username }
 }
 
-/// Ark's passwords, in the login Keychain: one generic password item per
-/// site and name, readable only by Ark's signed app. Nothing is kept in
-/// Ark's own files, and nothing leaves the Mac.
+/// Hop's passwords, in the login Keychain: one generic password item per
+/// site and name, readable only by Hop's signed app. Nothing is kept in
+/// Hop's own files, and nothing leaves the Mac.
 enum Passwords {
-    /// Marks Ark's items, so listing them never touches another app's.
-    /// Test runs keep theirs apart under other names.
-    private static let kind = testing ? "Ark test password" : "Ark password"
-    private static let prefix = testing ? "arktest:" : "ark:"
+    /// Marks Hop's items, so listing them never touches another app's.
+    /// Test runs keep theirs apart under other names, unchanged since
+    /// the app was called Ark.
+    private static let kind = testing ? "Ark test password" : "Hop password"
+    private static let prefix = testing ? "arktest:" : "hop:"
 
     #if DEBUG
     /// Set by unit tests before they touch the Keychain at all.
@@ -85,7 +86,7 @@ enum Passwords {
         guard update == errSecItemNotFound else { return false }
         var item = query
         item[kSecValueData as String] = data
-        item[kSecAttrLabel as String] = "Ark — \(credential.host)"
+        item[kSecAttrLabel as String] = "Hop — \(credential.host)"
         return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
     }
 

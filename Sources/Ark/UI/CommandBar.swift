@@ -188,7 +188,7 @@ struct CommandBar: View {
             panel(items: items,
                   // What's left of the window below the field, so the list scrolls instead of running off it.
                   room: max(120, geometry.size.height - 110 - 54 - 40),
-                  // As wide as fits, up to 640 (a Little Ark window can be narrow).
+                  // As wide as fits, up to 640 (a Little Hop window can be narrow).
                   width: min(640, max(280, geometry.size.width - 40)))
         }
         .onAppear {
@@ -276,7 +276,7 @@ struct CommandBar: View {
     }
 
     private func run(_ item: CommandItem) {
-        // From a Little Ark window, anything opening or choosing a tab of the
+        // From a Little Hop window, anything opening or choosing a tab of the
         // main window brings that window forward, where it happens.
         let opensInMain: Bool = switch item.kind {
         case .tab, .archived: true

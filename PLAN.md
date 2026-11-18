@@ -1,6 +1,8 @@
-# Ark: plan
+# Hop: plan
 
 A small, fast WebKit browser for macOS 26, organized the way Arc was: a sidebar, spaces, pinned tabs in nested folders, and unpinned tabs that archive themselves.
+
+Named Hop on 2026-11-18 (bundle id `sh.amr.hop`, from the amr.sh domain). Its working name was Ark, which the code still uses; earlier entries here say Ark.
 
 ## Ground rules (lessons from auditing Search)
 
@@ -61,7 +63,7 @@ A small, fast WebKit browser for macOS 26, organized the way Arc was: a sidebar,
 Each item is its own commit. The screen locked overnight, so the UI scripts (Tests/UI) are written for each feature but run in the morning; logic is checked headlessly (`swift test`) as it goes. The user's Dia and Arc data serve as read-only test material, copied to /tmp, never into the repo.
 - [x] Favorites row: icons above the pinned tabs, shared by the spaces of a profile (Arc's and Dia's favorites land here)
 - [x] Migrators the user runs: Dia (bookmarks bar = its sidebar: Favorites folder, one folder per space; history; auto-archive) and Arc (spaces, pins, favorites, space icons, history); checked against a copy of the real data
-- [x] Little Ark: links from other apps open in a small window, with a button to move them into the main window
+- [x] Little Hop: links from other apps open in a small window, with a button to move them into the main window
 - [x] ⌃Tab switches to the most recent tab (hold ⌃ to go further back); the command bar runs commands too
 - [x] Library: browse archived tabs and history
 - [x] Real-size check: launch, drag, search and memory with a real-sized migrated session
@@ -79,7 +81,7 @@ Each item is its own commit. The screen locked overnight, so the UI scripts (Tes
 
 ### Everyday browser behavior, 2026-11-18 (the user's second batch)
 - [x] Links as in other browsers: the middle button and ⌘ open a tab behind the page, ⇧ with either a tab in front, ⌥ downloads. The middle button did nothing: WebKit gives buttons as a mask (middle = 4), not AppKit's numbers
-- [x] The right-click menu says "Open Link in New Tab" for WebKit's "New Window" (a tab, behind the page), and adds "Open Link in New Window" (a Little Ark window; from a private window, another private window) and "Open Link in Private Window". Images, videos and frames say "New Tab" too
+- [x] The right-click menu says "Open Link in New Tab" for WebKit's "New Window" (a tab, behind the page), and adds "Open Link in New Window" (a Little Hop window; from a private window, another private window) and "Open Link in Private Window". Images, videos and frames say "New Tab" too
 - [x] "Download Linked File" and "Download Image" start downloads (WebKit hands them over through a delegate method Ark didn't answer, so they never began)
 - [x] A download shows a card in the window's corner: progress, then done (click to open, or show in Finder) or failed; the Dock's Downloads stack bounces. UI test runs download into their own folder
 - [x] ⌫ outside a text field no longer goes back (WebKit's default); the mouse's side buttons go back and forward
@@ -93,10 +95,10 @@ WebKit's own page menu already has Back, Forward, Reload and Inspect Element. St
 - Cast… (AirPlay): WebKit plays video over AirPlay already; a whole-tab cast needs screen mirroring, so this may be a pointer to Control Center
 - Translate to English: macOS's Translation framework on the page's text, as Safari does (WebKit's own "Translate" item covers a selection only)
 - View Page Source (⌥⌘U): the original response, fetched again from the cache, in a read-only tab
-- More windows of the main kind (⌘N), as in Arc, each with its own tabs over the same spaces. "Open Link in New Window" uses Little Ark until then
+- More windows of the main kind (⌘N), as in Arc, each with its own tabs over the same spaces. "Open Link in New Window" uses Little Hop until then
 
 ### Follow-ups from review (minor)
-- Reader opened in a Little Ark window can show over the main window when that comes forward (N23)
+- Reader opened in a Little Hop window can show over the main window when that comes forward (N23)
 - [x] Sidebar controls (back/forward, site settings) read the selected tab while their actions go to an open Peek; use one target for both
 - [x] ⇧⌘P in Peek floats the tab underneath's video instead of the peek's
 - [x] A failed Keychain save closes the offer silently; keep it open with an error

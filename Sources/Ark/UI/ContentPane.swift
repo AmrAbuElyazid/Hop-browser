@@ -30,7 +30,7 @@ struct ContentPane: View {
             if let peek = browser.peek {
                 PeekCard(tab: peek)
             }
-            // A Little Ark window in front shows these itself.
+            // A Little Hop window in front shows these itself.
             if let page = browser.reader, browser.activeLittleID == nil {
                 ReaderCard(page: page)
             }
@@ -127,7 +127,7 @@ struct EmptyTabView: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            Text("Ark")
+            Text("Hop")
                 .font(.system(size: 44, weight: .semibold, design: .rounded))
                 .foregroundStyle(.quaternary)
             Button { browser.showCommandBar(.newTab) } label: {
