@@ -103,6 +103,19 @@ extension AllTests {
             print("Icons: \(bundle.icons.count) from Dia; favorites with an icon: \(browser.spaces.flatMap(\.favorites).filter { browser.tabs[$0]?.favicon != nil }.count)")
         }
 
+        /// Opt-in: moving over from the real Arc into a fresh Ark. Counts only.
+        @Test(.enabled(if: ProcessInfo.processInfo.environment["ARK_REAL_DATA"] == "1"))
+        @MainActor func realArcIntoFreshArk() async {
+            let browser = Scratch.browser()
+            ImportSource.testBase = nil
+            defer { ImportSource.testBase = Self.fixtures }
+            let bundle = await ImportBundle.read(.arc, sidebar: true, history: false, archive: true)
+            let result = browser.migrate(bundle)
+            print("Arc: +\(result.spaces) spaces, +\(result.tabs) pinned, +\(result.favorites) favorites, +\(result.archived) archived, \(bundle.icons.count) icons; " +
+                  "\(browser.spaces.map { "\($0.favorites.count)/\($0.pinned.tabIDs.count)" }), profiles \(browser.profiles.count)")
+            #expect(browser.tabs.values.allSatisfy { !$0.isAwake })
+        }
+
         /// Opt-in: asks the real Dia for its pinned tabs (Dia must be running,
         /// and macOS may ask to allow it). Prints counts only.
         @Test(.enabled(if: ProcessInfo.processInfo.environment["ARK_REAL_DATA"] == "1"))
