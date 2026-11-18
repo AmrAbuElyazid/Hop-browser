@@ -31,6 +31,16 @@ cp "$BIN" "$APP/Contents/MacOS/Hop"
 VERSION="$(tr -d '[:space:]' < VERSION)"
 sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$(date +%Y%m%d%H%M)/" \
     -e "s/__BUNDLE_ID__/$BUNDLE_ID/" -e "s/__NAME__/$NAME/" Resources/Info.plist > "$APP/Contents/Info.plist"
+# The icon is an Icon Composer document (open Resources/AppIcon.icon in Icon
+# Composer to change it). actool renders it into the asset catalog macOS 26
+# draws icons from, with an .icns beside it.
+if ! icon_log=$(xcrun actool Resources/AppIcon.icon --compile "$APP/Contents/Resources" \
+    --platform macosx --minimum-deployment-target 26.0 --app-icon AppIcon \
+    --output-partial-info-plist build/AppIcon-info.plist \
+    --errors --warnings --output-format human-readable-text 2>&1); then
+  echo "$icon_log" >&2
+  exit 1
+fi
 
 IDENTITY="${ARK_SIGN_IDENTITY:-Apple Development}"
 # Passkeys need Apple's web browser passkey entitlement, which only counts

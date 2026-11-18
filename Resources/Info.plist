@@ -6,6 +6,9 @@
   <key>CFBundleName</key><string>__NAME__</string>
   <key>CFBundleDisplayName</key><string>__NAME__</string>
   <key>CFBundleExecutable</key><string>Hop</string>
+  <!-- Compiled from Resources/AppIcon.icon by Scripts/build.sh. -->
+  <key>CFBundleIconName</key><string>AppIcon</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>__VERSION__</string>
   <key>CFBundleVersion</key><string>__BUILD__</string>

@@ -19,6 +19,9 @@ Use `install` for the copy you browse with: `build/` is rebuilt by every test ru
 
 `ARK_SIGN_IDENTITY` picks another certificate.
 
+The app icon is `Resources/AppIcon.icon`, an Icon Composer document (Icon
+Composer comes with Xcode); the build compiles it with `actool`.
+
 **Passkeys** need Apple's web browser passkey entitlement
 (`com.apple.developer.web-browser.public-key-credential`, requested at
 developer.apple.com/contact/request/macos-browsers-passkeys). Once it's granted,
