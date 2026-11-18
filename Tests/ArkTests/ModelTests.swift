@@ -108,6 +108,21 @@ extension AllTests {
             #expect(browser.history(for: work.id).completion(for: "noti") == nil)
         }
 
+        /// Moving over again into another profile makes its spaces there,
+        /// rather than adding to the ones signed in as the first profile.
+        @Test func anotherDestinationGetsItsOwnSpaces() throws {
+            let browser = Scratch.browser()
+            let bundle = ImportBundle(source: .dia, sidebar: ImportSource.dia.sidebar())
+            _ = browser.migrate(bundle)
+            let first = try #require(browser.spaces.first { $0.name == "MySpace" })
+            let work = browser.createProfile(named: "Work")
+            let again = browser.migrate(bundle, into: work.id)
+            #expect(again.spaces == 1)
+            let there = try #require(browser.spaces.first { $0.profileID == work.id && $0.source == first.source })
+            #expect(there.favorites.count == 2)
+            #expect(first.profileID != work.id)
+        }
+
         /// A first move-over doesn't go into another profile because a space
         /// there happens to share a name and a page.
         @Test func firstMoveOverIgnoresLookalikes() throws {

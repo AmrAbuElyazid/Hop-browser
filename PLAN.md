@@ -75,6 +75,8 @@ Each item is its own commit. The screen locked overnight, so the UI scripts (Tes
 - [x] Site icons for what comes over: from the browser's own icon cache (Chromium's Favicons file), then from what a site's home page names (notion.so's icon isn't at /favicon.ico)
 - [x] Dia's pinned tabs (the rest of its icon grid) come over as each space's favorites. Dia keeps them in an encrypted database, so Ark asks Dia over AppleScript (opening it hidden if needed); checked against the real Dia: 12 icons for MySpace, in order
 
+- [x] Sol review loop over the day's work (5 rounds: 20 findings, 19 fixed, 1 declined: unspecified SameSite stays WebKit's default rather than Lax)
+
 ### Follow-ups from review (minor)
 - Reader opened in a Little Ark window can show over the main window when that comes forward (N23)
 - [x] Sidebar controls (back/forward, site settings) read the selected tab while their actions go to an open Peek; use one target for both

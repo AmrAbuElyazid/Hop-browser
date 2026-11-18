@@ -115,7 +115,9 @@ extension Browser {
                 // Brought over before (known by where it came from, or, for one
                 // brought over before Ark noted that, by name and profile):
                 // what's new is added to it, nothing twice.
-                let before = spaces.first(where: { $0.source == origin })
+                // Into the profile it's going to now: a space it left in another
+                // profile stays there, signed in as it was, and a new one is made.
+                let before = spaces.first(where: { $0.source == origin && $0.profileID == profile })
                     ?? spaces.first(where: { $0.source == nil && $0.name == imported.name && $0.profileID == profile && $0 !== emptyStart })
                 // Pages the space had before this, in any list and wherever you've moved them since.
                 var known = Set((before?.allTabIDs ?? []).compactMap { tabs[$0].flatMap { ($0.pinnedURL ?? $0.url).map(Import.pageKey) } })
