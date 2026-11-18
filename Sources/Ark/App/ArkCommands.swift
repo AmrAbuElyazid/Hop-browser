@@ -13,6 +13,16 @@ struct ArkCommands: Commands {
     /// Menu commands act on the window in front.
     private var browser: Browser { focused ?? main }
 
+    /// ⌘W: in a browser's window, its page in front; any other window
+    /// (Settings) just closes, instead of taking a tab from the main one.
+    private func closeTabOrWindow() {
+        guard let key = NSApp.keyWindow else { return browser.closeSelected() }
+        // A sheet over the window (Library, Move Over): not the tab behind it.
+        if key.sheetParent != nil { return }
+        if focused != nil || key === main.window || main.activeLittleID != nil { return browser.closeSelected() }
+        key.performClose(nil)
+    }
+
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
             Button("New Tab") { browser.showCommandBar(.newTab) }
@@ -29,7 +39,7 @@ struct ArkCommands: Commands {
             Button("Move Over from Dia or Arc…") { main.importing = true }
                 .disabled(browser.isPrivate)
             Divider()
-            Button("Close Tab") { browser.closeSelected() }
+            Button("Close Tab") { closeTabOrWindow() }
                 .keyboardShortcut("w")
             Button("Reopen Closed Tab") { browser.reopenClosed() }
                 .keyboardShortcut("t", modifiers: [.command, .shift])

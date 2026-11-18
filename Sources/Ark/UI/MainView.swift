@@ -45,7 +45,11 @@ struct MainView: View {
         .overlay {
             if let switcher = browser.switcher { TabSwitcherView(switcher: switcher) }
         }
-        .background(KeyWindowWatch { key in if key { Browser.front = browser } })
+        .background(KeyWindowWatch { key in
+            guard key else { return }
+            Browser.front = browser
+            browser.window = NSApp.keyWindow
+        })
         .background(WindowEventWatch(kinds: [.otherMouseDown, .otherMouseUp]) { event, _ in
             MouseSideButtons.handle(event, browser: browser)
         })

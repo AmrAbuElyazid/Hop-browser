@@ -88,6 +88,8 @@ final class Browser {
     @ObservationIgnored var cookieImport: Task<Void, Never>?
     /// Opens Ark's other windows (Little Ark, private); its window sets it.
     @ObservationIgnored var openWindow: OpenWindowAction?
+    /// The window this browser shows in, once it has been in front.
+    @ObservationIgnored weak var window: NSWindow?
     /// Links waiting for the private window opened for them, by its id.
     static var privateLinks: [UUID: URL] = [:]
 
@@ -499,7 +501,10 @@ final class Browser {
             return closeLittle(little)
         }
         if peek != nil { return closePeek() }
-        if let tab = selectedTab { close(tab) }
+        if let tab = selectedTab { return close(tab) }
+        // An empty private window closes, as an empty window does elsewhere.
+        // The main window stays: it's where everything is.
+        if isPrivate, let window = window ?? NSApp.keyWindow, window.isKeyWindow { window.performClose(nil) }
     }
 
     /// Removes a pinned tab for good.

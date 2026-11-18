@@ -22,3 +22,10 @@ expect mainTabs 6
 call closewindow
 expect windows 1
 expect privateTabs ""
+# ⌘W in an empty private window closes it (it used to do nothing).
+key cmd+shift+n
+wait 1
+expect windows 2
+key cmd+w
+wait 1
+expect windows 1
