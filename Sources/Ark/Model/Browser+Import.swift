@@ -65,41 +65,30 @@ extension Browser {
     /// before), pinned tabs and folders as they were, icons into each
     /// space's favorites, history into the matching profile, archived tabs
     /// into the archive. The browser's main profile goes into the profile
-    /// you use now; another into an Ark profile of the same name, made if
-    /// needed. An untouched, empty starting space is tidied away. Nothing
+    /// you use now (or `destination`, chosen in the sheet), and again on
+    /// later move-overs; another into an Ark profile of the same name, made
+    /// if needed. An untouched, empty starting space is tidied away. Nothing
     /// is added twice, so moving over again only brings what's new.
-    func migrate(_ bundle: ImportBundle) -> ImportResult {
+    func migrate(_ bundle: ImportBundle, into destination: UUID? = nil) -> ImportResult {
         var result = ImportResult()
         let source = bundle.source
         let names = source.profileNames()
-        let primary = Self.primaryProfile(of: source, among: Array(Set((bundle.sidebar?.spaces.map(\.profile) ?? []) + bundle.history.keys)))
+        let primary = Self.primaryProfile(of: source, among: Array(Set((bundle.sidebar?.spaces.map(\.profile) ?? []) + bundle.history.keys + bundle.cookies.keys)))
         /// The Ark profile a source profile goes into: the one it went into
         /// before, if it still exists, so moving over again from another
         /// space doesn't pour its sign-ins into that space's profile.
         func profileID(_ folder: String) -> UUID {
-            let key = "\(source.rawValue.lowercased()):\(folder)"
+            let key = Self.importKey(source, folder)
+            if folder == primary, let destination, profiles.contains(where: { $0.id == destination }) {
+                importedProfiles[key] = destination
+                return destination
+            }
             if let known = importedProfiles[key], profiles.contains(where: { $0.id == known }) { return known }
             let name = names[folder] ?? folder
             let chosen = folder == primary ? currentSpace.profileID
                 : profiles.first(where: { $0.name == name })?.id ?? createProfile(named: name).id
             importedProfiles[key] = chosen
             return chosen
-        }
-        // Moved over before Ark noted where things went: a space here with an
-        // imported space's name and some of its pages shows which profile
-        // that source profile went into, when it's just the one.
-        if let sidebar = bundle.sidebar {
-            var seen: [String: Set<UUID>] = [:]
-            for imported in sidebar.spaces where importedProfiles["\(source.rawValue.lowercased()):\(imported.profile)"] == nil {
-                let pages = Set((ArcSidebar.pages(imported.pinned) + sidebar.favorites(of: imported).map(\.url)).map(Import.pageKey))
-                for space in spaces where space.source == nil && space.name == imported.name {
-                    let mine = Set(space.allTabIDs.compactMap { tabs[$0].flatMap { ($0.pinnedURL ?? $0.url).map(Import.pageKey) } })
-                    if !mine.isDisjoint(with: pages) { seen[imported.profile, default: []].insert(space.profileID) }
-                }
-            }
-            for (folder, found) in seen where found.count == 1 {
-                importedProfiles["\(source.rawValue.lowercased()):\(folder)"] = found.first
-            }
         }
         let emptyStart = spaces.count == 1 && currentSpace.allTabIDs.isEmpty ? currentSpace : nil
 
@@ -214,6 +203,18 @@ extension Browser {
         }
         scheduleSave()
         return result
+    }
+
+    static func importKey(_ source: ImportSource, _ folder: String) -> String {
+        "\(source.rawValue.lowercased()):\(folder)"
+    }
+
+    /// Where the source's main profile would go now, for the sheet to show:
+    /// where it went before, or the profile you're using.
+    func destination(for source: ImportSource) -> UUID {
+        let key = Self.importKey(source, Self.primaryProfile(of: source, among: []))
+        if let known = importedProfiles[key], profiles.contains(where: { $0.id == known }) { return known }
+        return currentSpace.profileID
     }
 
     /// The source's profile that maps to the one you use now: its only

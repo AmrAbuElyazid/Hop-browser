@@ -86,9 +86,10 @@ extension AllTests {
             #expect(Browser.load().importedProfiles["dia:Profile 2"] == first)
         }
 
-        /// The same, for a move-over from before Ark noted where things went:
-        /// the space it made, with the same pages, shows which profile.
-        @Test func olderMoveOversKeepTheirProfile() throws {
+        /// A move-over from before Ark noted where things went, run again
+        /// from another profile's space: the profile chosen in the sheet gets
+        /// it, and the space it made before is found there.
+        @Test func olderMoveOversGoWhereYouSay() throws {
             let browser = Scratch.browser()
             let bundle = ImportBundle(source: .dia, sidebar: ImportSource.dia.sidebar(),
                                       history: ["Profile 2": Import.history(from: .dia, profile: "Profile 2")])
@@ -99,10 +100,29 @@ extension AllTests {
             browser.spaces.forEach { $0.source = nil }
             let work = browser.createProfile(named: "Work")
             _ = browser.createSpace(name: "Work", tint: .green, profileID: work.id)
-            let again = browser.migrate(bundle)
+            #expect(browser.destination(for: .dia) == work.id)   // nothing known: the profile you're in
+            let again = browser.migrate(bundle, into: first)
             #expect(again.spaces == 0)
             #expect(browser.importedProfiles["dia:Profile 2"] == first)
+            #expect(browser.destination(for: .dia) == first)
             #expect(browser.history(for: work.id).completion(for: "noti") == nil)
+        }
+
+        /// A first move-over doesn't go into another profile because a space
+        /// there happens to share a name and a page.
+        @Test func firstMoveOverIgnoresLookalikes() throws {
+            let browser = Scratch.browser()
+            let mine = browser.currentSpace.profileID
+            let work = browser.createProfile(named: "Work")
+            let lookalike = browser.createSpace(name: "MySpace", tint: .green, profileID: work.id)
+            let tab = browser.newTab(URL(string: "https://news.ycombinator.com/")!, in: lookalike)
+            browser.togglePin(tab)
+            browser.switchToSpace(browser.spaces[0])
+            _ = browser.migrate(ImportBundle(source: .dia, sidebar: ImportSource.dia.sidebar(),
+                                             history: ["Profile 2": Import.history(from: .dia, profile: "Profile 2")]))
+            #expect(browser.spaces.filter { $0.name.hasPrefix("MySpace") }.count == 2)
+            #expect(browser.history(for: work.id).completion(for: "noti") == nil)
+            #expect(browser.history(for: mine).completion(for: "noti")?.text == "notion.so")
         }
 
         /// A pinned tab you closed meanwhile (a popup's opener, say) isn't woken when the tab in front goes.

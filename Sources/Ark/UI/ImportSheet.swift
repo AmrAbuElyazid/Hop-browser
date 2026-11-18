@@ -14,6 +14,8 @@ struct ImportSheet: View {
     @State private var takeCookies = true
     @State private var working = false
     @State private var job: Task<Void, Never>?
+    /// The Ark profile the source's main profile goes into, when there's a choice.
+    @State private var destination: UUID?
     @State private var result: ImportResult?
     @State private var preview: Preview?
 
@@ -35,6 +37,18 @@ struct ImportSheet: View {
                 }
                 .pickerStyle(.segmented)
                 .disabled(working || result != nil)
+
+                if browser.profiles.count > 1 {
+                    // Its sign-ins and history go with it: asked, not guessed.
+                    Picker("Into profile", selection: $destination) {
+                        ForEach(browser.profiles) { Text($0.name).tag(Optional($0.id)) }
+                    }
+                    .disabled(working || result != nil)
+                    Text("\(source.rawValue)’s main profile, with its sign-ins and history, goes into this one. Its other profiles go into Ark profiles of the same name.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
 
                 let counts = preview?.source == source ? preview : nil
                 Toggle(isOn: $takeSidebar) {
@@ -91,7 +105,10 @@ struct ImportSheet: View {
         }
         .padding(20)
         .frame(width: 460)
-        .task(id: source) { preview = Self.count(source) }
+        .task(id: source) {
+            destination = browser.destination(for: source)
+            preview = Self.count(source)
+        }
     }
 
     private func sidebarCaption(_ counts: Preview) -> String {
@@ -115,11 +132,12 @@ struct ImportSheet: View {
         working = true
         let source = source, sidebar = takeSidebar, history = takeHistory, archive = takeArchive
         let passwords = takePasswords, cookies = takeCookies
+        let into = browser.profiles.count > 1 ? destination : nil
         job = Task {
             let bundle = await ImportBundle.read(source, sidebar: sidebar, history: history, archive: archive,
                                                  passwords: passwords, cookies: cookies)
             guard !Task.isCancelled else { return }
-            let done = browser.migrate(bundle)
+            let done = browser.migrate(bundle, into: into)
             // Done once the sign-ins are in WebKit, so the first page you open has them.
             await browser.cookieImport?.value
             result = done
