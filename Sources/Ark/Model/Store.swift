@@ -20,8 +20,14 @@ enum Store {
     }()
 
     static let caches: URL = {
-        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        var base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent(Bundle.main.bundleIdentifier ?? "com.amrabuelyazid.ark", isDirectory: true)
+        #if DEBUG
+        // Test runs (unit tests have no bundle id of Ark's) keep theirs with their data.
+        if let other = ProcessInfo.processInfo.environment["ARK_DATA_DIR"] {
+            base = URL(fileURLWithPath: other, isDirectory: true).appendingPathComponent("Caches", isDirectory: true)
+        }
+        #endif
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         return base
     }()
