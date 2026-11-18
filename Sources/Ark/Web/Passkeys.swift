@@ -33,13 +33,22 @@ enum Passkeys {
 
     private static let channel = "ark-pk-" + UUID().uuidString.lowercased()
 
-    /// `handler`: tests answer with one of their own.
+    /// The two scripts, among every page's standard ones (WebFactory), so
+    /// the blocker puts them back when it changes a page's set.
+    static let scripts: [WKUserScript] = isAvailable ? makeScripts() : []
+
+    private static func makeScripts() -> [WKUserScript] {
+        [WKUserScript(source: relay, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient),
+         WKUserScript(source: page, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page)]
+    }
+
+    /// Ark's handler, in its own world. `handler`: tests answer with one of
+    /// their own, and get the scripts too.
     static func install(in controller: WKUserContentController,
                         handler: (any WKScriptMessageHandlerWithReply)? = nil) {
         guard isAvailable || handler != nil else { return }
         controller.addScriptMessageHandler(handler ?? PasskeysHandler(), contentWorld: .defaultClient, name: handlerName)
-        controller.addUserScript(WKUserScript(source: relay, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient))
-        controller.addUserScript(WKUserScript(source: page, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
+        if !isAvailable { makeScripts().forEach(controller.addUserScript) }
     }
 
     /// Ark's world: carries requests from the page's script to Ark, and the answers back.
@@ -47,12 +56,15 @@ enum Passkeys {
         """
         (() => {
           const CH = '\(channel)';
+          // Ark tells this document's requests from any other frame's by this.
+          const DOC = crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2) + String(Date.now());
           const answer = (id, body) => document.dispatchEvent(new CustomEvent(CH + ':reply', { detail: JSON.stringify(Object.assign({ id }, body)) }));
           document.addEventListener(CH + ':request', (event) => {
             let request;
             try { request = JSON.parse(event.detail); } catch (e) { return; }
-            if (typeof request !== 'object' || request === null) return;
-            window.webkit.messageHandlers.\(handlerName).postMessage(request).then(
+            if (typeof request !== 'object' || request === null || typeof request.id !== 'number') return;
+            const sent = { id: DOC + ':' + request.id, kind: String(request.kind), options: request.options };
+            window.webkit.messageHandlers.\(handlerName).postMessage(sent).then(
               (value) => { if (request.kind !== 'cancel') answer(request.id, { ok: true, value }); },
               (error) => { if (request.kind !== 'cancel') answer(request.id, { ok: false, name: String((error && error.message) || error) }); });
           });
@@ -212,42 +224,78 @@ enum Passkeys {
     /// may use "example.com", but not "com", nor "other.com".
     nonisolated static func relyingParty(_ asked: String?, host: String) -> String? {
         let host = host.lowercased()
-        guard let rp = (asked?.isEmpty == false ? asked! : host).lowercased() as String?,
-              rp == host || host.hasSuffix("." + rp) else { return nil }
-        if host == "localhost" || host == "127.0.0.1" { return rp }
-        return rp.hasSuffix(Browser.site(of: host)) ? rp : nil
+        let rp = (asked.flatMap { $0.isEmpty ? nil : $0 } ?? host).lowercased()
+        if rp == host { return rp }
+        guard host.hasSuffix("." + rp), isRegistrable(rp, under: host) else { return nil }
+        return rp
+    }
+
+    /// Whether a domain is one a site can own, not a public suffix such as
+    /// "co.uk" or "github.io". macOS keeps the public suffix list (private
+    /// suffixes included) for cookies and refuses a cookie for a public
+    /// suffix, so its cookie store is asked: a throwaway one, in memory.
+    nonisolated static func isRegistrable(_ domain: String, under host: String) -> Bool {
+        guard let url = URL(string: "https://\(host)/"), let storage = URLSessionConfiguration.ephemeral.httpCookieStorage
+        else { return false }
+        let cookies = HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": "ark=1; Domain=\(domain); Path=/; Secure"], for: url)
+        guard !cookies.isEmpty else { return false }
+        storage.setCookies(cookies, for: url, mainDocumentURL: url)
+        return storage.cookies(for: url)?.contains { $0.name == "ark" } ?? false
     }
 }
 
 /// Ark's side of a passkey request: checks where it comes from, asks
-/// macOS, and answers with what WebAuthn would.
+/// macOS, and answers with what WebAuthn would. Every request is answered
+/// exactly once, whether it succeeds, fails, is replaced or is given up.
 final class PasskeysHandler: NSObject, WKScriptMessageHandlerWithReply {
-    private var ceremonies: [String: PasskeyCeremony] = [:]
+    /// A request in flight: the frame origin that made it, and its answer.
+    private final class Pending {
+        let origin: String
+        private var reply: ((Any?, String?) -> Void)?
+        var ceremony: PasskeyCeremony?
+        var isAnswered: Bool { reply == nil }
+
+        init(origin: String, reply: @escaping (Any?, String?) -> Void) {
+            self.origin = origin
+            self.reply = reply
+        }
+
+        func answer(_ value: Any?, _ error: String?) {
+            reply?(value, error)
+            reply = nil
+        }
+    }
+
+    /// By web view and the relay's per-document id.
+    private var pending: [String: Pending] = [:]
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
                                replyHandler: @escaping (Any?, String?) -> Void) {
         guard let body = message.body as? [String: Any], let kind = body["kind"] as? String,
-              let number = body["id"] as? NSNumber, let webView = message.webView else {
+              let id = body["id"] as? String, !id.isEmpty, id.count < 200, let webView = message.webView else {
             return replyHandler(nil, "NotAllowedError")
         }
-        let frame = message.frameInfo
-        let key = "\(ObjectIdentifier(webView).hashValue)-\(number.intValue)"
+        let key = "\(ObjectIdentifier(webView).hashValue)/\(id)"
+        // The frame's origin as WebKit knows it, never as the page says.
+        let security = message.frameInfo.securityOrigin
+        let origin = Passkeys.origin(scheme: security.protocol, host: security.host, port: security.port)
         if kind == "cancel" {
-            ceremonies.removeValue(forKey: key)?.cancel()
+            // Only the frame that asked can give up its request.
+            if let request = pending[key], request.origin == origin {
+                pending[key] = nil
+                request.answer(nil, "AbortError")
+                request.ceremony?.cancel()
+            }
             return replyHandler(true, nil)
         }
-        // The frame's origin as WebKit knows it. A frame from another site
-        // inside the page doesn't get the page's passkeys.
-        let security = frame.securityOrigin
-        guard let origin = Passkeys.origin(scheme: security.protocol, host: security.host, port: security.port) else {
-            return replyHandler(nil, "SecurityError")
+        guard let origin else { return replyHandler(nil, "SecurityError") }
+        // A frame from another site inside the page doesn't get the page's passkeys.
+        if !message.frameInfo.isMainFrame {
+            guard let top = webView.url,
+                  Passkeys.origin(scheme: top.scheme ?? "", host: top.host() ?? "", port: top.port ?? 0) == origin
+            else { return replyHandler(nil, "NotAllowedError") }
         }
-        if !frame.isMainFrame {
-            let top = webView.url
-            guard let top, let topOrigin = Passkeys.origin(scheme: top.scheme ?? "", host: top.host() ?? "", port: top.port ?? 0),
-                  topOrigin == origin else { return replyHandler(nil, "NotAllowedError") }
-        }
-        guard let options = body["options"] as? [String: Any], let window = webView.window else {
+        guard kind == "create" || kind == "get", let options = body["options"] as? [String: Any], let window = webView.window else {
             return replyHandler(nil, "NotAllowedError")
         }
         let requested = kind == "create" ? (options["rp"] as? [String: Any])?["id"] as? String : options["rpId"] as? String
@@ -255,21 +303,32 @@ final class PasskeysHandler: NSObject, WKScriptMessageHandlerWithReply {
               let challenge = (options["challenge"] as? String).flatMap(Base64URL.decode) else {
             return replyHandler(nil, "SecurityError")
         }
+        if let displaced = pending[key] {
+            displaced.answer(nil, "NotAllowedError")
+            displaced.ceremony?.cancel()
+        }
+        // Kept from the start, so giving up while macOS asks for consent still counts.
+        let request = Pending(origin: origin, reply: replyHandler)
+        pending[key] = request
         let clientData = ASPublicKeyCredentialClientData(challenge: challenge, origin: origin)
-        Task { @MainActor in
+        Task { @MainActor [weak self] in
             let platformAllowed = await PasskeyConsent.platformAllowed()
+            guard !request.isAnswered else { return }
             guard let requests = kind == "create"
                     ? PasskeyRequests.registration(options, rp: rp, clientData: clientData, platform: platformAllowed)
                     : PasskeyRequests.assertion(options, rp: rp, clientData: clientData, platform: platformAllowed),
-                  !requests.isEmpty else { return replyHandler(nil, "NotAllowedError") }
+                  !requests.isEmpty else {
+                if self?.pending[key] === request { self?.pending[key] = nil }
+                return request.answer(nil, "NotAllowedError")
+            }
             let ceremony = PasskeyCeremony(requests: requests, window: window) { [weak self] outcome in
-                self?.ceremonies[key] = nil
+                if self?.pending[key] === request { self?.pending[key] = nil }
                 switch outcome {
-                case .success(let value): replyHandler(value, nil)
-                case .failure(let name): replyHandler(nil, name.rawValue)
+                case .success(let value): request.answer(value, nil)
+                case .failure(let name): request.answer(nil, name.rawValue)
                 }
             }
-            ceremonies[key] = ceremony
+            request.ceremony = ceremony
             ceremony.start()
         }
     }

@@ -25,6 +25,10 @@ extension AllTests {
             #expect(Passkeys.relyingParty("other.com", host: "example.com") == nil)
             #expect(Passkeys.relyingParty("co.uk", host: "shop.bbc.co.uk") == nil)
             #expect(Passkeys.relyingParty("bbc.co.uk", host: "shop.bbc.co.uk") == "bbc.co.uk")
+            // Private suffixes too: one github.io site can't claim them all.
+            #expect(Passkeys.relyingParty("github.io", host: "attacker.github.io") == nil)
+            #expect(Passkeys.relyingParty("vercel.app", host: "x.vercel.app") == nil)
+            #expect(Passkeys.relyingParty(nil, host: "localhost") == "localhost")
         }
 
         @Test func base64URLRoundTrip() {
@@ -126,6 +130,9 @@ extension AllTests {
             // What Ark was asked: the page's challenge, its user, no relying party of its own.
             let asked = try #require(fake.requests.first)
             #expect(asked["kind"] as? String == "create")
+            // Numbered per document, so frames can't collide or cancel each other's.
+            #expect((asked["id"] as? String)?.hasSuffix(":1") == true)
+            #expect(((asked["id"] as? String)?.count ?? 0) > 10)
             let options = try #require(asked["options"] as? [String: Any])
             #expect(options["challenge"] as? String == "CQk")
             #expect((options["user"] as? [String: Any])?["id"] as? String == "AQID")

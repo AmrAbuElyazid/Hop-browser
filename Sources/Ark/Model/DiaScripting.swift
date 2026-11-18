@@ -61,17 +61,21 @@ enum DiaScripting {
     }
 
     /// Each space's name, and its tabs' addresses, titles and whether
-    /// they're pinned, in one round trip. Nil while Dia has no window.
+    /// they're pinned, in one round trip. Nil while Dia has no window. It
+    /// waits for Dia's answer on the main thread, but never more than 10
+    /// seconds (an answer takes a fraction of one).
     private static func ask() -> [String: [ArcSidebar.Item]]? {
         let source = """
-        tell application id "\(bundleID)"
-            set found to {}
-            if (count windows) is 0 then return missing value
-            repeat with p in profiles of window 1
-                set end of found to {name of p, URL of tabs of p, title of tabs of p, isPinned of tabs of p}
-            end repeat
-            return found
-        end tell
+        with timeout of 10 seconds
+            tell application id "\(bundleID)"
+                set found to {}
+                if (count windows) is 0 then return missing value
+                repeat with p in profiles of window 1
+                    set end of found to {name of p, URL of tabs of p, title of tabs of p, isPinned of tabs of p}
+                end repeat
+                return found
+            end tell
+        end timeout
         """
         var error: NSDictionary?
         guard let script = NSAppleScript(source: source) else { return nil }

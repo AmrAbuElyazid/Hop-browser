@@ -56,6 +56,9 @@ extension AllTests {
             #expect(key("http://gmail.com/") == key("http://gmail.com"))
             #expect(key("https://www.notion.so") == key("https://notion.so/"))
             #expect(key("https://a.example/x?y=1") != key("https://a.example/x"))
+            #expect(key("http://localhost:3000/") != key("http://localhost:3001/"))
+            #expect(key("https://example.com:443/") == key("https://example.com/"))
+            #expect(key("https://mail.example/#inbox") != key("https://mail.example/#sent"))
         }
 
         @Test func iconLinksBestFirst() {

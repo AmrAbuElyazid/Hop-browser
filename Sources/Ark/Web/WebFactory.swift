@@ -9,7 +9,7 @@ enum WebFactory {
         // Sign-in forms (see Forms), heard only in Ark's own world.
         controller.add(FormsHandler(browser: browser), contentWorld: .defaultClient, name: Forms.handlerName)
         standardScripts.forEach(controller.addUserScript)
-        // Passkeys, when Ark is signed for them (see Passkeys).
+        // Passkeys' handler, when Ark is signed for them (see Passkeys); their scripts are standard.
         Passkeys.install(in: controller)
         return controller
     }
@@ -33,7 +33,7 @@ enum WebFactory {
 
     /// Scripts every page gets, in Ark's own world. The blocker adds its own
     /// on top, and puts these back when it changes a page's set.
-    static let standardScripts: [WKUserScript] = [Forms.script]
+    static let standardScripts: [WKUserScript] = [Forms.script] + Passkeys.scripts
 
     /// What every page's view gets, popups included (WebKit configures those itself).
     @discardableResult

@@ -70,7 +70,12 @@ nonisolated enum ImportCookies {
                 if value.isEmpty, let blob = sqlite3_column_blob(statement, 3) {
                     let sealed = Data(bytes: blob, count: Int(sqlite3_column_bytes(statement, 3)))
                     guard let key, var plain = ImportPasswords.decrypt(sealed, key: key) else { undecrypted += 1; return nil }
-                    if version >= 24, plain.count >= 32, plain.prefix(32) == Data(SHA256.hash(data: Data(domain.utf8))) {
+                    if version >= 24 {
+                        // As Chromium does: a value without its site's hash isn't taken.
+                        guard plain.count >= 32, plain.prefix(32) == Data(SHA256.hash(data: Data(domain.utf8))) else {
+                            undecrypted += 1
+                            return nil
+                        }
                         plain = plain.dropFirst(32)
                     }
                     guard let text = String(data: plain, encoding: .utf8) else { undecrypted += 1; return nil }

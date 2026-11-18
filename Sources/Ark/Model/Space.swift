@@ -20,10 +20,12 @@ final class Space: Identifiable {
     /// them, and closing a tab goes back to the one before; a tab you've
     /// never opened is never brought up for you.
     var recent: [UUID]
+    /// The browser space it was brought over from ("arc:<id>", "dia:<profile>/<name>").
+    var source: String?
 
     init(id: UUID = UUID(), name: String, tint: SpaceTint, profileID: UUID, favorites: [UUID] = [],
          pinned: [PinnedNode] = [], today: [UUID] = [], selectedTabID: UUID? = nil, split: SplitRecord? = nil,
-         recent: [UUID] = []) {
+         recent: [UUID] = [], source: String? = nil) {
         self.id = id
         self.name = name
         self.tint = tint
@@ -34,18 +36,19 @@ final class Space: Identifiable {
         self.selectedTabID = selectedTabID
         self.split = split
         self.recent = recent
+        self.source = source
     }
 
     convenience init(record: SpaceRecord) {
         self.init(id: record.id, name: record.name, tint: record.tint, profileID: record.profileID,
                   favorites: record.favorites ?? [], pinned: record.pinned, today: record.today,
-                  selectedTabID: record.selectedTabID, split: record.split, recent: record.recent ?? [])
+                  selectedTabID: record.selectedTabID, split: record.split, recent: record.recent ?? [], source: record.source)
     }
 
     var record: SpaceRecord {
         SpaceRecord(id: id, name: name, tint: tint, profileID: profileID,
                     pinned: pinned, today: today, selectedTabID: selectedTabID, split: split,
-                    favorites: favorites, recent: recent)
+                    favorites: favorites, recent: recent, source: source)
     }
 
     /// Favorites, then pinned tabs top to bottom, then today's.

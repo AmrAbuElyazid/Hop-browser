@@ -54,6 +54,35 @@ extension AllTests {
             #expect(browser.archive.first { $0.title == "An old page" }?.spaceID == dev.id)
         }
 
+        /// Arc's "Personal" came in as "Personal 2" (Ark had a Personal of
+        /// another profile); moving over again still finds it.
+        @Test func movingOverAgainFindsRenamedSpaces() {
+            let browser = Scratch.browser()
+            _ = browser.newTab(URL(string: "https://example.com/")!)   // so the starting space stays
+            let bundle = ImportBundle(source: .arc, sidebar: ImportSource.arc.sidebar())
+            _ = browser.migrate(bundle)
+            let names = browser.spaces.map(\.name)
+            #expect(names.contains("Personal 2"))
+            let again = browser.migrate(bundle)
+            #expect(again.spaces == 0 && again.tabs == 0 && again.favorites == 0)
+            #expect(browser.spaces.map(\.name) == names)
+        }
+
+        /// A favorite moved to the pinned tabs, or a pin unpinned, isn't
+        /// brought back as a second copy.
+        @Test func movedTabsArentBroughtTwice() throws {
+            let browser = Scratch.browser()
+            let bundle = ImportBundle(source: .dia, sidebar: ImportSource.dia.sidebar())
+            _ = browser.migrate(bundle)
+            let favorite = try #require(browser.currentFavorites.first)
+            browser.moveFavoriteToPinned(favorite)
+            let pinned = try #require(browser.currentSpace.pinned.tabIDs.compactMap { browser.tabs[$0] }.first { $0.title == "Hacker News" })
+            browser.move(pinned.id, to: .todayStart)
+            let again = browser.migrate(bundle)
+            #expect(again.favorites == 0)
+            #expect(again.tabs == 0)
+        }
+
         @Test func migratingTwiceAddsNoDuplicateFavoritesOrArchive() {
             let browser = Scratch.browser()
             let bundle = ImportBundle(source: .dia, sidebar: ImportSource.dia.sidebar(), archive: Import.archive(from: .dia))
@@ -302,6 +331,35 @@ extension AllTests {
             let reloaded = Browser.load()
             #expect(reloaded.space(b.id)?.favorites == [other.id, tab.id])
             #expect(reloaded.space(a.id)?.favorites.isEmpty == true)
+        }
+
+        /// Old favorites of a profile that no longer had a space get one.
+        @Test func oldFavoritesWithoutASpaceGetOne() throws {
+            let browser = Scratch.browser()
+            let tab = browser.newTab(URL(string: "https://example.com/")!)
+            browser.addToFavorites(tab)
+            browser.saveNow()
+            var top = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: Store.stateURL)) as? [String: Any])
+            var spaces = try #require(top["spaces"] as? [[String: Any]])
+            for index in spaces.indices { spaces[index]["favorites"] = nil; spaces[index]["recent"] = nil }
+            top["spaces"] = spaces
+            // A second profile whose last space is gone, still holding a favorite.
+            let gone = UUID()
+            var profiles = try #require(top["profiles"] as? [[String: Any]])
+            profiles.append(["id": gone.uuidString, "name": "Work"])
+            top["profiles"] = profiles
+            var tabs = try #require(top["tabs"] as? [[String: Any]])
+            let orphan = UUID()
+            tabs.append(["id": orphan.uuidString, "spaceID": UUID().uuidString, "url": "https://work.example/", "title": "Work",
+                         "pinnedURL": "https://work.example/", "lastActive": 0])
+            top["tabs"] = tabs
+            top["favorites"] = [browser.currentSpace.profileID.uuidString: [tab.id.uuidString], gone.uuidString: [orphan.uuidString]]
+            try JSONSerialization.data(withJSONObject: top).write(to: Store.stateURL)
+            let reloaded = Browser.load()
+            let work = try #require(reloaded.spaces.first { $0.profileID == gone })
+            #expect(work.name == "Work")
+            #expect(work.favorites == [orphan])
+            #expect(reloaded.currentSpace.favorites == [tab.id])
         }
 
         /// N11: deleting a space lets its Little Ark windows go.

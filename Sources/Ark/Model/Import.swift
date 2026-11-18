@@ -21,6 +21,13 @@ nonisolated struct ArcSidebar: Equatable, Sendable {
         var pinned: [Node]
         /// Its own icons on top (Dia's pinned tabs), when the browser has them per space.
         var favorites: [Item] = []
+
+        /// What it's known by in Ark, so moving over again finds it even if
+        /// it was renamed to avoid a clash: Arc's id for it, or Dia's profile
+        /// and space name.
+        func identity(in source: ImportSource) -> String {
+            "\(source.rawValue.lowercased()):" + (sourceID ?? "\(profile)/\(name)")
+        }
     }
     /// Icons at the top shared by every space of a profile (Arc's
     /// favorites, Dia's), by the profile they belong to.
@@ -227,9 +234,11 @@ nonisolated enum Import {
     nonisolated static func pageKey(_ url: URL) -> String {
         var host = url.host()?.lowercased() ?? ""
         if host.hasPrefix("www.") { host.removeFirst(4) }
+        let standard = url.port == nil || url.port == 443 || url.port == 80
         var path = url.path()
         while path.hasSuffix("/") { path.removeLast() }
-        return host + path + (url.query().map { "?" + $0 } ?? "")
+        return host + (standard ? "" : ":\(url.port!)") + path + (url.query().map { "?" + $0 } ?? "")
+            + (url.fragment().map { $0.isEmpty ? "" : "#" + $0 } ?? "")
     }
 
     nonisolated static func webAddress(_ text: String?) -> URL? {

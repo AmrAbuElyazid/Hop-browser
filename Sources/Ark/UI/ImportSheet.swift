@@ -13,6 +13,7 @@ struct ImportSheet: View {
     @State private var takePasswords = true
     @State private var takeCookies = true
     @State private var working = false
+    @State private var job: Task<Void, Never>?
     @State private var result: ImportResult?
     @State private var preview: Preview?
 
@@ -40,7 +41,8 @@ struct ImportSheet: View {
                     Text("Spaces, pinned tabs and favorites")
                     Text(counts.map { sidebarCaption($0) } ?? "Reading…")
                 }
-                .disabled(counts?.spaces == 0 && counts?.favorites == 0)
+                // Dia's pinned tabs aren't counted until Dia is asked, so Dia's stays on offer.
+                .disabled(source == .arc && counts?.spaces == 0 && counts?.favorites == 0)
                 Toggle(isOn: $takeHistory) {
                     Text("History")
                     Text("Helps the address bar complete sites you visit. Each \(source.rawValue) profile’s history goes to the matching Ark profile.")
@@ -73,7 +75,12 @@ struct ImportSheet: View {
             HStack {
                 Spacer()
                 if result == nil {
-                    Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                    Button("Cancel") {
+                        // Stops before anything is brought in; what macOS is asking still finishes.
+                        job?.cancel()
+                        dismiss()
+                    }
+                    .keyboardShortcut(.cancelAction)
                     Button(working ? "Bringing It Over…" : "Move Over") { run() }
                         .keyboardShortcut(.defaultAction)
                         .disabled(installed.isEmpty || working || !(takeSidebar || takeHistory || takeArchive || takePasswords || takeCookies))
@@ -108,9 +115,10 @@ struct ImportSheet: View {
         working = true
         let source = source, sidebar = takeSidebar, history = takeHistory, archive = takeArchive
         let passwords = takePasswords, cookies = takeCookies
-        Task {
+        job = Task {
             let bundle = await ImportBundle.read(source, sidebar: sidebar, history: history, archive: archive,
                                                  passwords: passwords, cookies: cookies)
+            guard !Task.isCancelled else { return }
             let done = browser.migrate(bundle)
             // Done once the sign-ins are in WebKit, so the first page you open has them.
             await browser.cookieImport?.value

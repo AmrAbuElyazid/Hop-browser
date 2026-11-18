@@ -40,13 +40,15 @@ PROFILE="${ARK_PROFILE:-$HOME/Library/Developer/Ark/$BUNDLE_ID.provisionprofile}
 ENTITLEMENTS=()
 if [[ -f "$PROFILE" ]]; then
   decoded=$(mktemp)
-  security cms -D -i "$PROFILE" > "$decoded" 2>/dev/null
-  read_profile() { /usr/libexec/PlistBuddy -c "Print :$1" "$decoded" 2>/dev/null; }
+  trap 'rm -f "$decoded"' EXIT
+  security cms -D -i "$PROFILE" > "$decoded" 2>/dev/null || true
+  # A key the profile doesn't have reads as empty, rather than ending the build.
+  read_profile() { local value; value=$(/usr/libexec/PlistBuddy -c "Print :$1" "$decoded" 2>/dev/null) && echo "$value" || true; }
   TEAM=$(read_profile "TeamIdentifier:0")
   APP_ID=$(read_profile "Entitlements:com.apple.application-identifier")
   GRANTED=$(read_profile "Entitlements:com.apple.developer.web-browser.public-key-credential")
   if [[ "$APP_ID" != "$TEAM.$BUNDLE_ID" || "$GRANTED" != "true" ]]; then
-    echo "warning: $PROFILE isn't for $BUNDLE_ID with the passkey entitlement ($APP_ID); building without it" >&2
+    echo "warning: $PROFILE isn't a profile for $BUNDLE_ID with the passkey entitlement${APP_ID:+ (it is for $APP_ID)}; building without it" >&2
   else
     # A Developer ID profile signs with Developer ID; a development one with Apple Development.
     [[ "$(read_profile ProvisionsAllDevices)" == "true" && -z "${ARK_SIGN_IDENTITY:-}" ]] && IDENTITY="Developer ID Application"
@@ -64,7 +66,6 @@ PLIST
     ENTITLEMENTS=(--entitlements "$plist")
     echo "Passkeys on: $(basename "$PROFILE")"
   fi
-  rm -f "$decoded"
 fi
 codesign --force --sign "$IDENTITY" --timestamp=none ${ENTITLEMENTS[@]+"${ENTITLEMENTS[@]}"} "$APP"
 echo "Built $APP ($CONFIG, signed with \"$IDENTITY\")"

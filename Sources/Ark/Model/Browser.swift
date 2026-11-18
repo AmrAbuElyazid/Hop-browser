@@ -174,11 +174,18 @@ final class Browser {
             space.today = space.today.filter { id in tabs[id]?.spaceID == space.id && claimed.insert(id).inserted }
         }
         // A profile's row stays together: in the space you were in, if it's
-        // one of the profile's, or else in its first space.
-        for (key, ids) in legacyFavorites {
+        // one of the profile's, or else in its first space, or else in a
+        // space made for it (its last space was deleted or moved away).
+        for (key, ids) in legacyFavorites.sorted(by: { $0.key < $1.key }) {
             guard let profileID = UUID(uuidString: key), profileIDs.contains(profileID),
-                  let home = spaces.first(where: { $0.id == snapshot.currentSpaceID && $0.profileID == profileID })
-                    ?? spaces.first(where: { $0.profileID == profileID }) else { continue }
+                  ids.contains(where: { tabs[$0] != nil && !claimed.contains($0) }) else { continue }
+            let home = spaces.first(where: { $0.id == snapshot.currentSpaceID && $0.profileID == profileID })
+                ?? spaces.first(where: { $0.profileID == profileID })
+                ?? {
+                    let made = Space(name: profiles.first { $0.id == profileID }?.name ?? "Favorites", tint: .graphite, profileID: profileID)
+                    spaces.append(made)
+                    return made
+                }()
             for id in ids {
                 guard let tab = tabs[id], !claimed.contains(id) else { continue }
                 claimed.insert(id)

@@ -95,11 +95,18 @@ extension Browser {
         if let sidebar = bundle.sidebar {
             for imported in sidebar.spaces {
                 let profile = profileID(imported.profile)
+                let origin = imported.identity(in: source)
                 let space: Space
-                if let existing = spaces.first(where: { $0.name == imported.name && $0.profileID == profile && $0 !== emptyStart }) {
-                    // Brought over before: what's new is added to it, nothing twice.
-                    space = existing
-                    var known = Set(space.allTabIDs.compactMap { tabs[$0]?.pinnedURL.map(Import.pageKey) })
+                // Brought over before (known by where it came from, or, for one
+                // brought over before Ark noted that, by name and profile):
+                // what's new is added to it, nothing twice.
+                let before = spaces.first(where: { $0.source == origin })
+                    ?? spaces.first(where: { $0.source == nil && $0.name == imported.name && $0.profileID == profile && $0 !== emptyStart })
+                // Pages the space had before this, in any list and wherever you've moved them since.
+                var known = Set((before?.allTabIDs ?? []).compactMap { tabs[$0].flatMap { ($0.pinnedURL ?? $0.url).map(Import.pageKey) } })
+                let had = known
+                if let before {
+                    space = before
                     space.pinned = merge(imported.pinned, into: space.pinned, of: space, known: &known, count: &result.tabs)
                 } else {
                     space = Space(name: uniqueSpaceName(imported.name, ignoring: emptyStart), tint: nextTint(&used), profileID: profile)
@@ -107,8 +114,9 @@ extension Browser {
                     spaces.append(space)
                     result.spaces += 1
                 }
+                space.source = origin
                 let icons = sidebar.favorites(of: imported)
-                space.favorites += adoptFavorites(icons, into: space, count: &result.favorites)
+                space.favorites += adoptFavorites(icons, into: space, known: had, count: &result.favorites)
                 // Brought over before with fewer of them: in the browser's order again,
                 // unless some were added here since.
                 let order = Dictionary(icons.enumerated().map { (Import.pageKey($1.url), $0) }, uniquingKeysWith: { first, _ in first })
@@ -122,7 +130,8 @@ extension Browser {
             // A profile's favorites with none of its spaces coming in go to a space of its own.
             for (folder, items) in sidebar.homelessFavorites {
                 let home = home(for: folder)
-                home.favorites += adoptFavorites(items, into: home, count: &result.favorites)
+                let had = Set(home.allTabIDs.compactMap { tabs[$0].flatMap { ($0.pinnedURL ?? $0.url).map(Import.pageKey) } })
+                home.favorites += adoptFavorites(items, into: home, known: had, count: &result.favorites)
             }
         }
         for (folder, entries) in bundle.history {
@@ -232,10 +241,10 @@ extension Browser {
         return out
     }
 
-    /// Icons for a space's favorites, asleep until opened; one it already
-    /// has (by its page) isn't added twice.
-    private func adoptFavorites(_ items: [ArcSidebar.Item], into space: Space, count: inout Int) -> [UUID] {
-        var known = Set(space.favorites.compactMap { tabs[$0]?.pinnedURL.map(Import.pageKey) })
+    /// Icons for a space's favorites, asleep until opened. A page it had
+    /// before (`known`, in any list) or already among them isn't added again.
+    private func adoptFavorites(_ items: [ArcSidebar.Item], into space: Space, known had: Set<String>, count: inout Int) -> [UUID] {
+        var known = had.union(space.favorites.compactMap { tabs[$0]?.pinnedURL.map(Import.pageKey) })
         return items.compactMap { item in
             guard known.insert(Import.pageKey(item.url)).inserted else { return nil }
             let tab = BrowserTab(spaceID: space.id, url: item.url, title: item.title, pinnedURL: item.url)

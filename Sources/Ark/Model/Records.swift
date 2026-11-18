@@ -75,6 +75,8 @@ nonisolated struct SpaceRecord: Codable, Sendable {
     var favorites: [UUID]? = nil
     /// Tabs you've been on, most recent first.
     var recent: [UUID]? = nil
+    /// The browser space it was brought over from.
+    var source: String? = nil
 }
 
 /// What's remembered for one site (its host, without "www.").

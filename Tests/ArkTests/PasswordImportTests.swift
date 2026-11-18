@@ -115,12 +115,24 @@ extension AllTests {
                 }
                 return Data("v10".utf8) + Data(out.prefix(moved))
             }
-            let rows: [(String, String, String, String, Data, Int64, Int, Int, Int, Int)] = [
+            func unhashed(_ value: String) -> Data {
+            let plain = Data(value.utf8)
+            let iv = [UInt8](repeating: 0x20, count: 16)
+            var out = [UInt8](repeating: 0, count: plain.count + kCCBlockSizeAES128)
+            var moved = 0
+            _ = plain.withUnsafeBytes { bytes in
+                CCCrypt(CCOperation(kCCEncrypt), CCAlgorithm(kCCAlgorithmAES128), CCOptions(kCCOptionPKCS7Padding),
+                        key, key.count, iv, bytes.baseAddress, plain.count, &out, out.count, &moved)
+            }
+            return Data("v10".utf8) + Data(out.prefix(moved))
+        }
+        let rows: [(String, String, String, String, Data, Int64, Int, Int, Int, Int)] = [
                 (".github.com", "", "user_session", "", sealed("abc123", ".github.com"), future, 1, 1, 1, 1),
                 ("notion.so", "", "token_v2", "", sealed("tok", "notion.so"), 0, 1, 0, 0, 0),          // a session cookie
                 (".old.example", "", "gone", "", sealed("x", ".old.example"), past, 0, 0, -1, 1),      // expired
                 (".embed.example", "https://site.example", "chips", "", sealed("x", ".embed.example"), future, 1, 0, 0, 1),  // partitioned
                 ("plain.example", "", "pref", "dark", Data(), future, 0, 0, 2, 1),
+            (".nohash.example", "", "nohash", "", unhashed("x"), future, 0, 0, -1, 1),   // v24 without its site's hash
             ]
             for (host, top, name, value, blob, expires, secure, httpOnly, sameSite, lasts) in rows {
                 var statement: OpaquePointer?
@@ -146,15 +158,15 @@ extension AllTests {
             addCookies()
             ImportSource.testBase = base
             defer { ImportSource.testBase = ImportTests.fixtures }
-            #expect(ImportCookies.count(in: .dia) == 3)
+            #expect(ImportCookies.count(in: .dia) == 4)
             let found = ImportCookies.read(.dia, key: ImportPasswords.key(for: .dia))
             let cookies = found.byProfile["Profile 2"] ?? []
             #expect(cookies.map(\.name) == ["user_session", "token_v2", "pref"])
             #expect(cookies.map(\.value) == ["abc123", "tok", "dark"])
-            #expect(found.undecrypted == 0)
+            #expect(found.undecrypted == 1)   // the one without its hash
             #expect(cookies[1].expires == nil)
             // Without the key, the sealed ones can't be read.
-            #expect(ImportCookies.read(.dia, key: nil).undecrypted == 2)
+            #expect(ImportCookies.read(.dia, key: nil).undecrypted == 3)
 
             let session = try #require(cookies[0].httpCookie)
             #expect(session.domain == ".github.com")
