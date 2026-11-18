@@ -68,7 +68,7 @@ extension Browser {
     /// The part of a host a site is known by: "mail.google.com" → "google.com",
     /// "news.bbc.co.uk" → "bbc.co.uk". A short rule, not the full public
     /// suffix list: good enough to tell one site's links from another's.
-    static func site(of host: String) -> String {
+    nonisolated static func site(of host: String) -> String {
         let labels = host.split(separator: ".")
         guard labels.count > 2 else { return host }
         let twoPart: Set<String> = ["co", "com", "org", "net", "ac", "gov", "edu", "ne", "or"]

@@ -19,6 +19,18 @@ Use `install` for the copy you browse with: `build/` is rebuilt by every test ru
 
 `ARK_SIGN_IDENTITY` picks another certificate.
 
+**Passkeys** need Apple's web browser passkey entitlement
+(`com.apple.developer.web-browser.public-key-credential`, requested at
+developer.apple.com/contact/request/macos-browsers-passkeys). Once it's granted,
+make a provisioning profile for the bundle id with it (Developer ID for
+`com.amrabuelyazid.ark`) and save it as
+`~/Library/Developer/Ark/<bundle id>.provisionprofile`, or point `ARK_PROFILE`
+at it. The build embeds it and signs with the entitlement (with Developer ID for
+a Developer ID profile); without one, passkeys stay off and pages get WebKit's
+own WebAuthn.
+
+Run the unit tests with `swift test` (suites run one at a time).
+
 ### Testing the interface (debug builds)
 
 ```
@@ -61,6 +73,7 @@ Middle-click a tab to close it. Right-click a page for Inspect Element. Double-c
 - **Floating video**: a playing video floats in picture in picture when you leave its tab (`⇧⌘P` by hand).
 - **Spaces**: swipe two fingers across the sidebar to move between them.
 - **Private windows** (`⇧⌘N`): site data kept only in memory, no history, nothing saved; closing the window leaves nothing.
+- **Passkeys and security keys**, once Ark is built with Apple's entitlement (see Build and run): a site's request opens macOS's passkey sheet. Ark checks the request against the page's real origin. Passkeys in sign-in fields' autofill aren't offered.
 - **Passwords**: Ark offers to save a password when you sign in, and to fill it when you focus that site's sign-in form (it fills only when you choose). They live in your login Keychain; Settings › Passwords lists them.
 - **Site settings**: click the lock in the address pill to turn the blocker off for a site, reset its zoom (remembered per site), allow or block its camera, microphone and location, or clear its cookies and data.
 - **Command bar**: typing a site's first letters fills in one you visit often, with the added part selected; keep typing to replace it, or press Return to go. Turn it off in Settings › General.

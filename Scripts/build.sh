@@ -32,7 +32,41 @@ sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$(date +%Y%m%d%H%M)/" \
     -e "s/__BUNDLE_ID__/$BUNDLE_ID/" -e "s/__NAME__/$NAME/" Resources/Info.plist > "$APP/Contents/Info.plist"
 
 IDENTITY="${ARK_SIGN_IDENTITY:-Apple Development}"
-codesign --force --sign "$IDENTITY" --timestamp=none "$APP"
+# Passkeys need Apple's web browser passkey entitlement, which only counts
+# with a provisioning profile that grants it. Put the profile for this bundle
+# id at ~/Library/Developer/Ark/<bundle id>.provisionprofile (or point
+# ARK_PROFILE at it); without one, Ark is built as before, passkeys off.
+PROFILE="${ARK_PROFILE:-$HOME/Library/Developer/Ark/$BUNDLE_ID.provisionprofile}"
+ENTITLEMENTS=()
+if [[ -f "$PROFILE" ]]; then
+  decoded=$(mktemp)
+  security cms -D -i "$PROFILE" > "$decoded" 2>/dev/null
+  read_profile() { /usr/libexec/PlistBuddy -c "Print :$1" "$decoded" 2>/dev/null; }
+  TEAM=$(read_profile "TeamIdentifier:0")
+  APP_ID=$(read_profile "Entitlements:com.apple.application-identifier")
+  GRANTED=$(read_profile "Entitlements:com.apple.developer.web-browser.public-key-credential")
+  if [[ "$APP_ID" != "$TEAM.$BUNDLE_ID" || "$GRANTED" != "true" ]]; then
+    echo "warning: $PROFILE isn't for $BUNDLE_ID with the passkey entitlement ($APP_ID); building without it" >&2
+  else
+    # A Developer ID profile signs with Developer ID; a development one with Apple Development.
+    [[ "$(read_profile ProvisionsAllDevices)" == "true" && -z "${ARK_SIGN_IDENTITY:-}" ]] && IDENTITY="Developer ID Application"
+    cp "$PROFILE" "$APP/Contents/embedded.provisionprofile"
+    plist="build/Ark.entitlements"
+    cat > "$plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>com.apple.application-identifier</key><string>$TEAM.$BUNDLE_ID</string>
+  <key>com.apple.developer.team-identifier</key><string>$TEAM</string>
+  <key>com.apple.developer.web-browser.public-key-credential</key><true/>
+</dict></plist>
+PLIST
+    ENTITLEMENTS=(--entitlements "$plist")
+    echo "Passkeys on: $(basename "$PROFILE")"
+  fi
+  rm -f "$decoded"
+fi
+codesign --force --sign "$IDENTITY" --timestamp=none ${ENTITLEMENTS[@]+"${ENTITLEMENTS[@]}"} "$APP"
 echo "Built $APP ($CONFIG, signed with \"$IDENTITY\")"
 
 if [[ "$MODE" == "run" || "$MODE" == "install" ]]; then

@@ -9,6 +9,8 @@ enum WebFactory {
         // Sign-in forms (see Forms), heard only in Ark's own world.
         controller.add(FormsHandler(browser: browser), contentWorld: .defaultClient, name: Forms.handlerName)
         standardScripts.forEach(controller.addUserScript)
+        // Passkeys, when Ark is signed for them (see Passkeys).
+        Passkeys.install(in: controller)
         return controller
     }
 

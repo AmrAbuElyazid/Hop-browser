@@ -45,7 +45,7 @@ A small, fast WebKit browser for macOS 26, organized the way Arc was: a sidebar,
 ### Phase 3: passwords
 - [x] Passwords in the login Keychain: a bar offers to save on sign-in and to fill when a sign-in field is focused (filling only on a click, into the frame that asked, on https or localhost); Settings › Passwords lists them, showing or copying behind Touch ID
 - Apple Passwords (iCloud Keychain) through Apple's helper, as Search does (`ApplePasswords*.swift`, ~1,400 lines with its pairing)
-- Passkeys (needs Apple's `web-browser.public-key-credential` entitlement, applied for under team WK36M23SMM)
+- Passkeys: built, waiting on Apple's `web-browser.public-key-credential` entitlement (being requested under team WK36M23SMM). Ark replaces navigator.credentials in pages, relays requests through its own script world (pages never see a handler) and runs them through AuthenticationServices with the frame's real origin. The page side is tested in a web view; the sheet itself can only be tried once a profile with the entitlement is in ~/Library/Developer/Ark/
 - [x] Import from Arc (spaces, pinned tabs, folders, favorites, history) and Dia (bookmarks bar, history)
 - [x] Import passwords from Arc and Dia (macOS asks before handing over their key; ones already in Ark are kept)
 
