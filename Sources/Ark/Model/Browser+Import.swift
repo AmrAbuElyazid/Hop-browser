@@ -30,6 +30,8 @@ struct ImportBundle {
     var cookiesMissed = 0
     /// What Dia said when asked for its pinned tabs.
     var diaPinned: DiaScripting.Outcome? = nil
+    /// The browser's own icons for the sidebar's sites, by host.
+    var icons: [String: Data] = [:]
 
     /// Reads everything asked for. History and archive files can be large,
     /// so this runs off the main thread.
@@ -39,6 +41,7 @@ struct ImportBundle {
         let diaPinned = sidebar && source == .dia ? await DiaScripting.pinnedTabs() : nil
         let pinned: [String: [ArcSidebar.Item]] = if case .found(let found)? = diaPinned { found } else { [:] }
         let sidebarData = sidebar ? await MainActor.run { source.sidebar(pinned: pinned) } : nil
+        let icons = sidebarData.map { ImportIcons.read(source, hosts: ImportIcons.hosts(in: $0)) } ?? [:]
         let profiles = await MainActor.run { source.profiles }
         let pages = history ? Dictionary(uniqueKeysWithValues: profiles.map { ($0, Import.history(from: source, profile: $0)) }) : [:]
         let archived = archive ? await MainActor.run { Import.archive(from: source) } : []
@@ -48,7 +51,7 @@ struct ImportBundle {
         let jar: (byProfile: [String: [ImportedCookie]], undecrypted: Int) = cookies ? ImportCookies.read(source, key: key) : ([:], 0)
         return ImportBundle(source: source, sidebar: sidebarData, history: pages, archive: archived,
                             logins: found.logins, loginsMissed: found.undecrypted,
-                            cookies: jar.byProfile, cookiesMissed: jar.undecrypted, diaPinned: diaPinned)
+                            cookies: jar.byProfile, cookiesMissed: jar.undecrypted, diaPinned: diaPinned, icons: icons)
     }
 }
 
@@ -162,6 +165,11 @@ extension Browser {
                     for cookie in cookies { await store.setCookie(cookie) }
                 }
             }
+        }
+        // The browser's icons first; any site still without one is fetched.
+        for (host, data) in bundle.icons { Favicons.adopt(data, host: host) }
+        for tab in tabs.values where tab.favicon == nil {
+            if let host = (tab.url ?? tab.pinnedURL)?.host() { tab.favicon = Favicons.cached(host: host) }
         }
         prefetchIcons()
         if let emptyStart, result.spaces > 0, emptyStart.allTabIDs.isEmpty,

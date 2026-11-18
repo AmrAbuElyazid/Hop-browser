@@ -50,6 +50,17 @@ import Testing
         #expect(ImportSource.dia.profiles == ["Profile 2"])
     }
 
+    @Test func iconLinksBestFirst() {
+        let html = """
+            <link rel="stylesheet" href="/a.css"><link rel="icon" sizes="16x16" href="/small.png">
+            <LINK REL='icon' sizes='192x192' href='https://cdn.example.com/big.png?v=1&amp;x=2'>
+            <link rel="mask-icon" href="/mask.svg"><link href="/touch.png" rel="apple-touch-icon">
+            """
+        let links = Favicons.iconLinks(in: html, base: URL(string: "https://www.example.com/home")!)
+        #expect(links.map(\.absoluteString) == ["https://www.example.com/touch.png", "https://cdn.example.com/big.png?v=1&x=2",
+                                                "https://www.example.com/small.png"])
+    }
+
     /// Opt-in: reads the real Arc and Dia data on this Mac and checks it
     /// parses. Prints counts only. `ARK_REAL_DATA=1 swift test --filter realData`
     @Test(.enabled(if: ProcessInfo.processInfo.environment["ARK_REAL_DATA"] == "1"))

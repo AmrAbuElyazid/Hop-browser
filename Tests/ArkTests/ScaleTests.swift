@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 @testable import Ark
@@ -66,5 +67,24 @@ struct IconTests {
         let image = await Favicons.prefetch(host: "github.com")
         #expect(image != nil)
         #expect(Favicons.cached(host: "github.com") != nil)
+    }
+
+    /// Sites whose icon isn't at /favicon.ico: their home page names it.
+    @Test func homePagesNameTheirIcons() async {
+        _ = Scratch.folder
+        for host in ["notion.so", "gmail.com"] {
+            #expect(await Favicons.prefetch(host: host) != nil, "\(host)")
+        }
+    }
+
+    /// The real Dia's own icons for its sidebar's sites. Prints counts only.
+    @Test func diaHasIconsForItsSidebar() {
+        ImportSource.testBase = nil
+        defer { ImportSource.testBase = ImportTests.fixtures }
+        guard let sidebar = ImportSource.dia.sidebar() else { return }
+        let hosts = ImportIcons.hosts(in: sidebar)
+        let icons = ImportIcons.read(.dia, hosts: hosts)
+        print("Dia icons: \(icons.count) of \(hosts.count) hosts")
+        #expect(icons.values.allSatisfy { NSImage(data: $0)?.isValid == true })
     }
 }
