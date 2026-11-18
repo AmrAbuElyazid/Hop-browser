@@ -36,12 +36,14 @@ struct ImportBundle {
 }
 
 extension Browser {
-    /// Brings in another browser's setup. Its spaces come in as new spaces,
-    /// pinned tabs and folders as they were, favorites into the favorites
-    /// row, history into the matching profile, archived tabs into the
-    /// archive. The browser's main profile goes into the profile you use
-    /// now; another into an Ark profile of the same name, made if needed.
-    /// An untouched, empty starting space is tidied away.
+    /// Brings in another browser's setup. Its spaces come in as new spaces
+    /// (or into the space of the same name and profile, if they came over
+    /// before), pinned tabs and folders as they were, icons into each
+    /// space's favorites, history into the matching profile, archived tabs
+    /// into the archive. The browser's main profile goes into the profile
+    /// you use now; another into an Ark profile of the same name, made if
+    /// needed. An untouched, empty starting space is tidied away. Nothing
+    /// is added twice, so moving over again only brings what's new.
     func migrate(_ bundle: ImportBundle) -> ImportResult {
         var result = ImportResult()
         let source = bundle.source
@@ -53,8 +55,7 @@ extension Browser {
             if let existing = profiles.first(where: { $0.name == name }) { return existing.id }
             return createProfile(named: name).id
         }
-        let emptyStart = spaces.count == 1 && currentSpace.allTabIDs.isEmpty && (favorites[currentSpace.profileID] ?? []).isEmpty
-            ? currentSpace : nil
+        let emptyStart = spaces.count == 1 && currentSpace.allTabIDs.isEmpty ? currentSpace : nil
 
         var used = Set(spaces.map(\.tint))
         /// A space of the profile a source profile maps to, made (named after
@@ -73,24 +74,27 @@ extension Browser {
         var spaceForProfile: [String: Space] = [:]
         if let sidebar = bundle.sidebar {
             for imported in sidebar.spaces {
-                let space = Space(name: uniqueSpaceName(imported.name, ignoring: emptyStart), tint: nextTint(&used),
-                                  profileID: profileID(imported.profile))
-                space.pinned = adopt(imported.pinned, into: space, count: &result.tabs)
-                spaces.append(space)
+                let profile = profileID(imported.profile)
+                let space: Space
+                if let existing = spaces.first(where: { $0.name == imported.name && $0.profileID == profile && $0 !== emptyStart }) {
+                    // Brought over before: what's new is added to it, nothing twice.
+                    space = existing
+                    var known = Set(space.allTabIDs.compactMap { tabs[$0]?.pinnedURL })
+                    space.pinned = merge(imported.pinned, into: space.pinned, of: space, known: &known, count: &result.tabs)
+                } else {
+                    space = Space(name: uniqueSpaceName(imported.name, ignoring: emptyStart), tint: nextTint(&used), profileID: profile)
+                    space.pinned = adopt(imported.pinned, into: space, count: &result.tabs)
+                    spaces.append(space)
+                    result.spaces += 1
+                }
+                space.favorites += adoptFavorites(sidebar.favorites(of: imported), into: space, count: &result.favorites)
                 if let id = imported.sourceID { spaceFor[id] = space }
                 if spaceForProfile[imported.profile] == nil { spaceForProfile[imported.profile] = space }
-                result.spaces += 1
             }
-            for (folder, items) in sidebar.favoritesByProfile where !items.isEmpty {
-                let profile = profileID(folder)
+            // A profile's favorites with none of its spaces coming in go to a space of its own.
+            for (folder, items) in sidebar.homelessFavorites {
                 let home = home(for: folder)
-                let known = Set((favorites[profile] ?? []).compactMap { tabs[$0]?.pinnedURL })
-                for item in items where !known.contains(item.url) {
-                    let tab = BrowserTab(spaceID: home.id, url: item.url, title: item.title, pinnedURL: item.url)
-                    tabs[tab.id] = tab
-                    favorites[profile, default: []].append(tab.id)
-                    result.favorites += 1
-                }
+                home.favorites += adoptFavorites(items, into: home, count: &result.favorites)
             }
         }
         for (folder, entries) in bundle.history {
@@ -144,6 +148,47 @@ extension Browser {
             case .folder(let folder):
                 return .folder(Folder(name: folder.title, isOpen: false, children: adopt(folder.items, into: space, count: &count)))
             }
+        }
+    }
+
+    /// Brings what's new of an imported sidebar into a space's pinned tabs:
+    /// a page the space has anywhere isn't added again, and a folder goes
+    /// into the folder of the same name where there is one.
+    private func merge(_ nodes: [ArcSidebar.Node], into existing: [PinnedNode], of space: Space,
+                       known: inout Set<URL>, count: inout Int) -> [PinnedNode] {
+        var out = existing
+        for node in nodes {
+            switch node {
+            case .item(let item):
+                guard known.insert(item.url).inserted else { continue }
+                let tab = BrowserTab(spaceID: space.id, url: item.url, title: item.title, pinnedURL: item.url)
+                tabs[tab.id] = tab
+                count += 1
+                out.append(.tab(tab.id))
+            case .folder(let folder):
+                if let index = out.firstIndex(where: { if case .folder(let mine) = $0 { mine.name == folder.title } else { false } }),
+                   case .folder(var mine) = out[index] {
+                    mine.children = merge(folder.items, into: mine.children, of: space, known: &known, count: &count)
+                    out[index] = .folder(mine)
+                } else {
+                    let children = merge(folder.items, into: [], of: space, known: &known, count: &count)
+                    if !children.isEmpty { out.append(.folder(Folder(name: folder.title, isOpen: false, children: children))) }
+                }
+            }
+        }
+        return out
+    }
+
+    /// Icons for a space's favorites, asleep until opened; one it already
+    /// has (by its page) isn't added twice.
+    private func adoptFavorites(_ items: [ArcSidebar.Item], into space: Space, count: inout Int) -> [UUID] {
+        var known = Set(space.favorites.compactMap { tabs[$0]?.pinnedURL })
+        return items.compactMap { item in
+            guard known.insert(item.url).inserted else { return nil }
+            let tab = BrowserTab(spaceID: space.id, url: item.url, title: item.title, pinnedURL: item.url)
+            tabs[tab.id] = tab
+            count += 1
+            return tab.id
         }
     }
 

@@ -58,8 +58,8 @@ enum Scratch {
         let bundle = ImportBundle(source: .dia, sidebar: ImportSource.dia.sidebar(), archive: Import.archive(from: .dia))
         _ = browser.migrate(bundle)
         let again = browser.migrate(bundle)
-        #expect(again.favorites == 0)
-        #expect(again.archived == 0)
+        #expect(again == ImportResult())
+        #expect(browser.spaces.map(\.name) == ["MySpace"])
     }
 
     @Test func favoritesComeAndGo() throws {
@@ -246,34 +246,58 @@ enum Scratch {
         #expect(result.favorites == 1)
         let work = try #require(browser.profiles.first { $0.name == "Work" })
         let workSpace = try #require(browser.spaces.first { $0.profileID == work.id })
-        #expect(browser.favorites[work.id]?.count == 1)
+        #expect(workSpace.favorites.count == 1)
         #expect(browser.archive.first?.spaceID == workSpace.id)
     }
 
-    /// N12: a favorite whose profile has no space isn't shown under another profile.
-    @Test func orphanedFavoriteIsNotShownElsewhere() {
-        let browser = Scratch.browser()
-        let tab = browser.newTab(URL(string: "https://example.com/")!)
-        browser.addToFavorites(tab)
-        let other = browser.createProfile(named: "Work")
-        browser.update(browser.currentSpace, name: browser.currentSpace.name, tint: .blue, profileID: other.id)
-        browser.select(tab)
-        #expect(browser.selectedTab !== tab)
-        #expect(tab.webView == nil)
-    }
-
-    /// N14: coming back to a space that shows a favorite shows it from there.
-    @Test func favoriteFollowsTheSpaceShowingIt() {
+    /// Favorites belong to their space: another space of the same profile
+    /// doesn't show them, and opening one goes to its own space.
+    @Test func favoritesAreTheirSpacesOwn() {
         let browser = Scratch.browser()
         let a = browser.currentSpace
         let tab = browser.newTab(URL(string: "https://example.com/")!)
         browser.addToFavorites(tab)
-        browser.select(tab)
         let b = browser.createSpace(name: "B", tint: .green, profileID: a.profileID)
+        #expect(browser.currentFavorites.isEmpty)
         browser.select(tab)
-        #expect(tab.spaceID == b.id)
-        browser.switchToSpace(a)
+        #expect(browser.currentSpaceID == a.id)
         #expect(tab.spaceID == a.id)
+        browser.switchToSpace(b)
+        #expect(tab.spaceID == a.id)
+    }
+
+    /// A space moved to another profile takes its favorites along, asleep,
+    /// so nothing loads under the new profile's sign-ins until opened.
+    @Test func favoritesMoveWithTheirSpacesProfile() {
+        let browser = Scratch.browser()
+        let tab = browser.newTab(URL(string: "https://example.com/")!)
+        browser.addToFavorites(tab)
+        _ = browser.newTab(URL(string: "https://example.org/")!)
+        let work = browser.createProfile(named: "Work")
+        browser.update(browser.currentSpace, name: browser.currentSpace.name, tint: .blue, profileID: work.id)
+        #expect(tab.webView == nil)
+        #expect(browser.currentFavorites.map(\.id) == [tab.id])
+    }
+
+    /// Favorites saved the old way, per profile, go to the space they were
+    /// last shown from.
+    @Test func oldProfileFavoritesComeToTheirSpace() throws {
+        let browser = Scratch.browser()
+        let a = browser.currentSpace
+        let b = browser.createSpace(name: "B", tint: .green, profileID: a.profileID)
+        let tab = browser.newTab(URL(string: "https://example.com/")!, in: b)
+        browser.addToFavorites(tab)
+        browser.saveNow()
+        // Rewrite the file as an older Ark wrote it.
+        var top = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: Store.stateURL)) as? [String: Any])
+        var spaces = try #require(top["spaces"] as? [[String: Any]])
+        for index in spaces.indices { spaces[index]["favorites"] = nil; spaces[index]["recent"] = nil }
+        top["spaces"] = spaces
+        top["favorites"] = [a.profileID.uuidString: [tab.id.uuidString]]
+        try JSONSerialization.data(withJSONObject: top).write(to: Store.stateURL)
+        let reloaded = Browser.load()
+        #expect(reloaded.space(b.id)?.favorites == [tab.id])
+        #expect(reloaded.space(a.id)?.favorites.isEmpty == true)
     }
 
     /// N11: deleting a space lets its Little Ark windows go.
@@ -300,8 +324,8 @@ enum Scratch {
 }
 
 @MainActor @Suite(.serialized) struct NightReviewRound3Tests {
-    /// N22: a profile's awake favorite, with no space of that profile left, is let go.
-    @Test func favoriteLetGoWhenItsProfileLosesItsLastSpace() {
+    /// N22: a space's awake favorite is let go when the space changes profile.
+    @Test func favoriteLetGoWhenItsSpaceChangesProfile() {
         let browser = Scratch.browser()
         let tab = browser.newTab(URL(string: "https://example.com/")!)
         browser.addToFavorites(tab)
@@ -322,5 +346,66 @@ enum Scratch {
         let items = CommandSearch.items(for: CommandBarModel(typed: "archive tab"), in: browser)
         #expect(!items.contains { $0.id == "c-archiveTab" })
         #expect(!CommandAction.pinTab.available(in: browser))
+    }
+}
+
+/// After moving over: nothing loads that you didn't open.
+@MainActor @Suite(.serialized) struct TabFlowTests {
+    init() { ImportSource.testBase = ImportTests.fixtures }
+
+    /// Closing the tab in front goes back to the one you were on before.
+    @Test func closingGoesBackToTheLastTab() {
+        let browser = Scratch.browser()
+        let a = browser.newTab(URL(string: "https://a.example/")!)
+        let b = browser.newTab(URL(string: "https://b.example/")!)
+        let c = browser.newTab(URL(string: "https://c.example/")!)
+        browser.select(a)
+        browser.select(c)
+        browser.close(c)
+        #expect(browser.selectedTab === a)
+        browser.close(a)
+        #expect(browser.selectedTab === b)
+    }
+
+    /// Closing the last tab you opened leaves the space empty: imported
+    /// bookmarks and favorites stay asleep.
+    @Test func closingNeverWakesAnUntouchedBookmark() {
+        let browser = Scratch.browser()
+        _ = browser.migrate(ImportBundle(source: .dia, sidebar: ImportSource.dia.sidebar()))
+        let tab = browser.newTab(URL(string: "https://example.com/")!)
+        browser.close(tab)
+        #expect(browser.selectedTab == nil)
+        #expect(browser.tabs.values.allSatisfy { !$0.isAwake })
+        // ⌃Tab has nothing to go back to either.
+        browser.switcherStep(backwards: false)
+        #expect(browser.switcher == nil)
+    }
+
+    /// A pinned tab you've closed isn't gone back to.
+    @Test func closedPinnedTabIsNotGoneBackTo() throws {
+        let browser = Scratch.browser()
+        _ = browser.migrate(ImportBundle(source: .dia, sidebar: ImportSource.dia.sidebar()))
+        let pinnedID = try #require(browser.currentSpace.pinned.tabIDs.first)
+        let pinned = try #require(browser.tabs[pinnedID])
+        let other = browser.newTab(URL(string: "https://example.com/")!)
+        browser.select(pinned)
+        browser.close(pinned)
+        #expect(browser.selectedTab === other)
+        browser.close(other)
+        #expect(browser.selectedTab == nil)
+        #expect(!pinned.isAwake)
+    }
+
+    /// Dia's folders come in nested as they were (Dia shows them one level
+    /// deep, as "Work › Docs"), closed until opened.
+    @Test func diaFoldersStayNested() throws {
+        let browser = Scratch.browser()
+        _ = browser.migrate(ImportBundle(source: .dia, sidebar: ImportSource.dia.sidebar()))
+        guard case .folder(let work)? = browser.currentSpace.pinned.first else { Issue.record("no folder"); return }
+        #expect(work.name == "Work")
+        #expect(!work.isOpen)
+        guard case .folder(let docs)? = work.children.last else { Issue.record("no nested folder"); return }
+        #expect(docs.name == "Docs")
+        #expect(docs.children.count == 1)
     }
 }

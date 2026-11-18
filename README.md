@@ -46,7 +46,8 @@ The UI scripts need an unlocked screen. Each script in `Tests/UI` plays real key
 Middle-click a tab to close it. Right-click a page for Inspect Element. Double-click the top of the sidebar (or the window's margin) to zoom the window, or whatever System Settings › Desktop & Dock sets a title bar's double-click to do.
 
 - **Moving over**: File › Move Over from Dia or Arc rebuilds your sidebar: Dia's spaces (the folders of its bookmarks bar), Arc's spaces, their pinned tabs and folders, their favorites, history and archived tabs. Your other browser is left as it was; sites will ask you to sign in again.
-- **Favorites**: the icons above the pinned tabs, the same in every space on a profile. Right-click a tab › Add to Favorites; drag icons to reorder.
+- **Favorites**: the icons above the pinned tabs, each space's own (as in Dia). Right-click a tab › Add to Favorites; drag icons to reorder.
+- **Going back**: closing a tab goes back to the one you were on before, and ⌃Tab walks back through the tabs you've used. Neither ever opens a tab you haven't: an imported bookmark stays asleep until you click it.
 - **Little Ark**: a link from another app opens in a small window; "Open in Ark" (`⌘O`) moves it into the main window. Off in Settings › General.
 - **Command bar**: besides addresses and searches, it runs commands: type "archive", "split", "reader", "library", "private"…
 - **Library** (`⌘Y`): archived tabs and history, by day. Double-click to reopen; clear history for the last hour, today or all.

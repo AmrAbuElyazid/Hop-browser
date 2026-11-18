@@ -4,9 +4,10 @@
 import Foundation
 import SQLite3
 
-/// Arc's sidebar: its spaces, what's pinned in each (folders kept as
-/// folders), and the favorites above them. Arc keeps them in one plain JSON
-/// file, StorableSidebar.json: nothing encrypted, nothing signed in.
+/// A browser's sidebar: its spaces, what's pinned in each (folders kept as
+/// folders, nested as they were), and the icons above them. Arc keeps it
+/// in one plain JSON file, StorableSidebar.json; Dia in its bookmarks, and
+/// its pinned tabs in a database only Dia can read (see DiaScripting).
 nonisolated struct ArcSidebar: Equatable, Sendable {
     struct Item: Equatable, Sendable { var title: String; var url: URL }
     struct Folder: Equatable, Sendable { var title: String; var items: [Node] }
@@ -18,13 +19,31 @@ nonisolated struct ArcSidebar: Equatable, Sendable {
         /// The Chromium profile folder it signs in with: "Default" or "Profile 1".
         var profile: String
         var pinned: [Node]
+        /// Its own icons on top (Dia's pinned tabs), when the browser has them per space.
+        var favorites: [Item] = []
     }
-    /// The icons at the top, by the profile they belong to.
+    /// Icons at the top shared by every space of a profile (Arc's
+    /// favorites, Dia's), by the profile they belong to.
     var favoritesByProfile: [String: [Item]]
     var spaces: [Space]
 
     var pinnedCount: Int { spaces.reduce(0) { $0 + Self.count($1.pinned) } }
-    var favoritesCount: Int { favoritesByProfile.values.reduce(0) { $0 + $1.count } }
+
+    /// The icons a space gets in Ark, where each space has its own: its own
+    /// if the browser kept them per space, or else a copy of its profile's.
+    func favorites(of space: Space) -> [Item] {
+        space.favorites.isEmpty ? favoritesByProfile[space.profile] ?? [] : space.favorites
+    }
+
+    /// Profiles whose favorites no space of theirs takes in.
+    var homelessFavorites: [String: [Item]] {
+        let covered = Set(spaces.map(\.profile))
+        return favoritesByProfile.filter { !covered.contains($0.key) && !$0.value.isEmpty }
+    }
+
+    var favoritesCount: Int {
+        spaces.reduce(0) { $0 + favorites(of: $1).count } + homelessFavorites.values.reduce(0) { $0 + $1.count }
+    }
 
     static func count(_ nodes: [Node]) -> Int {
         nodes.reduce(0) { total, node in
@@ -75,11 +94,12 @@ nonisolated enum ImportSource: String, CaseIterable, Identifiable, Sendable {
         root.appendingPathComponent(self == .arc ? "StorableArchiveItems.json" : "StorableAutoArchive.json")
     }
 
-    /// The sidebar, whichever way the browser keeps it.
-    func sidebar() -> ArcSidebar? {
+    /// The sidebar, whichever way the browser keeps it. `pinned`: Dia's
+    /// pinned tabs by space name, as Dia reported them (see DiaScripting).
+    func sidebar(pinned: [String: [ArcSidebar.Item]] = [:]) -> ArcSidebar? {
         switch self {
         case .arc: Import.arcSidebar(from: self)
-        case .dia: Import.diaSidebar(from: self)
+        case .dia: Import.diaSidebar(from: self, pinned: pinned)
         }
     }
 
@@ -218,9 +238,12 @@ nonisolated enum Import {
     // MARK: Dia's sidebar
 
     /// Dia keeps its sidebar in each profile's bookmarks bar: a "Favorites"
-    /// folder for the icons on top, then a folder per space holding its
-    /// pinned tabs and folders. Links loose in the bar go with the first space.
-    static func diaSidebar(from source: ImportSource = .dia) -> ArcSidebar? {
+    /// folder for icons every space shows, then a folder per space holding
+    /// its folders and links (nested, though Dia shows them one level deep).
+    /// Links loose in the bar go with the first space. Each space's pinned
+    /// tabs, the rest of the icons on top, Dia keeps elsewhere; `pinned`
+    /// has them by space name, favorites included, in Dia's order.
+    static func diaSidebar(from source: ImportSource = .dia, pinned: [String: [ArcSidebar.Item]] = [:]) -> ArcSidebar? {
         var favorites: [String: [ArcSidebar.Item]] = [:]
         var spaces: [ArcSidebar.Space] = []
         let names = source.profileNames()
@@ -234,7 +257,8 @@ nonisolated enum Import {
                 case .folder(let folder) where folder.title.lowercased() == "favorites":
                     favorites[profile, default: []] += folder.items.flatMap(items)
                 case .folder(let folder):
-                    mine.append(.init(name: folder.title, profile: profile, pinned: folder.items))
+                    mine.append(.init(name: folder.title, profile: profile, pinned: folder.items,
+                                      favorites: pinned[folder.title] ?? []))
                 case .item:
                     loose.append(node)
                 }

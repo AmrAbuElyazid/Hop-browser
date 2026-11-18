@@ -71,6 +71,10 @@ nonisolated struct SpaceRecord: Codable, Sendable {
     var today: [UUID]
     var selectedTabID: UUID?
     var split: SplitRecord?
+    /// The space's own favorites (older files kept them per profile; see Snapshot).
+    var favorites: [UUID]? = nil
+    /// Tabs you've been on, most recent first.
+    var recent: [UUID]? = nil
 }
 
 /// What's remembered for one site (its host, without "www.").
@@ -112,7 +116,8 @@ nonisolated struct Snapshot: Codable, Sendable {
     /// Deleted profiles whose site data WebKit hasn't confirmed removing yet.
     var pendingRemovals: [UUID]?
     var sites: [String: SitePrefs]?
-    /// Each profile's favorites (the icons above the pinned tabs), by profile id.
+    /// Favorites as older versions kept them: per profile, by profile id.
+    /// Read once and given to spaces; never written now.
     var favorites: [String: [UUID]]?
 }
 

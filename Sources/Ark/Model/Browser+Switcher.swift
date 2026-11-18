@@ -8,11 +8,12 @@ extension Browser {
     /// The browser of the main or private window in front.
     nonisolated(unsafe) static weak var front: Browser?
 
-    /// The current space's tabs, most recently used first.
+    /// The current space's tabs you've been on, most recently first. A tab
+    /// you've never opened (an imported bookmark, say) isn't among them.
     var recentTabs: [BrowserTab] {
         let space = currentSpace
-        let candidates = space.allTabIDs + (favorites[space.profileID] ?? [])
-        return candidates.compactMap { tabs[$0] }.sorted { $0.lastActive > $1.lastActive }
+        let mine = Set(space.allTabIDs)
+        return space.recent.filter(mine.contains).compactMap { tabs[$0] }
     }
 
     /// ⌃Tab pressed (again): one step further back, or forward with ⇧.

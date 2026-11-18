@@ -44,9 +44,6 @@ final class Browser {
     }
     /// Per-site choices: blocker, zoom, camera and microphone.
     var sites: [String: SitePrefs]
-    /// Each profile's favorites, shared by every space on that profile
-    /// (see Browser+Favorites). Their tabs are in no space's lists.
-    var favorites: [UUID: [UUID]] = [:]
 
     // On screen right now; never saved.
     var commandBar: CommandBarMode?
@@ -136,7 +133,7 @@ final class Browser {
         reader = nil
         for tab in tabs.values { teardown(tab) }
         tabs = [:]
-        for space in spaces { space.pinned = []; space.today = []; space.selectedTabID = nil }
+        for space in spaces { space.favorites = []; space.pinned = []; space.today = []; space.recent = []; space.selectedTabID = nil }
         dataStores = [:]
         histories = [:]
         clock?.invalidate()
@@ -161,37 +158,51 @@ final class Browser {
 
         let spaceIDs = Set(spaces.map(\.id))
         var tabs: [UUID: BrowserTab] = [:]
-        // A favorite whose last space is gone is kept; it's given one of its profile's below.
-        let favoriteIDs = Set((snapshot.favorites ?? [:]).values.flatMap { $0 })
-        for record in snapshot.tabs where (spaceIDs.contains(record.spaceID) || favoriteIDs.contains(record.id)) && tabs[record.id] == nil {
+        // Favorites as older versions kept them, per profile. One whose last
+        // space is gone is kept; it's given one of its profile's below.
+        let legacyFavorites = snapshot.favorites ?? [:]
+        let legacyIDs = Set(legacyFavorites.values.flatMap { $0 })
+        for record in snapshot.tabs where (spaceIDs.contains(record.spaceID) || legacyIDs.contains(record.id)) && tabs[record.id] == nil {
             tabs[record.id] = BrowserTab(record: record)
         }
         var claimed = Set<UUID>()
         for space in spaces {
+            space.favorites = space.favorites.filter { id in tabs[id]?.spaceID == space.id && claimed.insert(id).inserted }
             space.pinned = space.pinned.pruned { id in tabs[id]?.spaceID == space.id && claimed.insert(id).inserted }
             space.today = space.today.filter { id in tabs[id]?.spaceID == space.id && claimed.insert(id).inserted }
         }
-        // Favorites: tabs no space claims, of a profile that exists, each once.
-        var favorites: [UUID: [UUID]] = [:]
-        for (key, ids) in snapshot.favorites ?? [:] {
+        // Each goes to the space it was last shown from, if that's one of its
+        // profile's, or else to its profile's first space.
+        for (key, ids) in legacyFavorites {
             guard let profileID = UUID(uuidString: key), profileIDs.contains(profileID) else { continue }
-            let home = spaces.first { $0.profileID == profileID }
-            let kept = ids.filter { id in
-                guard let tab = tabs[id], claimed.insert(id).inserted else { return false }
-                // Shown from a space of its own profile; one that's gone is replaced.
-                if spaces.first(where: { $0.id == tab.spaceID })?.profileID != profileID, let home { tab.spaceID = home.id }
-                if tab.pinnedURL == nil { tab.pinnedURL = tab.url }
-                return true
+            for id in ids {
+                guard let tab = tabs[id], !claimed.contains(id),
+                      let home = spaces.first(where: { $0.id == tab.spaceID && $0.profileID == profileID })
+                        ?? spaces.first(where: { $0.profileID == profileID }) else { continue }
+                claimed.insert(id)
+                tab.spaceID = home.id
+                home.favorites.append(id)
             }
-            if !kept.isEmpty { favorites[profileID] = kept }
         }
+        let records = Dictionary(snapshot.spaces.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         for space in spaces {
-            if let selected = space.selectedTabID,
-               !space.allTabIDs.contains(selected), !(favorites[space.profileID] ?? []).contains(selected) {
-                space.selectedTabID = nil
-            }
-            if let split = space.split, Set(split.tabIDs).count != 2 || !split.tabIDs.allSatisfy(space.allTabIDs.contains) {
+            // A favorite always has a page to go back to.
+            for id in space.favorites where tabs[id]?.pinnedURL == nil { tabs[id]?.pinnedURL = tabs[id]?.url }
+            let mine = Set(space.allTabIDs)
+            if let selected = space.selectedTabID, !mine.contains(selected) { space.selectedTabID = nil }
+            if let split = space.split, Set(split.tabIDs).count != 2 || !split.tabIDs.allSatisfy(mine.contains) {
                 space.split = nil
+            }
+            if records[space.id]?.recent == nil {
+                // Older files didn't keep it: the tabs you'd evidently been on,
+                // latest first.
+                let opened = space.allTabIDs.compactMap { tabs[$0] }
+                    .filter { space.today.contains($0.id) || $0.interactionState != nil }
+                    .sorted { $0.lastActive > $1.lastActive }.map(\.id)
+                space.recent = ([space.selectedTabID].compactMap { $0 } + opened.filter { $0 != space.selectedTabID })
+            } else {
+                var seen = Set<UUID>()
+                space.recent = space.recent.filter { mine.contains($0) && seen.insert($0).inserted }
             }
         }
         tabs = tabs.filter { claimed.contains($0.key) }
@@ -204,7 +215,6 @@ final class Browser {
         self.archive = snapshot.archive
         self.settings = snapshot.settings
         self.sites = (snapshot.sites ?? [:]).filter { !$0.key.isEmpty && !$0.value.isEmpty }
-        self.favorites = favorites
         start()
         #if DEBUG
         if isPrivate { Browser.debugPrivate = self } else { Browser.debugShared = self }
@@ -276,8 +286,6 @@ final class Browser {
     /// Gives a tab its web view, restoring where it was.
     func wake(_ tab: BrowserTab) {
         guard tab.webView == nil, let space = space(tab.spaceID) else { return }
-        // Never under another profile's sign-ins.
-        if let owner = favorites.first(where: { $0.value.contains(tab.id) })?.key, owner != space.profileID { return }
         let webView = WebFactory.makeWebView(dataStore: dataStore(for: space.profileID), browser: self)
         attach(webView, to: tab)
         if let state = tab.interactionState {
@@ -323,8 +331,6 @@ final class Browser {
     // MARK: - Opening and selecting
 
     func select(_ tab: BrowserTab) {
-        // A favorite can only be shown from a space of its own profile.
-        guard adoptFavorite(tab) else { return }
         if peek !== tab { closePeek() }
         passwordOffer = nil
         if reader?.tabID != tab.id { reader = nil }
@@ -337,6 +343,7 @@ final class Browser {
         wake(tab)
         tab.lastActive = .now
         space.selectedTabID = tab.id
+        space.visited(tab.id)
         // Its other half, if it's in a split.
         if let split = split(of: tab) { split.tabIDs.compactMap { tabs[$0] }.forEach(wake) }
         findVisible = false
@@ -421,11 +428,12 @@ final class Browser {
         if let little = littleTabs.first(where: { $0.value === tab })?.key { return closeLittle(little) }
         guard let space = space(tab.spaceID) else { return }
         let wasSelected = space.selectedTabID == tab.id
-        let next = wasSelected ? neighbor(of: tab, in: space) : nil
+        // Closed is closed: it's no longer a tab to go back to.
+        space.recent.removeAll { $0 == tab.id }
         if tab.isPinned {
-            // As in Arc, a pinned tab stays pinned: closing it unloads it and
-            // sends it back to its pinned page. It leaves its split, or the
-            // other half would wake it straight back up.
+            // As in Arc, a pinned tab or favorite stays: closing it unloads
+            // it and sends it back to its pinned page. It leaves its split,
+            // or the other half would wake it straight back up.
             leaveSplit(tab)
             sleep(tab, keepingState: false)
             tab.url = tab.pinnedURL
@@ -437,10 +445,7 @@ final class Browser {
             teardown(tab)
             tabs[tab.id] = nil
         }
-        if wasSelected {
-            let opener = tab.openerID.flatMap { tabs[$0] }.flatMap { $0.spaceID == space.id ? $0 : nil }
-            reselect(opener ?? next, in: space)
-        }
+        if wasSelected { reselect(previousTab(in: space, opener: tab.openerID), in: space) }
         scheduleSave()
     }
 
@@ -452,6 +457,16 @@ final class Browser {
         } else {
             space.selectedTabID = tab?.id
         }
+    }
+
+    /// The tab to go back to when the one in front goes: the last one you
+    /// were on, or else the one that opened it. Never a tab you haven't
+    /// opened: with none left, the space shows nothing rather than loading
+    /// an old bookmark.
+    func previousTab(in space: Space, opener: UUID? = nil) -> BrowserTab? {
+        let mine = Set(space.allTabIDs)
+        let candidates = space.recent.filter { $0 != space.selectedTabID } + [opener].compactMap { $0 }
+        return candidates.lazy.filter { mine.contains($0) }.compactMap { self.tabs[$0] }.first
     }
 
     func closeSelected() {
@@ -469,15 +484,11 @@ final class Browser {
     func remove(_ tab: BrowserTab) {
         guard let space = space(tab.spaceID) else { return }
         let wasSelected = space.selectedTabID == tab.id
-        let next = wasSelected ? neighbor(of: tab, in: space) : nil
         leaveSplit(tab)
-        space.pinned.remove(id: tab.id)
-        space.today.removeAll { $0 == tab.id }
-        for key in favorites.keys { favorites[key]?.removeAll { $0 == tab.id } }
-        favorites = favorites.filter { !$0.value.isEmpty }
+        space.forget(tab.id)
         teardown(tab)
         tabs[tab.id] = nil
-        if wasSelected { reselect(next, in: space) }
+        if wasSelected { reselect(previousTab(in: space), in: space) }
         scheduleSave()
     }
 
@@ -493,41 +504,31 @@ final class Browser {
         select(tab)
     }
 
-    /// The tab to show after this one goes: preferably one that's awake,
-    /// below it first, then above.
-    private func neighbor(of tab: BrowserTab, in space: Space) -> BrowserTab? {
-        let order = space.allTabIDs
-        // A favorite isn't in the space's lists: any of its tabs will do, awake first.
-        guard let index = order.firstIndex(of: tab.id) else {
-            let candidates = order.compactMap { tabs[$0] }
-            return candidates.first(where: \.isAwake) ?? candidates.first
-        }
-        let candidates = (Array(order[(index + 1)...]) + order[..<index].reversed()).compactMap { tabs[$0] }
-        return candidates.first(where: \.isAwake) ?? candidates.first
-    }
-
     // MARK: - Archive
 
-    func archiveTab(_ tab: BrowserTab, save: Bool = true) {
+    func archiveTab(_ tab: BrowserTab, save: Bool = true, reselecting: Bool = true) {
         guard !tab.isPinned, let space = space(tab.spaceID) else { return }
         // Local files are kept too; only a tab with no page at all is just dropped.
         if let url = tab.url, ["http", "https", "file"].contains(url.scheme?.lowercased() ?? "") {
             archive.insert(ArchivedTab(url: url, title: tab.displayTitle, archivedAt: .now, spaceID: space.id), at: 0)
             if archive.count > 500 { archive.removeLast(archive.count - 500) }
         }
-        if space.selectedTabID == tab.id { space.selectedTabID = nil }
+        let wasSelected = space.selectedTabID == tab.id
         leaveSplit(tab)
-        space.today.removeAll { $0 == tab.id }
+        space.forget(tab.id)
         teardown(tab)
         tabs[tab.id] = nil
+        if wasSelected, reselecting { reselect(previousTab(in: space), in: space) }
         if save { scheduleSave() }
     }
 
     /// Archives every unpinned tab in the current space.
     func clearToday() {
-        for id in currentSpace.today {
-            if let tab = tabs[id] { archiveTab(tab, save: false) }
+        let space = currentSpace
+        for id in space.today {
+            if let tab = tabs[id] { archiveTab(tab, save: false, reselecting: false) }
         }
+        if space.selectedTabID == nil { reselect(previousTab(in: space), in: space) }
         scheduleSave()
     }
 
@@ -563,7 +564,8 @@ final class Browser {
     func move(_ id: UUID, to target: DropTarget) {
         let space = currentSpace
         let fromToday = space.today.contains(id)
-        guard let moving = fromToday ? PinnedNode.tab(id) : space.pinned.node(id) else { return }
+        let fromFavorites = space.favorites.contains(id)
+        guard let moving = fromToday || fromFavorites ? PinnedNode.tab(id) : space.pinned.node(id) else { return }
         if let anchor = target.anchor {
             if anchor == id { return }
             // A folder can't go inside itself.
@@ -572,7 +574,8 @@ final class Browser {
 
         var pinned = space.pinned
         var today = space.today
-        if fromToday { today.removeAll { $0 == id } } else { pinned.remove(id: id) }
+        var favorites = space.favorites
+        if fromFavorites { favorites.removeAll { $0 == id } } else if fromToday { today.removeAll { $0 == id } } else { pinned.remove(id: id) }
 
         enum Place { case pinned(parent: UUID?, index: Int, open: Bool), today(Int) }
         let place: Place
@@ -611,6 +614,7 @@ final class Browser {
             }
             guard pinned.insert(moving, parent: parent, at: index, opening: open) else { return }
         }
+        space.favorites = favorites
         space.pinned = pinned
         space.today = today
         scheduleSave()
@@ -668,8 +672,6 @@ final class Browser {
         selectedTab?.lastActive = .now
         currentSpaceID = space.id
         findVisible = false
-        // A favorite this space shows is shown from here now.
-        if let tab = selectedTab, isFavorite(tab), !adoptFavorite(tab) { space.selectedTabID = space.allTabIDs.first }
         if let tab = selectedTab {
             wake(tab)
             tab.lastActive = .now
@@ -709,20 +711,6 @@ final class Browser {
             // has the old profile's sign-ins.
             if peek?.spaceID == space.id { closePeek() }
             for (id, tab) in littleTabs where tab.spaceID == space.id { closeLittle(id) }
-            // The old profile's favorites stay with it.
-            if let selected = space.selectedTabID, (favorites[space.profileID] ?? []).contains(selected) {
-                if let tab = tabs[selected] { sleep(tab) }
-                space.selectedTabID = space.allTabIDs.first
-            }
-            for id in favorites[space.profileID] ?? [] where tabs[id]?.spaceID == space.id {
-                if let other = spaces.first(where: { $0.id != space.id && $0.profileID == space.profileID }) {
-                    tabs[id]?.spaceID = other.id
-                } else if let tab = tabs[id] {
-                    // Nowhere of its own profile to stay: its page is let go,
-                    // so nothing it does lands in the new profile's history.
-                    sleep(tab)
-                }
-            }
             for id in space.allTabIDs { if let tab = tabs[id] { sleep(tab) } }
             space.profileID = profileID
             if space.id == currentSpaceID { shownTabs(in: space).compactMap { tabs[$0] }.forEach(wake) }
@@ -734,10 +722,6 @@ final class Browser {
         guard spaces.count > 1 else { return }
         if peek?.spaceID == space.id { closePeek() }
         for (id, tab) in littleTabs where tab.spaceID == space.id { closeLittle(id) }
-        // Favorites shown from it move to another space of their profile.
-        if let other = spaces.first(where: { $0.id != space.id && $0.profileID == space.profileID }) {
-            for id in favorites[space.profileID] ?? [] where tabs[id]?.spaceID == space.id { tabs[id]?.spaceID = other.id }
-        }
         for id in space.allTabIDs {
             if let tab = tabs[id] { teardown(tab) }
             tabs[id] = nil
@@ -773,11 +757,6 @@ final class Browser {
         for space in spaces where space.profileID == profile.id {
             update(space, name: space.name, tint: space.tint, profileID: fallback.id)
         }
-        for id in favorites[profile.id] ?? [] {
-            if let tab = tabs[id] { teardown(tab) }
-            tabs[id] = nil
-        }
-        favorites[profile.id] = nil
         profiles.removeAll { $0.id == profile.id }
         dataStores[profile.id] = nil
         histories[profile.id] = nil
@@ -1192,8 +1171,7 @@ final class Browser {
         let snapshot = Snapshot(profiles: profiles, spaces: spaces.map(\.record), tabs: tabs.values.map(\.record),
                                 currentSpaceID: currentSpaceID, archive: archive, settings: settings,
                                 pendingRemovals: pendingRemovals.isEmpty ? nil : Array(pendingRemovals),
-                                sites: sites.isEmpty ? nil : sites,
-                                favorites: favorites.isEmpty ? nil : Dictionary(uniqueKeysWithValues: favorites.map { ($0.key.uuidString, $0.value) }))
+                                sites: sites.isEmpty ? nil : sites)
         guard let data = try? JSONEncoder().encode(snapshot) else { return }
         Store.write(data, to: Store.stateURL)
     }

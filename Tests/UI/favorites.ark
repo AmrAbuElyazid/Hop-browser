@@ -1,4 +1,4 @@
-# Favorites: icons above the pinned tabs, shared by the spaces of a profile.
+# Favorites: icons above the pinned tabs, each space's own.
 activate
 call favorite "Hacker News"
 call favorite "GitHub"
@@ -9,10 +9,9 @@ expect-not pinned "GitHub"
 click "fav:Hacker News"
 expect-has selected "Hacker News"
 expect space Personal
-# Another space on the same profile has the same favorites.
+# Another space has its own.
 call space Work
 expect favorites ""
-# (Work is on another profile in the fixture.)
 call space Personal
 expect favorites "Hacker News | GitHub"
 # Closing a favorite unloads it; it stays a favorite.
