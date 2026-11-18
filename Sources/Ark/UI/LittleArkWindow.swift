@@ -59,6 +59,10 @@ struct LittleArkWindow: View {
             .background(KeyWindowWatch { key in
                 if key { browser.activeLittleID = id } else if browser.activeLittleID == id { browser.activeLittleID = nil }
             })
+            // In front and taking keys as it opens. A link from another app
+            // also brings Ark forward, and that put the main window back in
+            // front of it, so ⌘W and typing went there.
+            .background(TakesKeyOnOpen())
             .background(WindowEventWatch(kinds: [.otherMouseDown, .otherMouseUp]) { event, _ in
                 MouseSideButtons.handle(event, browser: browser)
             })
@@ -71,6 +75,26 @@ struct LittleArkWindow: View {
             .onDisappear { browser.closeLittle(id) }
         } else {
             Color.clear.onAppear { dismissWindow() }
+        }
+    }
+}
+
+/// Makes its window the key one, once, as it first appears.
+struct TakesKeyOnOpen: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { Watcher() }
+    func updateNSView(_ view: NSView, context: Context) {}
+
+    final class Watcher: NSView {
+        private var done = false
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard !done, let window else { return }
+            done = true
+            // After Ark has finished coming forward, which picks its own window.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak window] in
+                window?.makeKeyAndOrderFront(nil)
+            }
         }
     }
 }

@@ -506,6 +506,7 @@ enum DebugDriver {
                 .map(\.title).joined(separator: " | ")
             out["mainTabs"] = "\(main.tabs.count)"
         }
+        out["keyWindow"] = NSApp.keyWindow.map { $0.title.isEmpty ? ($0.identifier?.rawValue ?? "untitled") : $0.title } ?? "none"
         out["frontPrivate"] = "\((NSApp.keyWindow?.title ?? "") == "Private")"
         out["passwordOffer"] = switch browser.passwordOffer {
         case .fill(let host, let accounts)?: "fill:\(host):" + accounts.map(\.username).joined(separator: ",")

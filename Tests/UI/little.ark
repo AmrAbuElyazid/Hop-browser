@@ -6,6 +6,8 @@ wait 2
 expect windows 2
 expect littleTabs "https://example.com/"
 expect today "Wikipedia | Example Domain | Hacker News"
+# It's in front, taking keys (not the main window Ark brought forward).
+expect keyWindow "Little Ark"
 # "Open in Ark" moves it to the main window's Today.
 click little-keep
 wait 1
