@@ -96,6 +96,9 @@ struct ArkCommands: Commands {
                 .keyboardShortcut("j", modifiers: [.command, .option])
             Button("Inspect Element") { browser.inspectElement() }
                 .keyboardShortcut("c", modifiers: [.command, .option])
+            Button(browser.source == nil ? "View Page Source" : "Hide Page Source") { browser.toggleSource() }
+                .keyboardShortcut("u", modifiers: [.command, .option])
+                .disabled(browser.source == nil && browser.pageTab?.webView == nil)
             Divider()
             Button("Reload Ignoring Cache") { browser.reloadFromOrigin() }
                 .keyboardShortcut("r", modifiers: [.command, .option])

@@ -549,6 +549,8 @@ enum DebugDriver {
         out["readerAvailable"] = "\(browser.selectedTab?.readerAvailable ?? false)"
         out["reader"] = browser.reader.map { "\($0.title) | \($0.site) | \($0.byline)" } ?? "none"
         out["readerHTML"] = browser.reader?.html.replacingOccurrences(of: "\n", with: " ") ?? ""
+        out["source"] = browser.source.map { $0.live ? "live" : ($0.truncated ? "truncated" : "fetched") } ?? "none"
+        out["sourceText"] = browser.source?.text.replacingOccurrences(of: "\n", with: " ") ?? ""
         out["peek"] = browser.peek?.url?.absoluteString ?? "none"
         out["pointerIgnored"] = browser.selectedTab?.webView.map { "\(($0.value(forKey: "ignoresMouseMoveEvents") as? Bool) ?? false)" } ?? "none"
         out["menu"] = PageView.openMenu?.items.map(\.title).filter { !$0.isEmpty }.joined(separator: " | ") ?? "none"

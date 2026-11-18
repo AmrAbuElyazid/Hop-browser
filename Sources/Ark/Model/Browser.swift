@@ -76,6 +76,8 @@ final class Browser {
     var switcher: Switcher?
     /// The article in front, in Reader.
     var reader: ReaderPage?
+    /// The page's HTML in front, in View Page Source.
+    var source: SourcePage?
     /// The password bar over the page, if it's offering something.
     var passwordOffer: PasswordOffer? {
         didSet { if passwordOffer == nil { passwordSaveFailed = false } }
@@ -83,8 +85,9 @@ final class Browser {
     /// The Keychain refused the last save; the bar says so.
     var passwordSaveFailed = false
     @ObservationIgnored var fillTarget: FillTarget?
-    /// Reader's own view, for Find.
+    /// Reader's and View Page Source's own views, for Find and Print.
     @ObservationIgnored weak var readerWebView: WKWebView?
+    @ObservationIgnored weak var sourceWebView: WKWebView?
     @ObservationIgnored var hidingFillOffer: Task<Void, Never>?
     /// A tab or folder is being dragged in the sidebar.
     var sidebarDragging = false
@@ -144,7 +147,7 @@ final class Browser {
     /// Every page let go, and with them the in-memory store.
     func closeEverything() {
         closePeek()
-        reader = nil
+        closePageViews()
         for tab in tabs.values { teardown(tab) }
         tabs = [:]
         for space in spaces { space.favorites = []; space.pinned = []; space.today = []; space.recent = []; space.selectedTabID = nil }
@@ -346,7 +349,7 @@ final class Browser {
         tab.usingCamera = false
         tab.usingMicrophone = false
         tab.readerAvailable = false
-        if reader?.tabID == tab.id { reader = nil }
+        closePageViews(of: tab)
     }
 
     // MARK: - Opening and selecting
@@ -354,7 +357,7 @@ final class Browser {
     func select(_ tab: BrowserTab) {
         if peek !== tab { closePeek() }
         passwordOffer = nil
-        if reader?.tabID != tab.id { reader = nil }
+        closePageViews(except: tab)
         let previous = selectedTab
         if previous !== tab { floatVideo(leaving: previous, arriving: tab) }
         if tab.spaceID != currentSpaceID { currentSpaceID = tab.spaceID }
@@ -383,7 +386,7 @@ final class Browser {
     }
 
     func load(_ url: URL, in tab: BrowserTab) {
-        if reader?.tabID == tab.id { reader = nil }
+        closePageViews(of: tab)
         tab.url = url
         tab.interactionState = nil
         if let webView = tab.webView { WebFactory.load(url, in: webView) } else { wake(tab) }
@@ -698,7 +701,7 @@ final class Browser {
     func switchToSpace(_ space: Space) {
         guard space.id != currentSpaceID else { return }
         closePeek()
-        reader = nil
+        closePageViews()
         floatVideo(leaving: selectedTab, arriving: space.selectedTabID.flatMap { tabs[$0] })
         selectedTab?.lastActive = .now
         currentSpaceID = space.id
@@ -1048,8 +1051,19 @@ final class Browser {
         let address = tab.url
         Task {
             guard let page = await Reader.page(for: tab, in: webView), pageTab === tab, tab.url == address else { return }
-            withAnimation(.snappy(duration: 0.2)) { reader = page }
+            withAnimation(.snappy(duration: 0.2)) {
+                source = nil
+                reader = page
+            }
         }
+    }
+
+    /// Reader and View Page Source show a tab's page in a view of their own.
+    /// This closes them: for one tab, for every tab but one, or all.
+    func closePageViews(of tab: BrowserTab? = nil, except kept: BrowserTab? = nil) {
+        func goes(_ id: UUID) -> Bool { (tab == nil || tab?.id == id) && kept?.id != id }
+        if let page = reader, goes(page.tabID) { reader = nil }
+        if let page = source, goes(page.tabID) { source = nil }
     }
 
     /// Reloads without anything from the cache.
@@ -1092,9 +1106,13 @@ final class Browser {
         }
     }
 
-    /// What's showing: the article while Reader is up, else the page in
-    /// front. Find searches it and Print prints it.
-    var frontWebView: WKWebView? { reader != nil ? (readerWebView ?? pageTab?.webView) : pageTab?.webView }
+    /// What's showing: the source or the article while one is up, else the
+    /// page in front. Find searches it and Print prints it.
+    var frontWebView: WKWebView? {
+        if source != nil, let view = sourceWebView { return view }
+        if reader != nil, let view = readerWebView { return view }
+        return pageTab?.webView
+    }
 
     func showFind() {
         guard frontWebView != nil, !findVisible else { return }

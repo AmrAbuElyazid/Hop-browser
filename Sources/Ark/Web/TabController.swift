@@ -180,6 +180,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         guard let browser, let tab, let webView else { return }
         switch command {
         case .print: browser.printPage(webView, title: tab.displayTitle)
+        case .viewSource: browser.toggleSource(for: tab)
         }
     }
 

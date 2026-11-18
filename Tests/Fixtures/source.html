@@ -1,0 +1,13 @@
+<!doctype html>
+<html><head><meta charset="windows-1252"><title>Source fixture</title></head>
+<body>
+<!-- the original comment -->
+<h1>Café crème</h1>
+<div id="blank" style="height: 300px"></div>
+<script>
+  var p = document.createElement('p');
+  p.id = 'late';
+  p.textContent = ['added', 'by', 'script'].join(' ');
+  document.body.appendChild(p);
+</script>
+</body></html>

@@ -48,7 +48,7 @@ extension Browser {
 
     func closePeek() {
         guard let tab = peek else { return }
-        if reader?.tabID == tab.id { reader = nil }
+        closePageViews(of: tab)
         withAnimation(.snappy(duration: 0.22)) { peek = nil }
         sleep(tab, keepingState: false)
     }

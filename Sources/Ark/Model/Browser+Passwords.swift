@@ -85,10 +85,10 @@ extension Browser {
         withAnimation(.snappy(duration: 0.18)) { passwordOffer = nil }
     }
 
-    /// The page moved on: an offer to fill its old form goes, and so does
-    /// its article in Reader.
+    /// The page moved on: an offer to fill its old form goes, and so do its
+    /// article in Reader and its source.
     func pageNavigated(_ tab: BrowserTab) {
-        if reader?.tabID == tab.id { reader = nil }
+        closePageViews(of: tab)
         guard tab === pageTab, case .fill = passwordOffer else { return }
         fillTarget = nil
         passwordOffer = nil

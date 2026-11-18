@@ -69,11 +69,12 @@ final class PageView: WKWebView {
     /// The page's own commands, offered after Reload when the menu is for the
     /// page itself (not a link, picture or selection), as in Arc.
     enum PageCommand: String, CaseIterable {
-        case print
+        case print, viewSource
 
         var title: String {
             switch self {
             case .print: "Print…"
+            case .viewSource: "View Page Source"
             }
         }
     }

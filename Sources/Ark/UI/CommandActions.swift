@@ -3,7 +3,7 @@ import SwiftUI
 /// Things the command bar can do, found by typing what they're called.
 enum CommandAction: String, CaseIterable {
     case newPrivateWindow, newSpace, newFolder, archiveTab, pinTab, addToFavorites, copyURL
-    case toggleSidebar, reader, printPage, floatVideo, closeSplit, reopenClosed, clearToday, moveOver, library, settings
+    case toggleSidebar, reader, printPage, viewSource, floatVideo, closeSplit, reopenClosed, clearToday, moveOver, library, settings
 
     var title: String {
         switch self {
@@ -17,6 +17,7 @@ enum CommandAction: String, CaseIterable {
         case .toggleSidebar: "Toggle Sidebar"
         case .reader: "Reader"
         case .printPage: "Print"
+        case .viewSource: "View Page Source"
         case .floatVideo: "Float Video"
         case .closeSplit: "Close Split View"
         case .reopenClosed: "Reopen Closed Tab"
@@ -36,6 +37,7 @@ enum CommandAction: String, CaseIterable {
         case .toggleSidebar: "hide show"
         case .reader: "read article"
         case .printPage: "paper pdf"
+        case .viewSource: "html code"
         case .floatVideo: "picture in picture pip"
         case .clearToday: "clear"
         case .moveOver: "import migrate"
@@ -57,6 +59,7 @@ enum CommandAction: String, CaseIterable {
         case .toggleSidebar: "sidebar.left"
         case .reader: "doc.plaintext"
         case .printPage: "printer"
+        case .viewSource: "chevron.left.forwardslash.chevron.right"
         case .floatVideo: "pip"
         case .closeSplit: "rectangle.split.2x1"
         case .reopenClosed: "arrow.uturn.backward"
@@ -76,6 +79,7 @@ enum CommandAction: String, CaseIterable {
         case .toggleSidebar: "⌘S"
         case .reader: "⇧⌘R"
         case .printPage: "⌘P"
+        case .viewSource: "⌥⌘U"
         case .floatVideo: "⇧⌘P"
         case .reopenClosed: "⇧⌘T"
         case .library: "⌘Y"
@@ -98,6 +102,7 @@ enum CommandAction: String, CaseIterable {
         case .addToFavorites: return !browser.isPrivate && tab.map { !browser.isFavorite($0) && $0.url != nil } ?? false
         case .copyURL: return browser.pageTab?.url != nil
         case .printPage: return browser.frontWebView != nil
+        case .viewSource: return browser.pageTab?.webView != nil
         case .reader: return browser.pageTab?.readerAvailable == true || browser.reader != nil
         case .closeSplit: return browser.visibleSplit != nil
         case .clearToday: return !browser.currentSpace.today.isEmpty

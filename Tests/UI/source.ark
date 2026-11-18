@@ -1,0 +1,42 @@
+# View Page Source: the HTML as it arrived, not as its scripts changed it,
+# in the encoding the page names.
+activate
+call open "{web}/source.html"
+waitfor loading false 5
+wait 0.5
+expectjs "document.getElementById('late').textContent" "added by script"
+key cmd+opt+u
+waitfor source fetched 3
+expect-has sourceText "<!-- the original comment -->"
+expect-has sourceText "Café crème"
+expect-not sourceText "added by script"
+
+# Find searches the source while it's up, not the page behind it.
+wait 0.5
+call find "original comment"
+wait 0.5
+expect findMissed false
+call find "added by script"
+wait 0.5
+expect findMissed true
+key escape
+key cmd+opt+u
+expect source none
+
+# From the page's right-click menu, and from the command bar.
+rightclickjs "#blank"
+expect-has menu "Print… | View Page Source"
+menupick "View Page Source"
+waitfor source fetched 3
+click source-close
+expect source none
+key cmd+t
+type "view page source"
+waitfor fieldText "view page source"
+key return
+waitfor source fetched 3
+
+# Another tab closes it.
+call select "Example Domain"
+wait 0.3
+expect source none

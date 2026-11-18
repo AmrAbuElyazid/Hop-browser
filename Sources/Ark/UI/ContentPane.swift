@@ -34,6 +34,9 @@ struct ContentPane: View {
             if let page = browser.reader, browser.activeLittleID == nil {
                 ReaderCard(page: page)
             }
+            if let page = browser.source, browser.activeLittleID == nil {
+                SourceCard(page: page)
+            }
             if let offer = browser.passwordOffer, browser.activeLittleID == nil {
                 PasswordBar(offer: offer)
             }

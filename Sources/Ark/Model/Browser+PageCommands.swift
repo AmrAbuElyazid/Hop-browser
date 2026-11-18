@@ -1,8 +1,9 @@
 import AppKit
+import SwiftUI
 import WebKit
 
-/// Commands on the page itself, from the menu bar and the page's right-click
-/// menu: Print, so far.
+/// Commands on the page itself, from the menu bar, the command bar and the
+/// page's right-click menu: Print and View Page Source.
 extension Browser {
     /// ⌘P: prints what's showing (the article while Reader is up) through
     /// macOS's print sheet. A page's own Print button comes here too.
@@ -73,5 +74,30 @@ enum PagePrinter {
             Self.running.remove(self)
             done(success)
         }
+    }
+}
+
+extension Browser {
+    /// ⌥⌘U: the page's HTML as it arrived, over the page; again to close it.
+    func toggleSource(for tab: BrowserTab? = nil) {
+        if let shown = source, tab == nil || shown.tabID == tab?.id {
+            withAnimation(.snappy(duration: 0.2)) { source = nil }
+            return
+        }
+        guard let tab = tab ?? pageTab, let webView = tab.webView else { return }
+        let address = tab.url
+        Task {
+            guard let page = await PageSource.page(for: tab, in: webView),
+                  tab.webView === webView, tab.url == address, isShowing(tab) else { return }
+            withAnimation(.snappy(duration: 0.2)) {
+                reader = nil
+                source = page
+            }
+        }
+    }
+
+    /// The page in front, or either side of the split on screen.
+    func isShowing(_ tab: BrowserTab) -> Bool {
+        pageTab === tab || visibleSplit.map { $0.first === tab || $0.second === tab } == true
     }
 }

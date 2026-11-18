@@ -311,6 +311,7 @@ struct CommandBar: View {
         case .toggleSidebar: browser.toggleSidebar()
         case .reader: browser.toggleReader()
         case .printPage: browser.printPage()
+        case .viewSource: browser.toggleSource()
         case .floatVideo: browser.toggleFloatingVideo()
         case .closeSplit: browser.closeSplit()
         case .reopenClosed: browser.reopenClosed()
