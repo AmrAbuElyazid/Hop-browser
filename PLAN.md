@@ -95,7 +95,7 @@ WebKit's own page menu already has Back, Forward, Reload and Inspect Element. St
 - Cast… (AirPlay): WebKit plays video over AirPlay already; a whole-tab cast needs screen mirroring, so this may be a pointer to Control Center
 - [x] Translate to English: macOS's Translation framework on the page's text, as Safari does (WebKit's own "Translate" item covers a selection only). Piece by piece (each text node), put back in place; the page's language from NaturalLanguage; into the nearest language macOS translates to. Later, perhaps: whole sentences across links (attributed-string translation, macOS 26.4), and text pages add after translating
 - [x] View Page Source (⌥⌘U): the original response, fetched again by the page (from WebKit's cache when it has it), highlighted, on a card over the page like Reader rather than a tab (a tab would have to save, sleep and restore a page that exists only in memory)
-- More windows of the main kind (⌘N), as in Arc, each with its own tabs over the same spaces. "Open Link in New Window" uses Little Hop until then
+- [x] More windows of the main kind (⌘N), as in Arc, each with its own tabs over the same spaces. Each window has a Browser of its own over a shared Library (profiles, settings, sites, archive, history, site data, downloads); spaces' shared parts (name, look, profile, favorites, pinned) pass between windows' copies, coalesced; each window keeps its own copy of a pinned page. Other windows are saved in state.json and reopened by the first at launch; closing one archives its unpinned tabs. "Open Link in New Window" now opens one
 
 ### Follow-ups from review (minor)
 - Reader opened in a Little Hop window can show over the main window when that comes forward (N23)

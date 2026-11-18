@@ -1,0 +1,38 @@
+# More main windows (⌘N), as in Arc: each with its own tabs over the same
+# spaces and pinned tabs. Closing one sends its unpinned tabs to the archive.
+activate
+expect windowBrowsers 1
+key cmd+n
+waitfor windowBrowsers 2 3
+waitfor frontWindow other 3
+expect frontSpace Personal
+expect frontToday ""
+expect-has frontPinned "GitHub"
+
+# A tab opened here is this window's alone.
+call openfront "{web}/welcome.html"
+waitfor frontSelected "Welcome fixture" 5
+expect-not today "Welcome fixture"
+# Pinned here, it's pinned in the first window too; unpinned, it leaves it.
+key cmd+d
+wait 0.5
+expect-has frontPinned "Welcome fixture"
+expect-has pinned "Welcome fixture"
+key cmd+d
+wait 0.5
+expect-not pinned "Welcome fixture"
+expect-has frontToday "Welcome fixture"
+
+# Closing the window archives its unpinned tabs.
+call closewindow
+waitfor windowBrowsers 1 3
+expect-has archive "Welcome fixture"
+expect windows 1
+
+# ⌘W in an empty window closes it.
+key cmd+n
+waitfor windowBrowsers 2 3
+waitfor frontWindow other 3
+key cmd+w
+waitfor windowBrowsers 1 3
+expect windows 1

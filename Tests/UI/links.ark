@@ -35,15 +35,19 @@ menupick "Open Link in New Tab"
 wait 1
 expect selected "Links fixture"
 expect-has today "Welcome fixture"
+# A new window: another main window, the link in a tab of its own there.
 rightclickjs "#welcome"
 menupick "Open Link in New Window"
-wait 1.5
+waitfor windowBrowsers 2 3
+waitfor frontSelected "Welcome fixture" 5
 expect windows 2
-expect-has littleTabs "welcome.html"
-key cmd+w
-wait 1
-expect windows 1
+expect selected "Links fixture"
 expect littleTabs ""
+# ⌘W closes its tab, then the empty window.
+key cmd+w
+key cmd+w
+waitfor windowBrowsers 1 3
+expect windows 1
 # "Download Linked File" starts a download (it didn't before).
 rightclickjs "#child"
 menupick "Download Linked File"

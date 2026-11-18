@@ -64,6 +64,7 @@ struct MainView: View {
         .onAppear {
             if Browser.front == nil { Browser.front = browser }
             browser.openWindow = openWindow
+            browser.reopenSavedWindows()
         }
         // Translate Page's session from macOS, which can ask to download languages.
         .translationTask(browser.translationRequest) { session in await browser.runTranslation(session) }

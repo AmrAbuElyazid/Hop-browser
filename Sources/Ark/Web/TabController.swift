@@ -217,6 +217,12 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
             browser.openPrivateWindow(url)
             return nil
         }
+        // "Open Link in New Window": another main window, the link in a tab of
+        // its own there, in the same space (so it's signed in as this page is).
+        if picked == .window, let url {
+            browser.openNewWindow(with: url, in: tab.spaceID)
+            return nil
+        }
         // A pinned tab's link that opens a window, to another site: Peek, as a plain link would.
         if picked == nil, let url, browser.peeksFromPin(url, in: tab, on: webView.url) {
             return browser.peekPopup(configuration, from: tab, url: url)
@@ -225,7 +231,6 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         configuration.userContentController = WebFactory.makeContentController(browser: browser)
         Blocker.shared.tune(configuration.userContentController, on: browser.blocksAds(on: url))
         let popup = WebFactory.prepare(PageView(frame: .zero, configuration: configuration))
-        if picked == .window, browser.openLittle(popup, openedBy: tab, url: url) { return popup }
         browser.adopt(popup, openedBy: tab, url: url,
                       background: picked == .backgroundTab || action.modifierFlags.contains(.command))
         return popup

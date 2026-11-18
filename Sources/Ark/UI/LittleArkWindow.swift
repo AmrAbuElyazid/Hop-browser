@@ -107,11 +107,17 @@ struct KeyWindowWatch: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> NSView {
-        let view = NSView()
+        let view = WatchView()
         context.coordinator.view = view
         context.coordinator.changed = changed
         let center = NotificationCenter.default
         let coordinator = context.coordinator
+        // A window already in front when this arrives (its content came a
+        // moment after it opened) has sent its notice already.
+        view.arrived = { [weak coordinator] window in
+            guard window.isKeyWindow else { return }
+            DispatchQueue.main.async { coordinator?.changed(true) }
+        }
         coordinator.observers = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification].map { name in
             center.addObserver(forName: name, object: nil, queue: .main) { [weak coordinator] note in
                 MainActor.assumeIsolated {
@@ -133,5 +139,14 @@ struct KeyWindowWatch: NSViewRepresentable {
         weak var view: NSView?
         var changed: (Bool) -> Void = { _ in }
         var observers: [NSObjectProtocol] = []
+    }
+
+    final class WatchView: NSView {
+        var arrived: (NSWindow) -> Void = { _ in }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let window { arrived(window) }
+        }
     }
 }

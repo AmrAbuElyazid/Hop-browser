@@ -55,6 +55,13 @@ final class BrowserTab: Identifiable {
     var isPinned: Bool { pinnedURL != nil }
     var isAwake: Bool { webView != nil }
 
+    /// Another window's copy of this pinned tab or favorite: the same tab,
+    /// at its pinned page, without this window's history.
+    var sharedCopy: TabRecord {
+        TabRecord(id: id, spaceID: spaceID, url: pinnedURL ?? url, title: title, pinnedURL: pinnedURL ?? url,
+                  lastActive: lastActive, interactionState: nil)
+    }
+
     var displayTitle: String {
         if !title.isEmpty { return title }
         if let url { return URLInput.display(url, hostOnly: true) }

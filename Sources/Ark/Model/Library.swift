@@ -1,0 +1,178 @@
+import AppKit
+import SwiftUI
+import WebKit
+
+/// What every main window shares, as in Arc: profiles, settings, per-site
+/// choices, the archive, history and site data, downloads, and every
+/// space's name, look, profile, favorites and pinned tabs.
+///
+/// Each window has a browser of its own over it, with its own Today, its
+/// own selection and split, and its own copy of each pinned tab and
+/// favorite (a page can only be in one window). A change to a space's shared
+/// parts in one window is passed on to the others' copies of that space a
+/// moment later, all of a change at once; with one window open there's no
+/// one to pass it to. Everything is saved together, the first window's
+/// browser holding the spaces.
+///
+/// A private window has a library of its own, kept only in memory.
+@Observable
+final class Library {
+    var profiles: [Profile]
+    var settings: AppSettings {
+        didSet {
+            if settings.blockAds != oldValue.blockAds { browsers.forEach { $0.retuneBlocker() } }
+            scheduleSave()
+        }
+    }
+    /// Per-site choices: blocker, zoom, camera, microphone and location.
+    var sites: [String: SitePrefs]
+    var archive: [ArchivedTab]
+    /// Which Ark profile each browser profile was brought into ("dia:Profile 2").
+    @ObservationIgnored var importedProfiles: [String: UUID]
+    /// Deleted profiles whose site data WebKit hasn't confirmed removing yet.
+    @ObservationIgnored var pendingRemovals: Set<UUID>
+    let downloads = DownloadManager()
+    let isPrivate: Bool
+
+    /// Every main window's browser, the first window's first.
+    @ObservationIgnored private(set) var browsers: [Browser] = []
+    /// Windows open at the last quit, not yet opened again.
+    @ObservationIgnored var windowsToRestore: [WindowRecord]
+    /// What a window about to open starts with: its space, and a link.
+    @ObservationIgnored var opening: [UUID: (spaceID: UUID?, url: URL?)] = [:]
+
+    @ObservationIgnored private var histories: [UUID: HistoryStore] = [:]
+    @ObservationIgnored private var dataStores: [UUID: WKWebsiteDataStore] = [:]
+    @ObservationIgnored private var saveTask: Task<Void, Never>?
+    @ObservationIgnored private(set) var terminating = false
+    /// Spaces changed in one window, to pass on: by space, the window it changed in.
+    @ObservationIgnored private var changedSpaces: [UUID: Browser] = [:]
+    @ObservationIgnored private var spacesChangedIn: Browser?
+    @ObservationIgnored private var passingOn = false
+
+    init(snapshot: Snapshot, isPrivate: Bool = false) {
+        self.isPrivate = isPrivate
+        var seen = Set<UUID>()
+        var profiles = snapshot.profiles.filter { seen.insert($0.id).inserted }
+        if profiles.isEmpty { profiles = [Profile(id: UUID(), name: "Personal")] }
+        let profileIDs = Set(profiles.map(\.id))
+        self.profiles = profiles
+        self.settings = snapshot.settings
+        self.sites = (snapshot.sites ?? [:]).filter { !$0.key.isEmpty && !$0.value.isEmpty }
+        self.archive = snapshot.archive
+        self.importedProfiles = (snapshot.importedProfiles ?? [:]).filter { profileIDs.contains($0.value) }
+        self.pendingRemovals = Set(snapshot.pendingRemovals ?? [])
+        self.windowsToRestore = isPrivate ? [] : snapshot.windows ?? []
+        guard !isPrivate else { return }
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification,
+                                               object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.willTerminate() }
+        }
+    }
+
+    /// The first window's browser: it holds the spaces, Little Hop and links from other apps.
+    var main: Browser? { browsers.first }
+
+    func add(_ browser: Browser) { browsers.append(browser) }
+
+    func remove(_ browser: Browser) {
+        guard browser !== main else { return }
+        browsers.removeAll { $0 === browser }
+    }
+
+    func dataStore(for profileID: UUID) -> WKWebsiteDataStore {
+        if let store = dataStores[profileID] { return store }
+        let store = isPrivate ? WKWebsiteDataStore.nonPersistent() : WKWebsiteDataStore(forIdentifier: profileID)
+        dataStores[profileID] = store
+        return store
+    }
+
+    func history(for profileID: UUID) -> HistoryStore {
+        if let history = histories[profileID] { return history }
+        let history = HistoryStore(profileID: profileID, persistent: !isPrivate)
+        histories[profileID] = history
+        return history
+    }
+
+    /// A deleted profile's store and history let go.
+    func forget(profile id: UUID) {
+        dataStores[id] = nil
+        histories[id] = nil
+    }
+
+    /// A private window closing: nothing of it stays.
+    func forgetEverything() {
+        dataStores = [:]
+        histories = [:]
+    }
+
+    // MARK: - Passing changes between windows
+
+    /// A space's shared parts changed in one window.
+    func spaceChanged(_ id: UUID, in browser: Browser) {
+        guard browsers.count > 1, !passingOn else { return }
+        changedSpaces[id] = browser
+        passOnSoon()
+    }
+
+    /// Spaces were added, removed or reordered in one window.
+    func spacesChanged(in browser: Browser) {
+        guard browsers.count > 1, !passingOn else { return }
+        spacesChangedIn = browser
+        passOnSoon()
+    }
+
+    /// Once the change is complete: a move takes a tab out of one list and
+    /// puts it in another, and the other windows see only where it ended up.
+    private func passOnSoon() {
+        DispatchQueue.main.async { [weak self] in self?.passOn() }
+    }
+
+    private func passOn() {
+        guard !passingOn else { return }
+        passingOn = true
+        defer { passingOn = false }
+        if let source = spacesChangedIn {
+            spacesChangedIn = nil
+            for browser in browsers where browser !== source { browser.receiveSpaces(from: source) }
+        }
+        let changed = changedSpaces
+        changedSpaces = [:]
+        for (id, source) in changed {
+            for browser in browsers where browser !== source { browser.receive(spaceID: id, from: source) }
+        }
+    }
+
+    // MARK: - Saving
+
+    /// Saves at most every two seconds, however often things change.
+    func scheduleSave() {
+        guard saveTask == nil, !isPrivate else { return }
+        saveTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            self?.saveTask = nil
+            self?.saveNow()
+        }
+    }
+
+    func saveNow() {
+        guard !isPrivate, let main else { return }
+        let windows = browsers.dropFirst().map(\.windowRecord) + windowsToRestore
+        let snapshot = Snapshot(profiles: profiles, spaces: main.spaces.map(\.record), tabs: main.tabs.values.map(\.record),
+                                currentSpaceID: main.currentSpaceID, archive: archive, settings: settings,
+                                pendingRemovals: pendingRemovals.isEmpty ? nil : Array(pendingRemovals),
+                                sites: sites.isEmpty ? nil : sites,
+                                importedProfiles: importedProfiles.isEmpty ? nil : importedProfiles,
+                                windows: windows.isEmpty ? nil : windows)
+        guard let data = try? JSONEncoder().encode(snapshot) else { return }
+        Store.write(data, to: Store.stateURL)
+    }
+
+    private func willTerminate() {
+        // Windows closing as the app quits keep their tabs for next time.
+        terminating = true
+        for browser in browsers { browser.selectedTab?.lastActive = .now }
+        saveNow()
+        for history in histories.values { history.saveNow() }
+    }
+}

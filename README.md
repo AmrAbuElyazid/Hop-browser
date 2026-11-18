@@ -56,10 +56,10 @@ The UI scripts need an unlocked screen. Each script in `Tests/UI` plays real key
 | `⌘F` find · `⌘G` `⇧⌘G` next, previous | `⌘S` hide or show the sidebar · `⇧⌘C` copy URL |
 | `⌥⌘I` Web Inspector · `⌥⌘J` console · `⌥⌘C` pick an element | `⌥⌘R` reload ignoring the cache |
 | `⇧⌘R` Reader · `⇧⌘P` float the video | ⇧-click a link to Peek at it |
-| `⌃Tab` back to the last tab (hold ⌃ for more) | `⌘Y` Library · `⇧⌘N` private window |
+| `⌃Tab` back to the last tab (hold ⌃ for more) | `⌘Y` Library · `⌘N` new window · `⇧⌘N` private window |
 | `⌘P` print · `⇧⌘S` save the page | `⌥⌘U` view the page's source |
 
-Middle-click a tab to close it. Links open as in other browsers: middle-click or ⌘-click opens a tab behind the page (add ⇧ for one in front), ⌥-click downloads, and right-click offers a new tab, a new window (a Little Hop window) or a private window. A mouse's side buttons go back and forward; ⌫ never does. Right-click a page for Inspect Element. Double-click the top of the sidebar (or the window's margin) to zoom the window, or whatever System Settings › Desktop & Dock sets a title bar's double-click to do.
+Middle-click a tab to close it. Links open as in other browsers: middle-click or ⌘-click opens a tab behind the page (add ⇧ for one in front), ⌥-click downloads, and right-click offers a new tab, a new window or a private window. A mouse's side buttons go back and forward; ⌫ never does. Right-click a page for Inspect Element. Double-click the top of the sidebar (or the window's margin) to zoom the window, or whatever System Settings › Desktop & Dock sets a title bar's double-click to do.
 
 - **Moving over**: File › Move Over from Dia or Arc rebuilds your sidebar: Dia's spaces (the folders of its bookmarks bar, nested as they were) with their pinned tabs as favorites (asked from Dia itself, which macOS checks with you), Arc's spaces, pinned tabs, folders and favorites, plus history, archived tabs, passwords and sign-ins (cookies). Moving over again only adds what's new. With more than one Hop profile, the sheet asks which one the browser's main profile goes into, and remembers. Your other browser is left as it was.
 - **Favorites**: the icons above the pinned tabs, each space's own (as in Dia). Right-click a tab › Add to Favorites; drag icons to reorder.
@@ -80,6 +80,7 @@ Middle-click a tab to close it. Links open as in other browsers: middle-click or
 - **View Page Source** (`⌥⌘U`, or right-click the page): the page's HTML as it arrived, not as its scripts have changed it since, coloured and numbered, on a card over the page. ⌘F searches it. To get it, the page asks for its own address again, the way it would itself (WebKit answers from its cache when it has the page).
 - **Floating video**: a playing video floats in picture in picture when you leave its tab (`⇧⌘P` by hand).
 - **Spaces**: swipe two fingers across the sidebar to move between them.
+- **Windows** (`⌘N`), as in Arc: each window has its own unpinned tabs over the same spaces, pinned tabs and favorites. Pinning, folders, favorites and spaces changed in one window change in all of them; each window loads its own copy of a pinned page. Closing a window sends its unpinned tabs to the archive; quitting keeps every window, and they open again at launch. Links from other apps go to the first window.
 - **Private windows** (`⇧⌘N`): site data kept only in memory, no history, nothing saved; closing the window (or `⌘W` once it's empty) leaves nothing. Each private window is a session of its own.
 - **Downloads** go to your Downloads folder. A card in the window's corner shows each one's progress, then lets you open it or show it in Finder; the Downloads button keeps the list.
 - **Passkeys and security keys**, once Hop is built with Apple's entitlement (see Build and run): a site's request opens macOS's passkey sheet. Hop checks the request against the page's real origin. Passkeys in sign-in fields' autofill aren't offered.

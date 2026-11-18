@@ -4,13 +4,19 @@ import Observation
 @Observable
 final class Space: Identifiable {
     let id: UUID
-    var name: String
-    var tint: SpaceTint
-    var profileID: UUID
+    // Shared by every window: a change here is passed on to the other
+    // windows' copies of this space (see Library).
+    var name: String { didSet { shared() } }
+    var tint: SpaceTint { didSet { shared() } }
+    var profileID: UUID { didSet { shared() } }
     /// The icons above the pinned tabs: this space's own, as in Dia. They
     /// stay pinned to their page, as pinned tabs do.
-    var favorites: [UUID]
-    var pinned: [PinnedNode]
+    var favorites: [UUID] { didSet { shared() } }
+    var pinned: [PinnedNode] { didSet { shared() } }
+    /// The browser space it was brought over from ("arc:<id>", "dia:<profile>/<name>").
+    var source: String? { didSet { shared() } }
+
+    // Each window's own.
     /// Unpinned tabs, newest first. They archive themselves after a while.
     var today: [UUID]
     var selectedTabID: UUID?
@@ -20,8 +26,11 @@ final class Space: Identifiable {
     /// them, and closing a tab goes back to the one before; a tab you've
     /// never opened is never brought up for you.
     var recent: [UUID]
-    /// The browser space it was brought over from ("arc:<id>", "dia:<profile>/<name>").
-    var source: String?
+
+    /// The window's browser this copy is in.
+    @ObservationIgnored weak var owner: Browser?
+
+    private func shared() { owner?.sharedPartChanged(self) }
 
     init(id: UUID = UUID(), name: String, tint: SpaceTint, profileID: UUID, favorites: [UUID] = [],
          pinned: [PinnedNode] = [], today: [UUID] = [], selectedTabID: UUID? = nil, split: SplitRecord? = nil,
@@ -53,6 +62,9 @@ final class Space: Identifiable {
 
     /// Favorites, then pinned tabs top to bottom, then today's.
     var allTabIDs: [UUID] { favorites + pinned.tabIDs + today }
+
+    /// The tabs every window has: favorites and pinned tabs.
+    var sharedTabIDs: Set<UUID> { Set(favorites + pinned.tabIDs) }
 
     /// You've been on this tab now.
     func visited(_ id: UUID) {

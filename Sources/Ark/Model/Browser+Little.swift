@@ -18,19 +18,6 @@ extension Browser {
         return tab.id
     }
 
-    /// "Open Link in New Window": the page a link opened, on the
-    /// configuration WebKit handed over, in a small window of its own. Its
-    /// space is the link's, so it's signed in as that page is. False if
-    /// there's no way to open a window yet.
-    func openLittle(_ webView: WKWebView, openedBy opener: BrowserTab, url: URL?) -> Bool {
-        guard let openWindow, !isPrivate else { return false }
-        let tab = BrowserTab(spaceID: opener.spaceID, url: url)
-        littleTabs[tab.id] = tab
-        attach(webView, to: tab)
-        openWindow(id: "little", value: tab.id)
-        return true
-    }
-
     /// The small window's page joins the main window, at the top of Today.
     func keepLittle(_ id: UUID) {
         guard let tab = littleTabs.removeValue(forKey: id) else { return }

@@ -123,6 +123,27 @@ nonisolated struct Snapshot: Codable, Sendable {
     var favorites: [String: [UUID]]? = nil
     /// Which Ark profile each browser profile was brought into.
     var importedProfiles: [String: UUID]? = nil
+    /// The other main windows open at quit, opened again at launch.
+    var windows: [WindowRecord]? = nil
+}
+
+/// A main window other than the first: what's its own. Spaces, pinned tabs
+/// and favorites are everyone's and saved once, above.
+nonisolated struct WindowRecord: Codable, Sendable {
+    var id: UUID
+    var currentSpaceID: UUID
+    var spaces: [WindowSpaceRecord]
+    /// Its unpinned tabs, in every space.
+    var tabs: [TabRecord]
+}
+
+/// A space as one window has it: its Today, and where it was.
+nonisolated struct WindowSpaceRecord: Codable, Sendable {
+    var id: UUID
+    var today: [UUID]
+    var selectedTabID: UUID?
+    var split: SplitRecord?
+    var recent: [UUID]
 }
 
 // MARK: - Settings

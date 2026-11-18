@@ -26,27 +26,53 @@ enum DropTarget: Equatable {
     }
 }
 
-/// Everything the window shows, and every change to it.
+/// Everything a main window shows, and every change to it. What every
+/// window shares lives in its Library (see Library).
 ///
 /// Observation is per property: a row reads its own tab's title, so a ticking
 /// title redraws that row and nothing else.
 @Observable
 final class Browser {
-    var profiles: [Profile]
-    var spaces: [Space]
-    var tabs: [UUID: BrowserTab]
-    var currentSpaceID: UUID
-    var archive: [ArchivedTab]
-    var settings: AppSettings {
+    /// This window's copies of the spaces: their shared parts kept in step
+    /// with the other windows', their Today and selection its own.
+    var spaces: [Space] {
         didSet {
-            if settings.blockAds != oldValue.blockAds { retuneBlocker() }
-            scheduleSave()
+            for space in spaces where space.owner == nil { space.owner = self }
+            if !receiving { library.spacesChanged(in: self) }
         }
     }
+    var tabs: [UUID: BrowserTab]
+    var currentSpaceID: UUID
+    let library: Library
+    /// The window's id; the first window's is its own.
+    let windowID: UUID
+    /// Taking in another window's change, which isn't passed on again.
+    @ObservationIgnored var receiving = false
+
+    // Shared by every window: kept in the library.
+    var profiles: [Profile] {
+        get { library.profiles }
+        set { library.profiles = newValue }
+    }
+    var archive: [ArchivedTab] {
+        get { library.archive }
+        set { library.archive = newValue }
+    }
+    var settings: AppSettings {
+        get { library.settings }
+        set { library.settings = newValue }
+    }
     /// Per-site choices: blocker, zoom, camera and microphone.
-    var sites: [String: SitePrefs]
+    var sites: [String: SitePrefs] {
+        get { library.sites }
+        set { library.sites = newValue }
+    }
     /// Which Ark profile each browser profile was brought into ("dia:Profile 2").
-    @ObservationIgnored var importedProfiles: [String: UUID] = [:]
+    var importedProfiles: [String: UUID] {
+        get { library.importedProfiles }
+        set { library.importedProfiles = newValue }
+    }
+    var downloads: DownloadManager { library.downloads }
 
     // On screen right now; never saved.
     var commandBar: CommandBarMode?
@@ -105,31 +131,28 @@ final class Browser {
     /// Links waiting for the private window opened for them, by its id.
     static var privateLinks: [UUID: URL] = [:]
 
-    let downloads = DownloadManager()
-
-    @ObservationIgnored private var histories: [UUID: HistoryStore] = [:]
-    @ObservationIgnored private var dataStores: [UUID: WKWebsiteDataStore] = [:]
     @ObservationIgnored private var recentlyClosed: [TabRecord] = []
-    @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var clock: Timer?
-    @ObservationIgnored private var pendingRemovals: Set<UUID> = []
     @ObservationIgnored private var askingForCapture = false
 
     // MARK: - Launch
 
     static func load() -> Browser {
+        let snapshot = readSnapshot()
+        return Browser(snapshot: snapshot, library: Library(snapshot: snapshot))
+    }
+
+    private static func readSnapshot() -> Snapshot {
         let url = Store.stateURL
         if let data = try? Data(contentsOf: url) {
-            if let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data) {
-                return Browser(snapshot: snapshot)
-            }
+            if let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data) { return snapshot }
             Store.setAside(url)
         }
         let profile = Profile(id: UUID(), name: "Personal")
         let space = SpaceRecord(id: UUID(), name: "Personal", tint: .blue, profileID: profile.id,
                                 pinned: [], today: [], selectedTabID: nil)
-        return Browser(snapshot: Snapshot(profiles: [profile], spaces: [space], tabs: [],
-                                          currentSpaceID: space.id, archive: [], settings: AppSettings()))
+        return Snapshot(profiles: [profile], spaces: [space], tabs: [], currentSpaceID: space.id,
+                        archive: [], settings: AppSettings())
     }
 
     /// A private window's: site data only in memory, nothing saved.
@@ -145,8 +168,35 @@ final class Browser {
         var settings = settings
         settings.searchSuggestions = false
         settings.completeAddresses = false
-        return Browser(snapshot: Snapshot(profiles: [profile], spaces: [space], tabs: [], currentSpaceID: space.id,
-                                          archive: [], settings: settings), isPrivate: true)
+        let snapshot = Snapshot(profiles: [profile], spaces: [space], tabs: [], currentSpaceID: space.id,
+                                archive: [], settings: settings)
+        return Browser(snapshot: snapshot, library: Library(snapshot: snapshot, isPrivate: true), isPrivate: true)
+    }
+
+    /// Another main window's browser, over the same library: the window
+    /// saved at the last quit with this id, or a new one, empty or with a
+    /// link, in the space it was opened from.
+    static func makeWindow(id: UUID, library: Library) -> Browser? {
+        guard let main = library.main, !library.isPrivate else { return nil }
+        let saved = library.windowsToRestore.first { $0.id == id }
+        library.windowsToRestore.removeAll { $0.id == id }
+        let opening = library.opening.removeValue(forKey: id)
+        let mine = Dictionary((saved?.spaces ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        // Every space as the first window has it, with this window's Today and selection.
+        let spaces = main.spaces.map { space in
+            let own = mine[space.id]
+            return SpaceRecord(id: space.id, name: space.name, tint: space.tint, profileID: space.profileID,
+                               pinned: space.pinned, today: own?.today ?? [], selectedTabID: own?.selectedTabID,
+                               split: own?.split, favorites: space.favorites, recent: own?.recent ?? [], source: space.source)
+        }
+        // Its own copy of each pinned tab and favorite, asleep at its pinned page.
+        let shared = main.spaces.flatMap { $0.favorites + $0.pinned.tabIDs }.compactMap { main.tabs[$0] }.map(\.sharedCopy)
+        let snapshot = Snapshot(profiles: library.profiles, spaces: spaces, tabs: shared + (saved?.tabs ?? []),
+                                currentSpaceID: saved?.currentSpaceID ?? opening?.spaceID ?? main.currentSpaceID,
+                                archive: [], settings: library.settings)
+        let browser = Browser(snapshot: snapshot, library: library, windowID: id)
+        if let url = opening?.url { browser.newTab(url) }
+        return browser
     }
 
     /// Every page let go, and with them the in-memory store.
@@ -156,19 +206,35 @@ final class Browser {
         for tab in tabs.values { teardown(tab) }
         tabs = [:]
         for space in spaces { space.favorites = []; space.pinned = []; space.today = []; space.recent = []; space.selectedTabID = nil }
-        dataStores = [:]
-        histories = [:]
+        library.forgetEverything()
         clock?.invalidate()
     }
 
-    private init(snapshot: Snapshot, isPrivate: Bool = false) {
+    /// Another main window closed. Its unpinned tabs go to the archive,
+    /// where they can be found again; at quit they stay for next time.
+    func closeWindow() {
+        guard library.main !== self, !library.terminating else { return }
+        closePeek()
+        closePageViews()
+        for space in spaces {
+            for id in space.today { if let tab = tabs[id] { archiveTab(tab, save: false, reselecting: false) } }
+        }
+        for tab in tabs.values { teardown(tab) }
+        tabs = [:]
+        clock?.invalidate()
+        clock = nil
+        library.remove(self)
+        library.scheduleSave()
+    }
+
+    private init(snapshot: Snapshot, library: Library, isPrivate: Bool = false, windowID: UUID = UUID()) {
         self.isPrivate = isPrivate
+        self.library = library
+        self.windowID = windowID
         // A damaged or hand-edited file is made consistent before anything
         // relies on it: every id once, every tab in exactly one list, of its
         // own space.
-        var seenProfiles = Set<UUID>()
-        var profiles = snapshot.profiles.filter { seenProfiles.insert($0.id).inserted }
-        if profiles.isEmpty { profiles = [Profile(id: UUID(), name: "Personal")] }
+        let profiles = library.profiles
         let profileIDs = Set(profiles.map(\.id))
 
         var seenSpaces = Set<UUID>()
@@ -235,19 +301,15 @@ final class Browser {
             }
         }
         tabs = tabs.filter { claimed.contains($0.key) }
-        self.pendingRemovals = Set(snapshot.pendingRemovals ?? [])
 
-        self.profiles = profiles
         self.spaces = spaces
         self.tabs = tabs
         self.currentSpaceID = spaceIDs.contains(snapshot.currentSpaceID) ? snapshot.currentSpaceID : spaces[0].id
-        self.archive = snapshot.archive
-        self.settings = snapshot.settings
-        self.sites = (snapshot.sites ?? [:]).filter { !$0.key.isEmpty && !$0.value.isEmpty }
-        self.importedProfiles = (snapshot.importedProfiles ?? [:]).filter { profileIDs.contains($0.value) }
+        for space in spaces { space.owner = self }
+        library.add(self)
         start()
         #if DEBUG
-        if isPrivate { Browser.debugPrivate = self } else { Browser.debugShared = self }
+        if isPrivate { Browser.debugPrivate = self } else if library.main === self { Browser.debugShared = self }
         #endif
     }
 
@@ -269,10 +331,6 @@ final class Browser {
         clock = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
-        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification,
-                                               object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.willTerminate() }
-        }
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(2))
             // The command bar's search index, built before you first type,
@@ -284,7 +342,7 @@ final class Browser {
             try? await Task.sleep(for: .seconds(3))
             self?.tick()
         }
-        if !isPrivate { removePendingProfileData() }
+        if !isPrivate, library.main === self { removePendingProfileData() }
     }
 
     // MARK: - Lookups
@@ -297,19 +355,9 @@ final class Browser {
 
     func space(_ id: UUID) -> Space? { spaces.first { $0.id == id } }
 
-    func dataStore(for profileID: UUID) -> WKWebsiteDataStore {
-        if let store = dataStores[profileID] { return store }
-        let store = isPrivate ? WKWebsiteDataStore.nonPersistent() : WKWebsiteDataStore(forIdentifier: profileID)
-        dataStores[profileID] = store
-        return store
-    }
+    func dataStore(for profileID: UUID) -> WKWebsiteDataStore { library.dataStore(for: profileID) }
 
-    func history(for profileID: UUID) -> HistoryStore {
-        if let history = histories[profileID] { return history }
-        let history = HistoryStore(profileID: profileID, persistent: !isPrivate)
-        histories[profileID] = history
-        return history
-    }
+    func history(for profileID: UUID) -> HistoryStore { library.history(for: profileID) }
 
     // MARK: - Waking and sleeping
 
@@ -341,7 +389,7 @@ final class Browser {
         teardown(tab)
     }
 
-    private func teardown(_ tab: BrowserTab) {
+    func teardown(_ tab: BrowserTab) {
         tab.controller?.detach()
         tab.controller = nil
         if let webView = tab.webView {
@@ -515,9 +563,10 @@ final class Browser {
         }
         if peek != nil { return closePeek() }
         if let tab = selectedTab { return close(tab) }
-        // An empty private window closes, as an empty window does elsewhere.
-        // The main window stays: it's where everything is.
-        if isPrivate, let window = window ?? NSApp.keyWindow, window.isKeyWindow { window.performClose(nil) }
+        // An empty private or other window closes, as an empty window does
+        // elsewhere. The first window stays: Little Hop and links from other
+        // apps go there.
+        if isPrivate || !isFirstWindow, let window = window ?? NSApp.keyWindow, window.isKeyWindow { window.performClose(nil) }
     }
 
     /// Removes a pinned tab for good.
@@ -798,10 +847,9 @@ final class Browser {
             update(space, name: space.name, tint: space.tint, profileID: fallback.id)
         }
         profiles.removeAll { $0.id == profile.id }
-        dataStores[profile.id] = nil
-        histories[profile.id] = nil
+        library.forget(profile: profile.id)
         try? FileManager.default.removeItem(at: Store.historyURL(profile.id))
-        pendingRemovals.insert(profile.id)
+        library.pendingRemovals.insert(profile.id)
         scheduleSave()
         // WebKit removes a store only once no page uses it; its last pages
         // are let go a moment after their tabs sleep.
@@ -814,13 +862,13 @@ final class Browser {
     /// Removes deleted profiles' site data. A profile stays on the list, which
     /// is saved, until WebKit confirms; anything left is tried again at launch.
     private func removePendingProfileData() {
-        guard !pendingRemovals.isEmpty else { return }
+        guard !library.pendingRemovals.isEmpty else { return }
         WKWebsiteDataStore.fetchAllDataStoreIdentifiers { [weak self] existing in
             guard let self else { return }
             let existing = Set(existing)
-            for id in self.pendingRemovals {
+            for id in self.library.pendingRemovals {
                 guard existing.contains(id) else {
-                    self.pendingRemovals.remove(id)
+                    self.library.pendingRemovals.remove(id)
                     continue
                 }
                 WKWebsiteDataStore.remove(forIdentifier: id) { [weak self] error in
@@ -828,7 +876,7 @@ final class Browser {
                         NSLog("Hop: a deleted profile's data is still in use; will retry (%@)", error.localizedDescription)
                         return
                     }
-                    self?.pendingRemovals.remove(id)
+                    self?.library.pendingRemovals.remove(id)
                     self?.scheduleSave()
                 }
             }
@@ -923,7 +971,7 @@ final class Browser {
         }
     }
 
-    private func retuneBlocker() {
+    func retuneBlocker() {
         for tab in allPages {
             guard let webView = tab.webView else { continue }
             Blocker.shared.tune(webView.configuration.userContentController, on: blocksAds(on: tab.url))
@@ -1206,30 +1254,17 @@ final class Browser {
         scheduleSave()
     }
 
-    private func willTerminate() {
-        selectedTab?.lastActive = .now
-        saveNow()
-        for history in histories.values { history.saveNow() }
-    }
+    /// Saves every window, at most every two seconds (see Library).
+    func scheduleSave() { library.scheduleSave() }
 
-    /// Saves at most every two seconds, however often things change.
-    func scheduleSave() {
-        guard saveTask == nil, !isPrivate else { return }
-        saveTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(2))
-            self?.saveTask = nil
-            self?.saveNow()
-        }
-    }
+    func saveNow() { library.saveNow() }
 
-    func saveNow() {
-        guard !isPrivate else { return }
-        let snapshot = Snapshot(profiles: profiles, spaces: spaces.map(\.record), tabs: tabs.values.map(\.record),
-                                currentSpaceID: currentSpaceID, archive: archive, settings: settings,
-                                pendingRemovals: pendingRemovals.isEmpty ? nil : Array(pendingRemovals),
-                                sites: sites.isEmpty ? nil : sites,
-                                importedProfiles: importedProfiles.isEmpty ? nil : importedProfiles)
-        guard let data = try? JSONEncoder().encode(snapshot) else { return }
-        Store.write(data, to: Store.stateURL)
+    /// What this window keeps of its own, when it isn't the first.
+    var windowRecord: WindowRecord {
+        let today = spaces.flatMap(\.today)
+        return WindowRecord(id: windowID, currentSpaceID: currentSpaceID,
+                            spaces: spaces.map { WindowSpaceRecord(id: $0.id, today: $0.today, selectedTabID: $0.selectedTabID,
+                                                                   split: $0.split, recent: $0.recent) },
+                            tabs: today.compactMap { tabs[$0]?.record })
     }
 }

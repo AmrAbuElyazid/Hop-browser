@@ -348,6 +348,10 @@ enum DebugDriver {
             log(DebugLabels.frames.keys.sorted().joined(separator: ", "))
         case "log":
             log(args.joined(separator: " "))
+        case "quit":
+            // Quits as ⌘Q does (saving), to check what a relaunch brings back.
+            log("quitting")
+            NSApp.terminate(nil)
         default:
             throw Failure("unknown command \(command)")
         }
@@ -416,6 +420,12 @@ enum DebugDriver {
             browser.findQuery = args.first ?? ""
             browser.showFind()
             browser.find(backwards: false)
+        case "openfront":
+            // openfront URL: a new tab in the window in front, whichever it is.
+            guard let text = args.first.map(expand), let url = URL(string: text), let front = Browser.front else {
+                throw Failure("openfront needs a URL and a window")
+            }
+            front.newTab(url)
         case "closewindow":
             window?.performClose(nil)
         case "deletepasswords":
@@ -596,6 +606,15 @@ enum DebugDriver {
         out["translation"] = browser.pageTab?.translation.map { t in
             "\(t.from.languageCode?.identifier ?? "?") → \(t.to.languageCode?.identifier ?? "?")" + (t.finished ? "" : " …")
         } ?? "none"
+        out["windowBrowsers"] = "\(browser.library.browsers.count)"
+        out["archive"] = browser.archive.map(\.title).joined(separator: " | ")
+        if let front = Browser.front {
+            out["frontWindow"] = front.isPrivate ? "private" : (front.isFirstWindow ? "first" : "other")
+            out["frontSpace"] = front.currentSpace.name
+            out["frontSelected"] = front.selectedTab?.displayTitle ?? "none"
+            out["frontToday"] = front.currentSpace.today.compactMap { front.tabs[$0]?.displayTitle }.joined(separator: " | ")
+            out["frontPinned"] = describe(front.currentSpace.pinned, browser: front, depth: 0).joined(separator: " | ")
+        }
         out["peek"] = browser.peek?.url?.absoluteString ?? "none"
         out["pointerIgnored"] = browser.selectedTab?.webView.map { "\(($0.value(forKey: "ignoresMouseMoveEvents") as? Bool) ?? false)" } ?? "none"
         out["menu"] = PageView.openMenu?.items.map(\.title).filter { !$0.isEmpty }.joined(separator: " | ") ?? "none"

@@ -25,6 +25,17 @@ struct ArkApp: App {
         .defaultSize(Self.mainWindowSize)
         .commands { ArkCommands(main: browser) }
 
+        // More main windows (⌘N), over the first one's library (see Library).
+        // Saved at quit and opened again by the first window, not by SwiftUI.
+        WindowGroup("Hop", id: "window", for: UUID.self) { $id in
+            ExtraWindow(main: browser, id: id)
+                .frame(minWidth: 760, minHeight: 480)
+        }
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(Self.mainWindowSize)
+        .handlesExternalEvents(matching: [])
+        .restorationBehavior(.disabled)
+
         // Opened empty, or for a link (its id in Browser.privateLinks). Not
         // brought back after Ark restarts: there'd be nothing in it.
         WindowGroup("Private", id: "private", for: UUID.self) { $link in
@@ -72,6 +83,24 @@ struct PrivateWindow: View {
                 if let url = link.flatMap({ Browser.privateLinks.removeValue(forKey: $0) }) { browser.newTab(url) }
                 self.browser = browser
             }
+        }
+    }
+}
+
+/// Another main window: a browser of its own over the first window's
+/// library, made as the window opens. Closing it archives its unpinned tabs.
+struct ExtraWindow: View {
+    let main: Browser
+    let id: UUID?
+    @State private var browser: Browser?
+
+    var body: some View {
+        if let browser {
+            MainView()
+                .environment(browser)
+                .onDisappear { browser.closeWindow() }
+        } else {
+            Color.clear.onAppear { browser = Browser.makeWindow(id: id ?? UUID(), library: main.library) }
         }
     }
 }

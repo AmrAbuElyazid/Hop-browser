@@ -27,6 +27,8 @@ struct ArkCommands: Commands {
         CommandGroup(replacing: .newItem) {
             Button("New Tab") { browser.showCommandBar(.newTab) }
                 .keyboardShortcut("t")
+            Button("New Window") { (browser.isPrivate ? main : browser).openNewWindow() }
+                .keyboardShortcut("n")
             Button("New Private Window") { openWindow(id: "private") }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
             Button("Open Location…") { browser.showCommandBar(.editCurrent) }
