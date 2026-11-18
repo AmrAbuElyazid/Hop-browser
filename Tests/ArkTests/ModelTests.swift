@@ -280,24 +280,27 @@ extension AllTests {
             #expect(browser.currentFavorites.map(\.id) == [tab.id])
         }
 
-        /// Favorites saved the old way, per profile, go to the space they were
-        /// last shown from.
+        /// Favorites saved the old way, per profile, stay together in the
+        /// space you were in.
         @Test func oldProfileFavoritesComeToTheirSpace() throws {
             let browser = Scratch.browser()
             let a = browser.currentSpace
             let b = browser.createSpace(name: "B", tint: .green, profileID: a.profileID)
             let tab = browser.newTab(URL(string: "https://example.com/")!, in: b)
             browser.addToFavorites(tab)
+            let other = browser.newTab(URL(string: "https://example.org/")!, in: a)
+            browser.addToFavorites(other)
+            browser.switchToSpace(b)
             browser.saveNow()
             // Rewrite the file as an older Ark wrote it.
             var top = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: Store.stateURL)) as? [String: Any])
             var spaces = try #require(top["spaces"] as? [[String: Any]])
             for index in spaces.indices { spaces[index]["favorites"] = nil; spaces[index]["recent"] = nil }
             top["spaces"] = spaces
-            top["favorites"] = [a.profileID.uuidString: [tab.id.uuidString]]
+            top["favorites"] = [a.profileID.uuidString: [other.id.uuidString, tab.id.uuidString]]
             try JSONSerialization.data(withJSONObject: top).write(to: Store.stateURL)
             let reloaded = Browser.load()
-            #expect(reloaded.space(b.id)?.favorites == [tab.id])
+            #expect(reloaded.space(b.id)?.favorites == [other.id, tab.id])
             #expect(reloaded.space(a.id)?.favorites.isEmpty == true)
         }
 

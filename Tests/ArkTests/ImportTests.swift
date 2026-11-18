@@ -51,6 +51,13 @@ extension AllTests {
             #expect(ImportSource.dia.profiles == ["Profile 2"])
         }
 
+        @Test func samePageHoweverWritten() {
+            let key = { (text: String) in Import.pageKey(URL(string: text)!) }
+            #expect(key("http://gmail.com/") == key("http://gmail.com"))
+            #expect(key("https://www.notion.so") == key("https://notion.so/"))
+            #expect(key("https://a.example/x?y=1") != key("https://a.example/x"))
+        }
+
         @Test func iconLinksBestFirst() {
             let html = """
                 <link rel="stylesheet" href="/a.css"><link rel="icon" sizes="16x16" href="/small.png">
@@ -74,6 +81,26 @@ extension AllTests {
                 print("\(source.rawValue): \(sidebar?.spaces.count ?? 0) spaces, \(sidebar?.pinnedCount ?? 0) pinned, \(sidebar?.favoritesCount ?? 0) favorites, history \(history), archive \(Import.archive(from: source).count), cookies \(ImportCookies.count(in: source))")
                 #expect(sidebar != nil)
             }
+        }
+
+        /// Opt-in: moving over again onto a copy of the real Ark's state, the
+        /// way the user will. Prints counts only; the real Ark isn't touched.
+        @Test(.enabled(if: ProcessInfo.processInfo.environment["ARK_REAL_DATA"] == "1"))
+        @MainActor func realMoveOverAgain() async throws {
+            let real = Store.realFolder.appendingPathComponent("state.json")
+            guard FileManager.default.fileExists(atPath: real.path) else { return }
+            _ = Scratch.browser()
+            try? FileManager.default.removeItem(at: Store.stateURL)
+            try FileManager.default.copyItem(at: real, to: Store.stateURL)
+            #expect(Store.stateURL.path != real.path)
+            let browser = Browser.load()
+            ImportSource.testBase = nil
+            defer { ImportSource.testBase = Self.fixtures }
+            let bundle = await ImportBundle.read(.dia, sidebar: true, history: false, archive: false)
+            let result = browser.migrate(bundle)
+            let spaces = browser.spaces.map { "\($0.name): \($0.favorites.count) favorites, \($0.pinned.tabIDs.count) pinned, \($0.today.count) today" }
+            print("Again: +\(result.spaces) spaces, +\(result.tabs) pinned, +\(result.favorites) favorites; \(spaces)")
+            print("Icons: \(bundle.icons.count) from Dia; favorites with an icon: \(browser.spaces.flatMap(\.favorites).filter { browser.tabs[$0]?.favicon != nil }.count)")
         }
 
         /// Opt-in: asks the real Dia for its pinned tabs (Dia must be running,

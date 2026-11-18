@@ -222,6 +222,16 @@ nonisolated enum Import {
         return (inner["directoryBasename"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Default"
     }
 
+    /// The same page however a browser wrote it down: "http://gmail.com/"
+    /// and "http://gmail.com", or "www.notion.so" and "notion.so", agree.
+    nonisolated static func pageKey(_ url: URL) -> String {
+        var host = url.host()?.lowercased() ?? ""
+        if host.hasPrefix("www.") { host.removeFirst(4) }
+        var path = url.path()
+        while path.hasSuffix("/") { path.removeLast() }
+        return host + path + (url.query().map { "?" + $0 } ?? "")
+    }
+
     nonisolated static func webAddress(_ text: String?) -> URL? {
         guard let text, var parts = URLComponents(string: text),
               let scheme = parts.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return nil }

@@ -99,7 +99,7 @@ extension Browser {
                 if let existing = spaces.first(where: { $0.name == imported.name && $0.profileID == profile && $0 !== emptyStart }) {
                     // Brought over before: what's new is added to it, nothing twice.
                     space = existing
-                    var known = Set(space.allTabIDs.compactMap { tabs[$0]?.pinnedURL })
+                    var known = Set(space.allTabIDs.compactMap { tabs[$0]?.pinnedURL.map(Import.pageKey) })
                     space.pinned = merge(imported.pinned, into: space.pinned, of: space, known: &known, count: &result.tabs)
                 } else {
                     space = Space(name: uniqueSpaceName(imported.name, ignoring: emptyStart), tint: nextTint(&used), profileID: profile)
@@ -111,8 +111,8 @@ extension Browser {
                 space.favorites += adoptFavorites(icons, into: space, count: &result.favorites)
                 // Brought over before with fewer of them: in the browser's order again,
                 // unless some were added here since.
-                let order = Dictionary(icons.enumerated().map { ($1.url, $0) }, uniquingKeysWith: { first, _ in first })
-                let places = space.favorites.map { tabs[$0]?.pinnedURL.flatMap { order[$0] } }
+                let order = Dictionary(icons.enumerated().map { (Import.pageKey($1.url), $0) }, uniquingKeysWith: { first, _ in first })
+                let places = space.favorites.map { tabs[$0]?.pinnedURL.flatMap { order[Import.pageKey($0)] } }
                 if !icons.isEmpty, places.allSatisfy({ $0 != nil }) {
                     space.favorites = zip(space.favorites, places).sorted { $0.1! < $1.1! }.map(\.0)
                 }
@@ -208,12 +208,12 @@ extension Browser {
     /// a page the space has anywhere isn't added again, and a folder goes
     /// into the folder of the same name where there is one.
     private func merge(_ nodes: [ArcSidebar.Node], into existing: [PinnedNode], of space: Space,
-                       known: inout Set<URL>, count: inout Int) -> [PinnedNode] {
+                       known: inout Set<String>, count: inout Int) -> [PinnedNode] {
         var out = existing
         for node in nodes {
             switch node {
             case .item(let item):
-                guard known.insert(item.url).inserted else { continue }
+                guard known.insert(Import.pageKey(item.url)).inserted else { continue }
                 let tab = BrowserTab(spaceID: space.id, url: item.url, title: item.title, pinnedURL: item.url)
                 tabs[tab.id] = tab
                 count += 1
@@ -235,9 +235,9 @@ extension Browser {
     /// Icons for a space's favorites, asleep until opened; one it already
     /// has (by its page) isn't added twice.
     private func adoptFavorites(_ items: [ArcSidebar.Item], into space: Space, count: inout Int) -> [UUID] {
-        var known = Set(space.favorites.compactMap { tabs[$0]?.pinnedURL })
+        var known = Set(space.favorites.compactMap { tabs[$0]?.pinnedURL.map(Import.pageKey) })
         return items.compactMap { item in
-            guard known.insert(item.url).inserted else { return nil }
+            guard known.insert(Import.pageKey(item.url)).inserted else { return nil }
             let tab = BrowserTab(spaceID: space.id, url: item.url, title: item.title, pinnedURL: item.url)
             tabs[tab.id] = tab
             count += 1
