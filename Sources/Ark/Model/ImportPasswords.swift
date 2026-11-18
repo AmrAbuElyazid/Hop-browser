@@ -27,10 +27,15 @@ nonisolated enum ImportPasswords {
         }
     }
 
+    /// The browser's key, ready to decrypt with: asks macOS, which asks
+    /// you. Passwords and cookies share it, so it's asked for once.
+    static func key(for source: ImportSource) -> [UInt8]? {
+        passphrase(for: source).map(stretch)
+    }
+
     /// Every saved web sign-in, decrypted, and how many couldn't be.
-    static func read(_ source: ImportSource) -> (logins: [ImportedLogin], undecrypted: Int) {
-        guard let passphrase = passphrase(for: source) else { return ([], count(in: source)) }
-        let key = stretch(passphrase)
+    static func read(_ source: ImportSource, key: [UInt8]?) -> (logins: [ImportedLogin], undecrypted: Int) {
+        guard let key else { return ([], count(in: source)) }
         var logins: [ImportedLogin] = []
         var undecrypted = 0
         for profile in source.profiles {
@@ -91,6 +96,15 @@ nonisolated enum ImportPasswords {
     /// encrypted that way isn't taken: a password in the clear in that file
     /// is one only some other program would have put there.
     static func unwrap(_ blob: Data, key: [UInt8]) -> String? {
+        guard let plain = decrypt(blob, key: key) else { return nil }
+        if let text = String(data: plain, encoding: .utf8) { return text }
+        // Newer builds put a hash of the site in front; past it, the password.
+        guard plain.count > 32 else { return nil }
+        return String(data: plain.dropFirst(32), encoding: .utf8)
+    }
+
+    /// The bytes inside a "v10" blob.
+    static func decrypt(_ blob: Data, key: [UInt8]) -> Data? {
         guard blob.count > 3, blob.prefix(3) == Data("v10".utf8) else { return nil }
         let body = [UInt8](blob.dropFirst(3))
         let iv = [UInt8](repeating: 0x20, count: 16)
@@ -98,11 +112,7 @@ nonisolated enum ImportPasswords {
         var moved = 0
         guard CCCrypt(CCOperation(kCCDecrypt), CCAlgorithm(kCCAlgorithmAES128), CCOptions(kCCOptionPKCS7Padding),
                       key, key.count, iv, body, body.count, &out, out.count, &moved) == kCCSuccess else { return nil }
-        let plain = Data(out.prefix(moved))
-        if let text = String(data: plain, encoding: .utf8) { return text }
-        // Newer builds put a hash of the site in front; past it, the password.
-        guard plain.count > 32 else { return nil }
-        return String(data: plain.dropFirst(32), encoding: .utf8)
+        return Data(out.prefix(moved))
     }
 
     /// Runs a query on a copy of a profile's Login Data (the browser keeps its own locked).

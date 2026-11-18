@@ -59,7 +59,7 @@ import Testing
         for source in ImportSource.allCases where source.isInstalled {
             let sidebar = source.sidebar()
             let history = source.profiles.map { Import.history(from: source, profile: $0).count }
-            print("\(source.rawValue): \(sidebar?.spaces.count ?? 0) spaces, \(sidebar?.pinnedCount ?? 0) pinned, \(sidebar?.favoritesCount ?? 0) favorites, history \(history), archive \(Import.archive(from: source).count)")
+            print("\(source.rawValue): \(sidebar?.spaces.count ?? 0) spaces, \(sidebar?.pinnedCount ?? 0) pinned, \(sidebar?.favoritesCount ?? 0) favorites, history \(history), archive \(Import.archive(from: source).count), cookies \(ImportCookies.count(in: source))")
             #expect(sidebar != nil)
         }
     }

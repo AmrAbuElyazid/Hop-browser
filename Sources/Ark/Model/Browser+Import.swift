@@ -1,4 +1,5 @@
 import Foundation
+import WebKit
 
 struct ImportResult: Equatable {
     var spaces = 0
@@ -9,6 +10,9 @@ struct ImportResult: Equatable {
     var passwords = 0
     /// Passwords that couldn't be read (macOS didn't hand over the key, say).
     var passwordsMissed = 0
+    /// Cookies, which keep you signed in to sites, and ones that couldn't be read.
+    var cookies = 0
+    var cookiesMissed = 0
     /// Dia's pinned tabs couldn't be asked for, and why.
     var pinnedMissed: DiaScripting.Outcome? = nil
 }
@@ -21,13 +25,16 @@ struct ImportBundle {
     var archive: [Import.ArchivedItem] = []
     var logins: [ImportedLogin] = []
     var loginsMissed = 0
+    /// Cookies by the source's profile folder.
+    var cookies: [String: [ImportedCookie]] = [:]
+    var cookiesMissed = 0
     /// What Dia said when asked for its pinned tabs.
     var diaPinned: DiaScripting.Outcome? = nil
 
     /// Reads everything asked for. History and archive files can be large,
     /// so this runs off the main thread.
     nonisolated static func read(_ source: ImportSource, sidebar: Bool, history: Bool, archive: Bool,
-                                 passwords: Bool = false) async -> ImportBundle {
+                                 passwords: Bool = false, cookies: Bool = false) async -> ImportBundle {
         // Dia's pinned tabs aren't in its files: Dia is asked for them.
         let diaPinned = sidebar && source == .dia ? await DiaScripting.pinnedTabs() : nil
         let pinned: [String: [ArcSidebar.Item]] = if case .found(let found)? = diaPinned { found } else { [:] }
@@ -35,10 +42,13 @@ struct ImportBundle {
         let profiles = await MainActor.run { source.profiles }
         let pages = history ? Dictionary(uniqueKeysWithValues: profiles.map { ($0, Import.history(from: source, profile: $0)) }) : [:]
         let archived = archive ? await MainActor.run { Import.archive(from: source) } : []
-        // Asks macOS for the browser's key: you'll be asked to allow it.
-        let found: (logins: [ImportedLogin], undecrypted: Int) = passwords ? ImportPasswords.read(source) : ([], 0)
+        // Asks macOS for the browser's key, once: you'll be asked to allow it.
+        let key = passwords || cookies ? ImportPasswords.key(for: source) : nil
+        let found: (logins: [ImportedLogin], undecrypted: Int) = passwords ? ImportPasswords.read(source, key: key) : ([], 0)
+        let jar: (byProfile: [String: [ImportedCookie]], undecrypted: Int) = cookies ? ImportCookies.read(source, key: key) : ([:], 0)
         return ImportBundle(source: source, sidebar: sidebarData, history: pages, archive: archived,
-                            logins: found.logins, loginsMissed: found.undecrypted, diaPinned: diaPinned)
+                            logins: found.logins, loginsMissed: found.undecrypted,
+                            cookies: jar.byProfile, cookiesMissed: jar.undecrypted, diaPinned: diaPinned)
     }
 }
 
@@ -126,6 +136,25 @@ extension Browser {
         }
         result.passwordsMissed += bundle.loginsMissed
         if let asked = bundle.diaPinned, asked == .notAllowed || asked == .unavailable { result.pinnedMissed = asked }
+        // Cookies into each matching profile's website data; the sheet waits for cookieImport.
+        var jars: [(UUID, [HTTPCookie])] = []
+        for (folder, cookies) in bundle.cookies {
+            let made = cookies.compactMap(\.httpCookie)
+            result.cookies += made.count
+            result.cookiesMissed += cookies.count - made.count
+            jars.append((profileID(folder), made))
+        }
+        result.cookiesMissed += bundle.cookiesMissed
+        if !jars.isEmpty {
+            let stores = jars.map { (dataStore(for: $0.0).httpCookieStore, $0.1) }
+            let previous = cookieImport
+            cookieImport = Task {
+                await previous?.value
+                for (store, cookies) in stores {
+                    for cookie in cookies { await store.setCookie(cookie) }
+                }
+            }
+        }
         prefetchIcons()
         if let emptyStart, result.spaces > 0, emptyStart.allTabIDs.isEmpty,
            let first = spaces.first(where: { $0.id != emptyStart.id }) {

@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// Moving over from Dia or Arc: their spaces, pinned tabs, favorites,
-/// history and archived tabs. Everything is read from their files on this
-/// Mac; nothing is sent anywhere, and they're left as they were.
+/// history, archived tabs, passwords and sign-ins. Everything is read on
+/// this Mac; nothing is sent anywhere, and they're left as they were.
 struct ImportSheet: View {
     @Environment(Browser.self) private var browser
     @Environment(\.dismiss) private var dismiss
@@ -11,6 +11,7 @@ struct ImportSheet: View {
     @State private var takeHistory = true
     @State private var takeArchive = true
     @State private var takePasswords = true
+    @State private var takeCookies = true
     @State private var working = false
     @State private var result: ImportResult?
     @State private var preview: Preview?
@@ -18,7 +19,7 @@ struct ImportSheet: View {
     /// What's there to bring in, counted when the source is chosen.
     struct Preview: Equatable {
         var source: ImportSource
-        var spaces = 0, pinned = 0, favorites = 0, archived = 0, profiles = 0, passwords = 0
+        var spaces = 0, pinned = 0, favorites = 0, archived = 0, profiles = 0, passwords = 0, cookies = 0
     }
 
     var body: some View {
@@ -54,7 +55,12 @@ struct ImportSheet: View {
                     Text(counts.map { "\($0.passwords) saved. macOS will ask you to let Ark read \(source.rawValue)’s password key; they go into your Keychain for Ark." } ?? "Reading…")
                 }
                 .disabled(counts?.passwords == 0)
-                Text("Open tabs and sign-ins stay in \(source.rawValue): sites will ask you to sign in again in Ark.")
+                Toggle(isOn: $takeCookies) {
+                    Text("Sign-ins")
+                    Text(counts.map { "\($0.cookies) cookies, so sites you’re signed in to in \(source.rawValue) are signed in here too. They use the same key as passwords; macOS asks once." } ?? "Reading…")
+                }
+                .disabled(counts?.cookies == 0)
+                Text("Open tabs stay in \(source.rawValue). A few sites keep you signed in by other means than cookies and may ask again.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -70,7 +76,7 @@ struct ImportSheet: View {
                     Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                     Button(working ? "Bringing It Over…" : "Move Over") { run() }
                         .keyboardShortcut(.defaultAction)
-                        .disabled(installed.isEmpty || working || !(takeSidebar || takeHistory || takeArchive || takePasswords))
+                        .disabled(installed.isEmpty || working || !(takeSidebar || takeHistory || takeArchive || takePasswords || takeCookies))
                 } else {
                     Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
                 }
@@ -94,15 +100,21 @@ struct ImportSheet: View {
         let sidebar = source.sidebar()
         return Preview(source: source, spaces: sidebar?.spaces.count ?? 0, pinned: sidebar?.pinnedCount ?? 0,
                        favorites: sidebar?.favoritesCount ?? 0, archived: Import.archive(from: source).count,
-                       profiles: source.profiles.count, passwords: ImportPasswords.count(in: source))
+                       profiles: source.profiles.count, passwords: ImportPasswords.count(in: source),
+                       cookies: ImportCookies.count(in: source))
     }
 
     private func run() {
         working = true
-        let source = source, sidebar = takeSidebar, history = takeHistory, archive = takeArchive, passwords = takePasswords
+        let source = source, sidebar = takeSidebar, history = takeHistory, archive = takeArchive
+        let passwords = takePasswords, cookies = takeCookies
         Task {
-            let bundle = await ImportBundle.read(source, sidebar: sidebar, history: history, archive: archive, passwords: passwords)
-            result = browser.migrate(bundle)
+            let bundle = await ImportBundle.read(source, sidebar: sidebar, history: history, archive: archive,
+                                                 passwords: passwords, cookies: cookies)
+            let done = browser.migrate(bundle)
+            // Done once the sign-ins are in WebKit, so the first page you open has them.
+            await browser.cookieImport?.value
+            result = done
             working = false
         }
     }
@@ -116,6 +128,8 @@ struct ImportSheet: View {
         if result.archived > 0 { parts.append("\(result.archived) archived tabs") }
         if result.passwords > 0 { parts.append("\(result.passwords) passwords") }
         if result.passwordsMissed > 0 { parts.append("(\(result.passwordsMissed) passwords couldn’t be read)") }
+        if result.cookies > 0 { parts.append("\(result.cookies) sign-in cookies") }
+        if result.cookiesMissed > 0 { parts.append("(\(result.cookiesMissed) cookies couldn’t be read)") }
         var text = parts.isEmpty ? "Nothing new to bring over." : "Brought over " + parts.joined(separator: ", ") + "."
         switch result.pinnedMissed {
         case .notAllowed?:

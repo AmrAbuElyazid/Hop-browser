@@ -71,6 +71,7 @@ Each item is its own commit. The screen locked overnight, so the UI scripts (Tes
 ### After moving over, 2026-11-18 (the user's first day on Ark)
 - [x] Favorites are each space's own, as in Dia (they were shared by a profile's spaces, which made them follow you around; N14 and N24 go with it)
 - [x] Closing a tab goes back to the last tab you were on; nothing you haven't opened is ever loaded for you (closing used to load the next bookmark down)
+- [x] Sign-ins: Dia's and Arc's cookies come over into the matching profile (same Keychain key as passwords, asked once); 2,795 of the user's Dia cookies qualify (partitioned and expired ones are left)
 - [x] Dia's pinned tabs (the rest of its icon grid) come over as each space's favorites. Dia keeps them in an encrypted database, so Ark asks Dia over AppleScript (opening it hidden if needed); checked against the real Dia: 12 icons for MySpace, in order
 
 ### Follow-ups from review (minor)
