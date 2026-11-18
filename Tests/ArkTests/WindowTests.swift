@@ -72,18 +72,27 @@ extension AllTests {
 
         @Test func otherWindowsAreSavedAndComeBack() async throws {
             let main = Scratch.browser()
+            let pinned = main.newTab(URL(string: "https://example.com/pinned"))
+            main.togglePin(pinned)
             let id = UUID()
             let window = try #require(Browser.makeWindow(id: id, library: main.library))
             let tab = window.newTab(URL(string: "https://example.com/kept"))
+            // Its copy of the pinned tab had wandered off.
+            window.sleep(try #require(window.tabs[pinned.id]))
+            window.tabs[pinned.id]?.url = URL(string: "https://example.com/elsewhere")
             main.saveNow()
 
             let reloaded = Browser.load()
             let saved = try #require(reloaded.library.windowsToRestore.first { $0.id == id })
-            #expect(saved.tabs.map(\.url) == [tab.url])
+            #expect(saved.tabs.map(\.url).contains(tab.url))
             #expect(reloaded.currentSpace.today.compactMap { reloaded.tabs[$0]?.url } != [tab.url])
             let again = try #require(Browser.makeWindow(id: id, library: reloaded.library))
             #expect(again.currentSpace.today.compactMap { again.tabs[$0]?.url } == [tab.url])
             #expect(again.selectedTab?.url == tab.url)
+            // Its pinned tab comes back where it was in this window, still pinned to its page.
+            #expect(again.tabs[pinned.id]?.url == URL(string: "https://example.com/elsewhere"))
+            #expect(again.tabs[pinned.id]?.pinnedURL == pinned.pinnedURL)
+            #expect(again.currentSpace.pinned.tabIDs.contains(pinned.id))
             #expect(reloaded.library.windowsToRestore.isEmpty)
 
             // Closed by hand, its unpinned tabs go to the archive, and it's not saved again.

@@ -8,34 +8,43 @@ import WebKit
 /// page's right-click menu: Print, View Page Source, Save As and Translate.
 extension Browser {
     /// ⌘P: prints what's showing (the article while Reader is up) through
-    /// macOS's print sheet. A page's own Print button comes here too.
-    func printPage(_ webView: WKWebView? = nil, title: String? = nil) {
+    /// macOS's print sheet. A page's own Print button comes here too, for
+    /// the frame that asked; `done` is called once printing is over.
+    func printPage(_ webView: WKWebView? = nil, title: String? = nil, frame: AnyObject? = nil, done: @escaping () -> Void = {}) {
         // One sheet at a time: a page calling print() again waits its turn.
-        guard let webView = webView ?? frontWebView, let window = webView.window, window.attachedSheet == nil else { return }
+        guard let webView = webView ?? frontWebView, let window = webView.window, window.attachedSheet == nil else { return done() }
         let title = title ?? pageTab?.displayTitle
         #if DEBUG
         // UI scripts print to a file: the print sheet looks for printers,
         // which macOS asks you about first.
         if let file = DebugDriver.nextPrintFile() {
-            Task { await PagePrinter.savePDF(of: webView, title: title, to: file) }
+            Task {
+                await PagePrinter.savePDF(of: webView, title: title, frame: frame, to: file)
+                done()
+            }
             return
         }
         #endif
-        let operation = PagePrinter.operation(for: webView, title: title)
-        operation.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
+        let operation = PagePrinter.operation(for: webView, title: title, frame: frame)
+        PagePrinter.run(operation, over: window, then: { _ in done() })
     }
 }
 
 enum PagePrinter {
     /// A print operation for a page, laid out for the paper the print info
-    /// names.
-    static func operation(for webView: WKWebView, title: String?, info: NSPrintInfo = .shared) -> NSPrintOperation {
+    /// names: the frame given (a page printing a frame of its own, as
+    /// document editors do), else the whole page.
+    static func operation(for webView: WKWebView, title: String?, info: NSPrintInfo = .shared, frame: AnyObject? = nil) -> NSPrintOperation {
         let info = info.copy() as! NSPrintInfo
         info.horizontalPagination = .fit
         info.verticalPagination = .automatic
         info.isHorizontallyCentered = false
         info.isVerticallyCentered = false
-        let operation = webView.printOperation(with: info)
+        // WebKit prints one frame through a method that isn't public on the Mac.
+        let forFrame = NSSelectorFromString("_printOperationWithPrintInfo:forFrame:")
+        let operation = frame.flatMap { frame in
+            webView.responds(to: forFrame) ? webView.perform(forFrame, with: info, with: frame)?.takeUnretainedValue() as? NSPrintOperation : nil
+        } ?? webView.printOperation(with: info)
         // WebKit lays the page out for paper only once the view it prints
         // has a size; without one the pages come out blank.
         operation.view?.frame = webView.bounds
@@ -45,19 +54,23 @@ enum PagePrinter {
 
     /// The page as a PDF in pages, as printing it would make them.
     @discardableResult
-    static func savePDF(of webView: WKWebView, title: String?, to url: URL) async -> Bool {
+    static func savePDF(of webView: WKWebView, title: String?, frame: AnyObject? = nil, to url: URL) async -> Bool {
         guard let window = webView.window else { return false }
         let info = NSPrintInfo.shared.copy() as! NSPrintInfo
         info.jobDisposition = .save
         info.dictionary()[NSPrintInfo.AttributeKey.jobSavingURL] = url
-        let operation = operation(for: webView, title: title, info: info)
+        let operation = operation(for: webView, title: title, info: info, frame: frame)
         operation.showsPrintPanel = false
         operation.showsProgressPanel = false
         return await withCheckedContinuation { continuation in
-            let done = Finished { continuation.resume(returning: $0) }
-            operation.runModal(for: window, delegate: done,
-                               didRun: #selector(Finished.printOperationDidRun(_:success:contextInfo:)), contextInfo: nil)
+            run(operation, over: window) { continuation.resume(returning: $0) }
         }
+    }
+
+    /// Runs an operation as a sheet over the window, and says when it's over.
+    static func run(_ operation: NSPrintOperation, over window: NSWindow, then done: @escaping (Bool) -> Void) {
+        operation.runModal(for: window, delegate: Finished(done),
+                           didRun: #selector(Finished.printOperationDidRun(_:success:contextInfo:)), contextInfo: nil)
     }
 
     /// Hears when an operation has run. AppKit doesn't keep it, so it keeps
@@ -88,13 +101,26 @@ extension Browser {
         }
         guard let tab = tab ?? pageTab, let webView = tab.webView else { return }
         let address = tab.url
+        pageViewRequest += 1
+        let request = pageViewRequest
         Task {
             guard let page = await PageSource.page(for: tab, in: webView),
-                  tab.webView === webView, tab.url == address, isShowing(tab) else { return }
+                  tab.webView === webView, tab.url == address, isShowing(tab), pageViewRequest == request else { return }
             withAnimation(.snappy(duration: 0.2)) {
                 reader = nil
                 source = page
             }
+        }
+    }
+
+    /// Reader or Source closed: the keys go back to the page, unless
+    /// something else (the command bar, the find bar) has taken them.
+    func focusPage() {
+        // Once the card's view has left the window.
+        DispatchQueue.main.async { [weak self] in
+            guard let page = self?.pageTab?.webView, let window = page.window,
+                  window.firstResponder === window || (window.firstResponder as? NSView)?.window == nil else { return }
+            window.makeFirstResponder(page)
         }
     }
 
@@ -159,6 +185,7 @@ extension Browser {
         case .pageSource:
             // A larger cap than the view's: a saved page shouldn't be cut.
             guard let fetched = await PageSource.fetch(webView, limit: 256 << 20) else { throw SaveFailure.noSource }
+            guard !fetched.truncated else { throw SaveFailure.tooLarge }
             try fetched.data.write(to: url, options: .atomic)
         case .pdf:
             guard await PagePrinter.savePDF(of: webView, title: tab.displayTitle, to: url) else { throw SaveFailure.noPDF }
@@ -166,11 +193,12 @@ extension Browser {
     }
 
     enum SaveFailure: LocalizedError {
-        case noSource, noPDF
+        case noSource, tooLarge, noPDF
 
         var errorDescription: String? {
             switch self {
             case .noSource: "The page’s source couldn’t be read."
+            case .tooLarge: "The page’s source is larger than 256 MB."
             case .noPDF: "The page couldn’t be made into a PDF."
             }
         }
@@ -263,11 +291,12 @@ extension Browser {
     /// The session macOS hands over for the last request: it asks to
     /// download the languages first if they aren't on this Mac yet.
     func runTranslation(_ session: TranslationSession) async {
-        guard let id = translatingTabID, let tab = readerTab(id), let webView = tab.webView, tab.translation != nil else { return }
+        guard let id = translatingTabID, let tab = readerTab(id), let webView = tab.webView, let run = tab.translation?.id else { return }
         translatingTabID = nil
         do {
             try await session.prepareTranslation()
         } catch {
+            guard tab.translation?.id == run else { return }
             tab.translation = nil
             return await tell("Hop couldn’t translate this page.", detail: error.localizedDescription, over: webView)
         }
@@ -276,13 +305,15 @@ extension Browser {
 
     private func translate(_ tab: BrowserTab, in webView: WKWebView, with translator: ([String]) async throws -> [String]) async {
         let address = tab.url
+        // This run, not one started after Show Original and Translate again.
+        guard let run = tab.translation?.id else { return }
         do {
             try await PageTranslation.run(in: webView, stillWanted: { [weak tab] in
-                tab?.webView === webView && tab?.url == address && tab?.translation != nil
+                tab?.webView === webView && tab?.url == address && tab?.translation?.id == run
             }, translate: translator)
-            if tab.webView === webView, tab.translation != nil { tab.translation?.finished = true }
+            if tab.webView === webView, tab.translation?.id == run { tab.translation?.finished = true }
         } catch {
-            guard tab.translation != nil else { return }
+            guard tab.translation?.id == run else { return }
             tab.translation = nil
             await PageTranslation.restore(webView)
             await tell("Hop couldn’t translate this page.", detail: error.localizedDescription, over: webView)

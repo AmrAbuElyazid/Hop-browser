@@ -109,6 +109,8 @@ final class Browser {
     /// task); changing it, or invalidating it, asks again.
     var translationRequest: TranslationSession.Configuration?
     @ObservationIgnored var translatingTabID: UUID?
+    /// Counts Reader and Source requests: only the last one asked for shows.
+    @ObservationIgnored var pageViewRequest = 0
     /// The password bar over the page, if it's offering something.
     var passwordOffer: PasswordOffer? {
         didSet { if passwordOffer == nil { passwordSaveFailed = false } }
@@ -189,9 +191,19 @@ final class Browser {
                                pinned: space.pinned, today: own?.today ?? [], selectedTabID: own?.selectedTabID,
                                split: own?.split, favorites: space.favorites, recent: own?.recent ?? [], source: space.source)
         }
-        // Its own copy of each pinned tab and favorite, asleep at its pinned page.
-        let shared = main.spaces.flatMap { $0.favorites + $0.pinned.tabIDs }.compactMap { main.tabs[$0] }.map(\.sharedCopy)
-        let snapshot = Snapshot(profiles: library.profiles, spaces: spaces, tabs: shared + (saved?.tabs ?? []),
+        // Its own copy of each pinned tab and favorite: where it had got to in
+        // this window, or asleep at its pinned page.
+        let savedTabs = Dictionary((saved?.tabs ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let sharedIDs = main.spaces.flatMap { $0.favorites + $0.pinned.tabIDs }
+        let shared = sharedIDs.compactMap { id -> TabRecord? in
+            guard let original = main.tabs[id] else { return nil }
+            guard var own = savedTabs[id] else { return original.sharedCopy }
+            own.spaceID = original.spaceID
+            own.pinnedURL = original.pinnedURL ?? original.url
+            return own
+        }
+        let unpinned = (saved?.tabs ?? []).filter { !Set(sharedIDs).contains($0.id) }
+        let snapshot = Snapshot(profiles: library.profiles, spaces: spaces, tabs: shared + unpinned,
                                 currentSpaceID: saved?.currentSpaceID ?? opening?.spaceID ?? main.currentSpaceID,
                                 archive: [], settings: library.settings)
         let browser = Browser(snapshot: snapshot, library: library, windowID: id)
@@ -349,6 +361,9 @@ final class Browser {
 
     /// Every page with a tab: the window's tabs, a peek, Little Hop windows'.
     var allPages: [BrowserTab] { Array(tabs.values) + [peek].compactMap { $0 } + Array(littleTabs.values) }
+
+    /// Every main window's pages: a site's choices apply in all of them.
+    var everyWindowsPages: [BrowserTab] { library.browsers.flatMap(\.allPages) }
 
     var currentSpace: Space { space(currentSpaceID) ?? spaces[0] }
     var selectedTab: BrowserTab? { currentSpace.selectedTabID.flatMap { tabs[$0] } }
@@ -964,7 +979,7 @@ final class Browser {
     /// The blocker switched on or off for a site: its open pages reload under the new choice.
     func setBlocker(_ on: Bool, for key: String) {
         updateSite(key) { $0.blockerOff = !on }
-        for tab in allPages where Self.siteKey(tab.url) == key {
+        for tab in everyWindowsPages where Self.siteKey(tab.url) == key {
             guard let webView = tab.webView else { continue }
             Blocker.shared.tune(webView.configuration.userContentController, on: blocksAds(on: tab.url))
             webView.reload()
@@ -985,7 +1000,7 @@ final class Browser {
             if case .some(let value) = camera { prefs.camera = value }
             if case .some(let value) = microphone { prefs.microphone = value }
         }
-        for tab in allPages where Self.siteKey(tab.url) == key {
+        for tab in everyWindowsPages where Self.siteKey(tab.url) == key {
             guard let webView = tab.webView else { continue }
             if case .some(false) = camera { webView.setCameraCaptureState(.none) }
             if case .some(false) = microphone { webView.setMicrophoneCaptureState(.none) }
@@ -1037,7 +1052,7 @@ final class Browser {
     func setLocation(_ value: Bool?, for key: String) {
         updateSite(key) { $0.location = value }
         guard value == false else { return }
-        for tab in allPages where Self.siteKey(tab.url) == key {
+        for tab in everyWindowsPages where Self.siteKey(tab.url) == key {
             tab.webView?.reload()
         }
     }
@@ -1103,8 +1118,11 @@ final class Browser {
         }
         guard let tab = pageTab, let webView = tab.webView else { return }
         let address = tab.url
+        pageViewRequest += 1
+        let request = pageViewRequest
         Task {
-            guard let page = await Reader.page(for: tab, in: webView), pageTab === tab, tab.url == address else { return }
+            guard let page = await Reader.page(for: tab, in: webView), pageTab === tab, tab.url == address,
+                  pageViewRequest == request else { return }
             withAnimation(.snappy(duration: 0.2)) {
                 source = nil
                 reader = page
@@ -1163,8 +1181,10 @@ final class Browser {
     /// What's showing: the source or the article while one is up, else the
     /// page in front. Find searches it and Print prints it.
     var frontWebView: WKWebView? {
-        if source != nil, let view = sourceWebView { return view }
-        if reader != nil, let view = readerWebView { return view }
+        // Only while it's showing: a Little Hop window's, when that window is in front.
+        func shown(_ id: UUID) -> Bool { littleTabs[id] == nil || activeLittleID == id }
+        if let page = source, shown(page.tabID), let view = sourceWebView { return view }
+        if let page = reader, shown(page.tabID), let view = readerWebView { return view }
         return pageTab?.webView
     }
 
@@ -1261,10 +1281,10 @@ final class Browser {
 
     /// What this window keeps of its own, when it isn't the first.
     var windowRecord: WindowRecord {
-        let today = spaces.flatMap(\.today)
-        return WindowRecord(id: windowID, currentSpaceID: currentSpaceID,
-                            spaces: spaces.map { WindowSpaceRecord(id: $0.id, today: $0.today, selectedTabID: $0.selectedTabID,
-                                                                   split: $0.split, recent: $0.recent) },
-                            tabs: today.compactMap { tabs[$0]?.record })
+        WindowRecord(id: windowID, currentSpaceID: currentSpaceID,
+                     spaces: spaces.map { WindowSpaceRecord(id: $0.id, today: $0.today, selectedTabID: $0.selectedTabID,
+                                                            split: $0.split, recent: $0.recent) },
+                     // Its copies of pinned tabs too, with where they'd got to.
+                     tabs: tabs.values.map(\.record))
     }
 }

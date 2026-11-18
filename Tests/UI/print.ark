@@ -19,6 +19,12 @@ waitfor printed 2 5
 # window.print(), from a button on the page.
 clickjs "#print"
 waitfor printed 3 5
+expect-has printedText "Flight HP 404"
+# A frame that prints itself prints just itself, as document editors print.
+js "document.getElementById('frame').contentWindow.print()"
+waitfor printed 4 5
+expect-has printedText "Only the receipt in the frame."
+expect-not printedText "Flight HP 404"
 
 # The command bar runs it too.
 key cmd+t
@@ -26,4 +32,4 @@ type "print"
 waitfor fieldText "print"
 expect-has commandItems "Print"
 key return
-waitfor printed 4 5
+waitfor printed 5 5

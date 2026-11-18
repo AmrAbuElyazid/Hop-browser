@@ -98,7 +98,7 @@ WebKit's own page menu already has Back, Forward, Reload and Inspect Element. St
 - [x] More windows of the main kind (⌘N), as in Arc, each with its own tabs over the same spaces. Each window has a Browser of its own over a shared Library (profiles, settings, sites, archive, history, site data, downloads); spaces' shared parts (name, look, profile, favorites, pinned) pass between windows' copies, coalesced; each window keeps its own copy of a pinned page. Other windows are saved in state.json and reopened by the first at launch; closing one archives its unpinned tabs. "Open Link in New Window" now opens one
 
 ### Follow-ups from review (minor)
-- Reader opened in a Little Hop window can show over the main window when that comes forward (N23)
+- [x] Reader opened in a Little Hop window can show over the main window when that comes forward (N23): Reader and Source now show only in their page's window
 - [x] Sidebar controls (back/forward, site settings) read the selected tab while their actions go to an open Peek; use one target for both
 - [x] ⇧⌘P in Peek floats the tab underneath's video instead of the peek's
 - [x] A failed Keychain save closes the offer silently; keep it open with an error

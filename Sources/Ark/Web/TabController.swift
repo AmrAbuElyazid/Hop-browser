@@ -193,12 +193,17 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     /// A page's own Print button (`window.print()`). WebKit asks this through
     /// a method that isn't public on the Mac; unanswered, nothing happens.
-    /// Only a page you can see may ask.
-    @objc(_webView:printFrame:)
-    func askedToPrint(_ webView: WKWebView, frame: AnyObject) {
-        guard let browser, let tab, webView.window != nil, !webView.isHiddenOrHasHiddenAncestor else { return }
+    /// The page waits, as in Safari, until printing is over (it may undo
+    /// what it set up for printing as soon as print() returns), and the
+    /// frame that asked is what prints. Only a page you can see may ask: not
+    /// one in a minimized window, or under Reader, Source or a peek.
+    @objc(_webView:printFrame:pdfFirstPageSize:completionHandler:)
+    func askedToPrint(_ webView: WKWebView, frame: AnyObject, pdfFirstPageSize: CGSize, completionHandler: @escaping () -> Void) {
+        guard let browser, let tab, let window = webView.window, window.isVisible, !window.isMiniaturized,
+              !webView.isHiddenOrHasHiddenAncestor, browser.isShowing(tab), browser.reader == nil, browser.source == nil,
+              browser.peek == nil || browser.peek === tab else { return completionHandler() }
         // Once WebKit's call has returned, not inside it.
-        DispatchQueue.main.async { browser.printPage(webView, title: tab.displayTitle) }
+        DispatchQueue.main.async { browser.printPage(webView, title: tab.displayTitle, frame: frame, done: completionHandler) }
     }
 
     // MARK: - Windows and dialogs

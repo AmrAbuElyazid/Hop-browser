@@ -30,11 +30,11 @@ struct ContentPane: View {
             if let peek = browser.peek {
                 PeekCard(tab: peek)
             }
-            // A Little Hop window in front shows these itself.
-            if let page = browser.reader, browser.activeLittleID == nil {
+            // A Little Hop window shows these itself, for its own page.
+            if let page = browser.reader, browser.activeLittleID == nil, browser.littleTabs[page.tabID] == nil {
                 ReaderCard(page: page)
             }
-            if let page = browser.source, browser.activeLittleID == nil {
+            if let page = browser.source, browser.activeLittleID == nil, browser.littleTabs[page.tabID] == nil {
                 SourceCard(page: page)
             }
             if let offer = browser.passwordOffer, browser.activeLittleID == nil {

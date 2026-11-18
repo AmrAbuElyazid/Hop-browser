@@ -31,6 +31,7 @@ struct ReaderCard: View {
         .background(Color(nsColor: .textBackgroundColor))
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .transition(.opacity)
+        .onDisappear { browser.focusPage() }
         .testLabel("reader")
     }
 }
@@ -56,6 +57,8 @@ struct ReaderWeb: NSViewRepresentable {
         webView.navigationDelegate = context.coordinator
         webView.setValue(false, forKey: "drawsBackground")
         browser.readerWebView = webView
+        // The keys (arrows, space, ⌘A) go to the article, not the page under it.
+        DispatchQueue.main.async { webView.window?.makeFirstResponder(webView) }
         return webView
     }
 

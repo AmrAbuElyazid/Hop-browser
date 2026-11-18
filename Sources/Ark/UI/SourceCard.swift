@@ -32,6 +32,7 @@ struct SourceCard: View {
         .background(Color(nsColor: .textBackgroundColor))
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .transition(.opacity)
+        .onDisappear { browser.focusPage() }
         .testLabel("source")
     }
 
@@ -62,6 +63,8 @@ struct SourceWeb: NSViewRepresentable {
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.setValue(false, forKey: "drawsBackground")
         browser.sourceWebView = webView
+        // The keys (arrows, space, ⌘A) go to the source, not the page under it.
+        DispatchQueue.main.async { webView.window?.makeFirstResponder(webView) }
         return webView
     }
 

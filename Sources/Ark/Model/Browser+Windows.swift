@@ -21,9 +21,11 @@ extension Browser {
             added.append(theirs.id)
             return Space(id: theirs.id, name: theirs.name, tint: theirs.tint, profileID: theirs.profileID, source: theirs.source)
         }
-        // A space deleted there goes here too, with its pages.
+        // A space deleted there goes here too, with its pages, its peek and
+        // its Little Hop windows.
         let gone = mine.values.flatMap(\.allTabIDs)
         if peek.map({ mine[$0.spaceID] != nil }) == true { closePeek() }
+        for (id, tab) in littleTabs where mine[tab.spaceID] != nil { closeLittle(id) }
         for id in gone {
             if let tab = tabs[id] { teardown(tab) }
             tabs[id] = nil
@@ -50,7 +52,10 @@ extension Browser {
         space.tint = theirs.tint
         space.source = theirs.source
         if space.profileID != theirs.profileID {
-            // Its pages were signed in under the old profile; they come back under the new one.
+            // Its pages were signed in under the old profile; they come back
+            // under the new one. A peek or Little Hop window from it goes.
+            if peek?.spaceID == space.id { closePeek() }
+            for (id, tab) in littleTabs where tab.spaceID == space.id { closeLittle(id) }
             for id in space.allTabIDs { if let tab = tabs[id] { sleep(tab) } }
             space.profileID = theirs.profileID
             if space.id == currentSpaceID { shownTabs(in: space).compactMap { tabs[$0] }.forEach(wake) }

@@ -20,6 +20,8 @@ enum PageTranslation {
         var from: Locale.Language
         var to: Locale.Language
         var finished = false
+        /// Which run: a page translated, shown original and translated again is a new one.
+        var id = UUID()
     }
 
     /// Pieces sent to the translator at a time.
