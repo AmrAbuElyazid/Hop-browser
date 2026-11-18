@@ -5,16 +5,18 @@ import Observation
 final class Space: Identifiable {
     let id: UUID
     // Shared by every window: a change here is passed on to the other
-    // windows' copies of this space (see Library).
-    var name: String { didSet { shared() } }
-    var tint: SpaceTint { didSet { shared() } }
-    var profileID: UUID { didSet { shared() } }
+    // windows' copies of this space (see Library). Only a real change: a
+    // list written back as it was (taking a Today tab out of every list,
+    // say) mustn't pass on a copy older than another window's change.
+    var name: String { didSet { if name != oldValue { shared() } } }
+    var tint: SpaceTint { didSet { if tint != oldValue { shared() } } }
+    var profileID: UUID { didSet { if profileID != oldValue { shared() } } }
     /// The icons above the pinned tabs: this space's own, as in Dia. They
     /// stay pinned to their page, as pinned tabs do.
-    var favorites: [UUID] { didSet { shared() } }
-    var pinned: [PinnedNode] { didSet { shared() } }
+    var favorites: [UUID] { didSet { if favorites != oldValue { shared() } } }
+    var pinned: [PinnedNode] { didSet { if pinned != oldValue { shared() } } }
     /// The browser space it was brought over from ("arc:<id>", "dia:<profile>/<name>").
-    var source: String? { didSet { shared() } }
+    var source: String? { didSet { if source != oldValue { shared() } } }
 
     // Each window's own.
     /// Unpinned tabs, newest first. They archive themselves after a while.

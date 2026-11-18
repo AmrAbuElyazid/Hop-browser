@@ -51,6 +51,22 @@ extension AllTests {
             #expect(window.currentSpace.selectedTabID != pinned.id)
         }
 
+        @Test func aTabArchivedElsewhereDoesntUndoAPin() async throws {
+            let main = Scratch.browser()
+            let window = try #require(Browser.makeWindow(id: UUID(), library: main.library))
+            defer { window.closeWindow() }
+            let pin = main.newTab(URL(string: "about:blank#pin"))
+            let old = window.newTab(URL(string: "about:blank#old"))
+            // In the same moment, before either reaches the other window.
+            main.togglePin(pin)
+            window.archiveTab(old)
+            await settle()
+            #expect(main.currentSpace.pinned.tabIDs.contains(pin.id))
+            #expect(main.tabs[pin.id] != nil)
+            #expect(window.currentSpace.pinned.tabIDs.contains(pin.id))
+            #expect(window.tabs[old.id] == nil)
+        }
+
         @Test func spacesStayTheSameInEveryWindow() async throws {
             let main = Scratch.browser()
             let window = try #require(Browser.makeWindow(id: UUID(), library: main.library))
