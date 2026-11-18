@@ -104,7 +104,15 @@ extension Browser {
                     spaces.append(space)
                     result.spaces += 1
                 }
-                space.favorites += adoptFavorites(sidebar.favorites(of: imported), into: space, count: &result.favorites)
+                let icons = sidebar.favorites(of: imported)
+                space.favorites += adoptFavorites(icons, into: space, count: &result.favorites)
+                // Brought over before with fewer of them: in the browser's order again,
+                // unless some were added here since.
+                let order = Dictionary(icons.enumerated().map { ($1.url, $0) }, uniquingKeysWith: { first, _ in first })
+                let places = space.favorites.map { tabs[$0]?.pinnedURL.flatMap { order[$0] } }
+                if !icons.isEmpty, places.allSatisfy({ $0 != nil }) {
+                    space.favorites = zip(space.favorites, places).sorted { $0.1! < $1.1! }.map(\.0)
+                }
                 if let id = imported.sourceID { spaceFor[id] = space }
                 if spaceForProfile[imported.profile] == nil { spaceForProfile[imported.profile] = space }
             }

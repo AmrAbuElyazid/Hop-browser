@@ -443,4 +443,17 @@ enum Scratch {
         let reading = browser.spaces.first { $0.name == "Reading" }
         #expect(reading?.favorites.compactMap { browser.tabs[$0]?.displayTitle } == ["Papers"])
     }
+
+    /// Moved over once without the pinned tabs (as before Ark asked Dia),
+    /// then again with them: the icons come in Dia's order, none twice.
+    @Test func secondMoveOverAddsThemInOrder() async {
+        let browser = Scratch.browser()
+        _ = browser.migrate(ImportBundle(source: .dia, sidebar: ImportSource.dia.sidebar()))
+        let result = browser.migrate(await ImportBundle.read(.dia, sidebar: true, history: false, archive: false))
+        #expect(result.spaces == 1)   // Reading, which has only pinned tabs
+        #expect(result.tabs == 0)
+        let mySpace = browser.spaces.first { $0.name == "MySpace" }
+        // Mail and Calendar came the first time; Calendar isn't one of Dia's pinned tabs, so it stays where it was.
+        #expect(mySpace?.favorites.compactMap { browser.tabs[$0]?.displayTitle } == ["Mail", "Calendar", "Translate", "Chat"])
+    }
 }
