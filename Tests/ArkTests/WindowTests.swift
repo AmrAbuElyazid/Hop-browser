@@ -87,6 +87,26 @@ extension AllTests {
             #expect(window.spaces.contains { $0.name == "Work" })
         }
 
+        @Test func movingOverIntoASpaceAnotherWindowJustPinnedIn() async throws {
+            let main = Scratch.browser()
+            let window = try #require(Browser.makeWindow(id: UUID(), library: main.library))
+            defer { window.closeWindow() }
+            let start = main.currentSpace
+            let kept = window.newTab(URL(string: "about:blank#kept"))
+            // Pinned there, and before that reaches this window, a move-over
+            // brings a space of the same name and profile, which merges into it.
+            window.togglePin(kept)
+            let same = ArcSidebar.Space(name: start.name, profile: "Default",
+                                        pinned: [.item(.init(title: "Docs", url: URL(string: "https://example.com/docs")!))])
+            _ = main.migrate(ImportBundle(source: .arc, sidebar: ArcSidebar(favoritesByProfile: [:], spaces: [same])))
+            await settle()
+            for browser in [main, window] {
+                let space = try #require(browser.space(start.id))
+                #expect(space.pinned.tabIDs.contains(kept.id))
+                #expect(space.pinned.tabIDs.count == 2)
+            }
+        }
+
         @Test func spacesStayTheSameInEveryWindow() async throws {
             let main = Scratch.browser()
             let window = try #require(Browser.makeWindow(id: UUID(), library: main.library))

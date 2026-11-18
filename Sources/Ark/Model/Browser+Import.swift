@@ -70,6 +70,9 @@ extension Browser {
     /// if needed. An untouched, empty starting space is tidied away. Nothing
     /// is added twice, so moving over again only brings what's new.
     func migrate(_ bundle: ImportBundle, into destination: UUID? = nil) -> ImportResult {
+        // Every window's latest first: a pin another window just made is in
+        // this window's copies before anything merges into them.
+        library.passOnNow()
         var result = ImportResult()
         let source = bundle.source
         let names = source.profileNames()

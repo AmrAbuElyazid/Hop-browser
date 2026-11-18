@@ -127,10 +127,13 @@ final class Library {
     /// Once the change is complete: a move takes a tab out of one list and
     /// puts it in another, and the other windows see only where it ended up.
     private func passOnSoon() {
-        DispatchQueue.main.async { [weak self] in self?.passOn() }
+        DispatchQueue.main.async { [weak self] in self?.passOnNow() }
     }
 
-    private func passOn() {
+    /// Passes on what's waiting now: before work that reads every space
+    /// (moving over), so it never starts from a copy another window has
+    /// just changed.
+    func passOnNow() {
         guard !passingOn else { return }
         passingOn = true
         defer { passingOn = false }
