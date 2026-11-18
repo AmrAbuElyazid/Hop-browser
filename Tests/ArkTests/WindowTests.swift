@@ -6,7 +6,10 @@ extension AllTests {
     /// More main windows, as in Arc: each with its own tabs over the same
     /// spaces, pinned tabs and favorites.
     @MainActor @Suite(.serialized) struct WindowTests {
-        init() { _ = Scratch.folder }
+        init() {
+            _ = Scratch.folder
+            ImportSource.testBase = ImportTests.fixtures
+        }
 
         /// Changes pass between windows a moment later, all of a change at once.
         func settle() async { try? await Task.sleep(for: .milliseconds(40)) }
@@ -65,6 +68,23 @@ extension AllTests {
             #expect(main.tabs[pin.id] != nil)
             #expect(window.currentSpace.pinned.tabIDs.contains(pin.id))
             #expect(window.tabs[old.id] == nil)
+        }
+
+        @Test func movingOverKeepsAStartingSpaceAnotherWindowUses() async throws {
+            let main = Scratch.browser()
+            let window = try #require(Browser.makeWindow(id: UUID(), library: main.library))
+            defer { window.closeWindow() }
+            let start = main.currentSpace
+            let kept = window.newTab(URL(string: "about:blank#kept"))
+            let work = ArcSidebar.Space(name: "Work", profile: "Default",
+                                        pinned: [.item(.init(title: "Docs", url: URL(string: "https://example.com/docs")!))])
+            _ = main.migrate(ImportBundle(source: .arc, sidebar: ArcSidebar(favoritesByProfile: [:], spaces: [work])))
+            await settle()
+            // Empty here, but not in the other window: it stays, and so does that window's tab.
+            #expect(main.space(start.id) != nil)
+            #expect(window.space(start.id) != nil)
+            #expect(window.tabs[kept.id] != nil)
+            #expect(window.spaces.contains { $0.name == "Work" })
         }
 
         @Test func spacesStayTheSameInEveryWindow() async throws {

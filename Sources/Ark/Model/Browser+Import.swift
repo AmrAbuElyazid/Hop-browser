@@ -90,7 +90,11 @@ extension Browser {
             importedProfiles[key] = chosen
             return chosen
         }
-        let emptyStart = spaces.count == 1 && currentSpace.allTabIDs.isEmpty ? currentSpace : nil
+        // Untouched in every window: another window's Today, or a pin it made
+        // that hasn't reached this one yet, keeps it.
+        let start = currentSpace
+        let untouched = library.browsers.allSatisfy { $0.space(start.id)?.allTabIDs.isEmpty ?? true }
+        let emptyStart = spaces.count == 1 && untouched ? start : nil
 
         var used = Set(spaces.map(\.tint))
         /// A space of the profile a source profile maps to, made (named after
@@ -198,7 +202,8 @@ extension Browser {
             if let host = (tab.url ?? tab.pinnedURL)?.host() { tab.favicon = Favicons.cached(host: host) }
         }
         prefetchIcons()
-        if let emptyStart, result.spaces > 0, emptyStart.allTabIDs.isEmpty,
+        if let emptyStart, result.spaces > 0,
+           library.browsers.allSatisfy({ $0.space(emptyStart.id)?.allTabIDs.isEmpty ?? true }),
            let first = spaces.first(where: { $0.id != emptyStart.id }) {
             switchToSpace(first)
             delete(emptyStart)
