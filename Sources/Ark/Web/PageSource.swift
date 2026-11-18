@@ -98,6 +98,11 @@ enum PageSource {
     /// The bytes as text, in the encoding the server or the page names,
     /// else UTF-8 (anything that isn't, replaced).
     static func decode(_ data: Data, contentType: String?) -> String {
+        // A byte-order mark says it first, as browsers read it.
+        let start = [UInt8](data.prefix(3))
+        if start.starts(with: [0xFF, 0xFE]), let text = String(data: data.dropFirst(2), encoding: .utf16LittleEndian) { return text }
+        if start.starts(with: [0xFE, 0xFF]), let text = String(data: data.dropFirst(2), encoding: .utf16BigEndian) { return text }
+        if start.starts(with: [0xEF, 0xBB, 0xBF]) { return String(decoding: data.dropFirst(3), as: UTF8.self) }
         if let name = charset(in: contentType) ?? metaCharset(in: data), let encoding = encoding(named: name),
            encoding != .utf8, let text = String(data: data, encoding: encoding) {
             return text

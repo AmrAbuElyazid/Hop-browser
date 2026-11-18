@@ -200,8 +200,8 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     @objc(_webView:printFrame:pdfFirstPageSize:completionHandler:)
     func askedToPrint(_ webView: WKWebView, frame: AnyObject, pdfFirstPageSize: CGSize, completionHandler: @escaping () -> Void) {
         guard let browser, let tab, let window = webView.window, window.isVisible, !window.isMiniaturized,
-              !webView.isHiddenOrHasHiddenAncestor, browser.isShowing(tab), browser.reader == nil, browser.source == nil,
-              browser.peek == nil || browser.peek === tab else { return completionHandler() }
+              !webView.isHiddenOrHasHiddenAncestor, browser.isShowing(tab) || browser.littleTabs[tab.id] != nil,
+              !browser.isCovered(tab) else { return completionHandler() }
         // Once WebKit's call has returned, not inside it.
         DispatchQueue.main.async { browser.printPage(webView, title: tab.displayTitle, frame: frame, done: completionHandler) }
     }

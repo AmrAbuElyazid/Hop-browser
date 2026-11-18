@@ -52,6 +52,7 @@ struct SourceWeb: NSViewRepresentable {
 
     final class Coordinator {
         var shown = ""
+        var wraps = true
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -69,9 +70,18 @@ struct SourceWeb: NSViewRepresentable {
     }
 
     func updateNSView(_ webView: WKWebView, context: Context) {
-        let key = "\(page.tabID)|\(page.text.utf8.count)|\(page.text.hashValue)|\(wraps)"
-        guard context.coordinator.shown != key else { return }
-        context.coordinator.shown = key
-        webView.loadHTMLString(PageSource.document(for: page, wraps: wraps), baseURL: nil)
+        let coordinator = context.coordinator
+        let key = "\(page.tabID)|\(page.text.utf8.count)|\(page.text.hashValue)"
+        if coordinator.shown != key {
+            coordinator.shown = key
+            coordinator.wraps = wraps
+            webView.loadHTMLString(PageSource.document(for: page, wraps: wraps), baseURL: nil)
+        } else if coordinator.wraps != wraps {
+            // In place, so the place you're reading and your selection stay.
+            // The page runs no scripts of its own; this one is Ark's.
+            coordinator.wraps = wraps
+            webView.callAsyncJavaScript("document.body.classList.toggle('wrap', wraps)", arguments: ["wraps": wraps],
+                                        in: nil, in: .defaultClient)
+        }
     }
 }

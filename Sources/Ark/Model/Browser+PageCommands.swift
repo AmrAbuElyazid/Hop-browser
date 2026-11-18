@@ -124,6 +124,14 @@ extension Browser {
         }
     }
 
+    /// Whether something covers the page in its own window: Reader or
+    /// Source over it, or a peek over a main window's page.
+    func isCovered(_ tab: BrowserTab) -> Bool {
+        if littleTabs[tab.id] != nil { return reader?.tabID == tab.id || source?.tabID == tab.id }
+        let card = [reader?.tabID, source?.tabID].compactMap { $0 }.contains { littleTabs[$0] == nil }
+        return card || (peek != nil && peek !== tab)
+    }
+
     /// The page in front, or either side of the split on screen.
     func isShowing(_ tab: BrowserTab) -> Bool {
         pageTab === tab || visibleSplit.map { $0.first === tab || $0.second === tab } == true
@@ -186,6 +194,8 @@ extension Browser {
             // A larger cap than the view's: a saved page shouldn't be cut.
             guard let fetched = await PageSource.fetch(webView, limit: 256 << 20) else { throw SaveFailure.noSource }
             guard !fetched.truncated else { throw SaveFailure.tooLarge }
+            // The live page isn't the source as it arrived.
+            guard !fetched.live else { throw SaveFailure.notRefetched }
             try fetched.data.write(to: url, options: .atomic)
         case .pdf:
             guard await PagePrinter.savePDF(of: webView, title: tab.displayTitle, to: url) else { throw SaveFailure.noPDF }
@@ -193,12 +203,13 @@ extension Browser {
     }
 
     enum SaveFailure: LocalizedError {
-        case noSource, tooLarge, noPDF
+        case noSource, tooLarge, notRefetched, noPDF
 
         var errorDescription: String? {
             switch self {
             case .noSource: "The page’s source couldn’t be read."
             case .tooLarge: "The page’s source is larger than 256 MB."
+            case .notRefetched: "The page couldn’t be fetched again for its source as it arrived. Save it as a Web Archive instead."
             case .noPDF: "The page couldn’t be made into a PDF."
             }
         }
@@ -275,7 +286,7 @@ extension Browser {
             tab.translation = PageTranslation.State(from: from, to: to)
             #if DEBUG
             if let fake = DebugDriver.fakeTranslation {
-                return await translate(tab, in: webView) { texts in fake(texts, to) }
+                return await translate(tab, in: webView, run: tab.translation?.id ?? UUID()) { texts in fake(texts, to) }
             }
             #endif
             translatingTabID = tab.id
@@ -300,13 +311,15 @@ extension Browser {
             tab.translation = nil
             return await tell("Hop couldn’t translate this page.", detail: error.localizedDescription, over: webView)
         }
-        await translate(tab, in: webView) { try await PageTranslation.translate($0, with: session) }
+        await translate(tab, in: webView, run: run) { try await PageTranslation.translate($0, with: session) }
     }
 
-    private func translate(_ tab: BrowserTab, in webView: WKWebView, with translator: ([String]) async throws -> [String]) async {
+    /// Translates the page for one run: not one started since, after Show
+    /// Original and Translate again, with another session.
+    private func translate(_ tab: BrowserTab, in webView: WKWebView, run: UUID,
+                           with translator: ([String]) async throws -> [String]) async {
         let address = tab.url
-        // This run, not one started after Show Original and Translate again.
-        guard let run = tab.translation?.id else { return }
+        guard tab.translation?.id == run, tab.webView === webView else { return }
         do {
             try await PageTranslation.run(in: webView, stillWanted: { [weak tab] in
                 tab?.webView === webView && tab?.url == address && tab?.translation?.id == run

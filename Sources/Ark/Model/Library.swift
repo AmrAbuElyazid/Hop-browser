@@ -75,8 +75,10 @@ final class Library {
 
     func add(_ browser: Browser) { browsers.append(browser) }
 
+    /// A window's browser let go: another main window's, or a private one's
+    /// (which is its library's only one), so nothing of it stays in memory.
     func remove(_ browser: Browser) {
-        guard browser !== main else { return }
+        guard browser !== main || isPrivate else { return }
         browsers.removeAll { $0 === browser }
     }
 

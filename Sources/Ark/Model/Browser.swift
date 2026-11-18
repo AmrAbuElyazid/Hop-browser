@@ -219,7 +219,9 @@ final class Browser {
         tabs = [:]
         for space in spaces { space.favorites = []; space.pinned = []; space.today = []; space.recent = []; space.selectedTabID = nil }
         library.forgetEverything()
+        recentlyClosed = []
         clock?.invalidate()
+        library.remove(self)
     }
 
     /// Another main window closed. Its unpinned tabs go to the archive,

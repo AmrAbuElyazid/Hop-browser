@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import WebKit
 @testable import Ark
 
 extension AllTests {
@@ -20,6 +21,25 @@ extension AllTests {
             var cut = Data("<p>naïve é".utf8)
             cut.removeLast()
             #expect(PageSource.decode(cut, contentType: nil).hasPrefix("<p>naïve "))
+            // A byte-order mark says it first: a UTF-16 file reads as one.
+            var utf16 = Data([0xFF, 0xFE])
+            utf16.append("<p>café</p>".data(using: .utf16LittleEndian)!)
+            #expect(PageSource.decode(utf16, contentType: "text/html; charset=utf-8") == "<p>café</p>")
+        }
+
+        @MainActor @Test func wrappingChangesInPlace() async throws {
+            // The source's view runs no page scripts, but Ark's own still run there.
+            let configuration = WKWebViewConfiguration()
+            configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+            let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 400, height: 300), configuration: configuration)
+            let page = SourcePage(tabID: UUID(), url: nil, text: "<p>one</p>", truncated: false, live: false)
+            view.loadHTMLString(PageSource.document(for: page, wraps: true), baseURL: nil)
+            for _ in 0..<100 where view.isLoading || view.url == nil { try await Task.sleep(for: .milliseconds(20)) }
+            try await Task.sleep(for: .milliseconds(100))
+            let wraps = { try await view.callAsyncJavaScript("return document.body.classList.contains('wrap')", contentWorld: .defaultClient) as? Bool }
+            #expect(try await wraps() == true)
+            _ = try await view.callAsyncJavaScript("document.body.classList.toggle('wrap', wraps)", arguments: ["wraps": false], contentWorld: .defaultClient)
+            #expect(try await wraps() == false)
         }
 
         @Test func markupIsColouredAndScriptsAreText() {
