@@ -52,6 +52,16 @@ nonisolated struct ArcSidebar: Equatable, Sendable {
         spaces.reduce(0) { $0 + favorites(of: $1).count } + homelessFavorites.values.reduce(0) { $0 + $1.count }
     }
 
+    /// Every page in nodes, folders included.
+    static func pages(_ nodes: [Node]) -> [URL] {
+        nodes.flatMap { node -> [URL] in
+            switch node {
+            case .item(let item): [item.url]
+            case .folder(let folder): pages(folder.items)
+            }
+        }
+    }
+
     static func count(_ nodes: [Node]) -> Int {
         nodes.reduce(0) { total, node in
             switch node {
@@ -267,6 +277,18 @@ nonisolated enum Import {
         var favorites: [String: [ArcSidebar.Item]] = [:]
         var spaces: [ArcSidebar.Space] = []
         let names = source.profileNames()
+        // Dia says which space a pinned tab is in, not which profile. Each
+        // space name's profiles, from their folders (empty ones too, which
+        // come over as nothing but still say whose the space is): a name
+        // that isn't one profile's alone gets no pinned tabs, rather than a guess.
+        var owners: [String: Set<String>] = [:]
+        for profile in source.profiles {
+            for name in spaceFolderNames(from: source, profile: profile) { owners[name, default: []].insert(profile) }
+        }
+        func owner(of name: String) -> String? {
+            if let mine = owners[name] { return mine.count == 1 ? mine.first : nil }
+            return source.profiles.count == 1 ? source.profiles.first : nil
+        }
         for profile in source.profiles {
             let bar = bookmarksBar(from: source, profile: profile)
             guard !bar.isEmpty else { continue }
@@ -278,7 +300,7 @@ nonisolated enum Import {
                     favorites[profile, default: []] += folder.items.flatMap(items)
                 case .folder(let folder):
                     mine.append(.init(name: folder.title, profile: profile, pinned: folder.items,
-                                      favorites: pinned[folder.title] ?? []))
+                                      favorites: owner(of: folder.title) == profile ? pinned[folder.title] ?? [] : []))
                 case .item:
                     loose.append(node)
                 }
@@ -292,20 +314,27 @@ nonisolated enum Import {
             }
             spaces += mine
         }
-        // Dia says which space a pinned tab is in, not which profile: a name
-        // two profiles' spaces share is left without them, rather than guessed.
-        let counts = Dictionary(spaces.map { ($0.name, 1) }, uniquingKeysWith: +)
-        for index in spaces.indices where counts[spaces[index].name] != 1 { spaces[index].favorites = [] }
-        // A space with pinned tabs but no folders or links of its own: its
-        // profile is known only when Dia has just one.
+        // A space with pinned tabs but no links of its own: its empty folder
+        // says whose it is, or Dia has only one profile.
         let named = Set(spaces.map(\.name))
-        if source.profiles.count == 1, let profile = source.profiles.first {
-            for (name, items) in pinned.sorted(by: { $0.key < $1.key }) where !named.contains(name) && !items.isEmpty {
-                spaces.append(.init(name: name, profile: profile, pinned: [], favorites: items))
-            }
+        for (name, items) in pinned.sorted(by: { $0.key < $1.key }) where !named.contains(name) && !items.isEmpty {
+            if let profile = owner(of: name) { spaces.append(.init(name: name, profile: profile, pinned: [], favorites: items)) }
         }
         guard !spaces.isEmpty || !favorites.isEmpty else { return nil }
         return ArcSidebar(favoritesByProfile: favorites, spaces: spaces)
+    }
+
+    /// The names of the space folders in a profile's bookmarks bar, empty ones included.
+    private static func spaceFolderNames(from source: ImportSource, profile: String) -> [String] {
+        let file = source.folder.appendingPathComponent("\(profile)/Bookmarks")
+        guard let data = read(file, limit: 32 << 20),
+              let top = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let bar = (top["roots"] as? [String: Any])?["bookmark_bar"] as? [String: Any] else { return [] }
+        return ((bar["children"] as? [Any]) ?? []).compactMap { child in
+            guard let child = child as? [String: Any], child["type"] as? String == "folder" else { return nil }
+            let name = named(child["name"] as? String) ?? "Folder"
+            return name.lowercased() == "favorites" ? nil : name
+        }
     }
 
     /// Every page in nodes, folders flattened.

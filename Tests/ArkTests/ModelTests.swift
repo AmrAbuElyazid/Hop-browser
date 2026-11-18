@@ -86,6 +86,39 @@ extension AllTests {
             #expect(Browser.load().importedProfiles["dia:Profile 2"] == first)
         }
 
+        /// The same, for a move-over from before Ark noted where things went:
+        /// the space it made, with the same pages, shows which profile.
+        @Test func olderMoveOversKeepTheirProfile() throws {
+            let browser = Scratch.browser()
+            let bundle = ImportBundle(source: .dia, sidebar: ImportSource.dia.sidebar(),
+                                      history: ["Profile 2": Import.history(from: .dia, profile: "Profile 2")])
+            _ = browser.migrate(bundle)
+            let first = browser.currentSpace.profileID
+            // As an older Ark left it.
+            browser.importedProfiles = [:]
+            browser.spaces.forEach { $0.source = nil }
+            let work = browser.createProfile(named: "Work")
+            _ = browser.createSpace(name: "Work", tint: .green, profileID: work.id)
+            let again = browser.migrate(bundle)
+            #expect(again.spaces == 0)
+            #expect(browser.importedProfiles["dia:Profile 2"] == first)
+            #expect(browser.history(for: work.id).completion(for: "noti") == nil)
+        }
+
+        /// A pinned tab you closed meanwhile (a popup's opener, say) isn't woken when the tab in front goes.
+        @Test func closedOpenerStaysClosed() throws {
+            let browser = Scratch.browser()
+            _ = browser.migrate(ImportBundle(source: .dia, sidebar: ImportSource.dia.sidebar()))
+            let pinned = try #require(browser.currentSpace.pinned.tabIDs.compactMap { browser.tabs[$0] }.first)
+            browser.select(pinned)
+            let popup = browser.newTab(URL(string: "https://example.com/")!)
+            browser.close(pinned)
+            browser.select(popup)
+            browser.close(popup)
+            #expect(!pinned.isAwake)
+            #expect(browser.selectedTab == nil)
+        }
+
         /// A favorite moved to the pinned tabs, or a pin unpinned, isn't
         /// brought back as a second copy.
         @Test func movedTabsArentBroughtTwice() throws {
@@ -298,6 +331,27 @@ extension AllTests {
             #expect(sidebar.spaces.filter { $0.name == "Home" }.count == 2)
             #expect(sidebar.spaces.allSatisfy { $0.favorites.isEmpty })
             #expect(!sidebar.spaces.contains { $0.name == "Loose" })
+        }
+
+        /// An empty space folder still says whose a space is.
+        @Test func emptyFoldersSayWhoseASpaceIs() throws {
+            let base = try twoProfileDia()
+            ImportSource.testBase = base
+            defer { ImportSource.testBase = ImportTests.fixtures }
+            // Profile 3 gets an empty "Home" too, and an empty "Reading" of its own.
+            let file = base.appendingPathComponent("Dia/User Data/Profile 3/Bookmarks")
+            var top = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+            var roots = try #require(top["roots"] as? [String: Any])
+            var bar = try #require(roots["bookmark_bar"] as? [String: Any])
+            var children = try #require(bar["children"] as? [[String: Any]])
+            children += [["type": "folder", "name": "Home", "children": []], ["type": "folder", "name": "Reading", "children": []]]
+            bar["children"] = children; roots["bookmark_bar"] = bar; top["roots"] = roots
+            try JSONSerialization.data(withJSONObject: top).write(to: file)
+            let pinned = ["Home": [ArcSidebar.Item(title: "P", url: URL(string: "https://p.example/")!)],
+                          "Reading": [ArcSidebar.Item(title: "R", url: URL(string: "https://r.example/")!)]]
+            let sidebar = try #require(ImportSource.dia.sidebar(pinned: pinned))
+            #expect(sidebar.spaces.first { $0.name == "Home" }?.favorites.isEmpty == true)
+            #expect(sidebar.spaces.first { $0.name == "Reading" }?.profile == "Profile 3")
         }
 
         /// N15, N5: a profile with only favorites, or only archived tabs, gets a space of its own.

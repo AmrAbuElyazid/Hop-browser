@@ -18,7 +18,6 @@ extension Browser {
     func peek(_ url: URL, from opener: BrowserTab) {
         closePeek()
         let tab = BrowserTab(spaceID: opener.spaceID, url: url)
-        tab.openerID = opener.id
         withAnimation(.snappy(duration: 0.22)) { peek = tab }
         wake(tab)
     }
@@ -29,7 +28,6 @@ extension Browser {
     func peekPopup(_ configuration: WKWebViewConfiguration, from opener: BrowserTab, url: URL?) -> WKWebView {
         closePeek()
         let tab = BrowserTab(spaceID: opener.spaceID, url: url)
-        tab.openerID = opener.id
         configuration.userContentController = WebFactory.makeContentController(browser: self)
         Blocker.shared.tune(configuration.userContentController, on: blocksAds(on: url))
         let webView = WebFactory.prepare(WKWebView(frame: .zero, configuration: configuration))

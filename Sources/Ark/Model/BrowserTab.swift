@@ -25,8 +25,6 @@ final class BrowserTab: Identifiable {
 
     @ObservationIgnored var interactionState: Data?
     @ObservationIgnored var controller: TabController?
-    /// The tab that opened this one as a popup; it gets the focus back when this closes.
-    @ObservationIgnored var openerID: UUID?
 
     init(id: UUID = UUID(), spaceID: UUID, url: URL?, title: String = "", pinnedURL: URL? = nil,
          lastActive: Date = .now, interactionState: Data? = nil) {

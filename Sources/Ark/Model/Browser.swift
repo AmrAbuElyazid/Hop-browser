@@ -408,7 +408,6 @@ final class Browser {
     func adopt(_ webView: WKWebView, openedBy opener: BrowserTab, url: URL?, background: Bool) {
         guard let space = space(opener.spaceID) else { return }
         let tab = BrowserTab(spaceID: space.id, url: url)
-        tab.openerID = opener.id
         tabs[tab.id] = tab
         space.today.insert(tab.id, at: 0)
         attach(webView, to: tab)
@@ -457,7 +456,7 @@ final class Browser {
             teardown(tab)
             tabs[tab.id] = nil
         }
-        if wasSelected { reselect(previousTab(in: space, opener: tab.openerID), in: space) }
+        if wasSelected { reselect(previousTab(in: space), in: space) }
         scheduleSave()
     }
 
@@ -472,13 +471,12 @@ final class Browser {
     }
 
     /// The tab to go back to when the one in front goes: the last one you
-    /// were on, or else the one that opened it. Never a tab you haven't
-    /// opened: with none left, the space shows nothing rather than loading
-    /// an old bookmark.
-    func previousTab(in space: Space, opener: UUID? = nil) -> BrowserTab? {
+    /// were on (a popup's opener, usually). Never a tab you haven't opened,
+    /// or a pinned tab you've closed since: with none left, the space shows
+    /// nothing rather than loading an old bookmark.
+    func previousTab(in space: Space) -> BrowserTab? {
         let mine = Set(space.allTabIDs)
-        let candidates = space.recent.filter { $0 != space.selectedTabID } + [opener].compactMap { $0 }
-        return candidates.lazy.filter { mine.contains($0) }.compactMap { self.tabs[$0] }.first
+        return space.recent.lazy.filter { $0 != space.selectedTabID && mine.contains($0) }.compactMap { self.tabs[$0] }.first
     }
 
     func closeSelected() {
