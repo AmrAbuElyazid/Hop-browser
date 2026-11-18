@@ -200,6 +200,16 @@ enum DebugDriver {
             try await Task.sleep(for: .milliseconds(30))
             mouse(.otherMouseUp, at: point, button: button)
             try await Task.sleep(for: .milliseconds(300))
+        case "menupick":
+            // menupick TITLE: picks from the right-click menu on screen, which closes it.
+            guard let menu = PageView.openMenu else { throw Failure("no right-click menu open") }
+            guard let index = menu.items.firstIndex(where: { $0.title == (try? arg(0)) }) else {
+                menu.cancelTracking()
+                throw Failure("the menu has no “\(try arg(0))”")
+            }
+            menu.performActionForItem(at: index)
+            menu.cancelTracking()
+            try await Task.sleep(for: .milliseconds(400))
         case "deselect":
             // What the system's typing aids can do to a selection.
             guard let editor = window?.firstResponder as? NSTextView else { throw Failure("no field editing") }
@@ -230,8 +240,9 @@ enum DebugDriver {
                 try await Task.sleep(for: .milliseconds(50))
             }
             log("ok \(name) = \(expected)")
-        case "clickjs":
+        case "clickjs", "rightclickjs":
             // clickjs CSS-SELECTOR [shift|cmd|opt|cmdshift|middle]: a real click on that element of the page in front.
+            // rightclickjs CSS-SELECTOR: opens its right-click menu (see menupick), and doesn't wait for it.
             guard let webView = Browser.debugShared?.pageTab?.webView else { throw Failure("no page in front") }
             let found = try await webView.callAsyncJavaScript(
                 "var e = document.querySelector(selector); if (!e) return null; var r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2];",
@@ -248,6 +259,16 @@ enum DebugDriver {
             case "cmdshift": flags = [.command, .shift]
             case "middle": kinds = (.otherMouseDown, .otherMouseUp)
             default: break
+            }
+            if command == "rightclickjs" {
+                // The menu runs a loop of its own; this goes on while it's open.
+                mouse(.rightMouseDown, at: point)
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(40))
+                    mouse(.rightMouseUp, at: point)
+                }
+                try await Task.sleep(for: .milliseconds(600))
+                break
             }
             mouse(kinds.down, at: point, flags: flags)
             try await Task.sleep(for: .milliseconds(40))
@@ -508,6 +529,7 @@ enum DebugDriver {
         out["reader"] = browser.reader.map { "\($0.title) | \($0.site) | \($0.byline)" } ?? "none"
         out["readerHTML"] = browser.reader?.html.replacingOccurrences(of: "\n", with: " ") ?? ""
         out["peek"] = browser.peek?.url?.absoluteString ?? "none"
+        out["menu"] = PageView.openMenu?.items.map(\.title).filter { !$0.isEmpty }.joined(separator: " | ") ?? "none"
         out["announced"] = browser.downloads.announced.map { "\($0.filename) \($0.state)" } ?? "none"
         out["downloads"] = browser.downloads.items.map { "\($0.filename) \($0.state)" }.joined(separator: " | ")
         out["loading"] = "\(browser.selectedTab?.isLoading ?? false)"

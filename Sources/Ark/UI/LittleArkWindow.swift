@@ -67,6 +67,7 @@ struct LittleArkWindow: View {
                     DownloadAnnouncement(downloads: browser.downloads, width: 280).padding(12)
                 }
             }
+            .onAppear { if browser.openWindow == nil { browser.openWindow = openWindow } }
             .onDisappear { browser.closeLittle(id) }
         } else {
             Color.clear.onAppear { dismissWindow() }

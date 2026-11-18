@@ -1,0 +1,89 @@
+import AppKit
+import WebKit
+
+/// Every page's view. It puts Ark's choices into WebKit's right-click menu:
+/// WebKit offers "Open Link in New Window", which in Ark opens a tab, so it
+/// says "New Tab", and a link also gets a real window (a Little Ark window;
+/// from a private window, another private window) and a private window.
+final class PageView: WKWebView {
+    /// Where a link picked from the right-click menu opens.
+    enum MenuOpen: Equatable {
+        case backgroundTab, window, privateWindow
+    }
+
+    /// Its tab is in a private window, which offers no "Private Window" of its own.
+    var isPrivate = false
+
+    /// The menu's last pick, until WebKit asks for the window. WebKit asks
+    /// a moment later, once the page has answered, so the pick is kept
+    /// briefly and only once.
+    private var menuOpen: (kind: MenuOpen, at: Date)?
+
+    override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+        super.willOpenMenu(menu, with: event)
+        menuOpen = nil
+        Self.arrange(menu, target: self, offersPrivate: !isPrivate)
+        #if DEBUG
+        Self.openMenu = menu
+        #endif
+    }
+
+    #if DEBUG
+    /// The right-click menu on screen, for UI scripts to pick from.
+    static weak var openMenu: NSMenu?
+    #endif
+
+    /// The pick from the menu that asked for the window being opened, if any.
+    func takeMenuOpen() -> MenuOpen? {
+        defer { menuOpen = nil }
+        guard let menuOpen, Date.now.timeIntervalSince(menuOpen.at) < 5 else { return nil }
+        return menuOpen.kind
+    }
+
+    /// One of Ark's items: its pick, and WebKit's item that opens the window.
+    final class Choice {
+        let kind: MenuOpen
+        let original: NSMenuItem
+        init(kind: MenuOpen, original: NSMenuItem) {
+            self.kind = kind
+            self.original = original
+        }
+    }
+
+    @objc func openFromMenu(_ sender: NSMenuItem) {
+        guard let choice = sender.representedObject as? Choice, let action = choice.original.action else { return }
+        menuOpen = (choice.kind, .now)
+        // WebKit's own item does the opening; it reads what to open from the item it's given.
+        NSApp.sendAction(action, to: choice.original.target, from: choice.original)
+    }
+
+    /// WebKit's "… in New Window" items, which open tabs here.
+    static let newWindowItems: [(identifier: String, title: String)] = [
+        ("WKMenuItemIdentifierOpenLinkInNewWindow", "Open Link in New Tab"),
+        ("WKMenuItemIdentifierOpenImageInNewWindow", "Open Image in New Tab"),
+        ("WKMenuItemIdentifierOpenMediaInNewWindow", "Open Video in New Tab"),
+        ("WKMenuItemIdentifierOpenFrameInNewWindow", "Open Frame in New Tab"),
+    ]
+
+    /// Swaps WebKit's items for Ark's, in their place. "New Tab" opens it
+    /// behind the page, as ⌘-click does.
+    static func arrange(_ menu: NSMenu, target: PageView?, offersPrivate: Bool) {
+        for (identifier, title) in newWindowItems {
+            guard let original = menu.items.first(where: { $0.identifier?.rawValue == identifier }) else { continue }
+            var index = menu.index(of: original)
+            menu.removeItem(original)
+            var picks: [(String, MenuOpen)] = [(title, .backgroundTab)]
+            if identifier == "WKMenuItemIdentifierOpenLinkInNewWindow" {
+                picks.append(("Open Link in New Window", .window))
+                if offersPrivate { picks.append(("Open Link in Private Window", .privateWindow)) }
+            }
+            for (title, kind) in picks {
+                let item = NSMenuItem(title: title, action: #selector(openFromMenu(_:)), keyEquivalent: "")
+                item.target = target
+                item.representedObject = Choice(kind: kind, original: original)
+                menu.insertItem(item, at: index)
+                index += 1
+            }
+        }
+    }
+}

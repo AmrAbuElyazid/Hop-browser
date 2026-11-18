@@ -1,6 +1,6 @@
 # Links open as in other browsers: the middle button and ⌘ behind the
-# page, ⇧⌘ in front, ⌥ downloads; ⌫ never goes back; the mouse's side
-# buttons do.
+# page, ⇧⌘ in front, ⌥ downloads; the right-click menu offers a new tab
+# and a new window; ⌫ never goes back; the mouse's side buttons do.
 activate
 call open "{web}/links.html"
 waitfor loading false 5
@@ -27,6 +27,27 @@ wait 0.5
 clickjs "#file" opt
 waitfor announced "notes.txt finished" 4
 expect selected "Links fixture"
+
+# The right-click menu: "New Tab" for what WebKit calls "New Window", then a real window.
+rightclickjs "#welcome"
+expect-has menu "Open Link | Open Link in New Tab | Open Link in New Window | Open Link in Private Window"
+menupick "Open Link in New Tab"
+wait 1
+expect selected "Links fixture"
+expect-has today "Welcome fixture"
+rightclickjs "#welcome"
+menupick "Open Link in New Window"
+wait 1.5
+expect windows 2
+expect-has littleTabs "welcome.html"
+key cmd+w
+wait 1
+expect windows 1
+expect littleTabs ""
+# "Download Linked File" starts a download (it didn't before).
+rightclickjs "#child"
+menupick "Download Linked File"
+waitfor announced "child.html finished" 4
 
 # ⌫ outside a text field stays on the page.
 clickjs "#welcome"

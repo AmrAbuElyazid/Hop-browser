@@ -28,7 +28,7 @@ enum WebFactory {
         configuration.preferences.isElementFullscreenEnabled = true
         configuration.preferences.isFraudulentWebsiteWarningEnabled = true
         configuration.allowsAirPlayForMediaPlayback = true
-        return prepare(WKWebView(frame: .zero, configuration: configuration))
+        return prepare(PageView(frame: .zero, configuration: configuration))
     }
 
     /// Scripts every page gets, in Ark's own world. The blocker adds its own

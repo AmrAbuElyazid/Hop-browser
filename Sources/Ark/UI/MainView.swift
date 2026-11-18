@@ -3,6 +3,7 @@ import SwiftUI
 
 struct MainView: View {
     @Environment(Browser.self) private var browser
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         @Bindable var browser = browser
@@ -55,7 +56,10 @@ struct MainView: View {
                 // Above the sidebar's bottom bar, or in the page's corner.
                 .padding(.bottom, browser.sidebarVisible ? 44 : 16)
         }
-        .onAppear { if Browser.front == nil { Browser.front = browser } }
+        .onAppear {
+            if Browser.front == nil { Browser.front = browser }
+            browser.openWindow = openWindow
+        }
         .sheet(isPresented: $browser.creatingSpace) { SpaceEditor(space: nil) }
         .sheet(isPresented: $browser.importing) { ImportSheet() }
         .sheet(isPresented: $browser.showingLibrary) { LibraryView() }

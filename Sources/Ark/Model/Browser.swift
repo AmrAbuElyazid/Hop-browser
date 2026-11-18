@@ -86,6 +86,10 @@ final class Browser {
     var sidebarDragging = false
     /// Cookies brought over from another browser, still going into WebKit.
     @ObservationIgnored var cookieImport: Task<Void, Never>?
+    /// Opens Ark's other windows (Little Ark, private); its window sets it.
+    @ObservationIgnored var openWindow: OpenWindowAction?
+    /// Links waiting for the private window opened for them, by its id.
+    static var privateLinks: [UUID: URL] = [:]
 
     let downloads = DownloadManager()
 
@@ -308,10 +312,9 @@ final class Browser {
         }
     }
 
-    func attachPeek(_ webView: WKWebView, to tab: BrowserTab) { attach(webView, to: tab) }
-
-    private func attach(_ webView: WKWebView, to tab: BrowserTab) {
+    func attach(_ webView: WKWebView, to tab: BrowserTab) {
         tab.controller = TabController(tab: tab, browser: self, webView: webView)
+        (webView as? PageView)?.isPrivate = isPrivate
         tab.webView = webView
     }
 
@@ -402,6 +405,14 @@ final class Browser {
     func openInNewTab(_ url: URL, from opener: BrowserTab, background: Bool) {
         guard let space = space(opener.spaceID) else { return }
         newTab(url, in: space, select: !background)
+    }
+
+    /// A link in a new private window of its own.
+    func openPrivateWindow(_ url: URL) {
+        guard let openWindow else { return }
+        let id = UUID()
+        Browser.privateLinks[id] = url
+        openWindow(id: "private", value: id)
     }
 
     /// A popup the page opened becomes a tab, keeping its link to its opener

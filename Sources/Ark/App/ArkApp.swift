@@ -24,13 +24,16 @@ struct ArkApp: App {
         .defaultSize(width: 1280, height: 820)
         .commands { ArkCommands(main: browser) }
 
-        WindowGroup("Private", id: "private") {
-            PrivateWindow(main: browser)
+        // Opened empty, or for a link (its id in Browser.privateLinks). Not
+        // brought back after Ark restarts: there'd be nothing in it.
+        WindowGroup("Private", id: "private", for: UUID.self) { $link in
+            PrivateWindow(main: browser, link: link)
                 .frame(minWidth: 760, minHeight: 480)
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1180, height: 780)
         .handlesExternalEvents(matching: [])
+        .restorationBehavior(.disabled)
 
         WindowGroup("Little Ark", id: "little", for: UUID.self) { $id in
             LittleArkWindow(id: id)
@@ -53,6 +56,8 @@ struct ArkApp: App {
 /// emptied when it closes.
 struct PrivateWindow: View {
     let main: Browser
+    /// The link it was opened for, if any.
+    let link: UUID?
     @State private var browser: Browser?
 
     var body: some View {
@@ -61,7 +66,11 @@ struct PrivateWindow: View {
                 .environment(browser)
                 .onDisappear { browser.closeEverything() }
         } else {
-            Color.clear.onAppear { browser = Browser.makePrivate(settings: main.settings) }
+            Color.clear.onAppear {
+                let browser = Browser.makePrivate(settings: main.settings)
+                if let url = link.flatMap({ Browser.privateLinks.removeValue(forKey: $0) }) { browser.newTab(url) }
+                self.browser = browser
+            }
         }
     }
 }

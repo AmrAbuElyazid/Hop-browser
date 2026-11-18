@@ -30,8 +30,8 @@ extension Browser {
         let tab = BrowserTab(spaceID: opener.spaceID, url: url)
         configuration.userContentController = WebFactory.makeContentController(browser: self)
         Blocker.shared.tune(configuration.userContentController, on: blocksAds(on: url))
-        let webView = WebFactory.prepare(WKWebView(frame: .zero, configuration: configuration))
-        attachPeek(webView, to: tab)
+        let webView = WebFactory.prepare(PageView(frame: .zero, configuration: configuration))
+        attach(webView, to: tab)
         withAnimation(.snappy(duration: 0.22)) { peek = tab }
         return webView
     }

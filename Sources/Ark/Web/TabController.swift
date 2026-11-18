@@ -129,6 +129,14 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         browser?.downloads.track(download)
     }
 
+    /// "Download Linked File" and "Download Image" from the right-click
+    /// menu. WebKit hands these over only through this method, outside its
+    /// public interface; unanswered, they never start.
+    @objc(_webView:contextMenuDidCreateDownload:)
+    func contextMenuDidCreate(_ webView: WKWebView, download: WKDownload) {
+        browser?.downloads.track(download)
+    }
+
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         browser?.applySiteZoom(webView, url: webView.url)
         // Whatever the address, a new page means the article in Reader is gone.
@@ -170,19 +178,28 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         guard let tab, let browser else { return nil }
+        let url = action.request.url
         // With javaScriptCanOpenWindowsAutomatically off (WebFactory), WebKit
         // only asks for a window after a click, so this is someone's choice.
-        // It opens as a tab.
+        // It opens as a tab, unless the right-click menu said otherwise (see PageView).
+        let picked = (webView as? PageView)?.takeMenuOpen()
+        if let url, picked == .privateWindow || (picked == .window && browser.isPrivate) {
+            // A private window keeps its pages in a store of its own, so the
+            // link loads afresh there, without this page as its opener.
+            browser.openPrivateWindow(url)
+            return nil
+        }
         // A pinned tab's link that opens a window, to another site: Peek, as a plain link would.
-        if let url = action.request.url, browser.peeksFromPin(url, in: tab, on: webView.url) {
+        if picked == nil, let url, browser.peeksFromPin(url, in: tab, on: webView.url) {
             return browser.peekPopup(configuration, from: tab, url: url)
         }
         // Its own scripts and blocker, so tuning it for its site leaves its opener's alone.
         configuration.userContentController = WebFactory.makeContentController(browser: browser)
-        Blocker.shared.tune(configuration.userContentController, on: browser.blocksAds(on: action.request.url))
-        let popup = WebFactory.prepare(WKWebView(frame: .zero, configuration: configuration))
-        browser.adopt(popup, openedBy: tab, url: action.request.url,
-                      background: action.modifierFlags.contains(.command))
+        Blocker.shared.tune(configuration.userContentController, on: browser.blocksAds(on: url))
+        let popup = WebFactory.prepare(PageView(frame: .zero, configuration: configuration))
+        if picked == .window, browser.openLittle(popup, openedBy: tab, url: url) { return popup }
+        browser.adopt(popup, openedBy: tab, url: url,
+                      background: picked == .backgroundTab || action.modifierFlags.contains(.command))
         return popup
     }
 

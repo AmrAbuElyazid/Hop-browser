@@ -23,8 +23,66 @@ extension AllTests {
             #expect(LinkClick(buttons: 2, flags: []) == .plain)
         }
 
+        /// WebKit's link menu, as it comes.
+        func webKitMenu(target: AnyObject? = nil, action: Selector? = nil) -> NSMenu {
+            let menu = NSMenu()
+            for (title, id) in [("Open Link", "WKMenuItemIdentifierOpenLink"),
+                                ("Open Link in New Window", "WKMenuItemIdentifierOpenLinkInNewWindow"),
+                                ("Download Linked File", "WKMenuItemIdentifierDownloadLinkedFile"),
+                                ("", ""),
+                                ("Open Image in New Window", "WKMenuItemIdentifierOpenImageInNewWindow"),
+                                ("Copy Image", "WKMenuItemIdentifierCopyImage")] {
+                if title.isEmpty { menu.addItem(.separator()); continue }
+                let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+                item.target = target
+                item.identifier = NSUserInterfaceItemIdentifier(id)
+                item.tag = id.count
+                menu.addItem(item)
+            }
+            return menu
+        }
+
+        @Test func theMenuOffersATabAndAWindow() {
+            let menu = webKitMenu()
+            PageView.arrange(menu, target: nil, offersPrivate: true)
+            #expect(menu.items.map(\.title) == [
+                "Open Link", "Open Link in New Tab", "Open Link in New Window", "Open Link in Private Window",
+                "Download Linked File", "", "Open Image in New Tab", "Copy Image",
+            ])
+            let kinds = menu.items.compactMap { ($0.representedObject as? PageView.Choice)?.kind }
+            #expect(kinds == [.backgroundTab, .window, .privateWindow, .backgroundTab])
+            // Each still opens through WebKit's own item, for the link it was made for.
+            let choice = menu.items[2].representedObject as? PageView.Choice
+            #expect(choice?.original.identifier?.rawValue == "WKMenuItemIdentifierOpenLinkInNewWindow")
+
+            // A private window's page has no "Private Window" of its own.
+            let privateMenu = webKitMenu()
+            PageView.arrange(privateMenu, target: nil, offersPrivate: false)
+            #expect(!privateMenu.items.contains { $0.title == "Open Link in Private Window" })
+            #expect(privateMenu.items.contains { $0.title == "Open Link in New Window" })
+        }
+
+        final class WebKitStandIn: NSObject {
+            var got: NSMenuItem?
+            @objc func forward(_ sender: NSMenuItem) { got = sender }
+        }
+
+        @Test func aPickReachesWebKitAndTheWindowItOpens() {
+            let webKit = WebKitStandIn()
+            let menu = webKitMenu(target: webKit, action: #selector(WebKitStandIn.forward(_:)))
+            let page = PageView(frame: .zero, configuration: WKWebViewConfiguration())
+            PageView.arrange(menu, target: page, offersPrivate: true)
+            let window = menu.items.first { $0.title == "Open Link in New Window" }!
+            page.openFromMenu(window)
+            // WebKit is handed its own item: what to open comes from it.
+            #expect(webKit.got?.identifier?.rawValue == "WKMenuItemIdentifierOpenLinkInNewWindow")
+            #expect(page.takeMenuOpen() == .window)
+            // Only once: a window the page opens later is the page's own.
+            #expect(page.takeMenuOpen() == nil)
+        }
+
         @Test func pagesDontGoBackOnBackspace() {
-            let page = WebFactory.prepare(WKWebView(frame: .zero, configuration: WKWebViewConfiguration()))
+            let page = WebFactory.prepare(PageView(frame: .zero, configuration: WKWebViewConfiguration()))
             #expect(page.configuration.preferences.value(forKey: "backspaceKeyNavigationEnabled") as? Bool == false)
         }
 
