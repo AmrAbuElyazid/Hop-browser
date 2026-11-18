@@ -139,8 +139,11 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         browser?.applySiteZoom(webView, url: webView.url)
-        // Whatever the address, a new page means the article in Reader is gone.
-        if let tab, let browser, browser.reader?.tabID == tab.id { browser.reader = nil }
+        // Whatever the address, a new page means its article in Reader, its
+        // source and its translation are gone.
+        guard let tab, let browser else { return }
+        browser.closePageViews(of: tab)
+        tab.translation = nil
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -181,9 +184,12 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         switch command {
         case .savePage: browser.savePage(tab)
         case .print: browser.printPage(webView, title: tab.displayTitle)
+        case .translate: browser.toggleTranslation(for: tab)
         case .viewSource: browser.toggleSource(for: tab)
         }
     }
+
+    var isTranslated: Bool { tab?.translation != nil }
 
     /// A page's own Print button (`window.print()`). WebKit asks this through
     /// a method that isn't public on the Mac; unanswered, nothing happens.

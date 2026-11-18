@@ -10,7 +10,7 @@ call cancelsheet
 waitfor sheetOpen false 3
 # From the page's right-click menu too.
 rightclickjs "#blank"
-expect-has menu "Reload | Save Page As… | Print… | View Page Source"
+expect-has menu "Reload | Save Page As… | Print…"
 menupick "Save Page As…"
 waitfor sheetOpen true 3
 call cancelsheet

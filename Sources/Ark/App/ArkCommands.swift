@@ -81,6 +81,8 @@ struct ArkCommands: Commands {
                 .keyboardShortcut("r")
             Button(browser.reader == nil ? "Show Reader" : "Hide Reader") { browser.toggleReader() }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
+            Button(browser.translationTitle) { browser.toggleTranslation() }
+                .disabled(browser.pageTab?.webView == nil)
             Button("Close Split View") { browser.closeSplit() }
                 .disabled(browser.visibleSplit == nil)
             Button("Float Video") { browser.toggleFloatingVideo() }

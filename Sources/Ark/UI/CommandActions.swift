@@ -3,7 +3,7 @@ import SwiftUI
 /// Things the command bar can do, found by typing what they're called.
 enum CommandAction: String, CaseIterable {
     case newPrivateWindow, newSpace, newFolder, archiveTab, pinTab, addToFavorites, copyURL
-    case toggleSidebar, reader, savePage, printPage, viewSource, floatVideo, closeSplit, reopenClosed, clearToday, moveOver, library, settings
+    case toggleSidebar, reader, savePage, printPage, translate, viewSource, floatVideo, closeSplit, reopenClosed, clearToday, moveOver, library, settings
 
     var title: String {
         switch self {
@@ -18,6 +18,7 @@ enum CommandAction: String, CaseIterable {
         case .reader: "Reader"
         case .savePage: "Save Page As"
         case .printPage: "Print"
+        case .translate: "Translate Page"
         case .viewSource: "View Page Source"
         case .floatVideo: "Float Video"
         case .closeSplit: "Close Split View"
@@ -39,6 +40,7 @@ enum CommandAction: String, CaseIterable {
         case .reader: "read article"
         case .savePage: "download web archive pdf"
         case .printPage: "paper pdf"
+        case .translate: "language english show original"
         case .viewSource: "html code"
         case .floatVideo: "picture in picture pip"
         case .clearToday: "clear"
@@ -62,6 +64,7 @@ enum CommandAction: String, CaseIterable {
         case .reader: "doc.plaintext"
         case .savePage: "square.and.arrow.down"
         case .printPage: "printer"
+        case .translate: "translate"
         case .viewSource: "chevron.left.forwardslash.chevron.right"
         case .floatVideo: "pip"
         case .closeSplit: "rectangle.split.2x1"
@@ -107,6 +110,7 @@ enum CommandAction: String, CaseIterable {
         case .copyURL: return browser.pageTab?.url != nil
         case .savePage: return browser.pageTab?.webView != nil
         case .printPage: return browser.frontWebView != nil
+        case .translate: return browser.pageTab?.webView != nil
         case .viewSource: return browser.pageTab?.webView != nil
         case .reader: return browser.pageTab?.readerAvailable == true || browser.reader != nil
         case .closeSplit: return browser.visibleSplit != nil

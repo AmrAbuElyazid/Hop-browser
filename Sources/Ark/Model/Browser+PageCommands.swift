@@ -1,10 +1,11 @@
 import AppKit
 import SwiftUI
+import Translation
 import UniformTypeIdentifiers
 import WebKit
 
 /// Commands on the page itself, from the menu bar, the command bar and the
-/// page's right-click menu: Print, View Page Source and Save As.
+/// page's right-click menu: Print, View Page Source, Save As and Translate.
 extension Browser {
     /// ⌘P: prints what's showing (the article while Reader is up) through
     /// macOS's print sheet. A page's own Print button comes here too.
@@ -222,5 +223,83 @@ final class SaveChooser: NSObject {
     func run(over window: NSWindow) async -> (URL, SaveFormat)? {
         guard await panel.beginSheetModal(for: window) == .OK, let url = panel.url else { return nil }
         return (url, format)
+    }
+}
+
+extension Browser {
+    /// Translate Page, or Show Original on a page that's translated.
+    func toggleTranslation(for tab: BrowserTab? = nil) {
+        guard let tab = tab ?? pageTab, let webView = tab.webView else { return }
+        if tab.translation != nil {
+            tab.translation = nil
+            Task { await PageTranslation.restore(webView) }
+            return
+        }
+        Task {
+            let to = await PageTranslation.translatableTarget()
+            guard let from = await PageTranslation.language(of: webView) else {
+                return await tell("Hop can’t tell what language this page is in.", over: webView)
+            }
+            if PageTranslation.sameLanguage(from, to) {
+                return await tell("This page is already in \(PageTranslation.name(of: to)).", over: webView)
+            }
+            guard tab.webView === webView, tab.translation == nil else { return }
+            tab.translation = PageTranslation.State(from: from, to: to)
+            #if DEBUG
+            if let fake = DebugDriver.fakeTranslation {
+                return await translate(tab, in: webView) { texts in fake(texts, to) }
+            }
+            #endif
+            translatingTabID = tab.id
+            // A request like the last one runs again only once invalidated.
+            if translationRequest?.source == from, translationRequest?.target == to {
+                translationRequest?.invalidate()
+            } else {
+                translationRequest = TranslationSession.Configuration(source: from, target: to)
+            }
+        }
+    }
+
+    /// The session macOS hands over for the last request: it asks to
+    /// download the languages first if they aren't on this Mac yet.
+    func runTranslation(_ session: TranslationSession) async {
+        guard let id = translatingTabID, let tab = readerTab(id), let webView = tab.webView, tab.translation != nil else { return }
+        translatingTabID = nil
+        do {
+            try await session.prepareTranslation()
+        } catch {
+            tab.translation = nil
+            return await tell("Hop couldn’t translate this page.", detail: error.localizedDescription, over: webView)
+        }
+        await translate(tab, in: webView) { try await PageTranslation.translate($0, with: session) }
+    }
+
+    private func translate(_ tab: BrowserTab, in webView: WKWebView, with translator: ([String]) async throws -> [String]) async {
+        let address = tab.url
+        do {
+            try await PageTranslation.run(in: webView, stillWanted: { [weak tab] in
+                tab?.webView === webView && tab?.url == address && tab?.translation != nil
+            }, translate: translator)
+            if tab.webView === webView, tab.translation != nil { tab.translation?.finished = true }
+        } catch {
+            guard tab.translation != nil else { return }
+            tab.translation = nil
+            await PageTranslation.restore(webView)
+            await tell("Hop couldn’t translate this page.", detail: error.localizedDescription, over: webView)
+        }
+    }
+
+    /// A short note on a sheet over the page's window.
+    private func tell(_ message: String, detail: String = "", over webView: WKWebView) async {
+        guard let window = webView.window, window.attachedSheet == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.informativeText = detail
+        _ = await alert.beginSheetModal(for: window)
+    }
+
+    /// The menus' name for it, for the page in front.
+    var translationTitle: String {
+        pageTab?.translation != nil ? "Show Original" : "Translate to \(PageTranslation.name(of: PageTranslation.target))"
     }
 }

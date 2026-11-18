@@ -39,6 +39,9 @@ enum DebugDriver {
     private static var printed: [URL] = []
     /// The last file `saveas` wrote.
     private static var saved: URL?
+    /// Set by `call faketranslation`: Translate Page uses this instead of
+    /// macOS's translation, whose languages may not be on this Mac.
+    static var fakeTranslation: (([String], Locale.Language) -> [String])?
 
     /// While a script runs, printing makes a PDF in its data folder instead
     /// of showing the print sheet (see Browser.printPage).
@@ -388,6 +391,8 @@ enum DebugDriver {
                 try? await browser.writePage(of: tab, webView: webView, as: format, to: file)
                 saved = file
             }
+        case "faketranslation":
+            fakeTranslation = { texts, to in texts.map { (to.languageCode?.identifier ?? "?").uppercased() + ":" + $0.uppercased() } }
         case "cancelsheet":
             // Dismisses the sheet over the main window (the save panel runs out
             // of the app, so keys don't reach it).
@@ -588,6 +593,9 @@ enum DebugDriver {
         out["readerHTML"] = browser.reader?.html.replacingOccurrences(of: "\n", with: " ") ?? ""
         out["source"] = browser.source.map { $0.live ? "live" : ($0.truncated ? "truncated" : "fetched") } ?? "none"
         out["sourceText"] = browser.source?.text.replacingOccurrences(of: "\n", with: " ") ?? ""
+        out["translation"] = browser.pageTab?.translation.map { t in
+            "\(t.from.languageCode?.identifier ?? "?") → \(t.to.languageCode?.identifier ?? "?")" + (t.finished ? "" : " …")
+        } ?? "none"
         out["peek"] = browser.peek?.url?.absoluteString ?? "none"
         out["pointerIgnored"] = browser.selectedTab?.webView.map { "\(($0.value(forKey: "ignoresMouseMoveEvents") as? Bool) ?? false)" } ?? "none"
         out["menu"] = PageView.openMenu?.items.map(\.title).filter { !$0.isEmpty }.joined(separator: " | ") ?? "none"

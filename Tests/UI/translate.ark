@@ -1,0 +1,50 @@
+# Translate Page: the page's language told from its text, each piece of
+# text translated in place (links, code and translate="no" as they were),
+# and Show Original putting it all back. Scripts use a stand-in translator:
+# macOS's languages may not be on this Mac.
+activate
+call faketranslation
+call open "{web}/translate.html"
+waitfor loading false 5
+wait 0.5
+rightclickjs "#blank"
+expect-has menu "Print… | Translate to English | View Page Source"
+menupick "Translate to English"
+waitfor translation "fr → en" 5
+expectjs "document.querySelector('h1').textContent" "EN:BONJOUR LE MONDE"
+expectjs "document.getElementById('link').textContent" "EN:UN LIEN"
+expectjs "document.getElementById('link').getAttribute('href')" "#suite"
+expectjs "document.getElementById('p').textContent.indexOf('EN:CECI EST') === 0" "1"
+expectjs "document.getElementById('code').textContent" "const bonjour = 1;"
+expectjs "document.getElementById('keep').textContent" "Hop"
+expectjs "document.getElementById('field').value" "ne pas traduire"
+waitfor selected "EN:BONJOUR" 3
+
+# Show Original, from the same menu.
+rightclickjs "#blank"
+expect-has menu "Print… | Show Original | View Page Source"
+menupick "Show Original"
+waitfor translation none 3
+expectjs "document.querySelector('h1').textContent" "Bonjour le monde"
+waitfor selected "Bonjour" 3
+
+# The command bar does it too, and loading another page ends it.
+key cmd+t
+type "translate page"
+waitfor fieldText "translate page"
+key return
+waitfor translation "fr → en" 5
+js "location.reload()"
+waitfor loading false 5
+expect translation none
+
+# A page in English stays as it is, and says so.
+call select "Example Domain"
+wait 1
+key cmd+t
+type "translate page"
+waitfor fieldText "translate page"
+key return
+waitfor sheetOpen true 3
+expect translation none
+call cancelsheet

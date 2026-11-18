@@ -72,7 +72,7 @@ extension AllTests {
                 menu.addItem(item)
             }
             PageView.addPageCommands(to: menu, target: nil)
-            #expect(menu.items.map(\.title) == ["Back", "Reload", "", "Save Page As…", "Print…", "View Page Source", "", "Inspect Element"])
+            #expect(menu.items.map(\.title) == ["Back", "Reload", "", "Save Page As…", "Print…", "Translate to \(PageTranslation.name(of: PageTranslation.target))", "View Page Source", "", "Inspect Element"])
             // A link's menu is the link's: nothing added.
             let link = webKitMenu()
             let before = link.items.map(\.title)

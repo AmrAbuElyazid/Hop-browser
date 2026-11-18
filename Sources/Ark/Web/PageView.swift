@@ -23,7 +23,7 @@ final class PageView: WKWebView {
         super.willOpenMenu(menu, with: event)
         menuOpen = nil
         Self.arrange(menu, target: self, offersPrivate: !isPrivate)
-        Self.addPageCommands(to: menu, target: self)
+        Self.addPageCommands(to: menu, target: self, translated: (navigationDelegate as? TabController)?.isTranslated ?? false)
         #if DEBUG
         Self.openMenu = menu
         #endif
@@ -69,24 +69,25 @@ final class PageView: WKWebView {
     /// The page's own commands, offered after Reload when the menu is for the
     /// page itself (not a link, picture or selection), as in Arc.
     enum PageCommand: String, CaseIterable {
-        case savePage, print, viewSource
+        case savePage, print, translate, viewSource
 
-        var title: String {
+        func title(translated: Bool) -> String {
             switch self {
             case .savePage: "Save Page As…"
             case .print: "Print…"
+            case .translate: translated ? "Show Original" : "Translate to \(PageTranslation.name(of: PageTranslation.target))"
             case .viewSource: "View Page Source"
             }
         }
     }
 
-    static func addPageCommands(to menu: NSMenu, target: PageView?) {
+    static func addPageCommands(to menu: NSMenu, target: PageView?, translated: Bool = false) {
         guard let reload = menu.items.first(where: { $0.identifier?.rawValue == "WKMenuItemIdentifierReload" }) else { return }
         var index = menu.index(of: reload) + 1
         menu.insertItem(.separator(), at: index)
         index += 1
         for command in PageCommand.allCases {
-            let item = NSMenuItem(title: command.title, action: #selector(pageCommand(_:)), keyEquivalent: "")
+            let item = NSMenuItem(title: command.title(translated: translated), action: #selector(pageCommand(_:)), keyEquivalent: "")
             item.target = target
             item.representedObject = command.rawValue
             menu.insertItem(item, at: index)

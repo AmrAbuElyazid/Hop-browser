@@ -17,6 +17,8 @@ final class BrowserTab: Identifiable {
     var canGoForward = false
     /// The page looks like an article Reader can show.
     var readerAvailable = false
+    /// The page is translated, or being translated (see PageTranslation).
+    var translation: PageTranslation.State?
     /// The page has the camera or microphone on right now.
     var usingCamera = false
     var usingMicrophone = false

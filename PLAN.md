@@ -93,7 +93,7 @@ WebKit's own page menu already has Back, Forward, Reload and Inspect Element. St
 - [x] Save Page As… (⇧⌘S, since ⌘S is the sidebar): a web archive, the page's source as it arrived (the same fetch as View Page Source), or a PDF in pages (Print's layout)
 - [x] Print… (⌘P, and the page's own Print button): `printOperation(with:)` on the page's view; UI scripts print to a PDF, since the print sheet looks for printers and macOS asks about that first
 - Cast… (AirPlay): WebKit plays video over AirPlay already; a whole-tab cast needs screen mirroring, so this may be a pointer to Control Center
-- Translate to English: macOS's Translation framework on the page's text, as Safari does (WebKit's own "Translate" item covers a selection only)
+- [x] Translate to English: macOS's Translation framework on the page's text, as Safari does (WebKit's own "Translate" item covers a selection only). Piece by piece (each text node), put back in place; the page's language from NaturalLanguage; into the nearest language macOS translates to. Later, perhaps: whole sentences across links (attributed-string translation, macOS 26.4), and text pages add after translating
 - [x] View Page Source (⌥⌘U): the original response, fetched again by the page (from WebKit's cache when it has it), highlighted, on a card over the page like Reader rather than a tab (a tab would have to save, sleep and restore a page that exists only in memory)
 - More windows of the main kind (⌘N), as in Arc, each with its own tabs over the same spaces. "Open Link in New Window" uses Little Hop until then
 

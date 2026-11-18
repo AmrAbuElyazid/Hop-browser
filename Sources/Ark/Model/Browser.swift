@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import Translation
 import WebKit
 
 enum CommandBarMode: Hashable {
@@ -78,6 +79,10 @@ final class Browser {
     var reader: ReaderPage?
     /// The page's HTML in front, in View Page Source.
     var source: SourcePage?
+    /// Asks macOS for a translation session (see `MainView`'s translation
+    /// task); changing it, or invalidating it, asks again.
+    var translationRequest: TranslationSession.Configuration?
+    @ObservationIgnored var translatingTabID: UUID?
     /// The password bar over the page, if it's offering something.
     var passwordOffer: PasswordOffer? {
         didSet { if passwordOffer == nil { passwordSaveFailed = false } }
@@ -349,6 +354,7 @@ final class Browser {
         tab.usingCamera = false
         tab.usingMicrophone = false
         tab.readerAvailable = false
+        tab.translation = nil
         closePageViews(of: tab)
     }
 

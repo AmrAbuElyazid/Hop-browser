@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import Translation
 
 struct MainView: View {
     @Environment(Browser.self) private var browser
@@ -64,6 +65,8 @@ struct MainView: View {
             if Browser.front == nil { Browser.front = browser }
             browser.openWindow = openWindow
         }
+        // Translate Page's session from macOS, which can ask to download languages.
+        .translationTask(browser.translationRequest) { session in await browser.runTranslation(session) }
         .sheet(isPresented: $browser.creatingSpace) { SpaceEditor(space: nil) }
         .sheet(isPresented: $browser.importing) { ImportSheet() }
         .sheet(isPresented: $browser.showingLibrary) { LibraryView() }

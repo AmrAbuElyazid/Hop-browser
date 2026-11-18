@@ -312,6 +312,7 @@ struct CommandBar: View {
         case .reader: browser.toggleReader()
         case .savePage: browser.savePage()
         case .printPage: browser.printPage()
+        case .translate: browser.toggleTranslation()
         case .viewSource: browser.toggleSource()
         case .floatVideo: browser.toggleFloatingVideo()
         case .closeSplit: browser.closeSplit()

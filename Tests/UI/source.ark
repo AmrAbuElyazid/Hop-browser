@@ -25,7 +25,7 @@ expect source none
 
 # From the page's right-click menu, and from the command bar.
 rightclickjs "#blank"
-expect-has menu "Print… | View Page Source"
+expect-has menu "View Page Source | Inspect Element"
 menupick "View Page Source"
 waitfor source fetched 3
 click source-close
