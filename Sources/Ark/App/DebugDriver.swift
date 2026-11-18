@@ -464,6 +464,9 @@ enum DebugDriver {
             out["responder"] = "field:" + (field?.identifier?.rawValue ?? "?")
             out["fieldText"] = editor.string
             out["fieldSelection"] = (editor.string as NSString).substring(with: editor.selectedRange())
+        case is WKWebView:
+            // A page, whichever kind of view Ark makes for it.
+            out["responder"] = "WKWebView"
         case let responder?:
             out["responder"] = String(describing: type(of: responder))
         case nil:

@@ -10,15 +10,14 @@ expect-has switcher "[Hacker News]"
 key ctrl+tab
 releasekeys
 expect switcher none
-expect-not selected "Wikipedia"
-expect-not selected "Hacker News"
-# A quick ⌃Tab goes straight back.
+expect selected "Example Domain"
+# A quick ⌃Tab goes straight back, to the tab you were on just before.
 call select "Wikipedia"
 wait 0.3
 holdctrl
 key ctrl+tab
 releasekeys
-expect-has selected "Hacker News"
+expect selected "Example Domain"
 
 # Typing a command's name runs it from the command bar.
 key cmd+t

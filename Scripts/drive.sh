@@ -25,6 +25,17 @@ status=0
 for script in "$@"; do
   data=$(mktemp -d /tmp/ark-drive.XXXXXX)
   cp -R Tests/Fixtures/. "$data/"
+  # Its tabs moved to the present, in the order they were used, whenever
+  # the fixture was saved: unpinned tabs archive after 12 hours, which
+  # would empty Today.
+  python3 -c '
+import json, sys, time
+path = sys.argv[1]
+state = json.load(open(path))
+shift = time.time() - 978307200 - max(tab["lastActive"] for tab in state["tabs"])
+for tab in state["tabs"]: tab["lastActive"] += shift
+json.dump(state, open(path, "w"), indent=1)
+' "$data/state.json"
   echo "▶ $script"
   [[ -r "$script" ]] || { echo "  can't read $script"; status=1; continue; }
   [[ "$script" = /* ]] || script="$PWD/$script"
