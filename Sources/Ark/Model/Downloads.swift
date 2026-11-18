@@ -22,7 +22,15 @@ final class DownloadItem: Identifiable {
 @Observable
 final class DownloadManager {
     var items: [DownloadItem] = []
+    /// The download the window shows a card for (DownloadAnnouncement): the
+    /// latest, while it runs and for a few seconds after it ends.
+    private(set) var announced: DownloadItem?
     private let delegate = DownloadDelegate()
+    @ObservationIgnored private var hiding: Task<Void, Never>?
+    /// The pointer is on the card, which stays until it leaves.
+    @ObservationIgnored private var held = false
+    /// How long a finished download's card stays.
+    @ObservationIgnored var lingering: Duration = .seconds(6)
 
     init() { delegate.manager = self }
 
@@ -37,6 +45,42 @@ final class DownloadManager {
         }
         download.delegate = delegate
         items.insert(item, at: 0)
+        announce(item)
+    }
+
+    /// A new download takes the card, whatever it was showing.
+    func announce(_ item: DownloadItem) {
+        hiding?.cancel()
+        announced = item
+    }
+
+    /// It's done, or failed: the card says so, then goes. A finished file
+    /// also bounces the Downloads stack in the Dock, as Safari's do.
+    func ended(_ item: DownloadItem) {
+        if item.state == .finished, let path = item.destination?.path, !Store.isScratch {
+            DistributedNotificationCenter.default().post(name: .init("com.apple.DownloadFileFinished"), object: path)
+        }
+        if announced === item, !held { hideAnnouncement() }
+    }
+
+    func hold(_ holding: Bool) {
+        held = holding
+        if holding { hiding?.cancel() } else if let announced, announced.state != .running { hideAnnouncement() }
+    }
+
+    func dismissAnnouncement() {
+        hiding?.cancel()
+        announced = nil
+    }
+
+    private func hideAnnouncement() {
+        hiding?.cancel()
+        let lingering = lingering
+        hiding = Task { [weak self] in
+            try? await Task.sleep(for: lingering)
+            guard !Task.isCancelled else { return }
+            self?.announced = nil
+        }
     }
 
     func item(for download: WKDownload) -> DownloadItem? {
@@ -57,7 +101,7 @@ final class DownloadDelegate: NSObject, WKDownloadDelegate {
 
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
                   suggestedFilename: String) async -> URL? {
-        let folder = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
+        let folder = Store.downloads
         let destination = unused(Self.safeName(suggestedFilename), in: folder)
         reserved.insert(destination.path)
         if let item = manager?.item(for: download) {
@@ -73,6 +117,7 @@ final class DownloadDelegate: NSObject, WKDownloadDelegate {
         item.fraction = 1
         item.watch = nil
         if let path = item.destination?.path { reserved.remove(path) }
+        manager?.ended(item)
     }
 
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
@@ -80,6 +125,7 @@ final class DownloadDelegate: NSObject, WKDownloadDelegate {
         item.state = .failed
         item.watch = nil
         if let path = item.destination?.path { reserved.remove(path) }
+        manager?.ended(item)
     }
 
     /// The page names the file; only its last part is used, so it can't

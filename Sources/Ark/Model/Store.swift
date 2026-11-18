@@ -32,6 +32,18 @@ enum Store {
         return base
     }()
 
+    /// Downloads: yours, or a test run's own beside its data.
+    static var downloads: URL {
+        let yours = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
+        guard isScratch else { return yours }
+        let scratch = folder.appendingPathComponent("Downloads", isDirectory: true)
+        try? FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        return scratch
+    }
+
+    /// A test run's throwaway folder rather than yours: nothing should reach outside Ark.
+    static var isScratch: Bool { folder != realFolder }
+
     static var stateURL: URL { folder.appendingPathComponent("state.json") }
 
     static func historyURL(_ profileID: UUID) -> URL {

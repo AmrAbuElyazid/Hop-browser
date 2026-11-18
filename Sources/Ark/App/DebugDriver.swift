@@ -508,6 +508,8 @@ enum DebugDriver {
         out["reader"] = browser.reader.map { "\($0.title) | \($0.site) | \($0.byline)" } ?? "none"
         out["readerHTML"] = browser.reader?.html.replacingOccurrences(of: "\n", with: " ") ?? ""
         out["peek"] = browser.peek?.url?.absoluteString ?? "none"
+        out["announced"] = browser.downloads.announced.map { "\($0.filename) \($0.state)" } ?? "none"
+        out["downloads"] = browser.downloads.items.map { "\($0.filename) \($0.state)" }.joined(separator: " | ")
         out["loading"] = "\(browser.selectedTab?.isLoading ?? false)"
         out["siteZoom"] = browser.prefs(for: browser.selectedTab?.url).zoom.map { String(format: "%.1f", $0) } ?? "none"
         out["pageZoom"] = browser.selectedTab?.webView.map { String(format: "%.1f", $0.pageZoom) } ?? "none"

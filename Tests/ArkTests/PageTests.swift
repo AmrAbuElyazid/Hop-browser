@@ -37,5 +37,45 @@ extension AllTests {
             browser.openInNewTab(URL(string: "https://example.org/")!, from: page, background: false)
             #expect(browser.selectedTab?.url?.host() == "example.org")
         }
+
+        @Test func aDownloadIsAnnouncedThenGoes() async throws {
+            let downloads = DownloadManager()
+            downloads.lingering = .milliseconds(60)
+            let item = DownloadItem(filename: "report.pdf")
+            downloads.announce(item)
+            #expect(downloads.announced === item)
+            // Running: it stays.
+            try await Task.sleep(for: .milliseconds(150))
+            #expect(downloads.announced === item)
+            item.state = .finished
+            downloads.ended(item)
+            #expect(downloads.announced === item)
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(downloads.announced == nil)
+
+            // The pointer on the card keeps it until it leaves.
+            let next = DownloadItem(filename: "photo.jpg")
+            downloads.announce(next)
+            downloads.hold(true)
+            next.state = .failed
+            downloads.ended(next)
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(downloads.announced === next)
+            downloads.hold(false)
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(downloads.announced == nil)
+
+            // A new one takes over; closing it is immediate.
+            downloads.announce(item)
+            downloads.announce(next)
+            #expect(downloads.announced === next)
+            downloads.dismissAnnouncement()
+            #expect(downloads.announced == nil)
+        }
+
+        @Test func testDownloadsStayInTheTestFolder() {
+            #expect(Store.isScratch)
+            #expect(Store.downloads.path.hasPrefix(Store.folder.path))
+        }
     }
 }

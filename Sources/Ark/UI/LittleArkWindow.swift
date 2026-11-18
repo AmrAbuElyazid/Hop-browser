@@ -62,6 +62,11 @@ struct LittleArkWindow: View {
             .background(WindowEventWatch(kinds: [.otherMouseDown, .otherMouseUp]) { event, _ in
                 MouseSideButtons.handle(event, browser: browser)
             })
+            .overlay(alignment: .bottomLeading) {
+                if browser.activeLittleID == id {
+                    DownloadAnnouncement(downloads: browser.downloads, width: 280).padding(12)
+                }
+            }
             .onDisappear { browser.closeLittle(id) }
         } else {
             Color.clear.onAppear { dismissWindow() }

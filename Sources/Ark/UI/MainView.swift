@@ -48,6 +48,13 @@ struct MainView: View {
         .background(WindowEventWatch(kinds: [.otherMouseDown, .otherMouseUp]) { event, _ in
             MouseSideButtons.handle(event, browser: browser)
         })
+        .overlay(alignment: .bottomLeading) {
+            DownloadAnnouncement(downloads: browser.downloads,
+                                 width: browser.sidebarVisible ? browser.settings.sidebarWidth - 16 : 280)
+                .padding(.leading, 8)
+                // Above the sidebar's bottom bar, or in the page's corner.
+                .padding(.bottom, browser.sidebarVisible ? 44 : 16)
+        }
         .onAppear { if Browser.front == nil { Browser.front = browser } }
         .sheet(isPresented: $browser.creatingSpace) { SpaceEditor(space: nil) }
         .sheet(isPresented: $browser.importing) { ImportSheet() }

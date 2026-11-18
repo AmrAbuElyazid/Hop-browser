@@ -37,7 +37,7 @@ struct DownloadsList: View {
                     Button("Clear") { downloads.clearFinished() }
                     Spacer()
                     Button("Show Downloads Folder") {
-                        NSWorkspace.shared.open(FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0])
+                        NSWorkspace.shared.open(Store.downloads)
                     }
                 }
                 .buttonStyle(.borderless)
@@ -81,5 +81,78 @@ struct DownloadRow: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
+    }
+}
+
+/// A card in the window's corner as a download starts: its progress, then
+/// that it's done (click to open it) or failed. It goes a few seconds after,
+/// unless the pointer is on it. The Downloads button keeps the full list.
+struct DownloadAnnouncement: View {
+    let downloads: DownloadManager
+    let width: CGFloat
+
+    var body: some View {
+        ZStack {
+            if let item = downloads.announced {
+                DownloadCard(downloads: downloads, item: item)
+                    .frame(width: width)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.snappy(duration: 0.25), value: downloads.announced?.id)
+    }
+}
+
+private struct DownloadCard: View {
+    let downloads: DownloadManager
+    let item: DownloadItem
+
+    var body: some View {
+        let done = item.state == .finished
+        HStack(spacing: 10) {
+            // The file's own icon once it's there; until then, its kind's.
+            Image(nsImage: done ? item.destination.map { NSWorkspace.shared.icon(forFile: $0.path) } ?? kindIcon : kindIcon)
+                .resizable()
+                .frame(width: 28, height: 28)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.filename)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                switch item.state {
+                case .running:
+                    ProgressView(value: item.fraction).controlSize(.small)
+                case .finished:
+                    Text("Downloaded").font(.system(size: 11)).foregroundStyle(.secondary)
+                case .failed:
+                    Text("Download failed").font(.system(size: 11)).foregroundStyle(.red)
+                }
+            }
+            Spacer(minLength: 0)
+            if done, let destination = item.destination {
+                RowButton(symbol: "magnifyingglass", help: "Show in Finder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([destination])
+                }
+            }
+            RowButton(symbol: "xmark", help: "Close") { downloads.dismissAnnouncement() }
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 6)
+        .padding(.vertical, 8)
+        .glassEffect(.regular, in: .rect(cornerRadius: 12))
+        .contentShape(Rectangle())
+        .onTapGesture {
+            guard done, let destination = item.destination else { return }
+            NSWorkspace.shared.open(destination)
+            downloads.dismissAnnouncement()
+        }
+        .onHover { downloads.hold($0) }
+        .help(done ? "Open \(item.filename)" : "")
+        .testLabel("download-card")
+    }
+
+    private var kindIcon: NSImage {
+        let ext = (item.filename as NSString).pathExtension
+        return NSWorkspace.shared.icon(for: UTType(filenameExtension: ext) ?? .data)
     }
 }
