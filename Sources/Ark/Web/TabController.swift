@@ -173,6 +173,26 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         Task { decisionHandler(await browser.askForLocation(host: origin.host, tab: tab, in: webView)) }
     }
 
+    // MARK: - Page commands and printing
+
+    /// A command picked from the page's right-click menu, for this page.
+    func perform(_ command: PageView.PageCommand) {
+        guard let browser, let tab, let webView else { return }
+        switch command {
+        case .print: browser.printPage(webView, title: tab.displayTitle)
+        }
+    }
+
+    /// A page's own Print button (`window.print()`). WebKit asks this through
+    /// a method that isn't public on the Mac; unanswered, nothing happens.
+    /// Only a page you can see may ask.
+    @objc(_webView:printFrame:)
+    func askedToPrint(_ webView: WKWebView, frame: AnyObject) {
+        guard let browser, let tab, webView.window != nil, !webView.isHiddenOrHasHiddenAncestor else { return }
+        // Once WebKit's call has returned, not inside it.
+        DispatchQueue.main.async { browser.printPage(webView, title: tab.displayTitle) }
+    }
+
     // MARK: - Windows and dialogs
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,

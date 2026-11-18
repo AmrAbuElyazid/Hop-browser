@@ -45,6 +45,14 @@ struct ArkCommands: Commands {
                 .keyboardShortcut("t", modifiers: [.command, .shift])
         }
 
+        // ⌘P isn't reserved: a page with its own printing (a document
+        // editor) answers it first.
+        CommandGroup(replacing: .printItem) {
+            Button("Print…") { browser.printPage() }
+                .keyboardShortcut("p")
+                .disabled(browser.frontWebView == nil)
+        }
+
         CommandGroup(after: .pasteboard) {
             Divider()
             Button("Copy URL") { browser.copySelectedURL() }

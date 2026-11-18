@@ -1092,17 +1092,18 @@ final class Browser {
         }
     }
 
-    /// Find searches what's showing: the article while Reader is up.
-    private var findTarget: WKWebView? { reader != nil ? (readerWebView ?? pageTab?.webView) : pageTab?.webView }
+    /// What's showing: the article while Reader is up, else the page in
+    /// front. Find searches it and Print prints it.
+    var frontWebView: WKWebView? { reader != nil ? (readerWebView ?? pageTab?.webView) : pageTab?.webView }
 
     func showFind() {
-        guard findTarget != nil, !findVisible else { return }
+        guard frontWebView != nil, !findVisible else { return }
         KeyBuffer.hold(for: "find")
         findVisible = true
     }
 
     func find(backwards: Bool) {
-        guard let webView = findTarget else { return }
+        guard let webView = frontWebView else { return }
         guard !findQuery.isEmpty else {
             findMissed = false
             showFind()

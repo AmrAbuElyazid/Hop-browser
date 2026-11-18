@@ -62,6 +62,24 @@ extension AllTests {
             #expect(privateMenu.items.contains { $0.title == "Open Link in New Window" })
         }
 
+        @Test func thePageMenuOffersThePagesCommands() {
+            let menu = NSMenu()
+            for (title, id) in [("Back", "WKMenuItemIdentifierGoBack"), ("Reload", "WKMenuItemIdentifierReload"),
+                                ("", ""), ("Inspect Element", "WKMenuItemIdentifierInspectElement")] {
+                if title.isEmpty { menu.addItem(.separator()); continue }
+                let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+                item.identifier = NSUserInterfaceItemIdentifier(id)
+                menu.addItem(item)
+            }
+            PageView.addPageCommands(to: menu, target: nil)
+            #expect(menu.items.map(\.title) == ["Back", "Reload", "", "Print…", "", "Inspect Element"])
+            // A link's menu is the link's: nothing added.
+            let link = webKitMenu()
+            let before = link.items.map(\.title)
+            PageView.addPageCommands(to: link, target: nil)
+            #expect(link.items.map(\.title) == before)
+        }
+
         final class WebKitStandIn: NSObject {
             var got: NSMenuItem?
             @objc func forward(_ sender: NSMenuItem) { got = sender }

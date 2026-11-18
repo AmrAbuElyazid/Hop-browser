@@ -1,4 +1,5 @@
 import AppKit
+import PDFKit
 import SwiftUI
 import WebKit
 
@@ -35,6 +36,17 @@ enum DebugDriver {
     private static var failures = 0
     private static var eventNumber = 0
     private static var pressed = NSPoint.zero
+    private static var printed: [URL] = []
+
+    /// While a script runs, printing makes a PDF in its data folder instead
+    /// of showing the print sheet (see Browser.printPage).
+    static func nextPrintFile() -> URL? {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["ARK_SCRIPT"] != nil, let data = environment["ARK_DATA_DIR"], !data.isEmpty else { return nil }
+        let file = URL(fileURLWithPath: data).appendingPathComponent("printed-\(printed.count + 1).pdf")
+        printed.append(file)
+        return file
+    }
 
     static func runIfAsked() {
         let environment = ProcessInfo.processInfo.environment
@@ -546,6 +558,12 @@ enum DebugDriver {
         out["siteZoom"] = browser.prefs(for: browser.selectedTab?.url).zoom.map { String(format: "%.1f", $0) } ?? "none"
         out["pageZoom"] = browser.selectedTab?.webView.map { String(format: "%.1f", $0.pageZoom) } ?? "none"
         out["dragging"] = "\(browser.sidebarDragging)"
+        let prints = printed.compactMap { PDFDocument(url: $0) }
+        out["printed"] = "\(prints.count)"
+        out["printedPages"] = prints.last.map { "\($0.pageCount)" } ?? "0"
+        out["printedText"] = prints.last?.string?.replacingOccurrences(of: "\n", with: " ") ?? ""
+        // A sheet over the main window: the print sheet, a save panel.
+        out["sheetOpen"] = "\(window?.attachedSheet != nil)"
         out["buttons"] = (window?.standardWindowButton(.closeButton)?.isHidden ?? true) ? "hidden" : "shown"
         return out
     }

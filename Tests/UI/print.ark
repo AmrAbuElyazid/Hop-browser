@@ -1,0 +1,29 @@
+# Printing: ⌘P, the page's right-click menu, and the page's own Print button.
+# Scripts print to a PDF (the print sheet looks for printers, which macOS
+# asks about first); the PDF shows the page was laid out for paper.
+activate
+call open "{web}/print.html"
+waitfor loading false 5
+wait 0.5
+key cmd+p
+waitfor printed 1 5
+expect printedPages 1
+expect-has printedText "Flight HP 404, seat 12A"
+
+# The right-click menu on the page itself has it, after Reload.
+rightclickjs "#blank"
+expect-has menu "Reload | Print…"
+menupick "Print…"
+waitfor printed 2 5
+
+# window.print(), from a button on the page.
+clickjs "#print"
+waitfor printed 3 5
+
+# The command bar runs it too.
+key cmd+t
+type "print"
+waitfor fieldText "print"
+expect-has commandItems "Print"
+key return
+waitfor printed 4 5

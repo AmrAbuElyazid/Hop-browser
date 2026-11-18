@@ -310,6 +310,7 @@ struct CommandBar: View {
         case .copyURL: browser.copySelectedURL()
         case .toggleSidebar: browser.toggleSidebar()
         case .reader: browser.toggleReader()
+        case .printPage: browser.printPage()
         case .floatVideo: browser.toggleFloatingVideo()
         case .closeSplit: browser.closeSplit()
         case .reopenClosed: browser.reopenClosed()

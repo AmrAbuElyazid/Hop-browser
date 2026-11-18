@@ -23,6 +23,7 @@ final class PageView: WKWebView {
         super.willOpenMenu(menu, with: event)
         menuOpen = nil
         Self.arrange(menu, target: self, offersPrivate: !isPrivate)
+        Self.addPageCommands(to: menu, target: self)
         #if DEBUG
         Self.openMenu = menu
         #endif
@@ -64,6 +65,38 @@ final class PageView: WKWebView {
         ("WKMenuItemIdentifierOpenMediaInNewWindow", "Open Video in New Tab"),
         ("WKMenuItemIdentifierOpenFrameInNewWindow", "Open Frame in New Tab"),
     ]
+
+    /// The page's own commands, offered after Reload when the menu is for the
+    /// page itself (not a link, picture or selection), as in Arc.
+    enum PageCommand: String, CaseIterable {
+        case print
+
+        var title: String {
+            switch self {
+            case .print: "Print…"
+            }
+        }
+    }
+
+    static func addPageCommands(to menu: NSMenu, target: PageView?) {
+        guard let reload = menu.items.first(where: { $0.identifier?.rawValue == "WKMenuItemIdentifierReload" }) else { return }
+        var index = menu.index(of: reload) + 1
+        menu.insertItem(.separator(), at: index)
+        index += 1
+        for command in PageCommand.allCases {
+            let item = NSMenuItem(title: command.title, action: #selector(pageCommand(_:)), keyEquivalent: "")
+            item.target = target
+            item.representedObject = command.rawValue
+            menu.insertItem(item, at: index)
+            index += 1
+        }
+        if index < menu.numberOfItems, !menu.items[index].isSeparatorItem { menu.insertItem(.separator(), at: index) }
+    }
+
+    @objc func pageCommand(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let command = PageCommand(rawValue: raw) else { return }
+        (navigationDelegate as? TabController)?.perform(command)
+    }
 
     /// Swaps WebKit's items for Ark's, in their place. "New Tab" opens it
     /// behind the page, as ⌘-click does.
