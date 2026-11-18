@@ -37,8 +37,7 @@ struct ImportSheet: View {
                 let counts = preview?.source == source ? preview : nil
                 Toggle(isOn: $takeSidebar) {
                     Text("Spaces, pinned tabs and favorites")
-                    Text(counts.map { "\($0.spaces) spaces with \($0.pinned) pinned tabs, and \($0.favorites) favorites. Each space comes in as a new space." }
-                         ?? "Reading…")
+                    Text(counts.map { sidebarCaption($0) } ?? "Reading…")
                 }
                 .disabled(counts?.spaces == 0 && counts?.favorites == 0)
                 Toggle(isOn: $takeHistory) {
@@ -60,8 +59,10 @@ struct ImportSheet: View {
                     .foregroundStyle(.secondary)
             }
             if let result {
-                Label(summary(result), systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
+                let complete = result.pinnedMissed == nil
+                Label(summary(result), systemImage: complete ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                    .foregroundStyle(complete ? .green : .orange)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             HStack {
                 Spacer()
@@ -78,6 +79,15 @@ struct ImportSheet: View {
         .padding(20)
         .frame(width: 460)
         .task(id: source) { preview = Self.count(source) }
+    }
+
+    private func sidebarCaption(_ counts: Preview) -> String {
+        switch source {
+        case .arc:
+            "\(counts.spaces) spaces with \(counts.pinned) pinned tabs, and \(counts.favorites) favorites, which each of their profile’s spaces gets."
+        case .dia:
+            "\(counts.spaces) spaces with \(counts.pinned) links in folders. Each space’s pinned tabs become its favorites: Ark asks Dia for them, opening it hidden if needed, and macOS asks you to allow that."
+        }
     }
 
     static func count(_ source: ImportSource) -> Preview {
@@ -106,6 +116,14 @@ struct ImportSheet: View {
         if result.archived > 0 { parts.append("\(result.archived) archived tabs") }
         if result.passwords > 0 { parts.append("\(result.passwords) passwords") }
         if result.passwordsMissed > 0 { parts.append("(\(result.passwordsMissed) passwords couldn’t be read)") }
-        return parts.isEmpty ? "Nothing new to bring over." : "Brought over " + parts.joined(separator: ", ") + "."
+        var text = parts.isEmpty ? "Nothing new to bring over." : "Brought over " + parts.joined(separator: ", ") + "."
+        switch result.pinnedMissed {
+        case .notAllowed?:
+            text += " Dia’s pinned tabs need your OK: allow Ark under System Settings › Privacy & Security › Automation, then move over again."
+        case .unavailable?:
+            text += " Dia didn’t answer, so its pinned tabs didn’t come: open a Dia window and move over again."
+        default: break
+        }
+        return text
     }
 }

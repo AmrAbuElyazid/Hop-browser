@@ -63,4 +63,17 @@ import Testing
             #expect(sidebar != nil)
         }
     }
+
+    /// Opt-in: asks the real Dia for its pinned tabs (Dia must be running,
+    /// and macOS may ask to allow it). Prints counts only.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["ARK_REAL_DATA"] == "1"))
+    @MainActor func realDiaPinned() async {
+        ImportSource.testBase = nil
+        defer { ImportSource.testBase = Self.fixtures }
+        let outcome = await DiaScripting.pinnedTabs()
+        guard case .found(let found) = outcome else { Issue.record("Dia said \(outcome)"); return }
+        print("Dia pinned: \(found.mapValues(\.count))")
+        let sidebar = ImportSource.dia.sidebar(pinned: found)
+        print("Dia spaces: \(sidebar?.spaces.map { "\($0.name): \(sidebar?.favorites(of: $0).count ?? 0) favorites, \(ArcSidebar.count($0.pinned)) pinned" } ?? [])")
+    }
 }

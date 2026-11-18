@@ -409,3 +409,38 @@ enum Scratch {
         #expect(docs.children.count == 1)
     }
 }
+
+/// Dia's pinned tabs, which Dia hands out over AppleScript.
+@MainActor @Suite(.serialized) struct DiaPinnedTests {
+    init() { ImportSource.testBase = ImportTests.fixtures }
+
+    @Test func parsesWhatDiaSays() {
+        func list(_ items: [NSAppleEventDescriptor]) -> NSAppleEventDescriptor {
+            let list = NSAppleEventDescriptor.list()
+            for (index, item) in items.enumerated() { list.insert(item, at: index + 1) }
+            return list
+        }
+        let text = { (value: String) in NSAppleEventDescriptor(string: value) }
+        let space = list([text("MySpace"),
+                          list([text("https://notion.so"), text("javascript:alert(1)"), text("https://example.com/a"), text("https://notion.so")]),
+                          list([text("Notion"), text("Bad"), text(""), text("Again")]),
+                          list([.init(boolean: true), .init(boolean: true), .init(boolean: false), .init(boolean: true)])])
+        let found = DiaScripting.parse(list([space]))
+        // Pinned only, web pages only, each once.
+        #expect(found["MySpace"]?.map(\.title) == ["Notion"])
+    }
+
+    /// Dia's pinned tabs become each space's favorites, in Dia's order,
+    /// and a space with only pinned tabs comes over too.
+    @Test func pinnedTabsBecomeFavorites() async {
+        let browser = Scratch.browser()
+        let bundle = await ImportBundle.read(.dia, sidebar: true, history: false, archive: false)
+        #expect(bundle.diaPinned != nil)
+        let result = browser.migrate(bundle)
+        #expect(result.pinnedMissed == nil)
+        let mySpace = browser.spaces.first { $0.name == "MySpace" }
+        #expect(mySpace?.favorites.compactMap { browser.tabs[$0]?.displayTitle } == ["Translate", "Mail", "Chat"])
+        let reading = browser.spaces.first { $0.name == "Reading" }
+        #expect(reading?.favorites.compactMap { browser.tabs[$0]?.displayTitle } == ["Papers"])
+    }
+}

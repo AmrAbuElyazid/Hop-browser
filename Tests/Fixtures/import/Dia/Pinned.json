@@ -1,0 +1,10 @@
+{
+  "MySpace": [
+    {"title": "Translate", "url": "https://translate.example.com/"},
+    {"title": "Mail", "url": "https://mail.example.com/"},
+    {"title": "Chat", "url": "https://chat.example.com/"}
+  ],
+  "Reading": [
+    {"title": "Papers", "url": "https://papers.example.com/"}
+  ]
+}

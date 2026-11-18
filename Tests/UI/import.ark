@@ -6,12 +6,12 @@ expect profiles "Personal | Work | Home"
 call space Dev
 expect spaceProfile Personal
 # Pins as they were (a javascript: address left out, Arc's Today left behind);
-# its favorites in the favorites row, shared with the profile's other spaces.
+# its favorites in the favorites row of each of the profile's spaces that came over.
 expect pinned "GitHub | [Docs closed] | >MDN Web Docs"
 expect today ""
 expect favorites "Mail"
 call space Personal
-expect favorites "Mail"
+expect favorites ""
 call space "Personal 2"
 expect spaceProfile Home
 expect pinned "YouTube"
@@ -22,11 +22,15 @@ type "lin"
 waitfor fieldText linear.app
 key escape
 
-# Dia: its bookmarks bar is its sidebar.
+# Dia: its bookmarks bar is its sidebar, folders nested as they were;
+# its pinned tabs (asked from Dia) are each space's favorites.
 call import dia
 call space MySpace
 expect pinned "[Work closed] | >Jira | >[Docs closed] | >>Spec | Hacker News | Loose link"
-expect favorites "Mail | Calendar"
+expect favorites "Translate | Mail | Chat"
+call space Reading
+expect favorites "Papers"
+call space MySpace
 key cmd+t
 type "noti"
 waitfor fieldText notion.so

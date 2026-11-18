@@ -9,6 +9,8 @@ struct ImportResult: Equatable {
     var passwords = 0
     /// Passwords that couldn't be read (macOS didn't hand over the key, say).
     var passwordsMissed = 0
+    /// Dia's pinned tabs couldn't be asked for, and why.
+    var pinnedMissed: DiaScripting.Outcome? = nil
 }
 
 /// What was read from another browser, ready to bring in.
@@ -19,19 +21,24 @@ struct ImportBundle {
     var archive: [Import.ArchivedItem] = []
     var logins: [ImportedLogin] = []
     var loginsMissed = 0
+    /// What Dia said when asked for its pinned tabs.
+    var diaPinned: DiaScripting.Outcome? = nil
 
     /// Reads everything asked for. History and archive files can be large,
     /// so this runs off the main thread.
     nonisolated static func read(_ source: ImportSource, sidebar: Bool, history: Bool, archive: Bool,
                                  passwords: Bool = false) async -> ImportBundle {
-        let sidebarData = sidebar ? await MainActor.run { source.sidebar() } : nil
+        // Dia's pinned tabs aren't in its files: Dia is asked for them.
+        let diaPinned = sidebar && source == .dia ? await DiaScripting.pinnedTabs() : nil
+        let pinned: [String: [ArcSidebar.Item]] = if case .found(let found)? = diaPinned { found } else { [:] }
+        let sidebarData = sidebar ? await MainActor.run { source.sidebar(pinned: pinned) } : nil
         let profiles = await MainActor.run { source.profiles }
         let pages = history ? Dictionary(uniqueKeysWithValues: profiles.map { ($0, Import.history(from: source, profile: $0)) }) : [:]
         let archived = archive ? await MainActor.run { Import.archive(from: source) } : []
         // Asks macOS for the browser's key: you'll be asked to allow it.
         let found: (logins: [ImportedLogin], undecrypted: Int) = passwords ? ImportPasswords.read(source) : ([], 0)
         return ImportBundle(source: source, sidebar: sidebarData, history: pages, archive: archived,
-                            logins: found.logins, loginsMissed: found.undecrypted)
+                            logins: found.logins, loginsMissed: found.undecrypted, diaPinned: diaPinned)
     }
 }
 
@@ -118,6 +125,7 @@ extension Browser {
             if Passwords.save(login.password, for: credential) { result.passwords += 1 } else { result.passwordsMissed += 1 }
         }
         result.passwordsMissed += bundle.loginsMissed
+        if let asked = bundle.diaPinned, asked == .notAllowed || asked == .unavailable { result.pinnedMissed = asked }
         prefetchIcons()
         if let emptyStart, result.spaces > 0, emptyStart.allTabIDs.isEmpty,
            let first = spaces.first(where: { $0.id != emptyStart.id }) {

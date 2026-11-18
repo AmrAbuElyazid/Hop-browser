@@ -29,6 +29,7 @@
   <key>NSMicrophoneUsageDescription</key><string>Websites you visit can ask to use your microphone.</string>
   <key>NSLocationUsageDescription</key><string>Websites you visit can ask for your location.</string>
   <key>NSLocationWhenInUseUsageDescription</key><string>Websites you visit can ask for your location.</string>
+  <key>NSAppleEventsUsageDescription</key><string>Ark asks Dia for its pinned tabs when you move over from Dia.</string>
   <key>NSDownloadsFolderUsageDescription</key><string>Files you download are saved to your Downloads folder.</string>
 </dict>
 </plist>

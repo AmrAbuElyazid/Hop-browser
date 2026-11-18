@@ -272,6 +272,13 @@ nonisolated enum Import {
             }
             spaces += mine
         }
+        // A space with pinned tabs but no folders or links of its own.
+        let named = Set(spaces.map(\.name))
+        if let profile = source.profiles.first {
+            for (name, items) in pinned.sorted(by: { $0.key < $1.key }) where !named.contains(name) && !items.isEmpty {
+                spaces.append(.init(name: name, profile: spaces.first?.profile ?? profile, pinned: [], favorites: items))
+            }
+        }
         guard !spaces.isEmpty || !favorites.isEmpty else { return nil }
         return ArcSidebar(favoritesByProfile: favorites, spaces: spaces)
     }

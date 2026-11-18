@@ -198,6 +198,8 @@ enum DebugDriver {
         case "move":
             mouse(.mouseMoved, at: try point(for: arg(0), fx: number(1, 0.5), fy: number(2, 0.5)))
             try await Task.sleep(for: .milliseconds(300))
+        case "call" where args.first == "import":
+            try await importFixture(args.dropFirst().first)
         case "call":
             try call(arg(0), Array(args.dropFirst()))
             try await Task.sleep(for: .milliseconds(250))
@@ -297,6 +299,17 @@ enum DebugDriver {
     }
 
     /// Model actions, for setting up a test rather than testing input.
+    /// import arc|dia: everything, from the fixtures' made-up browser data,
+    /// the way the Move Over sheet reads it (Dia's pinned tabs included).
+    private static func importFixture(_ name: String?) async throws {
+        guard let browser = Browser.debugShared else { throw Failure("no browser") }
+        let source: ImportSource = name == "dia" ? .dia : .arc
+        let bundle = await ImportBundle.read(source, sidebar: true, history: true, archive: true)
+        let result = browser.migrate(bundle)
+        log("imported \(result.spaces) spaces, \(result.tabs) tabs, \(result.favorites) favorites, \(result.history) history, \(result.archived) archived")
+        try await Task.sleep(for: .milliseconds(250))
+    }
+
     private static func call(_ action: String, _ args: [String]) throws {
         guard let browser = Browser.debugShared else { throw Failure("no browser") }
         switch action {
@@ -311,15 +324,6 @@ enum DebugDriver {
             guard let text = args.first?.replacingOccurrences(of: "{data}", with: data).replacingOccurrences(of: "{web}", with: web),
                   let url = URL(string: text) else { throw Failure("open needs a URL") }
             browser.newTab(url)
-        case "import":
-            // import arc|dia: everything, from the fixtures' made-up browser data.
-            let source: ImportSource = args.first == "dia" ? .dia : .arc
-            let profiles = source.profiles
-            let bundle = ImportBundle(source: source, sidebar: source.sidebar(),
-                                      history: Dictionary(uniqueKeysWithValues: profiles.map { ($0, Import.history(from: source, profile: $0)) }),
-                                      archive: Import.archive(from: source))
-            let result = browser.migrate(bundle)
-            log("imported \(result.spaces) spaces, \(result.tabs) tabs, \(result.favorites) favorites, \(result.history) history, \(result.archived) archived")
         case "reader":
             browser.toggleReader()
         case "openurl":
