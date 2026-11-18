@@ -55,7 +55,7 @@ The UI scripts need an unlocked screen. Each script in `Tests/UI` plays real key
 | `⇧⌘R` Reader · `⇧⌘P` float the video | ⇧-click a link to Peek at it |
 | `⌃Tab` back to the last tab (hold ⌃ for more) | `⌘Y` Library · `⇧⌘N` private window |
 
-Middle-click a tab to close it. Right-click a page for Inspect Element. Double-click the top of the sidebar (or the window's margin) to zoom the window, or whatever System Settings › Desktop & Dock sets a title bar's double-click to do.
+Middle-click a tab to close it. Links open as in other browsers: middle-click or ⌘-click opens a tab behind the page (add ⇧ for one in front), ⌥-click downloads, and right-click offers a new tab, a new window (a Little Ark window) or a private window. A mouse's side buttons go back and forward; ⌫ never does. Right-click a page for Inspect Element. Double-click the top of the sidebar (or the window's margin) to zoom the window, or whatever System Settings › Desktop & Dock sets a title bar's double-click to do.
 
 - **Moving over**: File › Move Over from Dia or Arc rebuilds your sidebar: Dia's spaces (the folders of its bookmarks bar, nested as they were) with their pinned tabs as favorites (asked from Dia itself, which macOS checks with you), Arc's spaces, pinned tabs, folders and favorites, plus history, archived tabs, passwords and sign-ins (cookies). Moving over again only adds what's new. With more than one Ark profile, the sheet asks which one the browser's main profile goes into, and remembers. Your other browser is left as it was.
 - **Favorites**: the icons above the pinned tabs, each space's own (as in Dia). Right-click a tab › Add to Favorites; drag icons to reorder.
@@ -72,7 +72,8 @@ Middle-click a tab to close it. Right-click a page for Inspect Element. Double-c
 - **Reader** (`⇧⌘R`, or the page icon in the address pill): the article alone, in a view where no page script runs.
 - **Floating video**: a playing video floats in picture in picture when you leave its tab (`⇧⌘P` by hand).
 - **Spaces**: swipe two fingers across the sidebar to move between them.
-- **Private windows** (`⇧⌘N`): site data kept only in memory, no history, nothing saved; closing the window leaves nothing.
+- **Private windows** (`⇧⌘N`): site data kept only in memory, no history, nothing saved; closing the window (or `⌘W` once it's empty) leaves nothing. Each private window is a session of its own.
+- **Downloads** go to your Downloads folder. A card in the window's corner shows each one's progress, then lets you open it or show it in Finder; the Downloads button keeps the list.
 - **Passkeys and security keys**, once Ark is built with Apple's entitlement (see Build and run): a site's request opens macOS's passkey sheet. Ark checks the request against the page's real origin. Passkeys in sign-in fields' autofill aren't offered.
 - **Passwords**: Ark offers to save a password when you sign in, and to fill it when you focus that site's sign-in form (it fills only when you choose). They live in your login Keychain; Settings › Passwords lists them.
 - **Site settings**: click the lock in the address pill to turn the blocker off for a site, reset its zoom (remembered per site), allow or block its camera, microphone and location, or clear its cookies and data.

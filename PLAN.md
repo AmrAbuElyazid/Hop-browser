@@ -77,6 +77,24 @@ Each item is its own commit. The screen locked overnight, so the UI scripts (Tes
 
 - [x] Sol review loop over the day's work (5 rounds: 20 findings, 19 fixed, 1 declined: unspecified SameSite stays WebKit's default rather than Lax)
 
+### Everyday browser behavior, 2026-11-18 (the user's second batch)
+- [x] Links as in other browsers: the middle button and ⌘ open a tab behind the page, ⇧ with either a tab in front, ⌥ downloads. The middle button did nothing: WebKit gives buttons as a mask (middle = 4), not AppKit's numbers
+- [x] The right-click menu says "Open Link in New Tab" for WebKit's "New Window" (a tab, behind the page), and adds "Open Link in New Window" (a Little Ark window; from a private window, another private window) and "Open Link in Private Window". Images, videos and frames say "New Tab" too
+- [x] "Download Linked File" and "Download Image" start downloads (WebKit hands them over through a delegate method Ark didn't answer, so they never began)
+- [x] A download shows a card in the window's corner: progress, then done (click to open, or show in Finder) or failed; the Dock's Downloads stack bounces. UI test runs download into their own folder
+- [x] ⌫ outside a text field no longer goes back (WebKit's default); the mouse's side buttons go back and forward
+- [x] ⌘W closes an empty private window, and closes Settings rather than a tab behind it
+- [x] Pages under a peek ignore the pointer, so nothing hovers or changes the cursor through the dimming
+
+### Page menu (roadmap, from Arc and Dia)
+WebKit's own page menu already has Back, Forward, Reload and Inspect Element. Still to add, with the shortcuts other browsers use:
+- Save As… (⌘S is the sidebar here, so the menu and File menu only): the page as a web archive or its source
+- Print… (⌘P): `printOperation(with:)` on the page's view
+- Cast… (AirPlay): WebKit plays video over AirPlay already; a whole-tab cast needs screen mirroring, so this may be a pointer to Control Center
+- Translate to English: macOS's Translation framework on the page's text, as Safari does (WebKit's own "Translate" item covers a selection only)
+- View Page Source (⌥⌘U): the original response, fetched again from the cache, in a read-only tab
+- More windows of the main kind (⌘N), as in Arc, each with its own tabs over the same spaces. "Open Link in New Window" uses Little Ark until then
+
 ### Follow-ups from review (minor)
 - Reader opened in a Little Ark window can show over the main window when that comes forward (N23)
 - [x] Sidebar controls (back/forward, site settings) read the selected tab while their actions go to an open Peek; use one target for both
