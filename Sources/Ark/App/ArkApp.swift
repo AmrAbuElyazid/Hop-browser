@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct ArkApp: App {
+    static let mainWindowSize = CGSize(width: 1280, height: 820)
     @State private var browser = Browser.load()
 
     init() {
@@ -21,7 +22,7 @@ struct ArkApp: App {
         // Links from other apps come here, never to a private or small window.
         .handlesExternalEvents(matching: ["*"])
         .windowStyle(.hiddenTitleBar)
-        .defaultSize(width: 1280, height: 820)
+        .defaultSize(Self.mainWindowSize)
         .commands { ArkCommands(main: browser) }
 
         // Opened empty, or for a link (its id in Browser.privateLinks). Not

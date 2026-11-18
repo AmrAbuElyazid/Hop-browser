@@ -1,7 +1,7 @@
 # Making and naming folders, and the hidden sidebar.
 activate
 key cmd+opt+n
-expect renaming "New Folder"
+waitfor renaming "New Folder"
 waitfor responder field:rename
 expect fieldSelection "New Folder"
 type "Projects"

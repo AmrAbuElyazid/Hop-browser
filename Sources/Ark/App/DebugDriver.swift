@@ -61,6 +61,11 @@ enum DebugDriver {
     }
 
     private static func run(_ script: String) async {
+        // Each script starts at the main window's default size. macOS keeps
+        // the size the last run left (scroll.ark makes it small), and drags
+        // are in points, so results would depend on which script ran before.
+        window?.setContentSize(ArkApp.mainWindowSize)
+        window?.center()
         for (number, raw) in script.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
             let line = raw.trimmingCharacters(in: .whitespaces)
             if line.isEmpty || line.hasPrefix("#") { continue }
