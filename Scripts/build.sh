@@ -7,14 +7,19 @@
 #   Scripts/build.sh run       debug build, then quit any running Hop and open the new one
 #   Scripts/build.sh install   optimized build, copied to ~/Applications/Hop.app and opened
 #                              (kept apart from build/, which the UI tests rebuild)
+#   Scripts/build.sh dist      optimized build signed with Developer ID, notarized by Apple
+#                              and zipped into build/Hop-<version>.zip, to open on any Mac
 #
-# ARK_SIGN_IDENTITY overrides the certificate.
+# ARK_SIGN_IDENTITY overrides the certificate. dist notarizes with the
+# credentials notarytool keeps in your Keychain as "hop-notary" (or
+# ARK_NOTARY_PROFILE); make them once with
+#   xcrun notarytool store-credentials hop-notary --apple-id <you> --team-id <team>
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 MODE="${1:-debug}"
 CONFIG=debug
-[[ "$MODE" == "release" || "$MODE" == "install" ]] && CONFIG=release
+[[ "$MODE" == "release" || "$MODE" == "install" || "$MODE" == "dist" ]] && CONFIG=release
 # Debug builds are the test builds: a separate app to macOS ("Hop Debug"),
 # with their own WebKit data and caches, so they never mix with your Hop.
 # The code calls itself Ark (its old working name); the app is Hop.
@@ -43,12 +48,14 @@ if ! icon_log=$(xcrun actool Resources/AppIcon.icon --compile "$APP/Contents/Res
 fi
 
 IDENTITY="${ARK_SIGN_IDENTITY:-Apple Development}"
+[[ "$MODE" == "dist" && -z "${ARK_SIGN_IDENTITY:-}" ]] && IDENTITY="Developer ID Application"
+# Entitlements to sign with, as plist lines.
+KEYS=""
 # Passkeys need Apple's web browser passkey entitlement, which only counts
 # with a provisioning profile that grants it. Put the profile for this bundle
 # id at ~/Library/Developer/Hop/<bundle id>.provisionprofile (or point
 # ARK_PROFILE at it); without one, Hop is built as before, passkeys off.
 PROFILE="${ARK_PROFILE:-$HOME/Library/Developer/Hop/$BUNDLE_ID.provisionprofile}"
-ENTITLEMENTS=()
 if [[ -f "$PROFILE" ]]; then
   decoded=$(mktemp)
   trap 'rm -f "$decoded"' EXIT
@@ -64,22 +71,57 @@ if [[ -f "$PROFILE" ]]; then
     # A Developer ID profile signs with Developer ID; a development one with Apple Development.
     [[ "$(read_profile ProvisionsAllDevices)" == "true" && -z "${ARK_SIGN_IDENTITY:-}" ]] && IDENTITY="Developer ID Application"
     cp "$PROFILE" "$APP/Contents/embedded.provisionprofile"
-    plist="build/Hop.entitlements"
-    cat > "$plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>com.apple.application-identifier</key><string>$TEAM.$BUNDLE_ID</string>
+    KEYS+="  <key>com.apple.application-identifier</key><string>$TEAM.$BUNDLE_ID</string>
   <key>com.apple.developer.team-identifier</key><string>$TEAM</string>
   <key>com.apple.developer.web-browser.public-key-credential</key><true/>
-</dict></plist>
-PLIST
-    ENTITLEMENTS=(--entitlements "$plist")
+"
     echo "Passkeys on: $(basename "$PROFILE")"
   fi
 fi
-codesign --force --sign "$IDENTITY" --timestamp=none ${ENTITLEMENTS[@]+"${ENTITLEMENTS[@]}"} "$APP"
+SIGN=(--force --sign "$IDENTITY")
+if [[ "$MODE" == "dist" ]]; then
+  # Notarizing needs the hardened runtime, which keeps from Hop what it
+  # doesn't claim: what pages can ask for, and asking Dia for its pinned tabs.
+  KEYS+="  <key>com.apple.security.device.camera</key><true/>
+  <key>com.apple.security.device.audio-input</key><true/>
+  <key>com.apple.security.personal-information.location</key><true/>
+  <key>com.apple.security.automation.apple-events</key><true/>
+"
+  SIGN+=(--options runtime --timestamp)
+else
+  SIGN+=(--timestamp=none)
+fi
+if [[ -n "$KEYS" ]]; then
+  plist="build/Hop.entitlements"
+  printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
+    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
+    '<plist version="1.0"><dict>' "$KEYS" '</dict></plist>' > "$plist"
+  SIGN+=(--entitlements "$plist")
+fi
+codesign "${SIGN[@]}" "$APP"
 echo "Built $APP ($CONFIG, signed with \"$IDENTITY\")"
+
+if [[ "$MODE" == "dist" ]]; then
+  ZIP="build/Hop-$VERSION.zip"
+  rm -f "$ZIP"
+  ditto -c -k --keepParent "$APP" "$ZIP"
+  echo "Sending $ZIP to Apple to notarize (a few minutes)…"
+  result=$(xcrun notarytool submit "$ZIP" --keychain-profile "${ARK_NOTARY_PROFILE:-hop-notary}" --wait --output-format json)
+  status=$(plutil -extract status raw - <<< "$result" 2>/dev/null || true)
+  if [[ "$status" != "Accepted" ]]; then
+    echo "$result" >&2
+    id=$(plutil -extract id raw - <<< "$result" 2>/dev/null || true)
+    [[ -n "$id" ]] && xcrun notarytool log "$id" --keychain-profile "${ARK_NOTARY_PROFILE:-hop-notary}" >&2
+    rm -f "$ZIP"
+    exit 1
+  fi
+  # Staple the ticket so the app opens offline too, then zip it again with it.
+  xcrun stapler staple -q "$APP"
+  rm -f "$ZIP"
+  ditto -c -k --keepParent "$APP" "$ZIP"
+  spctl --assess --type execute "$APP"
+  echo "Notarized $ZIP ($(du -h "$ZIP" | cut -f1 | tr -d ' '))"
+fi
 
 if [[ "$MODE" == "run" || "$MODE" == "install" ]]; then
   # Quit politely so Hop saves its session, then open the fresh build.

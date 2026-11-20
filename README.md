@@ -13,7 +13,15 @@ Scripts/build.sh          # build/Hop.app, signed with your Apple Development ce
 Scripts/build.sh run      # build, quit any running Hop, open the new one
 Scripts/build.sh release  # optimized build
 Scripts/build.sh install  # optimized build, copied to ~/Applications/Hop.app and opened
+Scripts/build.sh dist     # Developer ID, notarized, zipped: build/Hop-<version>.zip
 ```
+
+`dist` makes the copy for others to download: signed with your Developer ID
+certificate under the hardened runtime, notarized by Apple and stapled, so it
+opens on any Mac. It needs notarytool's credentials in your Keychain once, as
+`xcrun notarytool store-credentials hop-notary --apple-id <you> --team-id <team>`
+(with an app-specific password from account.apple.com), or name another profile
+in `ARK_NOTARY_PROFILE`.
 
 Use `install` for the copy you browse with: `build/` is rebuilt by every test run.
 
