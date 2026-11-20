@@ -14,6 +14,7 @@ Scripts/build.sh run      # build, quit any running Hop, open the new one
 Scripts/build.sh release  # optimized build
 Scripts/build.sh install  # optimized build signed like dist, copied to ~/Applications/Hop.app and opened
 Scripts/build.sh dist     # Developer ID, notarized, zipped: build/Hop-<version>.zip
+Scripts/release.sh 0.2.0  # a release, on amr.sh (see Releasing)
 ```
 
 VERSION holds the version people see (0.2.0). The build number, which updates
@@ -69,6 +70,37 @@ unpacking anything, and the new app must be signed by the same developer.
 key and a feed on this Mac: a build finds, downloads and is replaced by a newer
 one when it quits, and refuses a tampered download and an unsigned feed. It
 runs once with Apple Development signing and once signed like releases.
+
+### Releasing
+
+1. Write the notes in `Releases/<version>.md` (Markdown). They're embedded in
+   the update feed and shown when someone checks for updates by hand.
+2. `Scripts/release.sh <version> --publish`. It checks everything first (this
+   repo on main and clean, the version newer than the last, the site repo at
+   `HOP_SITE` or `~/Development/amr-sh` clean and up to date, notarizing and
+   the update key set up), runs the unit tests, commits VERSION and the notes
+   as "Release <version>", builds and notarizes, checks the download as
+   Gatekeeper would, adds it to the site's signed feed and download page,
+   commits the site, tags the release `v<version>` and pushes the site. It then
+   waits until the live feed and download match. Without `--publish` it stops
+   before pushing. A failed run can be run again; it carries on from the
+   release commit.
+3. Run the UI scripts and `Scripts/test-update.sh` before releasing anything
+   that touches what they cover; the release script doesn't (they take a while
+   and open windows).
+
+The feed keeps the newest three versions. Every copy of Hop that updates itself
+finds a release within the hour; the one in `~/Applications` is the first check
+that it works.
+
+**The update key** signs every release. Sparkle's `generate_keys --account hop`
+made it and keeps the private half in your login Keychain; its public half is
+`UPDATE_KEY` in `Scripts/build.sh`. Back it up once:
+`.build/artifacts/sparkle/Sparkle/bin/generate_keys --account hop -x <file>`,
+then keep that file somewhere safe (a password manager) and delete it. Without
+the key, no copy of Hop can be updated again: everyone would have to download
+Hop by hand. The first release on a Mac asks whether `generate_appcast` and
+`sign_update` may use the key: Always Allow.
 
 ### Testing the interface (debug builds)
 

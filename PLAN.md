@@ -106,7 +106,7 @@ WebKit's own page menu already has Back, Forward, Reload and Inspect Element. St
 ### Releases and updates, 2026-11-20
 - [x] Signed, notarized download (`Scripts/build.sh dist`) and a page for it at amr.sh/hop
 - [x] Updates with Sparkle 2: hourly checks, a signed feed, installed when Hop quits (Settings › General, Hop › Check for Updates…)
-- [x] Versions: VERSION plus a UTC build number
+- [x] Versions: VERSION plus a UTC build number; `Scripts/release.sh` cuts, notarizes, signs and publishes a release
 - [x] `Scripts/test-update.sh`: an update end to end, and refusing a tampered download or an unsigned feed
 
 ### Later
