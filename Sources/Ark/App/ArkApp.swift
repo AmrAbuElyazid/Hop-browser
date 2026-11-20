@@ -10,6 +10,8 @@ struct ArkApp: App {
         DebugSnapshot.scheduleIfAsked()
         DebugDriver.runIfAsked()
         #endif
+        // Starts checking for updates, in builds that update themselves.
+        _ = Updates.shared
     }
 
     var body: some Scene {

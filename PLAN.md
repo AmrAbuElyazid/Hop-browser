@@ -103,8 +103,13 @@ WebKit's own page menu already has Back, Forward, Reload and Inspect Element. St
 - [x] ⇧⌘P in Peek floats the tab underneath's video instead of the peek's
 - [x] A failed Keychain save closes the offer silently; keep it open with an error
 
+### Releases and updates, 2026-11-20
+- [x] Signed, notarized download (`Scripts/build.sh dist`) and a page for it at amr.sh/hop
+- [x] Updates with Sparkle 2: hourly checks, a signed feed, installed when Hop quits (Settings › General, Hop › Check for Updates…)
+- [x] Versions: VERSION plus a UTC build number
+- [x] `Scripts/test-update.sh`: an update end to end, and refusing a tampered download or an unsigned feed
+
 ### Later
-- Signed, notarized releases with an auto-updater (adapt `Updater.swift`)
 - WebKit extensions (`WKWebExtension`), only if a needed extension can't be built in
 
 ## Code adapted from Search

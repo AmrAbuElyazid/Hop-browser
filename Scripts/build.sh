@@ -5,15 +5,26 @@
 #   Scripts/build.sh           debug build
 #   Scripts/build.sh release   optimized build
 #   Scripts/build.sh run       debug build, then quit any running Hop and open the new one
-#   Scripts/build.sh install   optimized build, copied to ~/Applications/Hop.app and opened
-#                              (kept apart from build/, which the UI tests rebuild)
+#   Scripts/build.sh install   optimized build signed like dist (not notarized), copied to
+#                              ~/Applications/Hop.app and opened (kept apart from build/,
+#                              which the UI tests rebuild); it updates itself from releases
 #   Scripts/build.sh dist      optimized build signed with Developer ID, notarized by Apple
 #                              and zipped into build/Hop-<version>.zip, to open on any Mac
+#                              (Scripts/release.sh publishes one)
+#
+# Versions: VERSION holds the version people see (0.2.0). The build number,
+# which updates compare, is the build's UTC time (20261120153012), so a build
+# is newer than every build made before it.
 #
 # ARK_SIGN_IDENTITY overrides the certificate. dist notarizes with the
 # credentials notarytool keeps in your Keychain as "hop-notary" (or
 # ARK_NOTARY_PROFILE); make them once with
 #   xcrun notarytool store-credentials hop-notary --apple-id <you> --team-id <team>
+#
+# For Scripts/test-update.sh only, debug builds take ARK_VERSION and ARK_BUILD
+# (in place of VERSION and the time), ARK_UPDATE_FEED and ARK_UPDATE_KEY (a
+# test feed and its key, which turn the updater on) and ARK_HARDENED=1 (signed
+# like dist, but not notarized).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -26,16 +37,65 @@ CONFIG=debug
 if [[ "$CONFIG" == "release" ]]; then BUNDLE_ID=sh.amr.hop; NAME=Hop
 else BUNDLE_ID=sh.amr.hop.debug; NAME="Hop Debug"; fi
 
+# Where released builds look for updates, and the public half of the key
+# their updates are signed with (Sparkle's generate_keys --account hop keeps
+# the private half in your Keychain; see README › Releasing).
+UPDATE_FEED=https://amr.sh/hop/updates/appcast.xml
+UPDATE_KEY=5D6co+JM0ie2l89hsQ9TOHuBafJFkuOaJNE+pT64xr4=
+if [[ "$CONFIG" == "debug" ]]; then
+  UPDATE_FEED="${ARK_UPDATE_FEED:-}"
+  UPDATE_KEY="${ARK_UPDATE_KEY:-}"
+fi
+# Signed like the public download: Developer ID under the hardened runtime.
+HARDENED=false
+[[ "$MODE" == "dist" || "$MODE" == "install" || ( "$CONFIG" == "debug" && "${ARK_HARDENED:-}" == 1 ) ]] && HARDENED=true
+
 swift build -c "$CONFIG"
 BIN="$(swift build -c "$CONFIG" --show-bin-path)/Ark"
 
 APP=build/Hop.app
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
 cp "$BIN" "$APP/Contents/MacOS/Hop"
+# SwiftPM's binary looks for frameworks beside itself; in the app they're in Frameworks.
+install_name_tool -add_rpath @executable_path/../Frameworks "$APP/Contents/MacOS/Hop"
 VERSION="$(tr -d '[:space:]' < VERSION)"
-sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$(date +%Y%m%d%H%M)/" \
+BUILD="$(date -u +%Y%m%d%H%M%S)"
+if [[ "$CONFIG" == "debug" ]]; then
+  VERSION="${ARK_VERSION:-$VERSION}"
+  BUILD="${ARK_BUILD:-$BUILD}"
+fi
+COMMIT="$(git rev-parse --short=10 HEAD 2>/dev/null || echo unknown)"
+[[ -n "$(git status --porcelain 2>/dev/null)" ]] && COMMIT+="-dirty"
+sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$BUILD/" -e "s/__COMMIT__/$COMMIT/" \
     -e "s/__BUNDLE_ID__/$BUNDLE_ID/" -e "s/__NAME__/$NAME/" Resources/Info.plist > "$APP/Contents/Info.plist"
+if [[ -n "$UPDATE_FEED" && -n "$UPDATE_KEY" ]]; then
+  # Checks hourly; an update downloads quietly and installs when Hop quits
+  # (Updates.swift takes that over from Sparkle). Each update and the feed
+  # itself must carry the key's signature, checked before anything unpacks.
+  plist="$APP/Contents/Info.plist"
+  pb() { /usr/libexec/PlistBuddy -c "$1" "$plist" >/dev/null; }
+  pb "Add :SUFeedURL string $UPDATE_FEED"
+  pb "Add :SUPublicEDKey string $UPDATE_KEY"
+  pb "Add :SUEnableAutomaticChecks bool true"
+  pb "Add :SUAutomaticallyUpdate bool true"
+  pb "Add :SUAllowsAutomaticUpdates bool true"
+  pb "Add :SUScheduledCheckInterval integer 3600"
+  pb "Add :SUVerifyUpdateBeforeExtraction bool true"
+  pb "Add :SURequireSignedFeed bool true"
+  # A test feed on this Mac is plain http (Scripts/test-update.sh).
+  [[ "$CONFIG" == "debug" ]] && pb "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true"
+fi
+
+# Sparkle, trimmed to what Hop uses: Apple silicon only, and without its XPC
+# services (only sandboxed apps use them) or anything that's for compiling.
+FRAMEWORK="$APP/Contents/Frameworks/Sparkle.framework"
+ditto --arch arm64 "$(dirname "$BIN")/Sparkle.framework" "$FRAMEWORK"
+for part in XPCServices Headers PrivateHeaders Modules; do
+  rm -rf "${FRAMEWORK:?}/$part" "${FRAMEWORK:?}/Versions/B/$part"
+done
+# Sparkle's licence and Search's travel with the app.
+cp THIRD_PARTY_NOTICES.md "$APP/Contents/Resources/"
 # The icon is an Icon Composer document (open Resources/AppIcon.icon in Icon
 # Composer to change it). actool renders it into the asset catalog macOS 26
 # draws icons from, with an .icns beside it.
@@ -48,7 +108,7 @@ if ! icon_log=$(xcrun actool Resources/AppIcon.icon --compile "$APP/Contents/Res
 fi
 
 IDENTITY="${ARK_SIGN_IDENTITY:-Apple Development}"
-[[ "$MODE" == "dist" && -z "${ARK_SIGN_IDENTITY:-}" ]] && IDENTITY="Developer ID Application"
+[[ "$HARDENED" == true && -z "${ARK_SIGN_IDENTITY:-}" ]] && IDENTITY="Developer ID Application"
 # Entitlements to sign with, as plist lines.
 KEYS=""
 # Passkeys need Apple's web browser passkey entitlement, which only counts
@@ -79,18 +139,25 @@ if [[ -f "$PROFILE" ]]; then
   fi
 fi
 SIGN=(--force --sign "$IDENTITY")
-if [[ "$MODE" == "dist" ]]; then
-  # Notarizing needs the hardened runtime, which keeps from Hop what it
-  # doesn't claim: what pages can ask for, and asking Dia for its pinned tabs.
+if [[ "$HARDENED" == true ]]; then
+  # The hardened runtime (needed to notarize) keeps from Hop what it doesn't
+  # claim: what pages can ask for, and asking Dia for its pinned tabs.
   KEYS+="  <key>com.apple.security.device.camera</key><true/>
   <key>com.apple.security.device.audio-input</key><true/>
   <key>com.apple.security.personal-information.location</key><true/>
   <key>com.apple.security.automation.apple-events</key><true/>
 "
-  SIGN+=(--options runtime --timestamp)
-else
-  SIGN+=(--timestamp=none)
+  SIGN+=(--options runtime)
 fi
+# Only notarizing needs a secure timestamp (and the network to get one).
+if [[ "$MODE" == "dist" ]]; then SIGN+=(--timestamp); else SIGN+=(--timestamp=none); fi
+# Sparkle's helpers first, inside out, with the same identity but none of
+# Hop's entitlements: a helper claiming the passkey entitlement without a
+# profile of its own wouldn't be allowed to run, and updates would never
+# install. Never --deep.
+codesign "${SIGN[@]}" "$FRAMEWORK/Versions/B/Autoupdate"
+codesign "${SIGN[@]}" "$FRAMEWORK/Versions/B/Updater.app"
+codesign "${SIGN[@]}" "$FRAMEWORK"
 if [[ -n "$KEYS" ]]; then
   plist="build/Hop.entitlements"
   printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
@@ -99,12 +166,12 @@ if [[ -n "$KEYS" ]]; then
   SIGN+=(--entitlements "$plist")
 fi
 codesign "${SIGN[@]}" "$APP"
-echo "Built $APP ($CONFIG, signed with \"$IDENTITY\")"
+echo "Built $APP ($VERSION, build $BUILD, $CONFIG, signed with \"$IDENTITY\"${UPDATE_FEED:+, updates from $UPDATE_FEED})"
 
 if [[ "$MODE" == "dist" ]]; then
   ZIP="build/Hop-$VERSION.zip"
   rm -f "$ZIP"
-  ditto -c -k --keepParent "$APP" "$ZIP"
+  ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
   echo "Sending $ZIP to Apple to notarize (a few minutes)…"
   result=$(xcrun notarytool submit "$ZIP" --keychain-profile "${ARK_NOTARY_PROFILE:-hop-notary}" --wait --output-format json)
   status=$(plutil -extract status raw - <<< "$result" 2>/dev/null || true)
@@ -118,7 +185,7 @@ if [[ "$MODE" == "dist" ]]; then
   # Staple the ticket so the app opens offline too, then zip it again with it.
   xcrun stapler staple -q "$APP"
   rm -f "$ZIP"
-  ditto -c -k --keepParent "$APP" "$ZIP"
+  ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
   spctl --assess --type execute "$APP"
   echo "Notarized $ZIP ($(du -h "$ZIP" | cut -f1 | tr -d ' '))"
 fi

@@ -16,7 +16,7 @@
 #   expect NAME VALUE              check the state; `dump` lists every NAME
 #   waitfor NAME VALUE [SECONDS]   wait (up to 2s) for the state to become VALUE
 #   expect-has NAME TEXT           check NAME contains TEXT
-#   snapshot OUT.png | dump | labels | wait SECONDS | log TEXT | quit (as ⌘Q, saving)
+#   snapshot OUT.png | dump | show NAME | labels | wait SECONDS | log TEXT | quit (as ⌘Q, saving)
 set -uo pipefail
 cd "$(dirname "$0")/.."
 [[ $# -ge 1 ]] || { sed -n '2,20p' "$0"; exit 2; }

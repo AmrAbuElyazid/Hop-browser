@@ -12,9 +12,14 @@ Requires macOS 26 and Xcode 26 (Swift 6.2 or later).
 Scripts/build.sh          # build/Hop.app, signed with your Apple Development certificate
 Scripts/build.sh run      # build, quit any running Hop, open the new one
 Scripts/build.sh release  # optimized build
-Scripts/build.sh install  # optimized build, copied to ~/Applications/Hop.app and opened
+Scripts/build.sh install  # optimized build signed like dist, copied to ~/Applications/Hop.app and opened
 Scripts/build.sh dist     # Developer ID, notarized, zipped: build/Hop-<version>.zip
 ```
+
+VERSION holds the version people see (0.2.0). The build number, which updates
+compare, is the build's UTC time (20261120153012), so every build is newer than
+the ones before it; `HopCommit` in Info.plist says which commit it was built
+from ("-dirty" with uncommitted changes).
 
 `dist` makes the copy for others to download: signed with your Developer ID
 certificate under the hardened runtime, notarized by Apple and stapled, so it
@@ -24,6 +29,9 @@ opens on any Mac. It needs notarytool's credentials in your Keychain once, as
 in `ARK_NOTARY_PROFILE`.
 
 Use `install` for the copy you browse with: `build/` is rebuilt by every test run.
+It's signed with Developer ID under the hardened runtime, as releases are (but
+not notarized), so it updates itself from releases like everyone's copy. A
+release is installed over it only once the release is newer than the build.
 
 `ARK_SIGN_IDENTITY` picks another certificate.
 
@@ -41,6 +49,26 @@ a Developer ID profile); without one, passkeys stay off and pages get WebKit's
 own WebAuthn.
 
 Run the unit tests with `swift test` (suites run one at a time).
+
+### Updates
+
+Released builds update themselves with [Sparkle](https://sparkle-project.org)
+(2.10.1, pinned in Package.swift). The build embeds Sparkle's framework trimmed
+to what Hop uses (Apple silicon only, no XPC services: Hop isn't sandboxed) and
+signs its helpers with Hop's identity but none of Hop's entitlements. Info.plist
+gets the feed (`https://amr.sh/hop/updates/appcast.xml`) and the public update
+key; debug builds get neither, so they never update.
+
+Hop checks once an hour. A newer version downloads quietly and installs when
+Hop quits; Hop never restarts on its own (Hop › Restart to Update does it now).
+Settings › General turns checks or automatic installs off. Each update and the
+feed itself must carry the update key's signature, which Sparkle checks before
+unpacking anything, and the new app must be signed by the same developer.
+
+`Scripts/test-update.sh` tests it end to end on debug builds with a throwaway
+key and a feed on this Mac: a build finds, downloads and is replaced by a newer
+one when it quits, and refuses a tampered download and an unsigned feed. It
+runs once with Apple Development signing and once signed like releases.
 
 ### Testing the interface (debug builds)
 
@@ -107,6 +135,7 @@ Middle-click a tab to close it. Links open as in other browsers: middle-click or
 | History, one file per profile | `~/Library/Application Support/Hop/history-<profile>.json` |
 | Cookies and site data, per profile | WebKit's own store for the app |
 | Site icons | `~/Library/Caches/sh.amr.hop/favicons` |
+| Update settings, and an update waiting to install | `~/Library/Preferences/sh.amr.hop.plist` (the `SU…` keys), `~/Library/Caches/sh.amr.hop/org.sparkle-project.Sparkle` |
 
 ## What Hop connects to
 
@@ -116,6 +145,7 @@ Hop itself makes no connections beyond these. There's no telemetry, no analytics
 - **Site icons**, fetched over https from the site you're visiting (or have pinned, for pins brought over from another browser), without cookies, at most once a week per site.
 - **Your search engine**, when you search. While you type in the command bar, what you've typed is also sent to it for suggestions, without cookies; addresses with a scheme (`https://…`), local files and `localhost` aren't. Turn suggestions off in Settings › General.
 - **Apple's fraudulent-website check**, which WebKit provides, as in Safari.
+- **amr.sh, for updates** (released builds): once an hour Hop asks for `https://amr.sh/hop/updates/appcast.xml`, saying only which version it is ("Hop/0.2.0 Sparkle/2.10.1"), and downloads a newer version from there when there is one. Sparkle's system profiling is off. Turn checks off in Settings › General.
 
 The ad and tracker blocker's list is built into Hop; it downloads nothing. Imports read Arc's and Dia's files on this Mac and send nothing anywhere. Passwords stay in your Keychain.
 

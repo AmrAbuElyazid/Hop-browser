@@ -24,6 +24,7 @@ struct ArkCommands: Commands {
     }
 
     var body: some Commands {
+        CommandGroup(after: .appInfo) { UpdatesMenuItem() }
         CommandGroup(replacing: .newItem) {
             Button("New Tab") { browser.showCommandBar(.newTab) }
                 .keyboardShortcut("t")
@@ -145,6 +146,22 @@ struct ArkCommands: Commands {
             }
             Divider()
             Button("Edit Current Space…") { browser.editingSpaceID = browser.currentSpaceID }
+        }
+    }
+}
+
+/// Hop › Check for Updates…, or, once an update is waiting, a way to have it now.
+struct UpdatesMenuItem: View {
+    private let updates = Updates.shared
+
+    var body: some View {
+        if updates.isOn {
+            if let waiting = updates.waiting {
+                Button("Restart to Update to Hop \(waiting)…") { updates.restartToUpdate() }
+            } else {
+                Button("Check for Updates…") { updates.check() }
+                    .disabled(!updates.canCheck)
+            }
         }
     }
 }

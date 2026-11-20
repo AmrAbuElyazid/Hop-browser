@@ -53,6 +53,7 @@ struct GeneralSettings: View {
             Picker("Put background tabs to sleep after", selection: $browser.settings.sleepAfter) {
                 ForEach(SleepAfter.allCases) { Text($0.label).tag($0) }
             }
+            UpdatesSettings()
         }
         .formStyle(.grouped)
     }
@@ -107,5 +108,51 @@ struct ProfileRow: View {
                 .disabled(browser.profiles.count < 2)
         }
         .onAppear { name = profile.name }
+    }
+}
+
+/// Settings › General › Updates.
+struct UpdatesSettings: View {
+    @Bindable private var updates = Updates.shared
+
+    var body: some View {
+        Section("Updates") {
+            if updates.isOn {
+                Toggle(isOn: $updates.checksAutomatically) {
+                    Text("Check for updates automatically")
+                    Text("Hop looks at amr.sh once an hour. Nothing about you or your browsing is sent.")
+                }
+                Toggle(isOn: $updates.installsAutomatically) {
+                    Text("Install updates when Hop quits")
+                    Text("Otherwise Hop shows each new version and asks first.")
+                }
+                .disabled(!updates.checksAutomatically)
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Hop \(Updates.version)")
+                        Text(status).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if updates.waiting != nil {
+                        Button("Restart to Update…") { updates.restartToUpdate() }
+                    } else {
+                        Button("Check Now") { updates.check() }
+                            .disabled(!updates.canCheck)
+                    }
+                }
+            } else {
+                LabeledContent("Hop \(Updates.version)") {
+                    Text("This build doesn’t update itself (\(Updates.commit))")
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private var status: String {
+        if let waiting = updates.waiting { return "Hop \(waiting) is downloaded and installs when you quit." }
+        if let problem = updates.problem { return "Couldn’t check: \(problem)" }
+        guard let checked = updates.lastChecked else { return "Not checked yet." }
+        return "Checked \(checked.formatted(.relative(presentation: .named)))."
     }
 }
