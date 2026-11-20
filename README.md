@@ -64,12 +64,16 @@ Hop checks once an hour. A newer version downloads quietly and installs when
 Hop quits; Hop never restarts on its own (Hop › Restart to Update does it now).
 Settings › General turns checks or automatic installs off. Each update and the
 feed itself must carry the update key's signature, which Sparkle checks before
-unpacking anything, and the new app must be signed by the same developer.
+unpacking anything, and keeps requiring (Sparkle's default would accept an
+unsigned feed again after 20 days of failures). The key is the guarantee: the
+new app's code signature need only be valid. A copy run from where it was
+unzipped can't update; Hop says so once and asks to be moved to Applications.
 
 `Scripts/test-update.sh` tests it end to end on debug builds with a throwaway
 key and a feed on this Mac: a build finds, downloads and is replaced by a newer
-one when it quits, and refuses a tampered download and an unsigned feed. It
-runs once with Apple Development signing and once signed like releases.
+one when it quits, or straight away with Restart to Update, and refuses a
+tampered download and an unsigned feed (even one failing for 30 days). It runs
+once with Apple Development signing and once signed like releases.
 
 ### Releasing
 
@@ -83,8 +87,10 @@ runs once with Apple Development signing and once signed like releases.
    Gatekeeper would, adds it to the site's signed feed and download page,
    commits the site, tags the release `v<version>` and pushes the site. It then
    waits until the live feed and download match. Without `--publish` it stops
-   before pushing. A failed run can be run again; it carries on from the
-   release commit.
+   before pushing. A failed run can be run again (commit any fix first): it
+   carries on from the release commit and builds what's committed. Once a
+   release is tagged, the same command with `--publish` or `--install` only
+   publishes or installs it.
 3. Run the UI scripts and `Scripts/test-update.sh` before releasing anything
    that touches what they cover; the release script doesn't (they take a while
    and open windows).

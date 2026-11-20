@@ -23,8 +23,9 @@ cleanup() {
   [[ -n "$SERVER" ]] && kill "$SERVER" 2>/dev/null
   reset_sparkle
 }
-trap cleanup EXIT
-fail() { echo "  FAIL: $*"; echo "  (kept $WORK)"; trap - EXIT; cleanup; exit 1; }
+# build/Hop.app is left a test build with a dead feed; the next Scripts/build.sh makes a real one.
+trap 'cleanup; rm -rf build/Hop.app' EXIT
+fail() { echo "  FAIL: $*"; echo "  (kept $WORK)"; trap - EXIT; cleanup; rm -rf build/Hop.app; exit 1; }
 
 # Sparkle keeps its own state outside Hop's data folder: settings in the debug
 # app's defaults, downloads in its cache, and launchd jobs while installing.
@@ -78,32 +79,42 @@ make_feed() {
 }
 
 installed_build() { /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$WORK/app/Hop.app/Contents/Info.plist" 2>/dev/null; }
+running_from_app() { pgrep -f "$WORK/app/Hop.app/Contents/MacOS/Hop" | head -1; }
 
-# Runs the old build with a driver script; it checks, and quits if told to.
-run_old() { # name script-lines…
-  local name="$1"; shift
+# Runs the old build with a driver script, on fresh data. Sparkle's own state
+# is reset by the caller (reset_sparkle), which may then set some up.
+run_old() { # name expect-in-log script-lines…
+  local name="$1" expected="$2"; shift 2
   local data; data=$(mktemp -d "$WORK/data-$name.XXXX")
   cp -R Tests/Fixtures/. "$data/"
   printf '%s\n' "$@" > "$WORK/$name.ark"
-  reset_sparkle
+  rm -f "$WORK/$name.log"
   open -n -W --env ARK_DATA_DIR="$data" --env ARK_SCRIPT="$WORK/$name.ark" --env ARK_UPDATE_TEST=1 \
     --stdout "$WORK/$name.log" --stderr "$WORK/$name.log" "$WORK/app/Hop.app" &
   local opener=$!
   for _ in $(seq 1 360); do kill -0 "$opener" 2>/dev/null || break; sleep 0.25; done
   if kill -0 "$opener" 2>/dev/null; then
     # Only the copy started here, in this run's own folder.
-    local pid; pid=$(pgrep -f "$WORK/app/Hop.app/Contents/MacOS/Hop" | head -1)
+    local pid; pid=$(running_from_app)
     [[ -n "$pid" ]] && kill "$pid"
     fail "$name: timed out"
   fi
   grep '\[drive\]' "$WORK/$name.log" | sed 's/^.*\[drive\] /    /'
   ! grep -q '\[drive\].*FAIL' "$WORK/$name.log" || fail "$name"
+  # It ran the script to the point it should have: not a launch that failed.
+  grep -q "\[drive\] $expected" "$WORK/$name.log" || fail "$name: the run never got to “$expected”"
 }
+
+fresh_old() { rm -rf "$WORK/app"; ditto "$WORK/old" "$WORK/app"; reset_sparkle; }
+
+# Build numbers shaped like real ones (UTC time).
+OLD_BUILD=20261120000001
+NEW_BUILD=20261120000002
 
 for PASS in "${PASSES[@]}"; do
   echo "▶ $PASS"
-  build_version 0.0.2 2 "$WORK/new"
-  build_version 0.0.1 1 "$WORK/old"
+  build_version 0.0.2 "$NEW_BUILD" "$WORK/new"
+  build_version 0.0.1 "$OLD_BUILD" "$WORK/old"
   make_feed
   python3 -m http.server "$PORT" --bind 127.0.0.1 --directory "$WORK/feed" >/dev/null 2>&1 &
   SERVER=$!
@@ -111,31 +122,45 @@ for PASS in "${PASSES[@]}"; do
 
   # A download changed after it was signed is refused, and nothing changes.
   cp "$WORK/feed/Hop-0.0.2.zip" "$WORK/good.zip"
-  printf 'x' | dd of="$WORK/feed/Hop-0.0.2.zip" bs=1 seek=4000 conv=notrunc 2>/dev/null
-  rm -rf "$WORK/app"; ditto "$WORK/old" "$WORK/app"
+  python3 -c 'import sys; f=open(sys.argv[1],"r+b"); f.seek(4000); b=f.read(1)[0]; f.seek(4000); f.write(bytes([b ^ 0xFF]))' "$WORK/feed/Hop-0.0.2.zip"
+  fresh_old
   echo "  tampered download"
-  run_old tampered "call checkupdates" "wait 6" "show update" 'expect-has update "update is improperly signed"' "expect-not update ready"
-  [[ "$(installed_build)" == 1 ]] || fail "a tampered download was installed"
+  run_old tampered PASS "call checkupdates" "wait 6" "show update" 'expect-has update "update is improperly signed"' "expect-not update ready"
+  [[ "$(installed_build)" == "$OLD_BUILD" ]] || fail "a tampered download was installed"
   cp "$WORK/good.zip" "$WORK/feed/Hop-0.0.2.zip"
 
-  # A feed without its signature is refused.
+  # A feed without its signature is refused, even after failing for longer
+  # than Sparkle's default 20 days of grace.
   cp "$WORK/feed/appcast.xml" "$WORK/good.xml"
   sed -i '' '/sparkle-signatures/,$d' "$WORK/feed/appcast.xml"
   grep -q '</rss>' "$WORK/feed/appcast.xml" || echo '</rss>' >> "$WORK/feed/appcast.xml"
-  echo "  unsigned feed"
-  run_old unsigned "call checkupdates" "wait 4" "show update" 'expect-has update "feed is improperly signed"' "expect-not update ready"
-  [[ "$(installed_build)" == 1 ]] || fail "an unsigned feed's update was installed"
+  fresh_old
+  defaults write sh.amr.hop.debug SUInitialFailedFeedSigningValidationDate -date "$(date -u -v-30d '+%Y-%m-%d %H:%M:%S +0000')"
+  echo "  unsigned feed, failing for 30 days"
+  run_old unsigned PASS "call checkupdates" "wait 4" "show update" 'expect-has update "feed is improperly signed"' "expect-not update ready"
+  [[ "$(installed_build)" == "$OLD_BUILD" ]] || fail "an unsigned feed's update was installed"
   cp "$WORK/good.xml" "$WORK/feed/appcast.xml"
 
   # The real thing: found, downloaded, waiting, installed when Hop quits.
-  echo "  update"
-  run_old update "call checkupdates" 'waitfor update "ready 0.0.2" 30' "quit"
-  for _ in $(seq 1 120); do [[ "$(installed_build)" == 2 ]] && break; sleep 0.5; done
-  [[ "$(installed_build)" == 2 ]] || fail "the update wasn't installed (still build $(installed_build))"
+  fresh_old
+  echo "  update, installed on quit"
+  run_old update quitting "call checkupdates" 'waitfor update "ready 0.0.2" 30' "quit"
+  for _ in $(seq 1 120); do [[ "$(installed_build)" == "$NEW_BUILD" ]] && break; sleep 0.5; done
+  [[ "$(installed_build)" == "$NEW_BUILD" ]] || fail "the update wasn't installed (still build $(installed_build))"
   codesign --verify --deep --strict "$WORK/app/Hop.app" || fail "the installed app's signature doesn't verify"
   [[ "$(codesign -dv "$WORK/app/Hop.app" 2>&1 | grep -c 'flags=.*runtime')" == "$([[ "$PASS" == hardened ]] && echo 1 || echo 0)" ]] \
     || fail "the installed app isn't signed as this pass builds"
-  echo "    installed build 2 at the old one's place"
+  echo "    installed the new build in the old one's place"
+
+  # Restart to Update: installed straight away (this test build isn't reopened).
+  fresh_old
+  echo "  restart to update"
+  run_old restart "ok update = ready 0.0.2" "call checkupdates" 'waitfor update "ready 0.0.2" 30' "call installnow" "wait 20"
+  for _ in $(seq 1 120); do [[ "$(installed_build)" == "$NEW_BUILD" ]] && break; sleep 0.5; done
+  [[ "$(installed_build)" == "$NEW_BUILD" ]] || fail "Restart to Update didn't install (still build $(installed_build))"
+  sleep 2
+  [[ -z "$(running_from_app)" ]] || fail "the test build was reopened after updating"
+  echo "    installed straight away"
 
   kill "$SERVER" 2>/dev/null; wait "$SERVER" 2>/dev/null; SERVER=""
 done

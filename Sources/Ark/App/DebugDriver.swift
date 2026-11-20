@@ -389,6 +389,9 @@ enum DebugDriver {
         case "checkupdates":
             // A check with no window, as the hourly one is (Scripts/test-update.sh).
             Updates.shared.checkQuietly()
+        case "installnow":
+            // Restart to Update without its question (Scripts/test-update.sh).
+            Updates.shared.installNowForTest()
         case "saveas":
             // saveas webarchive|source|pdf: what Save As writes, into this run's
             // data folder, without the panel.

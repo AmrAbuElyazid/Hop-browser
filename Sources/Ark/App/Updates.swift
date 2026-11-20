@@ -7,8 +7,9 @@ import Sparkle
 /// and is installed when Hop quits: Hop never restarts on its own. Hop takes
 /// that over from Sparkle, which would otherwise interrupt with an alert once
 /// an update had waited a week. Each update, and the feed itself, must carry
-/// the signature of Hop's update key; Sparkle checks it before unpacking
-/// anything, and the new app must be signed by the same developer.
+/// the signature of Hop's update key, which Sparkle checks before unpacking
+/// anything; the key is the guarantee (the new app's code signature need only
+/// be valid).
 ///
 /// Debug builds have no feed, so the updater stays off, as it does in test
 /// runs, except in Scripts/test-update.sh's builds.
@@ -25,20 +26,15 @@ final class Updates: NSObject, SPUUpdaterDelegate {
     private(set) var waiting: String?
     /// Why the last check didn't get through, if it didn't.
     private(set) var problem: String?
-
-    /// Hourly checks (Settings › General).
-    var checksAutomatically = false {
-        didSet { controller?.updater.automaticallyChecksForUpdates = checksAutomatically }
-    }
-    /// Downloading and installing on quit without asking; off, Sparkle shows
-    /// each update and asks.
-    var installsAutomatically = false {
-        didSet { controller?.updater.automaticallyDownloadsUpdates = installsAutomatically }
-    }
+    /// Sparkle's settings, read back from it (its own update window can
+    /// change the second); change them with the setters below.
+    private(set) var checksAutomatically = false
+    private(set) var installsAutomatically = false
 
     @ObservationIgnored private var controller: SPUStandardUpdaterController?
     @ObservationIgnored private var installNow: (() -> Void)?
-    @ObservationIgnored private var watch: NSKeyValueObservation?
+    @ObservationIgnored private var watches: [NSKeyValueObservation] = []
+    @ObservationIgnored private var toldAboutTranslocation = false
 
     private override init() {
         isOn = Self.shouldStart(info: Bundle.main.infoDictionary ?? [:],
@@ -47,14 +43,14 @@ final class Updates: NSObject, SPUUpdaterDelegate {
         guard isOn else { return }
         let controller = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: self, userDriverDelegate: nil)
         self.controller = controller
-        watch = controller.updater.observe(\.canCheckForUpdates, options: [.initial, .new]) { [weak self] updater, _ in
-            let can = updater.canCheckForUpdates
-            DispatchQueue.main.async { self?.canCheck = can }
-        }
+        let updater = controller.updater
+        watches = [
+            updater.observe(\.canCheckForUpdates, options: [.new]) { [weak self] _, _ in self?.refreshSoon() },
+            updater.observe(\.automaticallyChecksForUpdates, options: [.new]) { [weak self] _, _ in self?.refreshSoon() },
+            updater.observe(\.automaticallyDownloadsUpdates, options: [.new]) { [weak self] _, _ in self?.refreshSoon() },
+        ]
         controller.startUpdater()
-        checksAutomatically = controller.updater.automaticallyChecksForUpdates
-        installsAutomatically = controller.updater.automaticallyDownloadsUpdates
-        lastChecked = controller.updater.lastUpdateCheckDate
+        refresh()
     }
 
     /// A build with a feed and a key updates itself. In debug builds, a run
@@ -64,12 +60,44 @@ final class Updates: NSObject, SPUUpdaterDelegate {
               let key = info["SUPublicEDKey"] as? String, !key.isEmpty else { return false }
         #if DEBUG
         let testRun = environment["ARK_DATA_DIR"] != nil || environment["ARK_SCRIPT"] != nil
-        if testRun && environment["ARK_UPDATE_TEST"] != "1" { return false }
+        if testRun && !updateTest(environment) { return false }
         #endif
         return true
     }
 
+    #if DEBUG
+    nonisolated private static func updateTest(_ environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
+        environment["ARK_UPDATE_TEST"] == "1"
+    }
+    #endif
+
+    /// Reads Sparkle's state back, without writing anything to it.
+    func refresh() {
+        guard let updater = controller?.updater else { return }
+        canCheck = updater.canCheckForUpdates
+        checksAutomatically = updater.automaticallyChecksForUpdates
+        installsAutomatically = updater.automaticallyDownloadsUpdates
+        lastChecked = updater.lastUpdateCheckDate
+    }
+
+    private nonisolated func refreshSoon() {
+        DispatchQueue.main.async { [weak self] in self?.refresh() }
+    }
+
     // MARK: - What people do
+
+    /// Hourly checks (Settings › General).
+    func setChecksAutomatically(_ on: Bool) {
+        controller?.updater.automaticallyChecksForUpdates = on
+        refresh()
+    }
+
+    /// Downloading and installing on quit without asking; off, Sparkle shows
+    /// each update and asks.
+    func setInstallsAutomatically(_ on: Bool) {
+        controller?.updater.automaticallyDownloadsUpdates = on
+        refresh()
+    }
 
     /// Hop › Check for Updates…: Sparkle's own window, with the notes.
     func check() {
@@ -83,15 +111,22 @@ final class Updates: NSObject, SPUUpdaterDelegate {
 
     /// Quits, installs the waiting update and opens Hop again, once asked.
     func restartToUpdate() {
-        guard let waiting, let installNow else { return }
+        guard let waiting, installNow != nil else { return }
         let alert = NSAlert()
         alert.messageText = "Restart Hop to update to \(waiting)?"
         alert.informativeText = "Your tabs and windows come back. Private windows and Little Hop windows close."
         alert.addButton(withTitle: "Restart")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        installNow()
+        installNow?()
     }
+
+    #if DEBUG
+    /// The update test's Restart to Update, without the question.
+    func installNowForTest() {
+        installNow?()
+    }
+    #endif
 
     /// "Hop 0.2.0", and the build it is.
     static var version: String {
@@ -104,7 +139,7 @@ final class Updates: NSObject, SPUUpdaterDelegate {
         Bundle.main.infoDictionary?["HopCommit"] as? String ?? "?"
     }
 
-    /// For the debug driver: off, idle, ready <version> or error <why>.
+    /// For the debug driver: off, idle, checked, ready <version> or error <why>.
     var state: String {
         if !isOn { return "off" }
         if let waiting { return "ready \(waiting)" }
@@ -123,14 +158,30 @@ final class Updates: NSObject, SPUUpdaterDelegate {
         return true
     }
 
+    /// Only once the update's driver is gone: an update that was waiting
+    /// can't be installed from here any more (a new check finds it again).
     func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: (any Error)?) {
-        lastChecked = updater.lastUpdateCheckDate
+        waiting = nil
+        installNow = nil
+        refresh()
         problem = Self.problem(in: error)
+        tellAboutTranslocation(error)
     }
 
     func updater(_ updater: SPUUpdater, didAbortWithError error: any Error) {
+        waiting = nil
+        installNow = nil
         problem = Self.problem(in: error)
+        tellAboutTranslocation(error)
     }
+
+    #if DEBUG
+    /// The update test's Restart to Update installs without opening the new
+    /// build: it would open without the test's data folder, on your real one.
+    func updaterShouldRelaunchApplication(_ updater: SPUUpdater) -> Bool {
+        !Self.updateTest()
+    }
+    #endif
 
     /// Nothing new, or a cancelled authorization, isn't a problem.
     private static func problem(in error: (any Error)?) -> String? {
@@ -140,5 +191,22 @@ final class Updates: NSObject, SPUUpdaterDelegate {
             return nil
         }
         return error.localizedDescription
+    }
+
+    /// A copy opened where it was unzipped (Downloads) runs from a hidden
+    /// copy macOS makes, which can't be updated: said once, with the way out.
+    private func tellAboutTranslocation(_ error: (any Error)?) {
+        guard let error = error as NSError?, error.domain == SUSparkleErrorDomain,
+              error.code == Int(SUError.runningTranslocated.rawValue), !toldAboutTranslocation else { return }
+        toldAboutTranslocation = true
+        #if DEBUG
+        if Self.updateTest() { return }
+        #endif
+        let alert = NSAlert()
+        alert.messageText = "Move Hop to your Applications folder to keep it up to date"
+        alert.informativeText = error.localizedRecoverySuggestion
+            ?? "Hop can’t update itself while it runs from where it was downloaded. Quit Hop, move it to Applications, and open it from there."
+        alert.addButton(withTitle: "OK")
+        alert.runModal()
     }
 }

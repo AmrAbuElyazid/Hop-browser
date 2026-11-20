@@ -113,23 +113,23 @@ struct ProfileRow: View {
 
 /// Settings › General › Updates.
 struct UpdatesSettings: View {
-    @Bindable private var updates = Updates.shared
+    private let updates = Updates.shared
 
     var body: some View {
         Section("Updates") {
             if updates.isOn {
-                Toggle(isOn: $updates.checksAutomatically) {
+                Toggle(isOn: Binding(get: { updates.checksAutomatically }, set: { updates.setChecksAutomatically($0) })) {
                     Text("Check for updates automatically")
                     Text("Hop looks at amr.sh once an hour. Nothing about you or your browsing is sent.")
                 }
-                Toggle(isOn: $updates.installsAutomatically) {
+                Toggle(isOn: Binding(get: { updates.installsAutomatically }, set: { updates.setInstallsAutomatically($0) })) {
                     Text("Install updates when Hop quits")
                     Text("Otherwise Hop shows each new version and asks first.")
                 }
                 .disabled(!updates.checksAutomatically)
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Hop \(Updates.version)")
+                        Text("Hop \(Updates.version) (\(Updates.build))")
                         Text(status).font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -141,12 +141,14 @@ struct UpdatesSettings: View {
                     }
                 }
             } else {
-                LabeledContent("Hop \(Updates.version)") {
+                LabeledContent("Hop \(Updates.version) (\(Updates.build))") {
                     Text("This build doesn’t update itself (\(Updates.commit))")
                         .foregroundStyle(.secondary)
                 }
             }
         }
+        // Sparkle's own update window can change a setting while this was closed.
+        .onAppear { updates.refresh() }
     }
 
     private var status: String {

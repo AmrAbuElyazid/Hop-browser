@@ -19,8 +19,10 @@
 #   5. adds it to the site's update feed (public/hop/updates/appcast.xml, signed)
 #      and the download page (src/data/hop.json), and commits the site;
 #   6. tags the release commit v<version>, last, so a tag means it shipped.
-# If a step fails, fix it and run the same command again: it carries on from
-# the release commit rather than making another.
+# If a step fails, fix it (committing any fix) and run the same command again:
+# it carries on from the release commit rather than making another, and
+# builds what's committed. Once tagged, the same command with --publish or
+# --install only publishes or installs that release.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -46,6 +48,7 @@ CHECK=$(mktemp -d /tmp/hop-release.XXXXXX)
 # While the site has this release's files but not its commit, a failure puts it back.
 SITE_STAGED=false
 restore_site() {
+  git -C "$SITE" reset -q -- public/hop src/data 2>/dev/null || true
   git -C "$SITE" checkout -q -- public/hop src/data 2>/dev/null || true
   git -C "$SITE" clean -qfd -- public/hop src/data 2>/dev/null || true
 }
@@ -58,31 +61,48 @@ older() { [[ "$1" != "$2" && "$(printf '%s\n%s\n' "$1" "$2" | sort -t. -k1,1n -k
 # ── 1. Checks ────────────────────────────────────────────────────────────────
 step "Checking"
 [[ "$(git rev-parse --abbrev-ref HEAD)" == main ]] || die "not on main"
-git rev-parse -q --verify "refs/tags/$TAG" >/dev/null && die "$TAG already exists: $VERSION_NEW is released"
-RESUMING=false
-if [[ "$(git log -1 --format=%s)" == "Release $VERSION_NEW" ]]; then
-  RESUMING=true
-  echo "  carrying on from the release commit $(git rev-parse --short HEAD)"
-fi
+[[ -d "$SITE/.git" ]] || die "no site repo at $SITE (set HOP_SITE)"
+[[ "$(git -C "$SITE" rev-parse --abbrev-ref HEAD)" == main ]] || die "the site repo isn't on main"
+mkdir -p build
+
+if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+  # Released already: only publishing or installing is left to do.
+  [[ "$PUBLISH" == true || "$INSTALL" == true ]] || die "$VERSION_NEW is released ($TAG)"
+  [[ -f "$UPDATES/Hop-$VERSION_NEW.zip" ]] && git -C "$SITE" log --format=%s | grep -qx "Hop $VERSION_NEW" \
+    || die "$TAG exists but the site has no commit for it"
+  [[ -z "$(git -C "$SITE" status --porcelain)" ]] || die "the site repo has uncommitted changes"
+  ALREADY=true
+  echo "  $VERSION_NEW is released; publishing or installing it"
+else
+ALREADY=false
 CURRENT="$(tr -d '[:space:]' < VERSION)"
 LAST_TAG="$(git tag --list 'v*' | sed 's/^v//' | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)"
+# Carrying on: VERSION already says it and its release commit is since the last tag.
+RESUMING=false
+if [[ "$CURRENT" == "$VERSION_NEW" ]] \
+   && git log --format=%s ${LAST_TAG:+"v$LAST_TAG..HEAD"} | grep -qx "Release $VERSION_NEW"; then
+  RESUMING=true
+  echo "  carrying on from the release commit; building $(git rev-parse --short HEAD)"
+fi
 for earlier in "$LAST_TAG" "$([[ "$RESUMING" == true ]] || echo "$CURRENT")"; do
   [[ -z "$earlier" ]] || older "$earlier" "$VERSION_NEW" || die "$VERSION_NEW isn't newer than $earlier"
 done
 [[ -s "$NOTES" ]] || die "write the release notes first, in $NOTES"
 changed="$(git status --porcelain --untracked-files=all)"
-[[ -z "$changed" || "$changed" == "?? $NOTES" || "$changed" == " M $NOTES" || "$changed" == "A  $NOTES" ]] \
-  || die "commit or put away other changes first:"$'\n'"$changed"
+if [[ "$RESUMING" == true ]]; then
+  [[ -z "$changed" ]] || die "commit or put away changes first (the build must be of a commit):"$'\n'"$changed"
+else
+  [[ -z "$changed" || "$changed" == "?? $NOTES" || "$changed" == " M $NOTES" || "$changed" == "A  $NOTES" ]] \
+    || die "commit or put away other changes first:"$'\n'"$changed"
+fi
 
-[[ -d "$SITE/.git" ]] || die "no site repo at $SITE (set HOP_SITE)"
-[[ "$(git -C "$SITE" rev-parse --abbrev-ref HEAD)" == main ]] || die "the site repo isn't on main"
 [[ -z "$(git -C "$SITE" status --porcelain)" ]] || die "the site repo has uncommitted changes"
 git -C "$SITE" pull -q --ff-only || die "couldn't bring the site repo up to date"
 # A failed run after the site's commit but before the tag: that commit has
 # an older build of this version, which a new run would rebuild.
 if [[ "$(git -C "$SITE" log -1 --format=%s)" == "Hop $VERSION_NEW" ]]; then
   if [[ "$(git -C "$SITE" rev-parse HEAD)" != "$(git -C "$SITE" rev-parse '@{upstream}' 2>/dev/null)" ]]; then
-    die "the site has an unpublished commit for $VERSION_NEW from an earlier run; drop it (git -C \"$SITE\" reset --hard @{upstream}) and run again"
+    die "the site has an unpublished commit for $VERSION_NEW from an earlier run; drop it (git -C \"$SITE\" reset --hard HEAD~1) and run again"
   fi
   die "the site already published $VERSION_NEW but $TAG is missing; tag the release commit by hand"
 fi
@@ -171,10 +191,16 @@ SITE_STAGED=false
 # ── 6. Tag ───────────────────────────────────────────────────────────────────
 git tag -a "$TAG" -m "Hop $VERSION_NEW (build $BUILD)"
 step "Released $VERSION_NEW (build $BUILD), tagged $TAG; the site's commit is ready"
+fi
+
+# What was put on the site, byte for byte.
+ZIP="$UPDATES/Hop-$VERSION_NEW.zip"
 
 if [[ "$PUBLISH" == true ]]; then
   step "Publishing"
-  git -C "$SITE" push -q origin main
+  if [[ "$(git -C "$SITE" rev-parse HEAD)" != "$(git -C "$SITE" rev-parse '@{upstream}' 2>/dev/null)" ]]; then
+    git -C "$SITE" push -q origin main
+  fi
   # Live once the site's build has deployed: the feed byte for byte, and the download.
   live=false
   for _ in $(seq 1 60); do
@@ -182,23 +208,27 @@ if [[ "$PUBLISH" == true ]]; then
        && cmp -s "$CHECK/live.xml" "$UPDATES/appcast.xml"; then live=true; break; fi
     sleep 10
   done
-  [[ "$live" == true ]] || die "the live feed didn't match after 10 minutes; check the site's deploy"
-  curl -fsS "https://amr.sh/hop/updates/Hop-$VERSION_NEW.zip" -o "$CHECK/live.zip" || die "the download isn't live"
+  [[ "$live" == true ]] || die "the live feed didn't match after 10 minutes; check the site's deploy, then run this again"
+  curl -fsS "https://amr.sh/hop/updates/Hop-$VERSION_NEW.zip?$RANDOM" -o "$CHECK/live.zip" || die "the download isn't live"
   cmp -s "$CHECK/live.zip" "$ZIP" || die "the live download isn't this build"
   echo "  live at https://amr.sh/hop"
-else
-  echo "  publish with: git -C \"$SITE\" push origin main"
+elif [[ "$ALREADY" == false ]]; then
+  echo "  publish with: Scripts/release.sh $VERSION_NEW --publish"
 fi
 
 if [[ "$INSTALL" == true ]]; then
   step "Installing in ~/Applications"
+  # An update waiting in the copy being replaced would install over it as it
+  # quits: call that off first.
+  for job in sh.amr.hop-sparkle-updater sh.amr.hop-sparkle-progress; do launchctl remove "$job" 2>/dev/null || true; done
   # Quit politely so Hop saves its session.
   osascript -e 'tell application id "sh.amr.hop" to quit' >/dev/null 2>&1 || true
   for _ in $(seq 1 50); do pgrep -qf "Applications/Hop.app/Contents/MacOS/Hop" || break; sleep 0.2; done
-  pgrep -qf "Applications/Hop.app/Contents/MacOS/Hop" && die "Hop didn't quit; quit it and run again with --install"
-  mkdir -p "$HOME/Applications"
+  pgrep -qf "Applications/Hop.app/Contents/MacOS/Hop" && die "Hop didn't quit; quit it and run this again"
+  rm -rf "$CHECK/install"; mkdir -p "$CHECK/install" "$HOME/Applications"
+  ditto -x -k "$ZIP" "$CHECK/install"
   rm -rf "$HOME/Applications/Hop.app"
-  ditto build/Hop.app "$HOME/Applications/Hop.app"
+  ditto "$CHECK/install/Hop.app" "$HOME/Applications/Hop.app"
   open "$HOME/Applications/Hop.app"
   echo "  installed; from now on it updates itself"
 fi

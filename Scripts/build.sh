@@ -83,6 +83,9 @@ if [[ -n "$UPDATE_FEED" && -n "$UPDATE_KEY" ]]; then
   pb "Add :SUScheduledCheckInterval integer 3600"
   pb "Add :SUVerifyUpdateBeforeExtraction bool true"
   pb "Add :SURequireSignedFeed bool true"
+  # And never stops requiring it: by default Sparkle accepts an unsigned feed
+  # again after 20 days of signature failures.
+  pb "Add :SUSignedFeedFailureExpirationInterval integer 0"
   # A test feed on this Mac is plain http (Scripts/test-update.sh).
   [[ "$CONFIG" == "debug" ]] && pb "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true"
 fi
@@ -191,6 +194,11 @@ if [[ "$MODE" == "dist" ]]; then
 fi
 
 if [[ "$MODE" == "run" || "$MODE" == "install" ]]; then
+  # An update waiting in the copy being replaced would install over it as
+  # it quits: call that off first (it's found again at the next check).
+  for job in "$BUNDLE_ID-sparkle-updater" "$BUNDLE_ID-sparkle-progress"; do
+    launchctl remove "$job" 2>/dev/null || true
+  done
   # Quit politely so Hop saves its session, then open the fresh build.
   osascript -e "tell application id \"$BUNDLE_ID\" to quit" >/dev/null 2>&1 || true
   for _ in $(seq 1 30); do
