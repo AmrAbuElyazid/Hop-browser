@@ -23,8 +23,10 @@
 #
 # For Scripts/test-update.sh only, debug builds take ARK_VERSION and ARK_BUILD
 # (in place of VERSION and the time), ARK_UPDATE_FEED and ARK_UPDATE_KEY (a
-# test feed and its key, which turn the updater on) and ARK_HARDENED=1 (signed
-# like dist, but not notarized).
+# test feed and its key, which turn the updater on), ARK_HARDENED=1 (signed
+# like dist, but not notarized), and ARK_RELAUNCH_DATA_DIR with
+# ARK_RELAUNCH_SCRIPT (what the build runs when Sparkle reopens it after
+# updating: a debug build opened plainly would use your real data).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -88,6 +90,10 @@ if [[ -n "$UPDATE_FEED" && -n "$UPDATE_KEY" ]]; then
   pb "Add :SUSignedFeedFailureExpirationInterval integer 0"
   # A test feed on this Mac is plain http (Scripts/test-update.sh).
   [[ "$CONFIG" == "debug" ]] && pb "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true"
+fi
+if [[ "$CONFIG" == "debug" && -n "${ARK_RELAUNCH_DATA_DIR:-}" && -n "${ARK_RELAUNCH_SCRIPT:-}" ]]; then
+  /usr/libexec/PlistBuddy -c "Add :LSEnvironment:ARK_DATA_DIR string $ARK_RELAUNCH_DATA_DIR" \
+    -c "Add :LSEnvironment:ARK_SCRIPT string $ARK_RELAUNCH_SCRIPT" "$APP/Contents/Info.plist" >/dev/null
 fi
 
 # Sparkle, trimmed to what Hop uses: Apple silicon only, and without its XPC

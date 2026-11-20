@@ -56,7 +56,10 @@ trap 'rm -rf "$CHECK"; [[ "$SITE_STAGED" == true ]] && restore_site; true' EXIT
 step() { echo "▶ $*"; }
 die() { echo "release: $*" >&2; exit 1; }
 # a < b, for versions like 0.10.2
-older() { [[ "$1" != "$2" && "$(printf '%s\n%s\n' "$1" "$2" | sort -t. -k1,1n -k2,2n -k3,3n | head -1)" == "$1" ]]; }
+older() { [[ "$1" != "$2" && "$(printf '%s\n%s\n' "$1" "$2" | sort -t. -k1,1n -k2,2n -k3,3n | sed -n 1p)" == "$1" ]]; }
+# Whether a line is in a command's output. Not `cmd | grep -q`: grep stops at
+# the match, the command dies writing to it, and pipefail makes that a failure.
+has_line() { local lines; lines="$("${@:2}")" && grep -qxF -- "$1" <<< "$lines"; }
 
 # ── 1. Checks ────────────────────────────────────────────────────────────────
 step "Checking"
@@ -68,7 +71,7 @@ mkdir -p build
 if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
   # Released already: only publishing or installing is left to do.
   [[ "$PUBLISH" == true || "$INSTALL" == true ]] || die "$VERSION_NEW is released ($TAG)"
-  [[ -f "$UPDATES/Hop-$VERSION_NEW.zip" ]] && git -C "$SITE" log --format=%s | grep -qx "Hop $VERSION_NEW" \
+  [[ -f "$UPDATES/Hop-$VERSION_NEW.zip" ]] && has_line "Hop $VERSION_NEW" git -C "$SITE" log --format=%s \
     || die "$TAG exists but the site has no commit for it"
   [[ -z "$(git -C "$SITE" status --porcelain)" ]] || die "the site repo has uncommitted changes"
   ALREADY=true
@@ -80,7 +83,7 @@ LAST_TAG="$(git tag --list 'v*' | sed 's/^v//' | sort -t. -k1,1n -k2,2n -k3,3n |
 # Carrying on: VERSION already says it and its release commit is since the last tag.
 RESUMING=false
 if [[ "$CURRENT" == "$VERSION_NEW" ]] \
-   && git log --format=%s ${LAST_TAG:+"v$LAST_TAG..HEAD"} | grep -qx "Release $VERSION_NEW"; then
+   && has_line "Release $VERSION_NEW" git log --format=%s ${LAST_TAG:+"v$LAST_TAG..HEAD"}; then
   RESUMING=true
   echo "  carrying on from the release commit; building $(git rev-parse --short HEAD)"
 fi
@@ -203,13 +206,15 @@ if [[ "$PUBLISH" == true ]]; then
   fi
   # Live once the site's build has deployed: the feed byte for byte, and the download.
   live=false
-  for _ in $(seq 1 60); do
-    if curl -fsS --compressed "https://amr.sh/hop/updates/appcast.xml?$RANDOM" -o "$CHECK/live.xml" 2>/dev/null \
-       && cmp -s "$CHECK/live.xml" "$UPDATES/appcast.xml"; then live=true; break; fi
+  deadline=$((SECONDS + 600))
+  while (( SECONDS < deadline )); do
+    if curl -fsS --compressed --connect-timeout 10 --max-time 30 "https://amr.sh/hop/updates/appcast.xml?$RANDOM" \
+         -o "$CHECK/live.xml" 2>/dev/null && cmp -s "$CHECK/live.xml" "$UPDATES/appcast.xml"; then live=true; break; fi
     sleep 10
   done
   [[ "$live" == true ]] || die "the live feed didn't match after 10 minutes; check the site's deploy, then run this again"
-  curl -fsS "https://amr.sh/hop/updates/Hop-$VERSION_NEW.zip?$RANDOM" -o "$CHECK/live.zip" || die "the download isn't live"
+  curl -fsS --connect-timeout 10 --max-time 300 "https://amr.sh/hop/updates/Hop-$VERSION_NEW.zip?$RANDOM" \
+    -o "$CHECK/live.zip" || die "the download isn't live"
   cmp -s "$CHECK/live.zip" "$ZIP" || die "the live download isn't this build"
   echo "  live at https://amr.sh/hop"
 elif [[ "$ALREADY" == false ]]; then

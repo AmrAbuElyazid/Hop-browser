@@ -57,9 +57,17 @@ PORT=$((20000 + RANDOM % 20000))
 FEED="http://127.0.0.1:$PORT/appcast.xml"
 
 # Builds one version into $2 (a folder), with the test feed and key.
-build_version() { # version build folder
+# The new build, when Sparkle reopens it after Restart to Update, runs this
+# on throwaway data of its own and quits, saving.
+RELAUNCH_DATA="$WORK/relaunch-data"
+printf '%s\n' "wait 1" "quit" > "$WORK/relaunched.ark"
+
+build_version() { # version build folder [relaunch]
+  local relaunch_data="" relaunch_script=""
+  [[ "${4:-}" == relaunch ]] && { relaunch_data="$RELAUNCH_DATA"; relaunch_script="$WORK/relaunched.ark"; }
   ARK_VERSION="$1" ARK_BUILD="$2" ARK_UPDATE_FEED="$FEED" ARK_UPDATE_KEY="$PUBLIC" \
     ARK_HARDENED=$([[ "$PASS" == hardened ]] && echo 1 || echo 0) \
+    ARK_RELAUNCH_DATA_DIR="$relaunch_data" ARK_RELAUNCH_SCRIPT="$relaunch_script" \
     Scripts/build.sh >"$WORK/build.log" 2>&1 || { cat "$WORK/build.log"; fail "build $1"; }
   rm -rf "$3"; mkdir -p "$3"
   ditto build/Hop.app "$3/Hop.app"
@@ -113,7 +121,7 @@ NEW_BUILD=20261120000002
 
 for PASS in "${PASSES[@]}"; do
   echo "▶ $PASS"
-  build_version 0.0.2 "$NEW_BUILD" "$WORK/new"
+  build_version 0.0.2 "$NEW_BUILD" "$WORK/new" relaunch
   build_version 0.0.1 "$OLD_BUILD" "$WORK/old"
   make_feed
   python3 -m http.server "$PORT" --bind 127.0.0.1 --directory "$WORK/feed" >/dev/null 2>&1 &
@@ -152,15 +160,20 @@ for PASS in "${PASSES[@]}"; do
     || fail "the installed app isn't signed as this pass builds"
   echo "    installed the new build in the old one's place"
 
-  # Restart to Update: installed straight away (this test build isn't reopened).
+  # Restart to Update: Hop quits at once, the new build goes in and is
+  # reopened (on its own throwaway data, where it saves as it quits).
   fresh_old
+  rm -rf "$RELAUNCH_DATA"
   echo "  restart to update"
-  run_old restart "ok update = ready 0.0.2" "call checkupdates" 'waitfor update "ready 0.0.2" 30' "call installnow" "wait 20"
+  run_old restart "ok update = ready 0.0.2" "call checkupdates" 'waitfor update "ready 0.0.2" 30' "call installnow" "wait 20" "log not-restarted"
+  ! grep -q '\[drive\] not-restarted' "$WORK/restart.log" || fail "Restart to Update didn't quit Hop"
   for _ in $(seq 1 120); do [[ "$(installed_build)" == "$NEW_BUILD" ]] && break; sleep 0.5; done
   [[ "$(installed_build)" == "$NEW_BUILD" ]] || fail "Restart to Update didn't install (still build $(installed_build))"
-  sleep 2
-  [[ -z "$(running_from_app)" ]] || fail "the test build was reopened after updating"
-  echo "    installed straight away"
+  for _ in $(seq 1 60); do [[ -f "$RELAUNCH_DATA/state.json" ]] && break; sleep 0.5; done
+  [[ -f "$RELAUNCH_DATA/state.json" ]] || fail "the new build wasn't reopened"
+  for _ in $(seq 1 40); do [[ -z "$(running_from_app)" ]] && break; sleep 0.25; done
+  pid=$(running_from_app); [[ -z "$pid" ]] || { kill "$pid"; fail "the reopened build didn't quit"; }
+  echo "    installed and reopened"
 
   kill "$SERVER" 2>/dev/null; wait "$SERVER" 2>/dev/null; SERVER=""
 done

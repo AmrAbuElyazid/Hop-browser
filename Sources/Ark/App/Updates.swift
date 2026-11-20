@@ -165,23 +165,15 @@ final class Updates: NSObject, SPUUpdaterDelegate {
         installNow = nil
         refresh()
         problem = Self.problem(in: error)
-        tellAboutTranslocation(error)
+        // A check by hand shows Sparkle's own alert already.
+        if updateCheck == .updatesInBackground { tellAboutTranslocation(error) }
     }
 
     func updater(_ updater: SPUUpdater, didAbortWithError error: any Error) {
         waiting = nil
         installNow = nil
         problem = Self.problem(in: error)
-        tellAboutTranslocation(error)
     }
-
-    #if DEBUG
-    /// The update test's Restart to Update installs without opening the new
-    /// build: it would open without the test's data folder, on your real one.
-    func updaterShouldRelaunchApplication(_ updater: SPUUpdater) -> Bool {
-        !Self.updateTest()
-    }
-    #endif
 
     /// Nothing new, or a cancelled authorization, isn't a problem.
     private static func problem(in error: (any Error)?) -> String? {

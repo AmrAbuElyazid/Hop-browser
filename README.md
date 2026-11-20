@@ -33,6 +33,9 @@ Use `install` for the copy you browse with: `build/` is rebuilt by every test ru
 It's signed with Developer ID under the hardened runtime, as releases are (but
 not notarized), so it updates itself from releases like everyone's copy. A
 release is installed over it only once the release is newer than the build.
+The first install signed this way is, to macOS, a different signer than an
+Apple Development build: expect it to ask once more for each saved password in
+the Keychain, and for camera, microphone, location and Dia access.
 
 `ARK_SIGN_IDENTITY` picks another certificate.
 
@@ -71,7 +74,8 @@ unzipped can't update; Hop says so once and asks to be moved to Applications.
 
 `Scripts/test-update.sh` tests it end to end on debug builds with a throwaway
 key and a feed on this Mac: a build finds, downloads and is replaced by a newer
-one when it quits, or straight away with Restart to Update, and refuses a
+one when it quits, or straight away with Restart to Update (which reopens it,
+on throwaway data of its own), and refuses a
 tampered download and an unsigned feed (even one failing for 30 days). It runs
 once with Apple Development signing and once signed like releases.
 
