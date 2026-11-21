@@ -109,6 +109,13 @@ WebKit's own page menu already has Back, Forward, Reload and Inspect Element. St
 - [x] Versions: VERSION plus a UTC build number; `Scripts/release.sh` cuts, notarizes, signs and publishes a release
 - [x] `Scripts/test-update.sh`: an update end to end, and refusing a tampered download or an unsigned feed
 
+### Bugs and polish, reported 2026-11-21 (the user's)
+- [ ] Split view: ⌘W on one half leaves the other half blank. Harden closing, moving, archiving and sleeping either half
+- [ ] Split view polish, as in Arc: drag a tab onto the page's edge to split, Open Link in Split View, a keyboard shortcut, a split per tab pair instead of one per space, the pair as one sidebar item; later three or four panes and top/bottom
+- [ ] PDFs: the viewer has no controls (page, zoom, find, download, print) and turns blurry when zoomed. Give it real controls and sharp zoom
+- [ ] PDFs: ⌃Tab doesn't switch tabs while a PDF opened from a link is in front (the PDF view takes the keys). Harden keyboard shortcuts over PDFs
+- [ ] Review leftovers: Settings says "Couldn't check:" for download and install failures too; "Checked … ago" doesn't tick while Settings is open; a UI script for the Updates section; delete public/hop/Hop-0.1.0.zip from the site
+
 ### Later
 - WebKit extensions (`WKWebExtension`), only if a needed extension can't be built in
 
