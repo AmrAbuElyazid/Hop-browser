@@ -22,8 +22,9 @@ final class Space: Identifiable {
     /// Unpinned tabs, newest first. They archive themselves after a while.
     var today: [UUID]
     var selectedTabID: UUID?
-    /// Two of its tabs shown side by side, whenever either is selected.
-    var split: SplitRecord?
+    /// Splits in this space, this window's own: whenever any member is
+    /// selected, the whole split shows side by side.
+    var splits: [SplitRecord]
     /// The tabs you've been on, most recent first, and those you opened
     /// from a link behind the page. ⌃Tab walks back through them, and
     /// closing a tab goes back to the one before; a tab you've never opened
@@ -36,7 +37,7 @@ final class Space: Identifiable {
     private func shared() { owner?.sharedPartChanged(self) }
 
     init(id: UUID = UUID(), name: String, tint: SpaceTint, profileID: UUID, favorites: [UUID] = [],
-         pinned: [PinnedNode] = [], today: [UUID] = [], selectedTabID: UUID? = nil, split: SplitRecord? = nil,
+         pinned: [PinnedNode] = [], today: [UUID] = [], selectedTabID: UUID? = nil, splits: [SplitRecord] = [],
          recent: [UUID] = [], source: String? = nil) {
         self.id = id
         self.name = name
@@ -46,7 +47,7 @@ final class Space: Identifiable {
         self.pinned = pinned
         self.today = today
         self.selectedTabID = selectedTabID
-        self.split = split
+        self.splits = splits
         self.recent = recent
         self.source = source
     }
@@ -54,12 +55,13 @@ final class Space: Identifiable {
     convenience init(record: SpaceRecord) {
         self.init(id: record.id, name: record.name, tint: record.tint, profileID: record.profileID,
                   favorites: record.favorites ?? [], pinned: record.pinned, today: record.today,
-                  selectedTabID: record.selectedTabID, split: record.split, recent: record.recent ?? [], source: record.source)
+                  selectedTabID: record.selectedTabID, splits: record.resolvedSplits, recent: record.recent ?? [], source: record.source)
     }
 
     var record: SpaceRecord {
         SpaceRecord(id: id, name: name, tint: tint, profileID: profileID,
-                    pinned: pinned, today: today, selectedTabID: selectedTabID, split: split,
+                    pinned: pinned, today: today, selectedTabID: selectedTabID,
+                    splits: splits.isEmpty ? nil : splits,
                     favorites: favorites, recent: recent, source: source)
     }
 
@@ -85,8 +87,29 @@ final class Space: Identifiable {
         if recent.count > 60 { recent.removeLast(recent.count - 60) }
     }
 
+    /// Removes `id` from any split it belongs to, collapsing splits below 2 panes.
+    func removeFromSplits(_ id: UUID) {
+        var changed = false
+        var updated: [SplitRecord] = []
+        for var split in splits {
+            guard let index = split.tabIDs.firstIndex(of: id) else {
+                updated.append(split)
+                continue
+            }
+            changed = true
+            split.tabIDs.remove(at: index)
+            if split.widths.indices.contains(index) { split.widths.remove(at: index) }
+            if split.tabIDs.count >= 2 {
+                split.widths = SplitRecord.normalizedWidths(split.widths, count: split.tabIDs.count)
+                updated.append(split)
+            }
+        }
+        if changed { splits = updated }
+    }
+
     /// Takes a tab out of every list (it's gone, or moving to another space).
     func forget(_ id: UUID) {
+        removeFromSplits(id)
         favorites.removeAll { $0 == id }
         pinned.remove(id: id)
         today.removeAll { $0 == id }

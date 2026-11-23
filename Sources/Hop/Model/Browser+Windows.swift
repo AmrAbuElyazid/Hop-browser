@@ -33,7 +33,10 @@ extension Browser {
         spaces = next
         if space(currentSpaceID) == nil {
             currentSpaceID = spaces[0].id
-            if let tab = selectedTab { wake(tab) }
+            if let tab = selectedTab {
+                wake(tab)
+                if let split = split(of: tab) { split.tabIDs.compactMap { tabs[$0] }.forEach(wake) }
+            }
         }
         receiving = false
         for id in added { receive(spaceID: id, from: source) }

@@ -79,11 +79,27 @@ final class CommandBarModel {
 /// What the command bar offers for what's been typed: the address, a search,
 /// the engine's suggestions, open tabs, history, and archived tabs.
 enum CommandSearch {
-    static func items(for model: CommandBarModel, in browser: Browser) -> [CommandItem] {
+    static func items(for model: CommandBarModel, in browser: Browser, mode: CommandBarMode = .newTab) -> [CommandItem] {
         let text = model.typed.trimmingCharacters(in: .whitespacesAndNewlines)
         let space = browser.currentSpace
+        let isSplit = mode.isSplit
+        let onScreen = browser.shownTabs(in: space)
 
         guard !text.isEmpty else {
+            if isSplit {
+                // Most recent non-visible tab first, so ⌃⇧= ↩ splits with your previous tab.
+                let candidates = space.allTabIDs.compactMap { browser.tabs[$0] }
+                    .filter { !onScreen.contains($0.id) }
+                let rank = Dictionary(space.recent.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: { a, _ in a })
+                return candidates.sorted { a, b in
+                    let ra = rank[a.id] ?? Int.max
+                    let rb = rank[b.id] ?? Int.max
+                    if ra != rb { return ra < rb }
+                    return a.lastActive > b.lastActive
+                }
+                .prefix(6)
+                .map { tabItem($0, in: browser) }
+            }
             return space.allTabIDs.compactMap { browser.tabs[$0] }
                 .filter { $0.id != space.selectedTabID }
                 .sorted { $0.lastActive > $1.lastActive }
@@ -97,12 +113,13 @@ enum CommandSearch {
         if let url = model.completedURL ?? URLInput.directURL(text) {
             goURL = url
             items.append(CommandItem(id: "go", kind: .go(url), title: URLInput.display(url),
-                                     subtitle: "Open", symbol: "globe",
+                                     subtitle: isSplit ? "Open in Split" : "Open", symbol: "globe",
                                      icon: url.host().flatMap(Favicons.cached)))
         }
         // A command named nearly in full goes first, so Return runs it; one
         // only partly typed ("new") comes after the search, so Return still searches.
-        let commands = goURL == nil ? CommandAction.matching(text, in: browser) : []
+        // Commands are omitted in .split mode since you're picking a page to split with.
+        let commands = (!isSplit && goURL == nil) ? CommandAction.matching(text, in: browser) : []
         func item(_ action: CommandAction) -> CommandItem {
             CommandItem(id: "c-" + action.rawValue, kind: .command(action), title: action.title,
                         subtitle: action.shortcut, symbol: action.symbol)
@@ -130,6 +147,7 @@ enum CommandSearch {
         }
 
         let matchingTabs = browser.tabs.values.compactMap { tab -> (BrowserTab, Double)? in
+            if isSplit && (onScreen.contains(tab.id) || tab.spaceID != space.id) { return nil }
             let score = max(Fuzzy.score(text, tab.displayTitle), Fuzzy.score(text, tab.url.map { URLInput.display($0) } ?? ""))
             return score > 0 ? (tab, score) : nil
         }
@@ -175,6 +193,8 @@ struct CommandBar: View {
     /// The current address, for ⌘L.
     let initialText: String
     @State private var model: CommandBarModel
+    /// True while ⌥ is held in `.newTab` mode (⌥↩ opens in Split View).
+    @State private var optionHeld = false
 
     init(mode: CommandBarMode, initialText: String) {
         self.mode = mode
@@ -182,8 +202,10 @@ struct CommandBar: View {
         _model = State(initialValue: CommandBarModel(typed: initialText))
     }
 
+    private var opensInSplit: Bool { mode.isSplit || (mode == .newTab && optionHeld && browser.selectedTab != nil) }
+
     var body: some View {
-        let items = CommandSearch.items(for: model, in: browser)
+        let items = CommandSearch.items(for: model, in: browser, mode: mode)
         GeometryReader { geometry in
             panel(items: items,
                   // What's left of the window below the field, so the list scrolls instead of running off it.
@@ -191,7 +213,12 @@ struct CommandBar: View {
                   // As wide as fits, up to 640 (a Little Hop window can be narrow).
                   width: min(640, max(280, geometry.size.width - 40)))
         }
+        .background(WindowEventWatch(kinds: [.flagsChanged]) { event, _ in
+            optionHeld = event.modifierFlags.contains(.option)
+            return false
+        })
         .onAppear {
+            optionHeld = NSEvent.modifierFlags.contains(.option)
             #if DEBUG
             CommandBarModel.debugCurrent = model
             #endif
@@ -200,16 +227,25 @@ struct CommandBar: View {
     }
 
     private func panel(items: [CommandItem], room: CGFloat, width: CGFloat) -> some View {
-        ZStack(alignment: .top) {
+        let symbol: String = switch mode {
+        case .editCurrent: "globe"
+        case .split: "rectangle.split.2x1"
+        case .newTab: "magnifyingglass"
+        }
+        let placeholder: String = switch mode {
+        case .split(let replacing): replacing == nil ? "Open in Split View…" : "Replace Pane With…"
+        case .newTab, .editCurrent: "Search or enter address"
+        }
+        return ZStack(alignment: .top) {
             Color.black.opacity(0.08)
                 .contentShape(Rectangle())
                 .onTapGesture { browser.commandBar = nil }
             VStack(spacing: 0) {
                 HStack(spacing: 10) {
-                    Image(systemName: mode == .editCurrent ? "globe" : "magnifyingglass")
+                    Image(systemName: symbol)
                         .font(.system(size: 16))
                         .foregroundStyle(.secondary)
-                    FocusField(name: "commandbar", text: initialText, placeholder: "Search or enter address",
+                    FocusField(name: "commandbar", text: initialText, placeholder: placeholder,
                                fontSize: 19,
                                complete: { typed in
                                    guard browser.settings.completeAddresses else { return nil }
@@ -219,7 +255,7 @@ struct CommandBar: View {
                                },
                                onChange: { typed, completed in model.update(typed: typed, completed: completed, browser: browser) },
                                // Keys typed fast can arrive before a redraw, so they read the results afresh.
-                               onCommand: { selector in handle(selector, items: CommandSearch.items(for: model, in: browser)) })
+                               onCommand: { selector in handle(selector, items: CommandSearch.items(for: model, in: browser, mode: mode)) })
                         .testLabel("commandfield")
                 }
                 .padding(.horizontal, 16)
@@ -231,9 +267,9 @@ struct CommandBar: View {
                             VStack(spacing: 2) {
                                 let selection = model.selection(in: items)
                                 ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                                    CommandRow(item: item, selected: index == selection)
+                                    CommandRow(item: item, selected: index == selection, splitHint: opensInSplit)
                                         .id(item.id)
-                                        .onTapGesture { run(item) }
+                                        .onTapGesture { run(item, asSplit: opensInSplit) }
                                 }
                             }
                             .padding(6)
@@ -259,8 +295,12 @@ struct CommandBar: View {
             move(1, in: items)
         case #selector(NSResponder.moveUp(_:)):
             move(-1, in: items)
-        case #selector(NSResponder.insertNewline(_:)):
-            if items.indices.contains(model.selection(in: items)) { run(items[model.selection(in: items)]) }
+        case #selector(NSResponder.insertNewline(_:)),
+             #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)):
+            if items.indices.contains(model.selection(in: items)) {
+                let split = mode.isSplit || (mode == .newTab && NSEvent.modifierFlags.contains(.option) && browser.selectedTab != nil)
+                run(items[model.selection(in: items)], asSplit: split)
+            }
         case #selector(NSResponder.cancelOperation(_:)):
             browser.commandBar = nil
         default:
@@ -275,23 +315,37 @@ struct CommandBar: View {
         model.selectedID = items[(current + step + items.count) % items.count].id
     }
 
-    private func run(_ item: CommandItem) {
+    private func run(_ item: CommandItem, asSplit: Bool = false) {
         // From a Little Hop window, anything opening or choosing a tab of the
         // main window brings that window forward, where it happens.
         let opensInMain: Bool = switch item.kind {
         case .tab, .archived: true
-        case .go, .search, .suggestion, .history: mode == .newTab
+        case .go, .search, .suggestion, .history: mode != .editCurrent
         case .command: false
         }
         if browser.activeLittleID != nil, opensInMain { openWindow(id: "main") }
+        let replacing: UUID? = if case .split(let id) = mode { id } else { nil }
+        let effectiveMode: CommandBarMode = asSplit && !mode.isSplit ? .split() : mode
         switch item.kind {
         case .go(let url), .search(let url), .suggestion(let url), .history(let url):
-            browser.open(url, mode: mode)
+            browser.open(url, mode: effectiveMode)
         case .tab(let tab):
             browser.commandBar = nil
-            browser.select(tab)
+            if effectiveMode.isSplit, tab.spaceID == browser.currentSpaceID, browser.selectedTab != nil {
+                let placement: SplitPlacement = replacing.map { .replace($0) } ?? .trailing
+                browser.openInSplit(tab, placement: placement, focusIncoming: true)
+            } else {
+                browser.select(tab)
+            }
         case .archived(let archived):
-            browser.restore(archived)
+            if effectiveMode.isSplit, browser.selectedTab != nil {
+                browser.archive.removeAll { $0.id == archived.id }
+                browser.commandBar = nil
+                let placement: SplitPlacement = replacing.map { .replace($0) } ?? .trailing
+                browser.openNewTabInSplit(archived.url, placement: placement)
+            } else {
+                browser.restore(archived)
+            }
         case .command(let action):
             browser.commandBar = nil
             perform(action)
@@ -315,7 +369,9 @@ struct CommandBar: View {
         case .translate: browser.toggleTranslation()
         case .viewSource: browser.toggleSource()
         case .floatVideo: browser.toggleFloatingVideo()
-        case .closeSplit: browser.closeSplit()
+        case .openSplit: browser.showCommandBar(.split())
+        case .separateSplit: browser.separateSplit()
+        case .swapPanes: browser.swapPanes()
         case .reopenClosed: browser.reopenClosed()
         case .clearToday: browser.clearToday()
         case .moveOver: browser.importing = true
@@ -328,6 +384,7 @@ struct CommandBar: View {
 struct CommandRow: View {
     let item: CommandItem
     let selected: Bool
+    var splitHint = false
 
     var body: some View {
         HStack(spacing: 10) {
@@ -361,12 +418,18 @@ struct CommandRow: View {
     }
 
     private var hint: String {
+        if splitHint {
+            switch item.kind {
+            case .command: return "Run"
+            default: return "Split"
+            }
+        }
         switch item.kind {
-        case .tab: "Switch to Tab"
-        case .command: "Run"
-        case .archived: "Reopen"
-        case .suggestion: "Search"
-        default: "↩"
+        case .tab: return "Switch to Tab"
+        case .command: return "Run"
+        case .archived: return "Reopen"
+        case .suggestion: return "Search"
+        default: return "↩"
         }
     }
 }

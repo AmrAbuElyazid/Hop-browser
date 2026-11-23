@@ -15,7 +15,7 @@ extension AllTests {
             #expect(LinkClick(buttons: 1, flags: .command) == .backgroundTab)
             #expect(LinkClick(buttons: 1, flags: [.command, .shift]) == .foregroundTab)
             #expect(LinkClick(buttons: 4, flags: .shift) == .foregroundTab)
-            #expect(LinkClick(buttons: 1, flags: .option) == .download)
+            #expect(LinkClick(buttons: 1, flags: .option) == .split)
             #expect(LinkClick(buttons: 1, flags: [.command, .option]) == .backgroundTab)
             #expect(LinkClick(buttons: 1, flags: .shift) == .peek)
             // The Enter key on a link, and the right button (which opens the menu instead).
@@ -46,13 +46,13 @@ extension AllTests {
             let menu = webKitMenu()
             PageView.arrange(menu, target: nil, offersPrivate: true)
             #expect(menu.items.map(\.title) == [
-                "Open Link", "Open Link in New Tab", "Open Link in New Window", "Open Link in Private Window",
+                "Open Link", "Open Link in New Tab", "Open Link in Split View", "Open Link in New Window", "Open Link in Private Window",
                 "Download Linked File", "", "Open Image in New Tab", "Copy Image",
             ])
             let kinds = menu.items.compactMap { ($0.representedObject as? PageView.Choice)?.kind }
-            #expect(kinds == [.backgroundTab, .window, .privateWindow, .backgroundTab])
+            #expect(kinds == [.backgroundTab, .split, .window, .privateWindow, .backgroundTab])
             // Each still opens through WebKit's own item, for the link it was made for.
-            let choice = menu.items[2].representedObject as? PageView.Choice
+            let choice = menu.items[3].representedObject as? PageView.Choice
             #expect(choice?.original.identifier?.rawValue == "WKMenuItemIdentifierOpenLinkInNewWindow")
 
             // A private window's page has no "Private Window" of its own.

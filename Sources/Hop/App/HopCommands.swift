@@ -86,8 +86,6 @@ struct HopCommands: Commands {
                 .keyboardShortcut("r", modifiers: [.command, .shift])
             Button(browser.translationTitle) { browser.toggleTranslation() }
                 .disabled(browser.pageTab?.webView == nil || browser.pageTab?.pdfName != nil)
-            Button("Close Split View") { browser.closeSplit() }
-                .disabled(browser.visibleSplit == nil)
             Button("Float Video") { browser.toggleFloatingVideo() }
                 .keyboardShortcut("p", modifiers: [.command, .shift])
             Button("Actual Size") { browser.zoom(to: 1) }
@@ -130,6 +128,33 @@ struct HopCommands: Commands {
                 .keyboardShortcut("]", modifiers: [.command, .shift])
             Button("Previous Tab") { browser.selectAdjacent(-1) }
                 .keyboardShortcut("[", modifiers: [.command, .shift])
+            Divider()
+            Menu("Split View") {
+                Button("Open in Split View…") { browser.showCommandBar(.split()) }
+                    .keyboardShortcut("=", modifiers: [.control, .shift])
+                    .disabled(browser.selectedTab == nil || browser.activeLittleID != nil)
+                Button("Separate Tabs") { browser.separateSplit() }
+                    .keyboardShortcut("-", modifiers: [.control, .shift])
+                    .disabled(browser.visibleSplit == nil)
+                Button("Swap Panes") { browser.swapPanes() }
+                    .keyboardShortcut("\\", modifiers: [.control, .shift])
+                    .disabled(browser.visibleSplit == nil)
+                Divider()
+                Button("Focus Previous Pane") { browser.focusAdjacentPane(-1) }
+                    .keyboardShortcut("[", modifiers: [.control, .shift])
+                    .disabled(browser.visibleSplit == nil)
+                Button("Focus Next Pane") { browser.focusAdjacentPane(1) }
+                    .keyboardShortcut("]", modifiers: [.control, .shift])
+                    .disabled(browser.visibleSplit == nil)
+                ForEach(1...SplitRecord.maxPanes, id: \.self) { n in
+                    Button("Focus Pane \(n)") { browser.focusPane(number: n) }
+                        .keyboardShortcut(KeyEquivalent(Character(String(n))), modifiers: [.control, .shift])
+                        .disabled((browser.visibleSplit?.tabs.count ?? 0) < n)
+                }
+                Divider()
+                Button("Equalize Panes") { browser.equalizeSplit() }
+                    .disabled(browser.visibleSplit == nil)
+            }
             Divider()
             ForEach(1...9, id: \.self) { n in
                 Button(n == 9 ? "Last Tab" : "Tab \(n)") { browser.selectTab(number: n) }

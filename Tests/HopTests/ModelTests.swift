@@ -284,6 +284,210 @@ extension AllTests {
             browser.close(b)
             #expect(browser.selectedTab === a)
         }
+
+        @Test func legacyAndModernSplitPersistence() throws {
+            let browser = Scratch.browser()
+            let a = browser.newTab(URL(string: "https://a.example/")!)
+            let b = browser.newTab(URL(string: "https://b.example/")!)
+            let c = browser.newTab(URL(string: "https://c.example/")!)
+            let d = browser.newTab(URL(string: "https://d.example/")!)
+            browser.select(a)
+            browser.openInSplit(b, placement: .trailing, focusIncoming: false)
+            browser.setSplitFraction(0.35)
+            browser.select(c)
+            browser.openInSplit(d, placement: .trailing, focusIncoming: true)
+            browser.saveNow()
+
+            // Reload preserves both splits in the same space and their widths.
+            let reloaded = Browser.load()
+            #expect(reloaded.currentSpace.splits.count == 2)
+            #expect(reloaded.visibleSplit?.tabs.map(\.id) == [c.id, d.id])
+            let ab = try #require(reloaded.currentSpace.splits.first { $0.tabIDs == [a.id, b.id] })
+            #expect(abs(ab.fraction - 0.35) < 0.001)
+
+            // Simulate a real 0.2.3 state.json with legacy `split` + `fraction` and no `splits` or `id`.
+            var top = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: Store.stateURL)) as? [String: Any])
+            var spaces = try #require(top["spaces"] as? [[String: Any]])
+            spaces[0]["splits"] = nil
+            spaces[0]["split"] = ["tabIDs": [a.id.uuidString, b.id.uuidString], "fraction": 0.65]
+            spaces[0]["selectedTabID"] = a.id.uuidString
+            top["spaces"] = spaces
+            try JSONSerialization.data(withJSONObject: top).write(to: Store.stateURL)
+
+            let migrated = Browser.load()
+            #expect(migrated.currentSpace.splits.count == 1)
+            #expect(migrated.visibleSplit?.tabs.map(\.id) == [a.id, b.id])
+            #expect(abs((migrated.visibleSplit?.fraction ?? 0) - 0.65) < 0.001)
+
+            // Re-saving writes `splits` with `widths` and omits legacy `split`.
+            migrated.saveNow()
+            let saved = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: Store.stateURL)) as? [String: Any])
+            let savedSpaces = try #require(saved["spaces"] as? [[String: Any]])
+            #expect(savedSpaces[0]["split"] == nil)
+            #expect((savedSpaces[0]["splits"] as? [[String: Any]])?.count == 1)
+        }
+
+        @Test func threePanesInsertReplaceSeparateAndSwap() throws {
+            let browser = Scratch.browser()
+            let a = browser.newTab(URL(string: "https://a.example/")!)
+            let b = browser.newTab(URL(string: "https://b.example/")!)
+            let c = browser.newTab(URL(string: "https://c.example/")!)
+            let d = browser.newTab(URL(string: "https://d.example/")!)
+            browser.select(a)
+            browser.openInSplit(b, placement: .trailing, focusIncoming: true)
+            #expect(browser.visibleSplit?.tabs.map(\.id) == [a.id, b.id])
+            #expect(browser.selectedTab === b)
+
+            // Adding a 3rd pane expands 2 → 3 panes beside the focused pane.
+            browser.openInSplit(c, placement: .trailing, focusIncoming: true)
+            #expect(browser.visibleSplit?.tabs.map(\.id) == [a.id, b.id, c.id])
+            #expect(browser.visibleSplit?.focusedIndex == 2)
+
+            // Full (3 panes): adding a 4th replaces the least-recently-focused unfocused pane (a), keeping c focused.
+            browser.openInSplit(d, placement: .trailing, focusIncoming: true)
+            #expect(browser.visibleSplit?.tabs.count == 3)
+            #expect(browser.visibleSplit?.tabs.map(\.id).contains(c.id) == true)
+            #expect(browser.visibleSplit?.tabs.map(\.id).contains(d.id) == true)
+            #expect(browser.visibleSplit?.tabs.map(\.id).contains(a.id) == false)
+
+            // Focus cycling and numbering.
+            browser.focusPane(number: 1)
+            #expect(browser.visibleSplit?.focusedIndex == 0)
+            browser.focusAdjacentPane(-1)
+            #expect(browser.visibleSplit?.focusedIndex == 2)
+
+            // Swap and move.
+            let beforeSwap = try #require(browser.visibleSplit?.tabs.map(\.id))
+            browser.swapPanes()
+            let afterSwap = try #require(browser.visibleSplit?.tabs.map(\.id))
+            #expect(afterSwap != beforeSwap)
+
+            // Separating one pane shrinks 3 → 2 instead of dissolving.
+            browser.separatePane(d)
+            #expect(browser.visibleSplit?.tabs.count == 2 || browser.currentSpace.splits.count == 1)
+            #expect(browser.tabs[d.id] != nil)
+            // Separating the split dissolves it, keeping all tabs.
+            browser.select(b)
+            browser.separateSplit()
+            #expect(browser.currentSpace.splits.isEmpty)
+            #expect(browser.selectedTab === b)
+        }
+
+        @Test func pinnedSplitCmdWUnloadsAndKeepsSplit() throws {
+            let browser = Scratch.browser()
+            let other = browser.newTab(URL(string: "https://other.example/")!)
+            let a = browser.newTab(URL(string: "https://a.example/")!)
+            let b = browser.newTab(URL(string: "https://b.example/")!)
+            browser.togglePin(a)
+            browser.togglePin(b)
+            browser.select(other)
+            browser.select(a)
+            browser.openInSplit(b, placement: .trailing, focusIncoming: true)
+            #expect(browser.visibleSplit != nil)
+            #expect(a.isAwake && b.isAwake)
+
+            // ⌘W on an all-pinned split unloads both members, keeps them paired, and goes back to `other`.
+            browser.closeSelected()
+            #expect(!a.isAwake && !b.isAwake)
+            #expect(browser.currentSpace.splits.count == 1)
+            #expect(browser.selectedTab === other)
+
+            // Returning to either wakes both back into the split.
+            browser.select(a)
+            #expect(browser.visibleSplit?.tabs.map(\.id) == [a.id, b.id])
+            #expect(a.isAwake && b.isAwake)
+        }
+
+        @Test func reopenClosedReturnsTabToItsSplit() {
+            let browser = Scratch.browser()
+            let a = browser.newTab(URL(string: "https://a.example/")!)
+            let b = browser.newTab(URL(string: "https://b.example/")!)
+            browser.select(a)
+            browser.openInSplit(b, placement: .trailing, focusIncoming: true)
+            browser.close(b)
+            #expect(browser.visibleSplit == nil)
+            #expect(browser.selectedTab === a)
+
+            // ⇧⌘T puts the closed tab right back into a split beside a.
+            browser.reopenClosed()
+            #expect(browser.visibleSplit?.tabs.count == 2)
+            #expect(browser.visibleSplit?.tabs[0] === a)
+            #expect(browser.visibleSplit?.tabs[1].url == URL(string: "https://b.example/"))
+        }
+
+        @Test func mixedSplitHostSidebarOrderSwitcherAndPinToggle() {
+            let browser = Scratch.browser()
+            let pinned = browser.newTab(URL(string: "https://pinned.example/")!)
+            browser.togglePin(pinned)
+            let today1 = browser.newTab(URL(string: "https://t1.example/")!)
+            let today2 = browser.newTab(URL(string: "https://t2.example/")!)
+            browser.select(pinned)
+            browser.openInSplit(today1, placement: .trailing, focusIncoming: true)
+
+            let split = browser.currentSpace.splits[0]
+            // Mixed Pinned+Today hosts at the pinned tab's position (borrowing Today).
+            #expect(browser.hostTabID(of: split, in: browser.currentSpace) == pinned.id)
+            // Sidebar order collapses the split to 1 stop at Pinned's slot (before today2).
+            let order = browser.sidebarOrder(in: browser.currentSpace)
+            #expect(order.count == 2)
+            #expect(order[0] === today1)   // preferred (most recently focused) member of the split
+            #expect(order[1] === today2)
+
+            // ⌃Tab collapses the split to one entry, so one ⌃Tab reaches today2 instead of bouncing inside the split.
+            browser.select(today2)
+            browser.select(today1)
+            #expect(browser.switcherEntries.map(\.id) == [today1.id, today2.id])
+
+            // ⌘D on a mixed split pins the unpinned member too; ⌘D again unpins both.
+            browser.togglePinSelected()
+            #expect(browser.isAllPinned(split, in: browser.currentSpace))
+            browser.togglePinSelected()
+            #expect(!browser.isAllPinned(split, in: browser.currentSpace))
+            #expect(!pinned.isPinned && !today1.isPinned)
+        }
+
+        @Test func splitCommandSearchPrioritizesPreviousNonVisibleTab() {
+            let browser = Scratch.browser()
+            let a = browser.newTab(URL(string: "https://a.example/")!)
+            let b = browser.newTab(URL(string: "https://b.example/")!)
+            let c = browser.newTab(URL(string: "https://c.example/")!)
+            browser.select(a)
+            browser.select(b)
+            browser.select(c)
+
+            let items = CommandSearch.items(for: CommandBarModel(typed: ""), in: browser, mode: .split())
+            // Most recent non-visible tab (b) comes first, so ⌃⇧= ↩ splits with previous tab.
+            if case .tab(let first)? = items.first?.kind {
+                #expect(first === b)
+            } else {
+                Issue.record("expected tab item first in split command bar")
+            }
+            // Commands are omitted in .split mode.
+            let typed = CommandSearch.items(for: CommandBarModel(typed: "library"), in: browser, mode: .split())
+            #expect(!typed.contains { if case .command = $0.kind { true } else { false } })
+        }
+
+        @Test func validationRepairsCorruptSplitsOnLoad() throws {
+            let browser = Scratch.browser()
+            let a = browser.newTab(URL(string: "https://a.example/")!)
+            let b = browser.newTab(URL(string: "https://b.example/")!)
+            let c = browser.newTab(URL(string: "https://c.example/")!)
+            browser.saveNow()
+
+            var top = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: Store.stateURL)) as? [String: Any])
+            var spaces = try #require(top["spaces"] as? [[String: Any]])
+            spaces[0]["splits"] = [
+                ["tabIDs": [a.id.uuidString, b.id.uuidString, UUID().uuidString], "widths": [0.0, -1.0, 2.0]],
+                ["tabIDs": [b.id.uuidString, c.id.uuidString], "widths": [0.5, 0.5]],  // b already claimed
+            ]
+            top["spaces"] = spaces
+            try JSONSerialization.data(withJSONObject: top).write(to: Store.stateURL)
+
+            let reloaded = Browser.load()
+            #expect(reloaded.currentSpace.splits.count == 1)
+            #expect(reloaded.currentSpace.splits[0].tabIDs == [a.id, b.id])
+            #expect(reloaded.currentSpace.splits[0].widths == [0.5, 0.5])
+        }
     }
 
     @MainActor @Suite(.serialized) struct KeyboardTests {

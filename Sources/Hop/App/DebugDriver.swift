@@ -529,11 +529,37 @@ enum DebugDriver {
                   let privateBrowser = Browser.debugPrivate else { throw Failure("no private window, or no URL") }
             privateBrowser.newTab(url)
         case "split":
-            // split A B: select A, then split it with B.
-            guard args.count == 2, let a = browser.debugTab(args[0]),
-                  let b = browser.debugTab(args[1]) else { throw Failure("split A B") }
+            // split A B [C]: select A, then split it with B (and optional C).
+            guard args.count >= 2, let a = browser.debugTab(args[0]),
+                  let b = browser.debugTab(args[1]) else { throw Failure("split A B [C]") }
             browser.select(a)
             browser.splitWithCurrent(b)
+            if args.count >= 3, let c = browser.debugTab(args[2]) {
+                browser.openInSplit(c, beside: b, placement: .trailing, focusIncoming: false)
+            }
+        case "splitright":
+            guard let target = args.first, let tab = browser.debugTab(target) else { throw Failure("splitright TAB") }
+            browser.openInSplit(tab, placement: .trailing, focusIncoming: true)
+        case "splitleft":
+            guard let target = args.first, let tab = browser.debugTab(target) else { throw Failure("splitleft TAB") }
+            browser.openInSplit(tab, placement: .leading, focusIncoming: true)
+        case "separate":
+            if let target = args.first, let tab = browser.debugTab(target) {
+                browser.separatePane(tab)
+            } else {
+                browser.separateSplit()
+            }
+        case "swap":
+            browser.swapPanes()
+        case "focuspane":
+            guard let n = args.first.flatMap(Int.init) else { throw Failure("focuspane N") }
+            browser.focusPane(number: n)
+        case "replacepane":
+            guard args.count == 2, let a = browser.debugTab(args[0]),
+                  let b = browser.debugTab(args[1]) else { throw Failure("replacepane OLD NEW") }
+            browser.replacePane(a, with: b)
+        case "equalize":
+            browser.equalizeSplit()
         case "space":
             guard let name = args.first, let space = browser.spaces.first(where: { $0.name == name }) else { throw Failure("no space \(args)") }
             browser.switchToSpace(space)
@@ -652,7 +678,7 @@ enum DebugDriver {
         out["renaming"] = browser.renamingFolderID.flatMap { id in space.pinned.folders.first { $0.id == id }?.folder.name } ?? "none"
         out["commandBar"] = browser.commandBar.map { "\($0)" } ?? "none"
         if let model = CommandBarModel.debugCurrent {
-            let items = CommandSearch.items(for: model, in: browser)
+            let items = CommandSearch.items(for: model, in: browser, mode: browser.commandBar ?? .newTab)
             out["commandItems"] = items.map(\.title).joined(separator: " | ")
             out["commandSelection"] = "\(model.selection(in: items))"
         }
@@ -708,7 +734,18 @@ enum DebugDriver {
             while let v = view, chain.count < 6 { chain.append("\(type(of: v))\(v.window == nil ? "(no window)" : "")"); view = v.superview }
             return chain.joined(separator: " < ")
         } ?? "no page"
-        out["split"] = browser.visibleSplit.map { "\($0.first.displayTitle) | \($0.second.displayTitle) @ \(String(format: "%.2f", $0.fraction))" } ?? "none"
+        out["split"] = browser.visibleSplit.map { split in
+            let names = split.tabs.map(\.displayTitle).joined(separator: " | ")
+            if split.tabs.count == 2 {
+                return "\(names) @ \(String(format: "%.2f", split.fraction))"
+            }
+            let widths = split.widths.map { String(format: "%.2f", $0) }.joined(separator: ", ")
+            return "\(names) @ \(widths)"
+        } ?? "none"
+        out["splits"] = browser.currentSpace.splits.map { s in
+            s.tabIDs.compactMap { browser.tabs[$0]?.displayTitle }.joined(separator: "+")
+        }.joined(separator: " | ")
+        out["focusedPane"] = browser.visibleSplit.map { "\($0.focusedIndex + 1)" } ?? "none"
         out["readerAvailable"] = "\(browser.selectedTab?.readerAvailable ?? false)"
         out["reader"] = browser.reader.map { "\($0.title) | \($0.site) | \($0.byline)" } ?? "none"
         out["readerHTML"] = browser.reader?.html.replacingOccurrences(of: "\n", with: " ") ?? ""

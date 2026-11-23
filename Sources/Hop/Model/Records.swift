@@ -55,11 +55,54 @@ nonisolated struct TabRecord: Codable, Sendable {
     var interactionState: Data?
 }
 
-/// Two tabs of a space shown side by side.
-nonisolated struct SplitRecord: Codable, Equatable, Sendable {
+/// Two or more tabs of a space shown side by side (up to `maxPanes`).
+nonisolated struct SplitRecord: Codable, Equatable, Sendable, Identifiable {
+    static let maxPanes = 3
+
+    var id: UUID
+    /// Panes in display order, leading → trailing (2...maxPanes).
     var tabIDs: [UUID]
-    /// How much of the width the first one has.
-    var fraction: Double = 0.5
+    /// Fraction of available width for each pane; matches `tabIDs.count` and sums to 1.
+    var widths: [Double]
+
+    /// Leading pane's width, convenient for 2-pane splits.
+    var fraction: Double { widths.first ?? 0.5 }
+
+    init(id: UUID = UUID(), tabIDs: [UUID], widths: [Double]? = nil) {
+        self.id = id
+        self.tabIDs = tabIDs
+        self.widths = Self.normalizedWidths(widths, count: tabIDs.count)
+    }
+
+    static func normalizedWidths(_ widths: [Double]?, count: Int) -> [Double] {
+        guard count > 0 else { return [] }
+        let equal = Array(repeating: 1.0 / Double(count), count: count)
+        guard let widths, widths.count == count, widths.allSatisfy({ $0.isFinite && $0 > 0 }) else { return equal }
+        let sum = widths.reduce(0, +)
+        guard sum > 0 else { return equal }
+        let minWidth = min(0.2, 0.5 / Double(count))
+        let clamped = widths.map { max(minWidth, $0 / sum) }
+        let total = clamped.reduce(0, +)
+        return clamped.map { $0 / total }
+    }
+
+    enum CodingKeys: String, CodingKey { case id, tabIDs, widths }
+    private enum LegacyKeys: String, CodingKey { case fraction }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let legacy = try decoder.container(keyedBy: LegacyKeys.self)
+        id = (try? c.decode(UUID.self, forKey: .id)) ?? UUID()
+        tabIDs = (try? c.decode([UUID].self, forKey: .tabIDs)) ?? []
+        if let decoded = try? c.decode([Double].self, forKey: .widths), decoded.count == tabIDs.count {
+            widths = Self.normalizedWidths(decoded, count: tabIDs.count)
+        } else if tabIDs.count == 2, let f = try? legacy.decode(Double.self, forKey: .fraction), f.isFinite {
+            let clamped = min(0.8, max(0.2, f))
+            widths = [clamped, 1 - clamped]
+        } else {
+            widths = Self.normalizedWidths(nil, count: tabIDs.count)
+        }
+    }
 }
 
 nonisolated struct SpaceRecord: Codable, Sendable {
@@ -70,13 +113,20 @@ nonisolated struct SpaceRecord: Codable, Sendable {
     var pinned: [PinnedNode]
     var today: [UUID]
     var selectedTabID: UUID?
-    var split: SplitRecord?
+    /// Legacy single split from 0.2.x files; read as a fallback, never written now.
+    var split: SplitRecord? = nil
+    /// Multiple splits in this space, this window's own.
+    var splits: [SplitRecord]? = nil
     /// The space's own favorites (older files kept them per profile; see Snapshot).
     var favorites: [UUID]? = nil
     /// Tabs you've been on, most recent first.
     var recent: [UUID]? = nil
     /// The browser space it was brought over from.
     var source: String? = nil
+
+    var resolvedSplits: [SplitRecord] {
+        splits ?? split.map { [$0] } ?? []
+    }
 }
 
 /// What's remembered for one site (its host, without "www.").
@@ -142,8 +192,14 @@ nonisolated struct WindowSpaceRecord: Codable, Sendable {
     var id: UUID
     var today: [UUID]
     var selectedTabID: UUID?
-    var split: SplitRecord?
+    /// Legacy single split from 0.2.x files; read as a fallback, never written now.
+    var split: SplitRecord? = nil
+    var splits: [SplitRecord]? = nil
     var recent: [UUID]
+
+    var resolvedSplits: [SplitRecord] {
+        splits ?? split.map { [$0] } ?? []
+    }
 }
 
 // MARK: - Settings

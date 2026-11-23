@@ -87,8 +87,18 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
             case .backgroundTab, .foregroundTab:
                 browser.openInNewTab(url, from: tab, background: click == .backgroundTab)
                 return .cancel
-            case .download:
-                return .download
+            case .split:
+                // ⌥-click opens the link in split view beside the current pane (Arc's behavior).
+                // In Little Hop there's no split view, so open as a tab.
+                if browser.littleTabs[tab.id] != nil {
+                    browser.openInNewTab(url, from: tab, background: false)
+                } else if browser.peek === tab {
+                    browser.closePeek()
+                    browser.openNewTabInSplit(url)
+                } else {
+                    browser.openNewTabInSplit(url, beside: tab)
+                }
+                return .cancel
             case .peek, .plain:
                 // ⇧-click, or a pinned tab's link to another site: Peek.
                 // Not from a frame, a peek or a Little Hop window.
@@ -272,6 +282,16 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         configuration.userContentController = WebFactory.makeContentController(browser: browser)
         Blocker.shared.tune(configuration.userContentController, on: browser.blocksAds(on: url))
         let popup = WebFactory.prepare(PageView(frame: .zero, configuration: configuration))
+        if picked == .split, browser.littleTabs[tab.id] == nil {
+            let adopted = browser.adopt(popup, openedBy: tab, url: url, background: true)
+            if browser.peek === tab {
+                browser.closePeek()
+                browser.openInSplit(adopted)
+            } else {
+                browser.openInSplit(adopted, beside: tab)
+            }
+            return popup
+        }
         browser.adopt(popup, openedBy: tab, url: url,
                       background: picked == .backgroundTab || action.modifierFlags.contains(.command))
         return popup
@@ -334,11 +354,12 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 }
 
-/// What a click on a link does, from its mouse button and keys, as in
-/// other browsers: ⌘ or the middle button, a tab behind the page (⇧ too:
-/// a tab in front); ⌥, a download; ⇧, a peek.
+/// What a click on a link does, from its mouse button and keys: ⌘ or the
+/// middle button, a tab behind the page (⇧ too: a tab in front); ⌥, open in
+/// split view (as in Arc; Download Linked File stays in the right-click menu);
+/// ⇧, a peek.
 enum LinkClick: Equatable {
-    case plain, backgroundTab, foregroundTab, download, peek
+    case plain, backgroundTab, foregroundTab, split, peek
 
     /// `buttons` as WebKit gives them: a mask, 1 for the main button, 4
     /// for the middle one.
@@ -346,7 +367,7 @@ enum LinkClick: Equatable {
         if flags.contains(.command) || buttons & 4 != 0 {
             self = flags.contains(.shift) ? .foregroundTab : .backgroundTab
         } else if flags.contains(.option) {
-            self = .download
+            self = .split
         } else if flags.contains(.shift) {
             self = .peek
         } else {

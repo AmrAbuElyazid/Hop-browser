@@ -8,7 +8,7 @@ import WebKit
 final class PageView: WKWebView {
     /// Where a link picked from the right-click menu opens.
     enum MenuOpen: Equatable {
-        case backgroundTab, window, privateWindow
+        case backgroundTab, split, window, privateWindow
     }
 
     /// Its tab is in a private window, which offers no "Private Window" of its own.
@@ -148,6 +148,7 @@ final class PageView: WKWebView {
             menu.removeItem(original)
             var picks: [(String, MenuOpen)] = [(title, .backgroundTab)]
             if identifier == "WKMenuItemIdentifierOpenLinkInNewWindow" {
+                picks.append(("Open Link in Split View", .split))
                 picks.append(("Open Link in New Window", .window))
                 if offersPrivate { picks.append(("Open Link in Private Window", .privateWindow)) }
             }

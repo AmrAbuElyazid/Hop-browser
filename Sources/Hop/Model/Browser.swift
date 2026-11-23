@@ -8,6 +8,12 @@ enum CommandBarMode: Hashable {
     case newTab
     /// ⌘L: whatever is chosen replaces the current tab's page.
     case editCurrent
+    /// ⌃⇧=: whatever is chosen opens in a split pane (or replaces `replacing`).
+    case split(replacing: UUID? = nil)
+
+    var isSplit: Bool {
+        if case .split = self { true } else { false }
+    }
 }
 
 /// Where a dragged sidebar item lands.
@@ -137,7 +143,14 @@ final class Browser {
     /// Links waiting for the private window opened for them, by its id.
     static var privateLinks: [UUID: URL] = [:]
 
-    @ObservationIgnored private var recentlyClosed: [TabRecord] = []
+    struct ClosedTab {
+        var record: TabRecord
+        var splitID: UUID?
+        var partnerID: UUID?
+        var splitIndex: Int?
+    }
+
+    @ObservationIgnored private var recentlyClosed: [ClosedTab] = []
     @ObservationIgnored private var clock: Timer?
     @ObservationIgnored private var askingForCapture = false
 
@@ -193,7 +206,8 @@ final class Browser {
             let own = mine[space.id]
             return SpaceRecord(id: space.id, name: space.name, tint: space.tint, profileID: space.profileID,
                                pinned: space.pinned, today: own?.today ?? [], selectedTabID: own?.selectedTabID,
-                               split: own?.split, favorites: space.favorites, recent: own?.recent ?? [], source: space.source)
+                               splits: own?.resolvedSplits.isEmpty == false ? own?.resolvedSplits : nil,
+                               favorites: space.favorites, recent: own?.recent ?? [], source: space.source)
         }
         // Its own copy of each pinned tab and favorite: where it had got to in
         // this window, or asleep at its pinned page.
@@ -221,7 +235,7 @@ final class Browser {
         closePageViews()
         for tab in tabs.values { teardown(tab) }
         tabs = [:]
-        for space in spaces { space.favorites = []; space.pinned = []; space.today = []; space.recent = []; space.selectedTabID = nil }
+        for space in spaces { space.favorites = []; space.pinned = []; space.today = []; space.splits = []; space.recent = []; space.selectedTabID = nil }
         library.forgetEverything()
         recentlyClosed = []
         clock?.invalidate()
@@ -303,9 +317,23 @@ final class Browser {
             for id in space.favorites where tabs[id]?.pinnedURL == nil { tabs[id]?.pinnedURL = tabs[id]?.url }
             let mine = Set(space.allTabIDs)
             if let selected = space.selectedTabID, !mine.contains(selected) { space.selectedTabID = nil }
-            if let split = space.split, Set(split.tabIDs).count != 2 || !split.tabIDs.allSatisfy(mine.contains) {
-                space.split = nil
+            // Validate splits: distinct valid IDs in this space, no tab in two splits,
+            // 2...maxPanes per split, normalized widths.
+            var claimedInSplits = Set<UUID>()
+            var validSplits: [SplitRecord] = []
+            for split in space.splits {
+                var ids: [UUID] = []
+                var widths: [Double] = []
+                let rawWidths = split.widths.count == split.tabIDs.count
+                    ? split.widths : SplitRecord.normalizedWidths(nil, count: split.tabIDs.count)
+                for (index, id) in split.tabIDs.enumerated() where mine.contains(id) && claimedInSplits.insert(id).inserted {
+                    ids.append(id)
+                    widths.append(rawWidths[index])
+                    if ids.count == SplitRecord.maxPanes { break }
+                }
+                if ids.count >= 2 { validSplits.append(SplitRecord(id: split.id, tabIDs: ids, widths: widths)) }
             }
+            space.splits = validSplits
             if records[space.id]?.recent == nil {
                 // Older files didn't keep it: the tabs you'd evidently been on,
                 // latest first.
@@ -432,9 +460,9 @@ final class Browser {
     func select(_ tab: BrowserTab) {
         if peek !== tab { closePeek() }
         passwordOffer = nil
-        closePageViews(except: tab)
         let previous = selectedTab
-        if previous !== tab { floatVideo(leaving: previous, arriving: tab) }
+        let before = shownTabs(in: currentSpace)
+        let focusedBefore = previous?.id
         if tab.spaceID != currentSpaceID { currentSpaceID = tab.spaceID }
         guard let space = space(tab.spaceID) else { return }
         // A tab's clock starts when you leave it, not when you arrived.
@@ -443,9 +471,14 @@ final class Browser {
         tab.lastActive = .now
         space.selectedTabID = tab.id
         space.visited(tab.id)
-        // Its other half, if it's in a split.
+        // Wake all companions if it's in a split.
         if let split = split(of: tab) { split.tabIDs.compactMap { tabs[$0] }.forEach(wake) }
-        findVisible = false
+        let after = shownTabs(in: space)
+        closePageViews(keeping: after)
+        if previous !== tab {
+            screenChanged(from: before, to: after, focusedLeaving: focusedBefore)
+            findVisible = false
+        }
         scheduleSave()
     }
 
@@ -470,12 +503,24 @@ final class Browser {
 
     func open(_ url: URL, mode: CommandBarMode) {
         commandBar = nil
-        // ⌘L changes the page in front: the peek's, while one is open.
-        if mode == .editCurrent, let tab = pageTab { load(url, in: tab) } else { newTab(url) }
+        switch mode {
+        case .editCurrent:
+            // ⌘L changes the page in front: the peek's, while one is open.
+            if let tab = pageTab { load(url, in: tab) } else { newTab(url) }
+        case .newTab:
+            newTab(url)
+        case .split(let replacing):
+            let placement: SplitPlacement = replacing.map { .replace($0) } ?? .trailing
+            openNewTabInSplit(url, placement: placement)
+        }
     }
 
     func showCommandBar(_ mode: CommandBarMode) {
-        let mode = mode == .editCurrent && pageTab == nil ? CommandBarMode.newTab : mode
+        let mode: CommandBarMode = switch mode {
+        case .editCurrent where pageTab == nil: .newTab
+        case .split where selectedTab == nil: .newTab
+        default: mode
+        }
         guard commandBar != mode else { return }
         KeyBuffer.hold(for: "commandbar")
         commandBar = mode
@@ -502,29 +547,32 @@ final class Browser {
 
     /// A popup the page opened becomes a tab, keeping its link to its opener
     /// (sign-in windows need it).
-    func adopt(_ webView: WKWebView, openedBy opener: BrowserTab, url: URL?, background: Bool) {
-        guard let space = space(opener.spaceID) else { return }
+    @discardableResult
+    func adopt(_ webView: WKWebView, openedBy opener: BrowserTab, url: URL?, background: Bool) -> BrowserTab {
+        let space = space(opener.spaceID) ?? currentSpace
         let tab = BrowserTab(spaceID: space.id, url: url)
         tabs[tab.id] = tab
         space.today.insert(tab.id, at: 0)
         attach(webView, to: tab)
         if background { space.openedBehind(tab.id) } else { select(tab) }
         scheduleSave()
+        return tab
     }
 
     func selectAdjacent(_ step: Int) {
-        let order = currentSpace.allTabIDs.compactMap { tabs[$0] }
+        let order = sidebarOrder(in: currentSpace)
         guard !order.isEmpty else { return }
-        guard let current = selectedTab, let index = order.firstIndex(where: { $0 === current }) else {
+        let visibleIDs = shownTabs(in: currentSpace)
+        guard let index = order.firstIndex(where: { visibleIDs.contains($0.id) }) else {
             select(step > 0 ? order[0] : order[order.count - 1])
             return
         }
         select(order[((index + step) % order.count + order.count) % order.count])
     }
 
-    /// ⌘1–⌘8 pick that tab; ⌘9 the last.
+    /// ⌘1–⌘8 pick that sidebar stop; ⌘9 the last. A split counts as one stop.
     func selectTab(number n: Int) {
-        let order = currentSpace.allTabIDs.compactMap { tabs[$0] }
+        let order = sidebarOrder(in: currentSpace)
         guard !order.isEmpty else { return }
         if n == 9 { select(order[order.count - 1]) } else if n <= order.count { select(order[n - 1]) }
     }
@@ -535,11 +583,15 @@ final class Browser {
         if tab === peek { return closePeek() }
         if let little = littleTabs.first(where: { $0.value === tab })?.key { return closeLittle(little) }
         guard let space = space(tab.spaceID) else { return }
+        let before = shownTabs(in: currentSpace)
+        let focusedBefore = selectedTab?.id
         let wasSelected = space.selectedTabID == tab.id
+        let existingSplit = split(containing: tab.id, in: space)
+        let splitSlot = existingSplit?.tabIDs.firstIndex(of: tab.id)
         // Closed is closed: it's no longer a tab to go back to.
         space.recent.removeAll { $0 == tab.id }
-        // It leaves its split (a pinned tab too, or the other half would
-        // wake it straight back up); the other half shows on its own.
+        // It leaves its split (a pinned tab too, or its companion would
+        // wake it straight back up); the neighbor shows on its own.
         let otherHalf = leaveSplit(tab)
         if tab.isPinned {
             // As in Arc, a pinned tab or favorite stays: closing it unloads
@@ -547,13 +599,15 @@ final class Browser {
             sleep(tab, keepingState: false)
             tab.url = tab.pinnedURL
         } else {
-            recentlyClosed.append(tab.record)
+            recentlyClosed.append(ClosedTab(record: tab.record, splitID: existingSplit?.id,
+                                            partnerID: otherHalf?.id, splitIndex: splitSlot))
             if recentlyClosed.count > 30 { recentlyClosed.removeFirst() }
             space.today.removeAll { $0 == tab.id }
             teardown(tab)
             tabs[tab.id] = nil
         }
         if wasSelected { reselect(otherHalf ?? previousTab(in: space), in: space) }
+        screenChanged(from: before, to: shownTabs(in: currentSpace), focusedLeaving: focusedBefore)
         scheduleSave()
     }
 
@@ -584,6 +638,10 @@ final class Browser {
             return closeLittle(little)
         }
         if peek != nil { return closePeek() }
+        if let visible = visibleSplit, let record = split(id: visible.id, in: currentSpace),
+           isAllPinned(record, in: currentSpace) {
+            return unloadPinnedSplit(record, in: currentSpace)
+        }
         if let tab = selectedTab { return close(tab) }
         // An empty private or other window closes, as an empty window does
         // elsewhere. The first window stays: Little Hop and links from other
@@ -604,15 +662,27 @@ final class Browser {
     }
 
     func reopenClosed() {
-        guard var record = recentlyClosed.popLast() else { return }
-        let space = space(record.spaceID) ?? currentSpace
-        record.spaceID = space.id
-        record.pinnedURL = nil
-        record.lastActive = .now
-        let tab = BrowserTab(record: record)
+        guard var closed = recentlyClosed.popLast() else { return }
+        let space = space(closed.record.spaceID) ?? currentSpace
+        closed.record.spaceID = space.id
+        closed.record.pinnedURL = nil
+        closed.record.lastActive = .now
+        let tab = BrowserTab(record: closed.record)
         tabs[tab.id] = tab
         space.today.insert(tab.id, at: 0)
-        select(tab)
+        // If it was closed out of a split whose partner is still here, snap it back in.
+        if let splitID = closed.splitID, let existing = split(id: splitID, in: space),
+           existing.tabIDs.count < SplitRecord.maxPanes,
+           let anchor = existing.tabIDs.compactMap({ tabs[$0] }).first {
+            let placement: SplitPlacement = closed.splitIndex.map { .at($0) } ?? .trailing
+            openInSplit(tab, beside: anchor, placement: placement, focusIncoming: true)
+        } else if let partnerID = closed.partnerID, let partner = tabs[partnerID], partner.spaceID == space.id,
+                  split(containing: partnerID, in: space)?.tabIDs.count ?? 0 < SplitRecord.maxPanes {
+            let placement: SplitPlacement = closed.splitIndex == 0 ? .leading : .trailing
+            openInSplit(tab, beside: partner, placement: placement, focusIncoming: true)
+        } else {
+            select(tab)
+        }
     }
 
     // MARK: - Archive
@@ -663,7 +733,11 @@ final class Browser {
     }
 
     func togglePinSelected() {
-        if let tab = selectedTab { togglePin(tab) }
+        if let split = visibleSplit {
+            togglePinSplit(split.id)
+        } else if let tab = selectedTab {
+            togglePin(tab)
+        }
     }
 
     func returnHome(_ tab: BrowserTab) {
@@ -779,7 +853,8 @@ final class Browser {
         guard space.id != currentSpaceID else { return }
         closePeek()
         closePageViews()
-        floatVideo(leaving: selectedTab, arriving: space.selectedTabID.flatMap { tabs[$0] })
+        let before = shownTabs(in: currentSpace)
+        let focusedBefore = selectedTab?.id
         selectedTab?.lastActive = .now
         currentSpaceID = space.id
         findVisible = false
@@ -788,6 +863,7 @@ final class Browser {
             tab.lastActive = .now
             if let split = split(of: tab) { split.tabIDs.compactMap { tabs[$0] }.forEach(wake) }
         }
+        screenChanged(from: before, to: shownTabs(in: space), focusedLeaving: focusedBefore)
         scheduleSave()
     }
 
@@ -940,19 +1016,33 @@ final class Browser {
         Task { _ = await FloatingVideo.run(FloatingVideo.float(byHand: true), in: webView) }
     }
 
-    /// As in Arc: a video playing in the tab you leave floats, and one
-    /// floating from the tab you come back to returns to its page.
-    private func floatVideo(leaving: BrowserTab?, arriving: BrowserTab?) {
+    /// As in Arc: a video playing in any tab leaving the screen floats (preferring
+    /// the focused pane when a whole split leaves), and one floating from any tab
+    /// arriving returns to its page. Moving focus inside the same split does nothing.
+    func screenChanged(from leavingIDs: Set<UUID>, to arrivingIDs: Set<UUID>, focusedLeaving: UUID? = nil) {
         guard settings.floatVideos else { return }
-        // Moving between the two halves of a split: both stay on screen.
-        if let split = visibleSplit, let leaving, let arriving,
-           [split.first, split.second].contains(where: { $0 === leaving }),
-           [split.first, split.second].contains(where: { $0 === arriving }) { return }
-        if let webView = leaving?.webView {
-            Task { _ = await FloatingVideo.run(FloatingVideo.float(byHand: false), in: webView) }
+        let left = leavingIDs.subtracting(arrivingIDs)
+        let arrived = arrivingIDs.subtracting(leavingIDs)
+        if !left.isEmpty {
+            // Try the focused leaving tab first so only one video floats when a split leaves.
+            var ordered = Array(left)
+            if let focusedLeaving, let idx = ordered.firstIndex(of: focusedLeaving) {
+                ordered.remove(at: idx)
+                ordered.insert(focusedLeaving, at: 0)
+            }
+            let webViews = ordered.compactMap { tabs[$0]?.webView }
+            if !webViews.isEmpty {
+                Task {
+                    for webView in webViews {
+                        if await FloatingVideo.run(FloatingVideo.float(byHand: false), in: webView) == "in" { break }
+                    }
+                }
+            }
         }
-        if let webView = arriving?.webView {
-            Task { _ = await FloatingVideo.run(FloatingVideo.back, in: webView) }
+        for id in arrived {
+            if let webView = tabs[id]?.webView {
+                Task { _ = await FloatingVideo.run(FloatingVideo.back, in: webView) }
+            }
         }
     }
 
@@ -1026,7 +1116,8 @@ final class Browser {
         }
         if answers.contains(false) { return .deny }
         if answers.allSatisfy({ $0 == true }) { return .grant }
-        guard pageTab === tab, !askingForCapture, let window = webView.window else { return .deny }
+        guard isShowing(tab), !askingForCapture, let window = webView.window else { return .deny }
+        if selectedTab !== tab, tabs[tab.id] === tab { select(tab) }
 
         askingForCapture = true
         defer { askingForCapture = false }
@@ -1069,7 +1160,8 @@ final class Browser {
     func askForLocation(host: String, tab: BrowserTab, in webView: WKWebView) async -> WKPermissionDecision {
         guard let key = Self.siteKey(URL(string: "https://" + host)) else { return .deny }
         if let remembered = sites[key]?.location, !isPrivate { return remembered ? .grant : .deny }
-        guard pageTab === tab, !askingForCapture, let window = webView.window else { return .deny }
+        guard isShowing(tab), !askingForCapture, let window = webView.window else { return .deny }
+        if selectedTab !== tab, tabs[tab.id] === tab { select(tab) }
         askingForCapture = true
         defer { askingForCapture = false }
         let alert = NSAlert()
@@ -1138,9 +1230,9 @@ final class Browser {
     }
 
     /// Reader and View Page Source show a tab's page in a view of their own.
-    /// This closes them: for one tab, for every tab but one, or all.
-    func closePageViews(of tab: BrowserTab? = nil, except kept: BrowserTab? = nil) {
-        func goes(_ id: UUID) -> Bool { (tab == nil || tab?.id == id) && kept?.id != id }
+    /// This closes them: for one tab, for everything outside `keeping`, or all.
+    func closePageViews(of tab: BrowserTab? = nil, keeping kept: Set<UUID> = []) {
+        func goes(_ id: UUID) -> Bool { (tab == nil || tab?.id == id) && !kept.contains(id) }
         if let page = reader, goes(page.tabID) { reader = nil }
         if let page = source, goes(page.tabID) { source = nil }
     }
@@ -1187,13 +1279,13 @@ final class Browser {
         }
     }
 
-    /// What's showing: the source or the article while one is up, else the
-    /// page in front. Find searches it and Print prints it.
+    /// What's showing in the focused pane: source or article while one is up
+    /// for the focused tab, else the focused page. Find searches it and Print prints it.
     var frontWebView: WKWebView? {
-        // Only while it's showing: a Little Hop window's, when that window is in front.
         func shown(_ id: UUID) -> Bool { littleTabs[id] == nil || activeLittleID == id }
-        if let page = source, shown(page.tabID), let view = sourceWebView { return view }
-        if let page = reader, shown(page.tabID), let view = readerWebView { return view }
+        let activeID = pageTab?.id
+        if let page = source, page.tabID == activeID, shown(page.tabID), let view = sourceWebView { return view }
+        if let page = reader, page.tabID == activeID, shown(page.tabID), let view = readerWebView { return view }
         return pageTab?.webView
     }
 
@@ -1248,7 +1340,7 @@ final class Browser {
     /// Every minute: idle tabs sleep, and old unpinned tabs archive.
     private func tick() {
         let now = Date.now
-        let visible = Set([selectedTab?.id].compactMap { $0} + (visibleSplit.map { [$0.first.id, $0.second.id] } ?? []))
+        let visible = shownTabs(in: currentSpace)
         if let limit = settings.sleepAfter.seconds {
             for tab in tabs.values where tab.isAwake && !visible.contains(tab.id) && now.timeIntervalSince(tab.lastActive) > limit {
                 guard let webView = tab.webView,
@@ -1256,8 +1348,8 @@ final class Browser {
                 else { continue }
                 // Music playing in a background tab keeps it awake.
                 webView.requestMediaPlaybackState { [weak self, weak tab] state in
-                    guard let self, let tab, state != .playing, tab.id != self.selectedTab?.id,
-                          self.visibleSplit.map({ $0.first !== tab && $0.second !== tab }) ?? true else { return }
+                    guard let self, let tab, state != .playing,
+                          !self.shownTabs(in: self.currentSpace).contains(tab.id) else { return }
                     self.sleep(tab)
                 }
             }
@@ -1293,7 +1385,7 @@ final class Browser {
     var windowRecord: WindowRecord {
         WindowRecord(id: windowID, currentSpaceID: currentSpaceID,
                      spaces: spaces.map { WindowSpaceRecord(id: $0.id, today: $0.today, selectedTabID: $0.selectedTabID,
-                                                            split: $0.split, recent: $0.recent) },
+                                                            splits: $0.splits.isEmpty ? nil : $0.splits, recent: $0.recent) },
                      // Its copies of pinned tabs too, with where they'd got to.
                      tabs: tabs.values.map(\.record))
     }

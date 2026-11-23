@@ -12,12 +12,31 @@ struct TabSwitcherView: View {
         let shown = Array(tabs.enumerated()).dropFirst(start).prefix(10)
         VStack(alignment: .leading, spacing: 2) {
             ForEach(Array(shown), id: \.element.id) { index, tab in
+                let members: [BrowserTab] = {
+                    if let split = browser.split(of: tab) {
+                        let resolved = split.tabIDs.compactMap { browser.tabs[$0] }
+                        if resolved.count >= 2 { return resolved }
+                    }
+                    return [tab]
+                }()
                 HStack(spacing: 10) {
-                    Favicon(tab: tab)
-                    Text(tab.displayTitle).font(.system(size: 13)).lineLimit(1)
+                    if members.count >= 2 {
+                        HStack(spacing: 3) {
+                            ForEach(members) { Favicon(tab: $0) }
+                        }
+                        Text(members.map(\.displayTitle).joined(separator: " · "))
+                            .font(.system(size: 13)).lineLimit(1)
+                    } else {
+                        Favicon(tab: tab)
+                        Text(tab.displayTitle).font(.system(size: 13)).lineLimit(1)
+                    }
                     Spacer(minLength: 0)
-                    if let url = tab.url {
+                    if members.count == 1, let url = tab.url {
                         Text(URLInput.display(url, hostOnly: true)).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
+                    } else if members.count >= 2 {
+                        Image(systemName: "rectangle.split.2x1")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
                     }
                 }
                 .padding(.horizontal, 10)

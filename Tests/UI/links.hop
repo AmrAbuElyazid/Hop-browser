@@ -1,6 +1,6 @@
 # Links open as in other browsers: the middle button and ⌘ behind the
-# page, ⇧⌘ in front, ⌥ downloads; the right-click menu offers a new tab
-# and a new window; ⌫ never goes back; the mouse's side buttons do.
+# page, ⇧⌘ in front, ⌥ in split view (as in Arc); the right-click menu offers
+# new tab, split view and new window; ⌫ never goes back; the side buttons do.
 activate
 call open "{web}/links.html"
 waitfor loading false 5
@@ -23,18 +23,33 @@ expect-has selected "A Long Article"
 call select "Links fixture"
 wait 0.5
 
-# ⌥: a download, and a card that says so.
-clickjs "#file" opt
-waitfor announced "notes.txt finished" 4
-expect selected "Links fixture"
+# ⌥: opens the link in split view beside the current tab.
+clickjs "#welcome" opt
+wait 1
+expect-has split "Links fixture | Welcome fixture"
+expect selected "Welcome fixture"
+call separate
+call close "Welcome fixture"
+call select "Links fixture"
+wait 0.5
 
-# The right-click menu: "New Tab" for what WebKit calls "New Window", then a real window.
+# The right-click menu: "New Tab", "Split View", then a real window.
 rightclickjs "#welcome"
-expect-has menu "Open Link | Open Link in New Tab | Open Link in New Window | Open Link in Private Window"
+expect-has menu "Open Link | Open Link in New Tab | Open Link in Split View | Open Link in New Window | Open Link in Private Window"
 menupick "Open Link in New Tab"
 wait 1
 expect selected "Links fixture"
 expect-has today "Welcome fixture"
+# Open Link in Split View from the right-click menu.
+rightclickjs "#child"
+menupick "Open Link in Split View"
+wait 1
+expect-has split "Links fixture | Popup child"
+expect selected "Popup child"
+call separate
+call close "Popup child"
+call select "Links fixture"
+wait 0.5
 # A new window: another main window, the link in a tab of its own there.
 rightclickjs "#welcome"
 menupick "Open Link in New Window"

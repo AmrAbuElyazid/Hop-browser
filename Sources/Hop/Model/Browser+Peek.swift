@@ -46,6 +46,21 @@ extension Browser {
         scheduleSave()
     }
 
+    /// The peek becomes a tab and opens straight into a split beside the current tab.
+    func keepPeekInSplit() {
+        guard let tab = peek, let space = space(tab.spaceID) else { return }
+        let anchor = selectedTab?.spaceID == space.id ? selectedTab : nil
+        tabs[tab.id] = tab
+        space.today.insert(tab.id, at: 0)
+        withAnimation(.snappy(duration: 0.22)) { peek = nil }
+        if let anchor {
+            openInSplit(tab, beside: anchor, placement: .trailing, focusIncoming: true)
+        } else {
+            select(tab)
+            scheduleSave()
+        }
+    }
+
     func closePeek() {
         guard let tab = peek else { return }
         closePageViews(of: tab)

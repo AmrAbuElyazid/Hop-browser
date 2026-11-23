@@ -3,7 +3,8 @@ import SwiftUI
 /// Things the command bar can do, found by typing what they're called.
 enum CommandAction: String, CaseIterable {
     case newPrivateWindow, newSpace, newFolder, archiveTab, pinTab, addToFavorites, copyURL
-    case toggleSidebar, reader, savePage, printPage, translate, viewSource, floatVideo, closeSplit, reopenClosed, clearToday, moveOver, library, settings
+    case toggleSidebar, reader, savePage, printPage, translate, viewSource, floatVideo
+    case openSplit, separateSplit, swapPanes, reopenClosed, clearToday, moveOver, library, settings
 
     var title: String {
         switch self {
@@ -21,7 +22,9 @@ enum CommandAction: String, CaseIterable {
         case .translate: "Translate Page"
         case .viewSource: "View Page Source"
         case .floatVideo: "Float Video"
-        case .closeSplit: "Close Split View"
+        case .openSplit: "Open in Split View"
+        case .separateSplit: "Separate Split View"
+        case .swapPanes: "Swap Split Panes"
         case .reopenClosed: "Reopen Closed Tab"
         case .clearToday: "Archive Today’s Tabs"
         case .moveOver: "Move Over from Dia or Arc"
@@ -43,6 +46,9 @@ enum CommandAction: String, CaseIterable {
         case .translate: "language english show original"
         case .viewSource: "html code"
         case .floatVideo: "picture in picture pip"
+        case .openSplit: "split side by side pane"
+        case .separateSplit: "close split unsplit"
+        case .swapPanes: "flip switch split"
         case .clearToday: "clear"
         case .moveOver: "import migrate"
         case .library: "archived history"
@@ -67,7 +73,8 @@ enum CommandAction: String, CaseIterable {
         case .translate: "translate"
         case .viewSource: "chevron.left.forwardslash.chevron.right"
         case .floatVideo: "pip"
-        case .closeSplit: "rectangle.split.2x1"
+        case .openSplit, .separateSplit: "rectangle.split.2x1"
+        case .swapPanes: "arrow.left.arrow.right"
         case .reopenClosed: "arrow.uturn.backward"
         case .moveOver: "square.and.arrow.down"
         case .library: "clock"
@@ -88,6 +95,9 @@ enum CommandAction: String, CaseIterable {
         case .printPage: "⌘P"
         case .viewSource: "⌥⌘U"
         case .floatVideo: "⇧⌘P"
+        case .openSplit: "⌃⇧="
+        case .separateSplit: "⌃⇧-"
+        case .swapPanes: "⌃⇧\\"
         case .reopenClosed: "⇧⌘T"
         case .library: "⌘Y"
         case .settings: "⌘,"
@@ -99,7 +109,7 @@ enum CommandAction: String, CaseIterable {
     func available(in browser: Browser) -> Bool {
         let tab = browser.selectedTab
         // In a Little Hop window, a tab action would reach the hidden main window's tab.
-        if browser.activeLittleID != nil, [.archiveTab, .pinTab, .addToFavorites, .closeSplit, .clearToday].contains(self) {
+        if browser.activeLittleID != nil, [.archiveTab, .pinTab, .addToFavorites, .openSplit, .separateSplit, .swapPanes, .clearToday].contains(self) {
             return false
         }
         switch self {
@@ -113,7 +123,8 @@ enum CommandAction: String, CaseIterable {
         // A PDF has no page to translate or source to show.
         case .translate, .viewSource: return browser.pageTab.map { $0.webView != nil && $0.pdfName == nil } ?? false
         case .reader: return browser.pageTab?.readerAvailable == true || browser.reader != nil
-        case .closeSplit: return browser.visibleSplit != nil
+        case .openSplit: return tab != nil
+        case .separateSplit, .swapPanes: return browser.visibleSplit != nil
         case .clearToday: return !browser.currentSpace.today.isEmpty
         default: return true
         }

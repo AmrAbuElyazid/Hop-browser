@@ -17,14 +17,25 @@ extension Browser {
         return space.recent.filter(mine.contains).compactMap { tabs[$0] }
     }
 
+    /// Recent tabs collapsed for ⌃Tab: each split appears once as its most
+    /// recently focused member, so ⌃Tab never jumps to a pane already on screen.
+    var switcherEntries: [BrowserTab] {
+        let space = currentSpace
+        let recent = recentTabs
+        let ordered = selectedTab.map { tab in [tab] + recent.filter { $0 !== tab } } ?? recent
+        var seenSplits = Set<UUID>()
+        return ordered.filter { tab in
+            guard let split = split(containing: tab.id, in: space) else { return true }
+            return seenSplits.insert(split.id).inserted
+        }
+    }
+
     /// ⌃Tab pressed (again): one step further back, or forward with ⇧.
     func switcherStep(backwards: Bool) {
-        let recent = recentTabs
-        guard recent.count > 1 else { return }
+        let entries = switcherEntries
+        guard entries.count > 1 else { return }
         if switcher == nil {
-            // The tab in front counts as the most recent, whatever its clock says.
-            let ordered = selectedTab.map { tab in [tab] + recent.filter { $0 !== tab } } ?? recent
-            switcher = Switcher(tabs: ordered.map(\.id), index: 0)
+            switcher = Switcher(tabs: entries.map(\.id), index: 0)
         }
         guard var current = switcher else { return }
         current.index = (current.index + (backwards ? -1 : 1) + current.tabs.count) % current.tabs.count

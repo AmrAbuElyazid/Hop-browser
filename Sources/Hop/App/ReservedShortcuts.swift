@@ -36,6 +36,10 @@ enum ReservedShortcuts {
         case [.control]:
             // Spaces.
             return ["1", "2", "3", "4", "5", "6", "7", "8", "9"].contains(key)
+        case [.control, .shift]:
+            // Split view: =, -, [, ], \, 1–3 (matched by hardware keyCode because
+            // Shift turns them into +, _, {, }, |, !, @, #).
+            return [24, 27, 33, 30, 42, 18, 19, 20].contains(event.keyCode)
         default:
             return false
         }

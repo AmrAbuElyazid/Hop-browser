@@ -125,16 +125,16 @@ extension Browser {
     }
 
     /// Whether something covers the page in its own window: Reader or
-    /// Source over it, or a peek over a main window's page.
+    /// Source over this tab's pane, or a peek over a main window's page.
     func isCovered(_ tab: BrowserTab) -> Bool {
         if littleTabs[tab.id] != nil { return reader?.tabID == tab.id || source?.tabID == tab.id }
-        let card = [reader?.tabID, source?.tabID].compactMap { $0 }.contains { littleTabs[$0] == nil }
-        return card || (peek != nil && peek !== tab)
+        if reader?.tabID == tab.id || source?.tabID == tab.id { return true }
+        return peek != nil && peek !== tab
     }
 
-    /// The page in front, or either side of the split on screen.
+    /// The page in front, or any pane of the split currently on screen.
     func isShowing(_ tab: BrowserTab) -> Bool {
-        pageTab === tab || visibleSplit.map { $0.first === tab || $0.second === tab } == true
+        pageTab === tab || visibleSplit?.tabs.contains(where: { $0 === tab }) == true
     }
 }
 

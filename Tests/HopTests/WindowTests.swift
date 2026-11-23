@@ -171,5 +171,29 @@ extension AllTests {
             #expect(window.currentSpaceID == main.currentSpaceID)
             #expect(!main.tabs.values.contains { $0.url == url })
         }
+
+        @Test func splitsStayPerWindowAndSurviveRemoteRemoval() async throws {
+            let main = Scratch.browser()
+            let p1 = main.newTab(URL(string: "about:blank#p1"))
+            let p2 = main.newTab(URL(string: "about:blank#p2"))
+            main.togglePin(p1)
+            main.togglePin(p2)
+            let window = try #require(Browser.makeWindow(id: UUID(), library: main.library))
+            defer { window.closeWindow() }
+
+            // Split the pinned pair only in the secondary window; main stays unsplit.
+            let w1 = try #require(window.tabs[p1.id])
+            let w2 = try #require(window.tabs[p2.id])
+            window.select(w1)
+            window.openInSplit(w2, placement: .trailing, focusIncoming: false)
+            #expect(window.visibleSplit?.tabs.map(\.id) == [p1.id, p2.id])
+            #expect(main.currentSpace.splits.isEmpty)
+
+            // Removing p2 in main dissolves the split cleanly in window and keeps w1 selected.
+            main.remove(p2)
+            await settle()
+            #expect(window.currentSpace.splits.isEmpty)
+            #expect(window.selectedTab?.id == p1.id)
+        }
     }
 }

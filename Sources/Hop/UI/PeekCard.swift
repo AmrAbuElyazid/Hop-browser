@@ -25,6 +25,14 @@ struct PeekCard: View {
                             .lineLimit(1)
                     }
                     Spacer(minLength: 8)
+                    if browser.selectedTab != nil {
+                        Button { browser.keepPeekInSplit() } label: {
+                            Label("Split", systemImage: "rectangle.split.2x1")
+                                .font(.system(size: 12))
+                        }
+                        .buttonStyle(.glass)
+                        .testLabel("peek-split")
+                    }
                     Button { browser.keepPeek() } label: {
                         Label("Open in Tab", systemImage: "arrow.up.left.and.arrow.down.right")
                             .font(.system(size: 12))
