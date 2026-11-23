@@ -668,20 +668,22 @@ final class Browser {
         closed.record.pinnedURL = nil
         closed.record.lastActive = .now
         let tab = BrowserTab(record: closed.record)
-        tabs[tab.id] = tab
-        space.today.insert(tab.id, at: 0)
-        // If it was closed out of a split whose partner is still here, snap it back in.
-        if let splitID = closed.splitID, let existing = split(id: splitID, in: space),
-           existing.tabIDs.count < SplitRecord.maxPanes,
-           let anchor = existing.tabIDs.compactMap({ tabs[$0] }).first {
-            let placement: SplitPlacement = closed.splitIndex.map { .at($0) } ?? .trailing
-            openInSplit(tab, beside: anchor, placement: placement, focusIncoming: true)
-        } else if let partnerID = closed.partnerID, let partner = tabs[partnerID], partner.spaceID == space.id,
-                  split(containing: partnerID, in: space)?.tabIDs.count ?? 0 < SplitRecord.maxPanes {
-            let placement: SplitPlacement = closed.splitIndex == 0 ? .leading : .trailing
-            openInSplit(tab, beside: partner, placement: placement, focusIncoming: true)
-        } else {
-            select(tab)
+        withAnimation(.snappy(duration: 0.25)) {
+            tabs[tab.id] = tab
+            space.today.insert(tab.id, at: 0)
+            // If it was closed out of a split whose partner is still here, snap it back in.
+            if let splitID = closed.splitID, let existing = split(id: splitID, in: space),
+               existing.tabIDs.count < SplitRecord.maxPanes,
+               let anchor = existing.tabIDs.compactMap({ tabs[$0] }).first {
+                let placement: SplitPlacement = closed.splitIndex.map { .at($0) } ?? .trailing
+                openInSplit(tab, beside: anchor, placement: placement, focusIncoming: true)
+            } else if let partnerID = closed.partnerID, let partner = tabs[partnerID], partner.spaceID == space.id,
+                      split(containing: partnerID, in: space)?.tabIDs.count ?? 0 < SplitRecord.maxPanes {
+                let placement: SplitPlacement = closed.splitIndex == 0 ? .leading : .trailing
+                openInSplit(tab, beside: partner, placement: placement, focusIncoming: true)
+            } else {
+                select(tab)
+            }
         }
     }
 

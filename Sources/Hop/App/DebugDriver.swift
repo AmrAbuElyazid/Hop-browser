@@ -21,25 +21,38 @@ extension View {
 private struct TestLabel: ViewModifier {
     let label: String
     @State private var frame: CGRect?
+    @State private var token = UUID()
 
     func body(content: Content) -> some View {
         content
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
                 frame = $0
                 // An empty label names nothing (a view labeled only some of the time).
-                if !label.isEmpty { DebugLabels.frames[label] = $0 }
+                if !label.isEmpty { DebugLabels.set(label, frame: $0, owner: token) }
             }
             .onChange(of: label) { old, new in
-                if !old.isEmpty { DebugLabels.frames[old] = nil }
-                if let frame, !new.isEmpty { DebugLabels.frames[new] = frame }
+                if !old.isEmpty { DebugLabels.clear(old, owner: token) }
+                if let frame, !new.isEmpty { DebugLabels.set(new, frame: frame, owner: token) }
             }
-            .onDisappear { if !label.isEmpty { DebugLabels.frames[label] = nil } }
+            .onDisappear { if !label.isEmpty { DebugLabels.clear(label, owner: token) } }
     }
 }
 
 /// Where each labeled view is, in the window's top-left coordinates.
 enum DebugLabels {
     static var frames: [String: CGRect] = [:]
+    private static var owners: [String: UUID] = [:]
+
+    static func set(_ label: String, frame: CGRect, owner: UUID) {
+        frames[label] = frame
+        owners[label] = owner
+    }
+
+    static func clear(_ label: String, owner: UUID) {
+        guard owners[label] == owner else { return }
+        frames[label] = nil
+        owners[label] = nil
+    }
 }
 
 /// Debug builds only. Launched with HOP_SCRIPT=/path/script, Hop plays the
@@ -533,10 +546,11 @@ enum DebugDriver {
             // split A B [C]: select A, then split it with B (and optional C).
             guard args.count >= 2, let a = browser.debugTab(args[0]),
                   let b = browser.debugTab(args[1]) else { throw Failure("split A B [C]") }
-            browser.select(a)
-            browser.splitWithCurrent(b)
-            if args.count >= 3, let c = browser.debugTab(args[2]) {
-                browser.openInSplit(c, beside: b, placement: .trailing, focusIncoming: false)
+            withAnimation(.snappy(duration: 0.25)) {
+                browser.openInSplit(b, beside: a, placement: .trailing, focusIncoming: false)
+                if args.count >= 3, let c = browser.debugTab(args[2]) {
+                    browser.openInSplit(c, beside: b, placement: .trailing, focusIncoming: false)
+                }
             }
         case "splitright":
             guard let target = args.first, let tab = browser.debugTab(target) else { throw Failure("splitright TAB") }

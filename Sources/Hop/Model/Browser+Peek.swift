@@ -39,10 +39,12 @@ extension Browser {
     /// The peek becomes a tab at the top of Today, without loading again.
     func keepPeek() {
         guard let tab = peek, let space = space(tab.spaceID) else { return }
-        tabs[tab.id] = tab
-        space.today.insert(tab.id, at: 0)
-        withAnimation(.snappy(duration: 0.22)) { peek = nil }
-        select(tab)
+        withAnimation(.snappy(duration: 0.22)) {
+            tabs[tab.id] = tab
+            space.today.insert(tab.id, at: 0)
+            peek = nil
+            select(tab)
+        }
         scheduleSave()
     }
 
@@ -50,14 +52,16 @@ extension Browser {
     func keepPeekInSplit() {
         guard let tab = peek, let space = space(tab.spaceID) else { return }
         let anchor = selectedTab?.spaceID == space.id ? selectedTab : nil
-        tabs[tab.id] = tab
-        space.today.insert(tab.id, at: 0)
-        withAnimation(.snappy(duration: 0.22)) { peek = nil }
-        if let anchor {
-            openInSplit(tab, beside: anchor, placement: .trailing, focusIncoming: true)
-        } else {
-            select(tab)
-            scheduleSave()
+        withAnimation(.snappy(duration: 0.22)) {
+            tabs[tab.id] = tab
+            space.today.insert(tab.id, at: 0)
+            peek = nil
+            if let anchor {
+                openInSplit(tab, beside: anchor, placement: .trailing, focusIncoming: true)
+            } else {
+                select(tab)
+                scheduleSave()
+            }
         }
     }
 

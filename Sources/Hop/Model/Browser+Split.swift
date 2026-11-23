@@ -155,10 +155,12 @@ extension Browser {
             return
         }
 
-        // Leave any other split `incoming` belonged to.
-        space.removeFromSplits(incoming.id)
-
+        // Keep every Space mutation (removing from a prior split, editing splits,
+        // and changing selection/recency) inside one animation transaction: mixing
+        // animated and unanimated writes to the same @Observable Space in one turn
+        // causes SwiftUI to flush dirty views inside willSet and miss updates.
         withAnimation(.snappy(duration: 0.25)) {
+            space.removeFromSplits(incoming.id)
             if let index = space.splits.firstIndex(where: { $0.tabIDs.contains(anchor.id) }) {
                 var split = space.splits[index]
                 if case .replace(let targetID) = placement, let slot = split.tabIDs.firstIndex(of: targetID) {
@@ -191,23 +193,23 @@ extension Browser {
                 }
                 space.splits.append(SplitRecord(tabIDs: order))
             }
-        }
 
-        // Ensure both anchor and incoming are awake and recorded in recency.
-        if let updated = split(of: anchor) {
-            updated.tabIDs.compactMap { tabs[$0] }.forEach(wake)
-        }
-        if focusIncoming {
-            if space.recent.first != anchor.id { space.visited(anchor.id) }
-            select(incoming)
-        } else {
-            if space.selectedTabID != anchor.id { select(anchor) }
-            space.openedBehind(incoming.id)
-            wake(incoming)
-            wake(anchor)
+            // Ensure both anchor and incoming are awake and recorded in recency.
+            if let updated = split(of: anchor) {
+                updated.tabIDs.compactMap { tabs[$0] }.forEach(wake)
+            }
+            if focusIncoming {
+                if space.recent.first != anchor.id { space.visited(anchor.id) }
+                select(incoming)
+            } else {
+                if space.selectedTabID != anchor.id { select(anchor) }
+                space.openedBehind(incoming.id)
+                wake(incoming)
+                wake(anchor)
+            }
+            validateSplits(in: space)
         }
         screenChanged(from: before, to: shownTabs(in: currentSpace), focusedLeaving: focusedBefore)
-        validateSplits(in: space)
         scheduleSave()
     }
 
@@ -217,13 +219,15 @@ extension Browser {
                            placement: SplitPlacement = .trailing, focusIncoming: Bool = true) -> BrowserTab {
         let anchor = anchor ?? selectedTab
         let space = anchor.flatMap { self.space($0.spaceID) } ?? currentSpace
-        let tab = newTab(url, in: space, select: false)
-        if let anchor {
-            openInSplit(tab, beside: anchor, placement: placement, focusIncoming: focusIncoming)
-        } else if focusIncoming {
-            select(tab)
+        return withAnimation(.snappy(duration: 0.25)) {
+            let tab = newTab(url, in: space, select: false)
+            if let anchor {
+                openInSplit(tab, beside: anchor, placement: placement, focusIncoming: focusIncoming)
+            } else if focusIncoming {
+                select(tab)
+            }
+            return tab
         }
-        return tab
     }
 
     /// A tab dragged onto the pages and let go (see SplitDropZones): into the
@@ -231,29 +235,31 @@ extension Browser {
     /// shown alone. The tab dropped is the one you're in afterwards.
     func dropInSplit(_ tab: BrowserTab, at target: SplitDropTarget) {
         guard tab.spaceID == currentSpaceID else { return }
-        if let visible = visibleSplit {
-            let own = visible.tabs.firstIndex { $0 === tab }
-            switch target {
-            case .insert(let index):
-                if let own {
-                    movePane(tab, to: index > own ? index - 1 : index)
-                    focusPane(tab)
-                } else {
-                    let anchor = visible.tabs[min(max(index - 1, 0), visible.tabs.count - 1)]
-                    openInSplit(tab, beside: anchor, placement: .at(index), focusIncoming: true)
+        withAnimation(.snappy(duration: 0.25)) {
+            if let visible = visibleSplit {
+                let own = visible.tabs.firstIndex { $0 === tab }
+                switch target {
+                case .insert(let index):
+                    if let own {
+                        movePane(tab, to: index > own ? index - 1 : index)
+                        focusPane(tab)
+                    } else {
+                        let anchor = visible.tabs[min(max(index - 1, 0), visible.tabs.count - 1)]
+                        openInSplit(tab, beside: anchor, placement: .at(index), focusIncoming: true)
+                    }
+                case .replace(let id):
+                    guard id != tab.id, let slot = visible.tabs.firstIndex(where: { $0.id == id }) else { return }
+                    if own != nil {
+                        movePane(tab, to: slot)
+                        focusPane(tab)
+                    } else if let anchor = visible.tabs.first(where: { $0.id != id }) {
+                        openInSplit(tab, beside: anchor, placement: .replace(id), focusIncoming: true)
+                    }
                 }
-            case .replace(let id):
-                guard id != tab.id, let slot = visible.tabs.firstIndex(where: { $0.id == id }) else { return }
-                if own != nil {
-                    movePane(tab, to: slot)
-                    focusPane(tab)
-                } else if let anchor = visible.tabs.first(where: { $0.id != id }) {
-                    openInSplit(tab, beside: anchor, placement: .replace(id), focusIncoming: true)
-                }
+            } else if let selected = selectedTab, selected !== tab {
+                openInSplit(tab, beside: selected, placement: target == .insert(index: 0) ? .leading : .trailing,
+                            focusIncoming: true)
             }
-        } else if let selected = selectedTab, selected !== tab {
-            openInSplit(tab, beside: selected, placement: target == .insert(index: 0) ? .leading : .trailing,
-                        focusIncoming: true)
         }
     }
 
@@ -305,9 +311,9 @@ extension Browser {
             } else {
                 space.splits.remove(at: index)
             }
+            validateSplits(in: space)
         }
         screenChanged(from: before, to: shownTabs(in: currentSpace), focusedLeaving: focusedBefore)
-        validateSplits(in: space)
         scheduleSave()
     }
 
