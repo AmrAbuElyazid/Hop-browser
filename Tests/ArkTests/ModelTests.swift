@@ -233,6 +233,46 @@ extension AllTests {
         }
     }
 
+    @MainActor @Suite(.serialized) struct SplitTests {
+        @Test func theOtherHalfShowsWhenOneGoes() {
+            let browser = Scratch.browser()
+            let other = browser.newTab(URL(string: "https://other.example/")!)
+            func pair() -> (BrowserTab, BrowserTab) {
+                let a = browser.newTab(URL(string: "https://a.example/")!)
+                let b = browser.newTab(URL(string: "https://b.example/")!)
+                browser.select(a)
+                browser.splitWithCurrent(b)
+                // Away and back: other is now the tab you were on before a.
+                browser.select(other)
+                browser.select(a)
+                #expect(browser.visibleSplit != nil)
+                return (a, b)
+            }
+            // Closed, archived or removed: whichever half was in front, the other shows.
+            var (a, b) = pair()
+            browser.close(a)
+            #expect(browser.selectedTab === b)
+            #expect(browser.visibleSplit == nil)
+            (a, b) = pair()
+            browser.archiveTab(a)
+            #expect(browser.selectedTab === b)
+            (a, b) = pair()
+            browser.togglePin(a)
+            browser.remove(a)
+            #expect(browser.selectedTab === b)
+            // A pinned half stays when closed, and the other half shows.
+            (a, b) = pair()
+            browser.togglePin(a)
+            browser.close(a)
+            #expect(browser.selectedTab === b)
+            #expect(browser.split(of: a) == nil)
+            // The half not in front closing leaves the one in front.
+            (a, b) = pair()
+            browser.close(b)
+            #expect(browser.selectedTab === a)
+        }
+    }
+
     @MainActor @Suite(.serialized) struct KeyboardTests {
         @Test func recentTabsComeInTheOrderUsed() {
             let browser = Scratch.browser()

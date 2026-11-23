@@ -8,8 +8,7 @@ extension View {
     /// in release builds.
     func testLabel(_ label: String) -> some View {
         #if DEBUG
-        onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { DebugLabels.frames[label] = $0 }
-            .onDisappear { DebugLabels.frames[label] = nil }
+        modifier(TestLabel(label: label))
         #else
         self
         #endif
@@ -17,6 +16,26 @@ extension View {
 }
 
 #if DEBUG
+/// A view's label can change where it stands (a split pane showing another
+/// tab): the frame moves to the new name.
+private struct TestLabel: ViewModifier {
+    let label: String
+    @State private var frame: CGRect?
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                frame = $0
+                DebugLabels.frames[label] = $0
+            }
+            .onChange(of: label) { old, new in
+                DebugLabels.frames[old] = nil
+                if let frame { DebugLabels.frames[new] = frame }
+            }
+            .onDisappear { DebugLabels.frames[label] = nil }
+    }
+}
+
 /// Where each labeled view is, in the window's top-left coordinates.
 enum DebugLabels {
     static var frames: [String: CGRect] = [:]
@@ -608,6 +627,16 @@ enum DebugDriver {
         out["littleTabs"] = browser.littleTabs.values.map { $0.url?.absoluteString ?? "?" }.sorted().joined(separator: " | ")
         out["favorites"] = browser.currentFavorites.map(\.displayTitle).joined(separator: " | ")
         out["awake"] = browser.tabs.values.filter(\.isAwake).map(\.displayTitle).sorted().joined(separator: " | ")
+        // The pages actually drawn in the window, not just chosen.
+        out["onScreen"] = browser.tabs.values.filter { tab in
+            tab.webView.map { $0.window != nil && !$0.isHiddenOrHasHiddenAncestor && $0.bounds.width > 20 && $0.bounds.height > 20 } ?? false
+        }.map(\.displayTitle).sorted().joined(separator: " | ")
+        out["selectedHost"] = browser.selectedTab?.webView.map { page in
+            var chain: [String] = []
+            var view: NSView? = page.superview
+            while let v = view, chain.count < 6 { chain.append("\(type(of: v))\(v.window == nil ? "(no window)" : "")"); view = v.superview }
+            return chain.joined(separator: " < ")
+        } ?? "no page"
         out["split"] = browser.visibleSplit.map { "\($0.first.displayTitle) | \($0.second.displayTitle) @ \(String(format: "%.2f", $0.fraction))" } ?? "none"
         out["readerAvailable"] = "\(browser.selectedTab?.readerAvailable ?? false)"
         out["reader"] = browser.reader.map { "\($0.title) | \($0.site) | \($0.byline)" } ?? "none"

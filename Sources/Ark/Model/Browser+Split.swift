@@ -32,6 +32,8 @@ extension Browser {
         withAnimation(.snappy(duration: 0.25)) {
             space.split = SplitRecord(tabIDs: [current.id, tab.id])
         }
+        // On screen now, so it's a tab you've been on.
+        space.openedBehind(tab.id)
         wake(tab)
         wake(current)
         scheduleSave()
@@ -48,9 +50,12 @@ extension Browser {
         scheduleSave()
     }
 
-    /// A tab going away takes its split with it.
-    func leaveSplit(_ tab: BrowserTab) {
-        guard let space = space(tab.spaceID), space.split?.tabIDs.contains(tab.id) == true else { return }
+    /// A tab going away takes its split with it. Returns the other half,
+    /// which is what to show if this one was in front.
+    @discardableResult
+    func leaveSplit(_ tab: BrowserTab) -> BrowserTab? {
+        guard let space = space(tab.spaceID), let split = space.split, split.tabIDs.contains(tab.id) else { return nil }
         space.split = nil
+        return split.tabIDs.first { $0 != tab.id }.flatMap { tabs[$0] }
     }
 }

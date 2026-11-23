@@ -110,7 +110,7 @@ WebKit's own page menu already has Back, Forward, Reload and Inspect Element. St
 - [x] `Scripts/test-update.sh`: an update end to end, and refusing a tampered download or an unsigned feed
 
 ### Bugs and polish, reported 2026-11-21 (the user's)
-- [ ] Split view: ⌘W on one half leaves the other half blank. Harden closing, moving, archiving and sleeping either half
+- [x] Split view: ⌘W on one half left the other half blank. When a split ended, SwiftUI updated the old pane once more on its way out, after the single page view had taken the page; the old pane took it back and left with it. A WebHost leaving the window now hands its page to the host that wants it (this covers a peek kept and Little Hop too). Closing, archiving or removing the half in front shows the other half, even one never clicked into; a tab split in counts as used. Moving tabs between spaces doesn't exist yet; a half that's asleep wakes with its pair
 - [ ] Split view polish, as in Arc: drag a tab onto the page's edge to split, Open Link in Split View, a keyboard shortcut, a split per tab pair instead of one per space, the pair as one sidebar item; later three or four panes and top/bottom
 - [ ] PDFs: the viewer has no controls and turns blurry when zoomed. WebKit's own viewer (UnifiedPDF, as in Safari) is on in Hop, with its floating bar (zoom, Open in Preview, download: PDFPluginHUDEnabled, WKWebView _pdfHUDs), yet none shows: find what in Hop hides or breaks it. Route ⌘+/⌘−/pinch to the PDF's own zoom so it re-renders sharp (Hop's pageZoom and allowsMagnification may be scaling a picture of it); ⌘F, print and save over PDFs. Only if that falls short, a thin Hop bar on top (page number, thumbnails), or a PDFKit view
 - [x] ⌃Tab:

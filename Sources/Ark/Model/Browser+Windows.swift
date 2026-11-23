@@ -77,14 +77,14 @@ extension Browser {
         let stillShared = Set(spaces.flatMap { $0.sharedTabIDs })
         for id in before.subtracting(after) {
             space.recent.removeAll { $0 == id }
-            if let tab = tabs[id] { leaveSplit(tab) }
+            let otherHalf = tabs[id].flatMap { leaveSplit($0) }
             let wasSelected = space.selectedTabID == id
             if wasSelected { space.selectedTabID = nil }
             if !stillShared.contains(id), !space.today.contains(id), let tab = tabs[id] {
                 teardown(tab)
                 tabs[id] = nil
             }
-            if wasSelected, let next = previousTab(in: space) {
+            if wasSelected, let next = otherHalf ?? previousTab(in: space) {
                 if space.id == currentSpaceID { select(next) } else { space.selectedTabID = next.id }
             }
         }

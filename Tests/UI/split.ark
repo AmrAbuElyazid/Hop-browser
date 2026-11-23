@@ -4,6 +4,7 @@ call split "Wikipedia" "Example Domain"
 wait 1.5
 expect split "Wikipedia | Example Domain @ 0.50"
 expect selected Wikipedia
+expect onScreen "Example Domain | Wikipedia"
 # Clicking the other pane makes it the selected tab.
 click "pane:Example Domain" 0.5 0.6
 expect selected "Example Domain"
@@ -15,13 +16,16 @@ expect-has split "Wikipedia | Example Domain @ 0.4"
 call select "Hacker News"
 wait 0.8
 expect split none
+expect onScreen "Hacker News"
 call select "Wikipedia"
 wait 0.8
 expect-has split "Wikipedia | Example Domain"
 # Closing one half ends the split.
 call close "Example Domain"
+wait 0.8
 expect split none
 expect selected Wikipedia
+expect onScreen Wikipedia
 
 # Peek from one pane: "Open in Tab" over the other pane keeps the peek, it doesn't pick that pane.
 call split "Wikipedia" "Hacker News"
@@ -34,3 +38,38 @@ wait 1
 click peek-keep
 expect peek none
 expect selectedURL https://example.org/
+wait 0.8
+expect onScreen "Example Domain"
+
+# ⌘W on the half you're in: the other half shows, alone, with its page.
+call split "Wikipedia" "Example Domain"
+wait 1.5
+expect onScreen "Example Domain | Wikipedia"
+click "pane:Example Domain" 0.5 0.6
+expect selected "Example Domain"
+key cmd+w
+wait 1
+expect split none
+expect selected Wikipedia
+expect onScreen Wikipedia
+# Even when the other half is a tab you'd never been on.
+call select "Wikipedia"
+wait 0.5
+call split "Wikipedia" "GitHub"
+wait 2
+expect selected Wikipedia
+expect onScreen "GitHub | Wikipedia"
+key cmd+w
+wait 1
+expect split none
+expect selected "GitHub"
+expect onScreen "GitHub"
+# The other way round: ⌘W on the half you're in leaves the other, which was
+# never clicked into.
+call split "GitHub" "Hacker News"
+wait 2
+key cmd+w
+wait 1
+expect split none
+expect selected "Hacker News"
+expect onScreen "Hacker News"

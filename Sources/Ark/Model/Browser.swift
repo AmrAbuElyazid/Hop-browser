@@ -534,22 +534,22 @@ final class Browser {
         let wasSelected = space.selectedTabID == tab.id
         // Closed is closed: it's no longer a tab to go back to.
         space.recent.removeAll { $0 == tab.id }
+        // It leaves its split (a pinned tab too, or the other half would
+        // wake it straight back up); the other half shows on its own.
+        let otherHalf = leaveSplit(tab)
         if tab.isPinned {
             // As in Arc, a pinned tab or favorite stays: closing it unloads
-            // it and sends it back to its pinned page. It leaves its split,
-            // or the other half would wake it straight back up.
-            leaveSplit(tab)
+            // it and sends it back to its pinned page.
             sleep(tab, keepingState: false)
             tab.url = tab.pinnedURL
         } else {
-            leaveSplit(tab)
             recentlyClosed.append(tab.record)
             if recentlyClosed.count > 30 { recentlyClosed.removeFirst() }
             space.today.removeAll { $0 == tab.id }
             teardown(tab)
             tabs[tab.id] = nil
         }
-        if wasSelected { reselect(previousTab(in: space), in: space) }
+        if wasSelected { reselect(otherHalf ?? previousTab(in: space), in: space) }
         scheduleSave()
     }
 
@@ -591,11 +591,11 @@ final class Browser {
     func remove(_ tab: BrowserTab) {
         guard let space = space(tab.spaceID) else { return }
         let wasSelected = space.selectedTabID == tab.id
-        leaveSplit(tab)
+        let otherHalf = leaveSplit(tab)
         space.forget(tab.id)
         teardown(tab)
         tabs[tab.id] = nil
-        if wasSelected { reselect(previousTab(in: space), in: space) }
+        if wasSelected { reselect(otherHalf ?? previousTab(in: space), in: space) }
         scheduleSave()
     }
 
@@ -621,11 +621,11 @@ final class Browser {
             if archive.count > 500 { archive.removeLast(archive.count - 500) }
         }
         let wasSelected = space.selectedTabID == tab.id
-        leaveSplit(tab)
+        let otherHalf = leaveSplit(tab)
         space.forget(tab.id)
         teardown(tab)
         tabs[tab.id] = nil
-        if wasSelected, reselecting { reselect(previousTab(in: space), in: space) }
+        if wasSelected, reselecting { reselect(otherHalf ?? previousTab(in: space), in: space) }
         if save { scheduleSave() }
     }
 
