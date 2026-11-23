@@ -26,7 +26,8 @@ enum PDFPages {
         return name
     }
 
-    /// The page's file as it arrived: for a PDF, the PDF itself.
+    /// The page's file: for a PDF, the PDF that arrived, with whatever's
+    /// been typed into its form. Only whole once it has finished loading.
     static func originalData(of webView: WKWebView) async -> Data? {
         let selector = NSSelectorFromString("_getMainResourceDataWithCompletionHandler:")
         guard webView.responds(to: selector) else { return nil }

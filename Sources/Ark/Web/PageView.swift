@@ -14,12 +14,38 @@ final class PageView: WKWebView {
     /// Its tab is in a private window, which offers no "Private Window" of its own.
     var isPrivate = false
 
-    /// It's showing a PDF, in WebKit's viewer.
-    var showsPDF = false
+    /// It's showing a PDF, in WebKit's viewer: the pointer moving over it
+    /// brings up WebKit's bar (see PDFPages.showBar).
+    var showsPDF = false {
+        didSet {
+            guard showsPDF != oldValue else { return }
+            if showsPDF { addTrackingArea(pdfPointer) } else { removeTrackingArea(pdfPointer) }
+        }
+    }
 
-    override func mouseMoved(with event: NSEvent) {
-        super.mouseMoved(with: event)
-        if showsPDF { PDFPages.showBar(on: self) }
+    /// WebKit hears the pointer through a tracking area of its own, not
+    /// through this view, so the PDF's bar has one too, active when WebKit's
+    /// is. A tracking area doesn't keep its owner; the view does.
+    private lazy var pdfPointerOwner = PDFPointer(page: self)
+    private lazy var pdfPointer = NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect],
+                                                 owner: pdfPointerOwner, userInfo: nil)
+
+    private final class PDFPointer: NSResponder {
+        weak var page: PageView?
+        init(page: PageView) {
+            self.page = page
+            super.init()
+        }
+
+        required init?(coder: NSCoder) { fatalError("made in code") }
+
+        override func mouseMoved(with event: NSEvent) {
+            // Only where the PDF is what's under the pointer, not a card over it.
+            guard let page, let content = page.window?.contentView,
+                  content.hitTest(content.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow)?
+                    .isDescendant(of: page) == true else { return }
+            PDFPages.showBar(on: page)
+        }
     }
 
     /// The menu's last pick, until WebKit asks for the window. WebKit asks

@@ -200,16 +200,21 @@ extension Browser {
             guard !fetched.live else { throw SaveFailure.notRefetched }
             try fetched.data.write(to: url, options: .atomic)
         case .pdf:
-            if tab.pdfName != nil, let original = await PDFPages.originalData(of: webView) {
-                try original.write(to: url, options: .atomic)
-                return
+            if tab.pdfName != nil {
+                // Until it's all here, WebKit has only part of it.
+                for _ in 0..<150 where webView.isLoading { try? await Task.sleep(for: .milliseconds(200)) }
+                guard !webView.isLoading else { throw SaveFailure.stillLoading }
+                if let original = await PDFPages.originalData(of: webView) {
+                    try original.write(to: url, options: .atomic)
+                    return
+                }
             }
             guard await PagePrinter.savePDF(of: webView, title: tab.displayTitle, to: url) else { throw SaveFailure.noPDF }
         }
     }
 
     enum SaveFailure: LocalizedError {
-        case noSource, tooLarge, notRefetched, noPDF
+        case noSource, tooLarge, notRefetched, noPDF, stillLoading
 
         var errorDescription: String? {
             switch self {
@@ -217,6 +222,7 @@ extension Browser {
             case .tooLarge: "The page’s source is larger than 256 MB."
             case .notRefetched: "The page couldn’t be fetched again for its source as it arrived. Save it as a Web Archive instead."
             case .noPDF: "The page couldn’t be made into a PDF."
+            case .stillLoading: "The PDF is still loading. Save it once it has."
             }
         }
     }

@@ -8,9 +8,10 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     private weak var browser: Browser?
     private weak var webView: WKWebView?
     private var observations: [NSKeyValueObservation] = []
-    /// The file name the page arriving in the main frame would have, from
-    /// its response: a PDF's name, once it's shown.
-    private var arrivingName: String?
+    /// File names the main frame's responses suggest, by address: a PDF's
+    /// name once it's shown. Kept, since a page brought back from history
+    /// may come without asking again.
+    private var responseNames: [URL: String] = [:]
 
     init(tab: BrowserTab, browser: Browser, webView: WKWebView) {
         self.tab = tab
@@ -117,7 +118,10 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
-        if response.isForMainFrame { arrivingName = response.response.suggestedFilename }
+        if response.isForMainFrame, let url = response.response.url.map(Self.withoutFragment) {
+            if responseNames.count > 50 { responseNames = [:] }
+            responseNames[url] = response.response.suggestedFilename
+        }
         if !response.canShowMIMEType { return .download }
         if response.isForMainFrame, let http = response.response as? HTTPURLResponse,
            let disposition = http.value(forHTTPHeaderField: "Content-Disposition"),
@@ -133,6 +137,13 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
         browser?.downloads.track(download)
+    }
+
+    /// The same document wherever in it you are ("#page=3").
+    private static func withoutFragment(_ url: URL) -> URL {
+        var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        parts?.fragment = nil
+        return parts?.url ?? url
     }
 
     /// The download button on WebKit's PDF bar, which hands the file over
@@ -152,8 +163,8 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        let pdf = PDFPages.isShowingPDF(webView) ? PDFPages.fileName(arrivingName, url: webView.url) : nil
-        arrivingName = nil
+        let suggested = webView.url.map(Self.withoutFragment).flatMap { responseNames[$0] }
+        let pdf = PDFPages.isShowingPDF(webView) ? PDFPages.fileName(suggested, url: webView.url) : nil
         (webView as? PageView)?.showsPDF = pdf != nil
         let wasPDF = tab?.pdfName != nil
         tab?.pdfName = pdf

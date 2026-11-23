@@ -376,13 +376,21 @@ enum DebugDriver {
             try await Task.sleep(for: .seconds(1))
         case "hover":
             // The pointer moving over the page at a labeled place, handed to
-            // the page itself, so it needs neither the keys nor the cursor.
+            // each of the page's tracking areas that hears movement (WebKit's
+            // own among them), as AppKit hands a real one over. An event made
+            // here doesn't reach tracking areas through the window; only the
+            // real pointer does. Needs neither the keys nor the cursor.
             guard let page = Browser.debugShared?.pageTab?.webView, let window = page.window else { throw Failure("no page") }
             let at = try point(for: arg(0), fx: number(1, 0.5), fy: number(2, 0.5))
             guard let event = NSEvent.mouseEvent(with: .mouseMoved, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                                  windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)
             else { throw Failure("no event") }
-            page.mouseMoved(with: event)
+            let moved = #selector(NSResponder.mouseMoved(with:))
+            let inPage = page.convert(at, from: nil)
+            for area in page.trackingAreas where area.options.contains(.mouseMoved)
+                && (area.options.contains(.inVisibleRect) ? page.visibleRect : area.rect).contains(inPage) {
+                if let owner = area.owner as? NSObject, owner.responds(to: moved) { owner.perform(moved, with: event) }
+            }
             try await Task.sleep(for: .milliseconds(400))
         case "pdfbar":
             // pdfbar zoomin|zoomout|download|hide: a button on WebKit's PDF bar,

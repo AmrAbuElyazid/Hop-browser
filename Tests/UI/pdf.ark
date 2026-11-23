@@ -25,6 +25,14 @@ hover content 0.4 0.35
 expect pdfBar "shown"
 wait 4
 expect pdfBar "hidden"
+# Also while something else has the keys (the find bar, the other side of
+# a split): WebKit hears the pointer through a tracking area, not the page.
+call find "page"
+wait 0.5
+pdfbar hide
+waitfor pdfBar "hidden" 2
+hover content 0.3 0.3
+expect pdfBar "shown"
 
 # Its download button saves the PDF into Downloads, listed like any download.
 hover content 0.3 0.3
@@ -59,3 +67,7 @@ expect-has printedText "page 3"
 js "location.href = '/welcome.html'"
 waitfor selected "Welcome fixture" 5
 expect pdfName "none"
+# Back to it, it's the PDF again, with its name.
+js "history.back()"
+waitfor pdfName "document.pdf" 5
+expect selected "document.pdf"
