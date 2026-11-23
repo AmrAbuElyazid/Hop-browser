@@ -24,9 +24,10 @@ final class Space: Identifiable {
     var selectedTabID: UUID?
     /// Two of its tabs shown side by side, whenever either is selected.
     var split: SplitRecord?
-    /// The tabs you've been on, most recent first. ⌃Tab walks back through
-    /// them, and closing a tab goes back to the one before; a tab you've
-    /// never opened is never brought up for you.
+    /// The tabs you've been on, most recent first, and those you opened
+    /// from a link behind the page. ⌃Tab walks back through them, and
+    /// closing a tab goes back to the one before; a tab you've never opened
+    /// (an imported bookmark, say) is never brought up for you.
     var recent: [UUID]
 
     /// The window's browser this copy is in.
@@ -72,6 +73,15 @@ final class Space: Identifiable {
     func visited(_ id: UUID) {
         recent.removeAll { $0 == id }
         recent.insert(id, at: 0)
+        if recent.count > 60 { recent.removeLast(recent.count - 60) }
+    }
+
+    /// A tab opened from a link behind the page: next in line after the one
+    /// you're on, so one ⌃Tab (or closing this one) goes there.
+    func openedBehind(_ id: UUID) {
+        recent.removeAll { $0 == id }
+        let current = selectedTabID.map { recent.first == $0 } ?? false
+        recent.insert(id, at: current ? 1 : 0)
         if recent.count > 60 { recent.removeLast(recent.count - 60) }
     }
 

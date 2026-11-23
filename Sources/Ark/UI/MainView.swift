@@ -47,7 +47,8 @@ struct MainView: View {
             if let switcher = browser.switcher { TabSwitcherView(switcher: switcher) }
         }
         .background(KeyWindowWatch { key in
-            guard key else { return }
+            // ⌃ let go in another window or app never reaches this one.
+            guard key else { return browser.switcherCancel() }
             Browser.front = browser
             browser.window = NSApp.keyWindow
         })

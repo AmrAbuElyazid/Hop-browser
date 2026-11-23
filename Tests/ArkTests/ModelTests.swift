@@ -251,6 +251,27 @@ extension AllTests {
             #expect(browser.switcher == nil)
         }
 
+        @Test func aTabOpenedBehindIsNextInLine() {
+            let browser = Scratch.browser()
+            browser.newTab(URL(string: "https://a.example/")!)
+            let b = browser.newTab(URL(string: "https://b.example/")!)
+            // Two links opened behind b: the newer one first, then a.
+            browser.openInNewTab(URL(string: "https://c.example/")!, from: b, background: true)
+            browser.openInNewTab(URL(string: "https://d.example/")!, from: b, background: true)
+            #expect(browser.selectedTab === b)
+            let order = browser.recentTabs.map { $0.url?.host() }
+            #expect(order == ["b.example", "d.example", "c.example", "a.example"])
+            // ⌃Tab once goes to it.
+            browser.switcherStep(backwards: false)
+            browser.switcherCommit()
+            #expect(browser.selectedTab?.url?.host() == "d.example")
+            // Closing a tab goes to the one opened behind it too.
+            browser.select(b)
+            browser.openInNewTab(URL(string: "https://e.example/")!, from: b, background: true)
+            browser.close(b)
+            #expect(browser.selectedTab?.url?.host() == "e.example")
+        }
+
         @Test func commandsNamedInFullComeFirst() {
             let browser = Scratch.browser()
             _ = browser.newTab(URL(string: "https://example.com/")!)

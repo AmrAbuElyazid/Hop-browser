@@ -8,8 +8,9 @@ extension Browser {
     /// The browser of the main or private window in front.
     nonisolated(unsafe) static weak var front: Browser?
 
-    /// The current space's tabs you've been on, most recently first. A tab
-    /// you've never opened (an imported bookmark, say) isn't among them.
+    /// The current space's tabs you've been on, most recently first, with
+    /// those opened behind the page (see Space.recent). A tab you've never
+    /// opened (an imported bookmark, say) isn't among them.
     var recentTabs: [BrowserTab] {
         let space = currentSpace
         let mine = Set(space.allTabIDs)
@@ -59,6 +60,9 @@ enum SwitcherKeys {
                     if browser.switcher != nil, !event.modifierFlags.contains(.control) { browser.switcherCommit() }
                     return false
                 }
+                // Only in the browser's own window: in Little Hop's, Settings
+                // or a sheet, ⌃Tab is theirs.
+                guard browser.switcher != nil || (browser.window != nil && browser.window === NSApp.keyWindow) else { return false }
                 let flags = event.modifierFlags.intersection([.command, .control, .option])
                 if event.keyCode == 48, flags == .control {   // Tab
                     browser.switcherStep(backwards: event.modifierFlags.contains(.shift))

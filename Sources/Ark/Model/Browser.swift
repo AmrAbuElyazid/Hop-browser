@@ -484,7 +484,8 @@ final class Browser {
     /// loads behind the page; with ⇧, in front.
     func openInNewTab(_ url: URL, from opener: BrowserTab, background: Bool) {
         guard let space = space(opener.spaceID) else { return }
-        newTab(url, in: space, select: !background)
+        let tab = newTab(url, in: space, select: !background)
+        if background { space.openedBehind(tab.id) }
     }
 
     /// A link in a new private window of its own.
@@ -503,7 +504,7 @@ final class Browser {
         tabs[tab.id] = tab
         space.today.insert(tab.id, at: 0)
         attach(webView, to: tab)
-        if !background { select(tab) }
+        if background { space.openedBehind(tab.id) } else { select(tab) }
         scheduleSave()
     }
 

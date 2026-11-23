@@ -1,0 +1,86 @@
+# ⌃Tab: a tab opened behind the page is next in line, a PDF in front
+# doesn't stop it, and in a Little Hop window it's the page's.
+activate
+call open "{web}/links.html"
+waitfor loading false 5
+wait 0.5
+
+# The middle button opens a tab behind the page; one ⌃Tab goes to it.
+clickjs "#child" middle
+wait 1
+expect selected "Links fixture"
+holdctrl
+key ctrl+tab
+expect-has switcher "[Popup child]"
+releasekeys
+expect selected "Popup child"
+holdctrl
+key ctrl+tab
+releasekeys
+expect selected "Links fixture"
+# Closing a tab goes to the one opened behind it too.
+clickjs "#welcome" middle
+wait 1
+key cmd+w
+waitfor selected "Welcome fixture" 2
+call open "{web}/links.html"
+waitfor loading false 5
+wait 0.5
+
+# A PDF from a link, in the same tab, clicked into: ⌃Tab still switches.
+clickjs "#pdf"
+waitfor selectedURL "{web}/document.pdf" 5
+wait 1.5
+click content
+wait 0.5
+holdctrl
+key ctrl+tab
+releasekeys
+expect selected "Welcome fixture"
+holdctrl
+key ctrl+tab
+releasekeys
+expect selectedURL "{web}/document.pdf"
+# And back again, without a click first.
+holdctrl
+key ctrl+tab
+releasekeys
+expect selected "Welcome fixture"
+
+# A PDF in a tab of its own, from a link that opens a window.
+call open "{web}/links.html"
+waitfor loading false 5
+wait 0.5
+clickjs "#pdfblank"
+waitfor selectedURL "{web}/document.pdf" 5
+wait 1.5
+click content
+wait 0.5
+holdctrl
+key ctrl+tab
+releasekeys
+expect selected "Links fixture"
+
+# A PDF in a peek (⇧-click): ⌃Tab closes it and switches.
+call select "Links fixture"
+wait 0.5
+clickjs "#pdf" shift
+waitfor peek "{web}/document.pdf" 5
+wait 1.5
+holdctrl
+key ctrl+tab
+releasekeys
+expect peek none
+expect selectedURL "{web}/document.pdf"
+
+# In a Little Hop window ⌃Tab is the page's: the main window's tab stays.
+call openurl "{web}/welcome.html"
+waitfor windows 2 4
+waitfor keyWindow "Little Hop" 4
+holdctrl
+key ctrl+tab
+releasekeys
+expect switcher none
+expect selectedURL "{web}/document.pdf"
+key cmd+w
+waitfor windows 1 3

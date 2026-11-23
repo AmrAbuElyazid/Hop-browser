@@ -414,7 +414,7 @@ enum DebugDriver {
             if let panel = sheet as? NSSavePanel { panel.cancel(nil) } else { window.endSheet(sheet, returnCode: .cancel) }
         case "openurl":
             // A link handed over by another app, the way macOS hands them.
-            guard let url = args.first.flatMap(URL.init(string:)) else { throw Failure("openurl URL") }
+            guard let url = args.first.map(expand).flatMap(URL.init(string:)) else { throw Failure("openurl URL") }
             NSWorkspace.shared.open([url], withApplicationAt: Bundle.main.bundleURL, configuration: NSWorkspace.OpenConfiguration())
         case "favorite":
             guard let title = args.first, let tab = browser.debugTab(title) else { throw Failure("no tab \(args)") }
