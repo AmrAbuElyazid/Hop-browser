@@ -133,9 +133,10 @@ The UI scripts need an unlocked screen. Each script in `Tests/UI` plays real key
 | `⌥⌘I` Web Inspector · `⌥⌘J` console · `⌥⌘C` pick an element | `⌥⌘R` reload ignoring the cache |
 | `⇧⌘R` Reader · `⇧⌘P` float the video | ⇧-click a link to Peek at it |
 | `⌃Tab` back to the last tab (hold ⌃ for more) | `⌘Y` Library · `⌘N` new window · `⇧⌘N` private window |
+| `⌃⇧=` add split pane · `⌃⇧-` separate pane | `⌃⇧\` swap panes · `⌃⇧[` `⌃⇧]` `⌃⇧1`–`3` focus pane |
 | `⌘P` print · `⇧⌘S` save the page | `⌥⌘U` view the page's source |
 
-Middle-click a tab to close it. Links open as in other browsers: middle-click or ⌘-click opens a tab behind the page (add ⇧ for one in front), ⌥-click downloads, and right-click offers a new tab, a new window or a private window. A mouse's side buttons go back and forward; ⌫ never does. Right-click a page for Inspect Element. Double-click the top of the sidebar (or the window's margin) to zoom the window, or whatever System Settings › Desktop & Dock sets a title bar's double-click to do.
+Middle-click a tab to close it. Links open as in other browsers: middle-click or ⌘-click opens a tab behind the page (add ⇧ for one in front), ⌥-click opens a link in Split View, and right-click offers a new tab, Split View, a new window, a private window, or Download Linked File. A mouse's side buttons go back and forward (acting on the pane under the pointer in Split View); ⌫ never does. Right-click a page for Inspect Element. Double-click the top of the sidebar (or the window's margin) to zoom the window, or whatever System Settings › Desktop & Dock sets a title bar's double-click to do.
 
 - **Moving over**: File › Move Over from Dia or Arc rebuilds your sidebar: Dia's spaces (the folders of its bookmarks bar, nested as they were) with their pinned tabs as favorites (asked from Dia itself, which macOS checks with you), Arc's spaces, pinned tabs, folders and favorites, plus history, archived tabs, passwords and sign-ins (cookies). Moving over again only adds what's new. With more than one Hop profile, the sheet asks which one the browser's main profile goes into, and remembers. Your other browser is left as it was.
 - **Favorites**: the icons above the pinned tabs, each space's own (as in Dia). Right-click a tab › Add to Favorites; drag icons to reorder.
@@ -148,7 +149,7 @@ Middle-click a tab to close it. Links open as in other browsers: middle-click or
 - **Folders**: `⌥⌘N`, the folder button by the space's name, or right-click. Right-click a folder to rename it or add one inside. Deleting a folder moves its tabs to Today.
 - **Hidden sidebar** (`⌘S`): move the pointer to the window's left edge and it slides out over the page.
 - **Peek**: ⇧-click a link, or click a pinned tab's link to another site, and it opens on a card over the page; "Open in Tab" keeps it.
-- **Split view**: right-click a tab › Split with Current Tab. Drag the divider; click a side to use it.
+- **Split view**: up to 3 panes side by side, with multiple splits per space. Drag any tab or favorite onto the page area to split or replace a pane, `⌥`-click any web link (or right-click › Open Link in Split View), press `⌃⇧=` (or `⌥↩` in `⌘T`), or click Split on a Peek card. Each split shows as one unified row in the sidebar; drag dividers with magnetic ½/⅓ snaps (double-click to equalize), hover or click a pane's top grabber pill for pane actions, drag a grabber sideways to reorder or into the sidebar to separate, and use `⌃⇧-` / `⌃⇧\` / `⌃⇧[` / `⌃⇧]` / `⌃⇧1`–`3` from the keyboard. `⌘W` on an all-pinned split unloads it intact, and `⇧⌘T` snaps a closed pane back into its split.
 - **Reader** (`⇧⌘R`, or the page icon in the address pill): the article alone, in a view where no page script runs.
 - **Printing** (`⌘P`, or right-click the page): prints what's showing, the article while Reader is up. A page's own Print button works too. A site with its own printing (a document editor) gets `⌘P` first.
 - **Save Page As** (`⇧⌘S`, or right-click the page): a web archive (the page as it is now, with its pictures, as Safari saves it), the page's source as it arrived, or a PDF in pages.
