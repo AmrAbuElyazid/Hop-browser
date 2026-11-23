@@ -112,8 +112,11 @@ WebKit's own page menu already has Back, Forward, Reload and Inspect Element. St
 ### Bugs and polish, reported 2026-11-21 (the user's)
 - [ ] Split view: ⌘W on one half leaves the other half blank. Harden closing, moving, archiving and sleeping either half
 - [ ] Split view polish, as in Arc: drag a tab onto the page's edge to split, Open Link in Split View, a keyboard shortcut, a split per tab pair instead of one per space, the pair as one sidebar item; later three or four panes and top/bottom
-- [ ] PDFs: the viewer has no controls (page, zoom, find, download, print) and turns blurry when zoomed. Give it real controls and sharp zoom
-- [ ] PDFs: ⌃Tab doesn't switch tabs while a PDF opened from a link is in front (the PDF view takes the keys). Harden keyboard shortcuts over PDFs
+- [ ] PDFs: the viewer has no controls and turns blurry when zoomed. WebKit's own viewer (UnifiedPDF, as in Safari) is on in Hop, with its floating bar (zoom, Open in Preview, download: PDFPluginHUDEnabled, WKWebView _pdfHUDs), yet none shows: find what in Hop hides or breaks it. Route ⌘+/⌘−/pinch to the PDF's own zoom so it re-renders sharp (Hop's pageZoom and allowsMagnification may be scaling a picture of it); ⌘F, print and save over PDFs. Only if that falls short, a thin Hop bar on top (page number, thumbnails), or a PDFKit view
+- [ ] ⌃Tab (reported as "cmd+t"; confirm):
+  - doesn't switch tabs while a PDF opened from a link is in front
+  - sometimes doesn't work at all (no steps yet: check focus in PDFs and other views, and Browser.front)
+  - skips a tab just opened in the background (middle-click): by design today it lists only tabs you've been on. Count a tab opened from a link as used, right behind the current one, so ⌃Tab reaches it; imported tabs still don't count
 - [ ] Review leftovers: Settings says "Couldn't check:" for download and install failures too; "Checked … ago" doesn't tick while Settings is open; a UI script for the Updates section; delete public/hop/Hop-0.1.0.zip from the site
 
 ### Later
