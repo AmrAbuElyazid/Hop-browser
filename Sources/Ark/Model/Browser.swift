@@ -1151,19 +1151,14 @@ final class Browser {
         if let webView = tab.webView { webView.reloadFromOrigin() } else { wake(tab) }
     }
 
-    /// Zoom is remembered per site, as in Safari. A PDF zooms itself:
+    /// Zoom is remembered per site, as in Safari. A PDF's zoom is its own:
     /// WebKit draws its pages again at the new size, about the middle of
-    /// what's showing (page zoom would jump elsewhere in it), and it isn't
-    /// the site's zoom.
+    /// what's showing, and it isn't the site's.
     func zoom(to scale: CGFloat) {
         guard let tab = pageTab, let webView = tab.webView else { return }
         let scale = min(3, max(0.5, (scale * 100).rounded() / 100))
-        if tab.pdfName != nil {
-            webView.setMagnification(scale, centeredAt: NSPoint(x: webView.bounds.midX, y: webView.bounds.midY))
-            return
-        }
         webView.pageZoom = scale
-        if let key = Self.siteKey(tab.url) {
+        if tab.pdfName == nil, let key = Self.siteKey(tab.url) {
             updateSite(key) { $0.zoom = abs(scale - 1) < 0.001 ? nil : Double(scale) }
         }
     }
@@ -1229,7 +1224,8 @@ final class Browser {
     func didFinishLoading(_ tab: BrowserTab, in webView: WKWebView) {
         guard let url = webView.url, let space = space(tab.spaceID) else { return }
         if !isPrivate {
-            history(for: space.profileID).record(url, title: webView.title ?? tab.title)
+            // WebKit gives a PDF an empty title; the tab has its name.
+            history(for: space.profileID).record(url, title: webView.title.flatMap { $0.isEmpty ? nil : $0 } ?? tab.title)
             Favicons.refresh(for: tab, webView: webView)
         }
         Task { [weak tab] in

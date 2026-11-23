@@ -21,6 +21,8 @@ final class BrowserTab: Identifiable {
     var translation: PageTranslation.State?
     /// The page is a PDF, shown by WebKit's viewer: its file name.
     var pdfName: String?
+    /// All of the PDF has arrived (until then WebKit has only part of it).
+    @ObservationIgnored var pdfLoaded = false
     /// The page has the camera or microphone on right now.
     var usingCamera = false
     var usingMicrophone = false

@@ -184,7 +184,7 @@ extension AllTests {
         @Test func aFileHandedOverIsSavedAsADownload() throws {
             let downloads = DownloadManager()
             let data = Data("%PDF-1.4 hop".utf8)
-            downloads.save(data, named: "handed.pdf", from: URL(string: "https://example.com/handed.pdf"))
+            downloads.save(data, named: "handed.pdf", from: nil)
             downloads.save(data, named: "handed.pdf", from: nil)
             defer { downloads.items.compactMap(\.destination).forEach { try? FileManager.default.removeItem(at: $0) } }
             // Listed like downloads, newest first; the second gets a name of its own.
@@ -194,9 +194,9 @@ extension AllTests {
             let first = try #require(downloads.items.last?.destination)
             #expect(try Data(contentsOf: first) == data)
             #expect(first.deletingLastPathComponent().path == Store.downloads.path)
-            // Marked as from the web, as WebKit marks what it downloads.
+            // Test runs leave macOS's record of downloads alone.
             let quarantine = try first.resourceValues(forKeys: [.quarantinePropertiesKey]).quarantineProperties
-            #expect(quarantine?[kLSQuarantineAgentNameKey as String] as? String == "Hop")
+            #expect(quarantine == nil)
         }
     }
 }

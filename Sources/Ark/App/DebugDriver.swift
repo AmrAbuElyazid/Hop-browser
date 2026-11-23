@@ -379,7 +379,9 @@ enum DebugDriver {
             // each of the page's tracking areas that hears movement (WebKit's
             // own among them), as AppKit hands a real one over. An event made
             // here doesn't reach tracking areas through the window; only the
-            // real pointer does. Needs neither the keys nor the cursor.
+            // real pointer does. Needs neither the keys nor the cursor. The
+            // last added goes first, ahead of WebKit's: AppKit's order isn't
+            // known, and this one is the harder for the PDF's bar.
             guard let page = Browser.debugShared?.pageTab?.webView, let window = page.window else { throw Failure("no page") }
             let at = try point(for: arg(0), fx: number(1, 0.5), fy: number(2, 0.5))
             guard let event = NSEvent.mouseEvent(with: .mouseMoved, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
@@ -387,7 +389,7 @@ enum DebugDriver {
             else { throw Failure("no event") }
             let moved = #selector(NSResponder.mouseMoved(with:))
             let inPage = page.convert(at, from: nil)
-            for area in page.trackingAreas where area.options.contains(.mouseMoved)
+            for area in page.trackingAreas.reversed() where area.options.contains(.mouseMoved)
                 && (area.options.contains(.inVisibleRect) ? page.visibleRect : area.rect).contains(inPage) {
                 if let owner = area.owner as? NSObject, owner.responds(to: moved) { owner.perform(moved, with: event) }
             }

@@ -44,7 +44,11 @@ final class PageView: WKWebView {
             guard let page, let content = page.window?.contentView,
                   content.hitTest(content.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow)?
                     .isDescendant(of: page) == true else { return }
-            PDFPages.showBar(on: page)
+            // After WebKit's own tracking area has had the move, whichever
+            // AppKit asks first: away from the bar, WebKit hides it.
+            DispatchQueue.main.async { [weak page] in
+                if let page, page.showsPDF { PDFPages.showBar(on: page) }
+            }
         }
     }
 

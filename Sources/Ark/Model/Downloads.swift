@@ -50,7 +50,7 @@ final class DownloadManager {
 
     /// A file the page hands over whole (the download button on a PDF's
     /// bar): written into Downloads under a name not taken, marked as from
-    /// the web as WebKit marks its downloads, and listed like one.
+    /// the web, and listed like a download.
     func save(_ data: Data, named name: String, from origin: URL?) {
         let item = DownloadItem(filename: DownloadDelegate.safeName(name))
         items.insert(item, at: 0)
@@ -60,19 +60,26 @@ final class DownloadManager {
         item.destination = destination
         do {
             try data.write(to: destination, options: .withoutOverwriting)
-            var values = URLResourceValues()
-            var quarantine: [String: Any] = [kLSQuarantineAgentNameKey as String: "Hop",
-                                             kLSQuarantineTypeKey as String: kLSQuarantineTypeWebDownload as String]
-            if let origin { quarantine[kLSQuarantineDataURLKey as String] = origin }
-            values.quarantineProperties = quarantine
-            var marked = destination
-            try? marked.setResourceValues(values)
+            if !Store.isScratch { Self.markFromWeb(destination, origin: origin) }
             item.state = .finished
             item.fraction = 1
         } catch {
             item.state = .failed
         }
         ended(item)
+    }
+
+    /// As WebKit marks what it downloads, so Gatekeeper and macOS's record
+    /// of downloads know where it came from. Not in test runs, which would
+    /// add to that record.
+    private static func markFromWeb(_ file: URL, origin: URL?) {
+        var quarantine: [String: Any] = [kLSQuarantineAgentNameKey as String: "Hop",
+                                         kLSQuarantineTypeKey as String: kLSQuarantineTypeWebDownload as String]
+        if let origin { quarantine[kLSQuarantineDataURLKey as String] = origin }
+        var values = URLResourceValues()
+        values.quarantineProperties = quarantine
+        var marked = file
+        try? marked.setResourceValues(values)
     }
 
     /// A new download takes the card, whatever it was showing.

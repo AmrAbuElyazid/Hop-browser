@@ -151,7 +151,8 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// unanswered, the button does nothing.
     @objc(_webView:saveDataToFile:suggestedFilename:mimeType:originatingURL:)
     func saveData(_ webView: WKWebView, data: Data, suggestedFilename: String, mimeType: String?, originatingURL: URL?) {
-        browser?.downloads.save(data, named: suggestedFilename, from: originatingURL)
+        // A private window's leaves no address behind in macOS's record of downloads.
+        browser?.downloads.save(data, named: suggestedFilename, from: browser?.isPrivate == true ? nil : originatingURL)
     }
 
     /// "Download Linked File" and "Download Image" from the right-click
@@ -168,6 +169,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         (webView as? PageView)?.showsPDF = pdf != nil
         let wasPDF = tab?.pdfName != nil
         tab?.pdfName = pdf
+        tab?.pdfLoaded = false
         // Its title is its name, until a page after it has its own.
         if pdf != nil || wasPDF { titleChanged(webView.title ?? "") }
         // A PDF zooms itself (see Browser.zoom); a site's zoom is for its pages.
@@ -180,6 +182,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if let tab, tab.pdfName != nil { tab.pdfLoaded = true }
         if let tab { browser?.didFinishLoading(tab, in: webView) }
     }
 
