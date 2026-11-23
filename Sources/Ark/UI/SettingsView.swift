@@ -130,7 +130,10 @@ struct UpdatesSettings: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Hop \(Updates.version) (\(Updates.build))")
-                        Text(status).font(.caption).foregroundStyle(.secondary)
+                        // "Checked 5 minutes ago" keeps up while Settings is open.
+                        TimelineView(.everyMinute) { context in
+                            Text(updates.statusLine(now: context.date)).font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                     Spacer()
                     if updates.waiting != nil {
@@ -149,12 +152,5 @@ struct UpdatesSettings: View {
         }
         // Sparkle's own update window can change a setting while this was closed.
         .onAppear { updates.refresh() }
-    }
-
-    private var status: String {
-        if let waiting = updates.waiting { return "Hop \(waiting) is downloaded and installs when you quit." }
-        if let problem = updates.problem { return "Couldn’t check: \(problem)" }
-        guard let checked = updates.lastChecked else { return "Not checked yet." }
-        return "Checked \(checked.formatted(.relative(presentation: .named)))."
     }
 }

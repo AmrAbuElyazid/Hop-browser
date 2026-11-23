@@ -17,9 +17,10 @@
 #   waitfor NAME VALUE [SECONDS]   wait (up to 2s) for the state to become VALUE
 #   expect-has NAME TEXT           check NAME contains TEXT
 #   snapshot OUT.png | dump | show NAME | labels | wait SECONDS | log TEXT | quit (as ⌘Q, saving)
+#   scrollend                      scroll the window in front to its end (Settings' last section)
 set -uo pipefail
 cd "$(dirname "$0")/.."
-[[ $# -ge 1 ]] || { sed -n '2,20p' "$0"; exit 2; }
+[[ $# -ge 1 ]] || { sed -n '2,21p' "$0"; exit 2; }
 
 status=0
 for script in "$@"; do

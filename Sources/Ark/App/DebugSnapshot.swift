@@ -31,7 +31,9 @@ enum DebugSnapshot {
     }
 
     static func capture(to url: URL) async {
-        guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil && $0.level == .normal }),
+        // The window in front (Settings, say), or else the first one.
+        func shown(_ window: NSWindow) -> Bool { window.isVisible && window.contentView != nil && window.level == .normal }
+        guard let window = NSApp.keyWindow.flatMap({ shown($0) ? $0 : nil }) ?? NSApp.windows.first(where: shown),
               let frameView = window.contentView?.superview
         else { NSLog("Ark snapshot: no window"); return }
 

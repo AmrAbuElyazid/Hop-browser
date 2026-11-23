@@ -117,7 +117,7 @@ WebKit's own page menu already has Back, Forward, Reload and Inspect Element. St
   - A tab opened from a link behind the page (middle button, ⌘-click, a popup opened behind) is next in line after the one you're on, so one ⌃Tab reaches it, and closing the current tab goes there. Imported tabs still don't count. With every other tab opened that way, ⌃Tab used to do nothing at all: likely the "sometimes doesn't work" report
   - Acts only when its window is the key window: in Little Hop, Settings or a sheet, ⌃Tab is theirs (it used to switch the main window's tab out of sight). The ⌃Tab list is dropped when its window loses key, as the ⌃ release never arrives
   - A PDF in front (same tab, its own tab or a peek) didn't stop ⌃Tab with the driver's keys (Tests/UI/switcher.ark); the report was likely a PDF opened behind the page. Real key presses can't be sent from here: if it happens again, note what was in front
-- [ ] Review leftovers: Settings says "Couldn't check:" for download and install failures too; "Checked … ago" doesn't tick while Settings is open; a UI script for the Updates section; delete public/hop/Hop-0.1.0.zip from the site
+- [x] Review leftovers: Settings says whether checking, downloading or installing went wrong (Sparkle's error codes are numbered by stage); "Checked … ago" ticks each minute; Scripts/test-update.sh checks Settings' line in every case and leaves a picture of the Updates section in build/; Hop-0.1.0.zip removed from the site (goes out with the next release's push)
 
 ### Later
 - WebKit extensions (`WKWebExtension`), only if a needed extension can't be built in

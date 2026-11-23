@@ -24,8 +24,15 @@ final class Updates: NSObject, SPUUpdaterDelegate {
     private(set) var lastChecked: Date?
     /// The version that's downloaded and installs when Hop quits.
     private(set) var waiting: String?
-    /// Why the last check didn't get through, if it didn't.
-    private(set) var problem: String?
+    /// What went wrong last time, if anything: the check, the download or
+    /// the install.
+    private(set) var problem: Problem?
+
+    struct Problem: Equatable {
+        enum Stage { case check, download, install }
+        let stage: Stage
+        let message: String
+    }
     /// Sparkle's settings, read back from it (its own update window can
     /// change the second); change them with the setters below.
     private(set) var checksAutomatically = false
@@ -143,8 +150,25 @@ final class Updates: NSObject, SPUUpdaterDelegate {
     var state: String {
         if !isOn { return "off" }
         if let waiting { return "ready \(waiting)" }
-        if let problem { return "error \(problem)" }
+        if let problem { return "error \(problem.message)" }
         return lastChecked == nil ? "idle" : "checked"
+    }
+
+    /// Settings' line under the version.
+    func statusLine(now: Date = .now) -> String {
+        if let waiting { return "Hop \(waiting) is downloaded and installs when you quit." }
+        if let problem {
+            let what = switch problem.stage {
+            case .check: "Couldn’t check"
+            case .download: "Couldn’t download the update"
+            case .install: "Couldn’t install the update"
+            }
+            return "\(what): \(problem.message)"
+        }
+        guard let lastChecked else { return "Not checked yet." }
+        let relative = RelativeDateTimeFormatter()
+        relative.dateTimeStyle = .named
+        return "Checked \(relative.localizedString(for: min(lastChecked, now), relativeTo: now))."
     }
 
     // MARK: - SPUUpdaterDelegate
@@ -175,14 +199,21 @@ final class Updates: NSObject, SPUUpdaterDelegate {
         problem = Self.problem(in: error)
     }
 
-    /// Nothing new, or a cancelled authorization, isn't a problem.
-    private static func problem(in error: (any Error)?) -> String? {
+    /// Nothing new, or a cancelled authorization, isn't a problem. Sparkle
+    /// numbers its errors by stage: below 2000 checking, then downloading,
+    /// then unpacking (3000s) and installing.
+    private static func problem(in error: (any Error)?) -> Problem? {
         guard let error = error as NSError? else { return nil }
-        if error.domain == SUSparkleErrorDomain,
-           [Int(SUError.noUpdateError.rawValue), Int(SUError.installationCanceledError.rawValue)].contains(error.code) {
+        guard error.domain == SUSparkleErrorDomain else { return Problem(stage: .check, message: error.localizedDescription) }
+        if [Int(SUError.noUpdateError.rawValue), Int(SUError.installationCanceledError.rawValue)].contains(error.code) {
             return nil
         }
-        return error.localizedDescription
+        let stage: Problem.Stage = switch error.code {
+        case ..<Int(SUError.temporaryDirectoryError.rawValue): .check
+        case ..<Int(SUError.unarchivingError.rawValue): .download
+        default: .install
+        }
+        return Problem(stage: stage, message: error.localizedDescription)
     }
 
     /// A copy opened where it was unzipped (Downloads) runs from a hidden

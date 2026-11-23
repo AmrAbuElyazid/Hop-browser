@@ -133,7 +133,8 @@ for PASS in "${PASSES[@]}"; do
   python3 -c 'import sys; f=open(sys.argv[1],"r+b"); f.seek(4000); b=f.read(1)[0]; f.seek(4000); f.write(bytes([b ^ 0xFF]))' "$WORK/feed/Hop-0.0.2.zip"
   fresh_old
   echo "  tampered download"
-  run_old tampered PASS "call checkupdates" "wait 6" "show update" 'expect-has update "update is improperly signed"' "expect-not update ready"
+  run_old tampered PASS "call checkupdates" "wait 6" "show update" 'expect-has update "update is improperly signed"' "expect-not update ready" \
+    'expect-has updateStatus "Couldn’t install the update:"'
   [[ "$(installed_build)" == "$OLD_BUILD" ]] || fail "a tampered download was installed"
   cp "$WORK/good.zip" "$WORK/feed/Hop-0.0.2.zip"
 
@@ -145,14 +146,18 @@ for PASS in "${PASSES[@]}"; do
   fresh_old
   defaults write sh.amr.hop.debug SUInitialFailedFeedSigningValidationDate -date "$(date -u -v-30d '+%Y-%m-%d %H:%M:%S +0000')"
   echo "  unsigned feed, failing for 30 days"
-  run_old unsigned PASS "call checkupdates" "wait 4" "show update" 'expect-has update "feed is improperly signed"' "expect-not update ready"
+  run_old unsigned PASS "call checkupdates" "wait 4" "show update" 'expect-has update "feed is improperly signed"' "expect-not update ready" \
+    'expect-has updateStatus "Couldn’t check:"'
   [[ "$(installed_build)" == "$OLD_BUILD" ]] || fail "an unsigned feed's update was installed"
   cp "$WORK/good.xml" "$WORK/feed/appcast.xml"
 
   # The real thing: found, downloaded, waiting, installed when Hop quits.
   fresh_old
   echo "  update, installed on quit"
-  run_old update quitting "call checkupdates" 'waitfor update "ready 0.0.2" 30' "quit"
+  # Settings says so (a picture of it is left in build/ to look at).
+  run_old update quitting "call checkupdates" 'waitfor update "ready 0.0.2" 30' \
+    'expect updateStatus "Hop 0.0.2 is downloaded and installs when you quit."' \
+    "key cmd+," "wait 1.5" "scrollend" "snapshot $ROOT/build/update-test-settings-$PASS.png" "quit"
   for _ in $(seq 1 120); do [[ "$(installed_build)" == "$NEW_BUILD" ]] && break; sleep 0.5; done
   [[ "$(installed_build)" == "$NEW_BUILD" ]] || fail "the update wasn't installed (still build $(installed_build))"
   codesign --verify --deep --strict "$WORK/app/Hop.app" || fail "the installed app's signature doesn't verify"

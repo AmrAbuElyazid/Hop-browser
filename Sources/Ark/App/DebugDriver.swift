@@ -251,6 +251,16 @@ enum DebugDriver {
             menu.performActionForItem(at: index)
             menu.cancelTracking()
             try await Task.sleep(for: .milliseconds(400))
+        case "scrollend":
+            // The biggest scroll view in the window in front, to its end (Settings' last section).
+            func scrollViews(in view: NSView) -> [NSScrollView] {
+                (view as? NSScrollView).map { [$0] } ?? view.subviews.flatMap(scrollViews)
+            }
+            guard let content = window?.contentView,
+                  let scroll = scrollViews(in: content).max(by: { $0.frame.height < $1.frame.height }),
+                  let document = scroll.documentView else { throw Failure("nothing scrolls") }
+            document.scroll(NSPoint(x: 0, y: document.isFlipped ? document.bounds.maxY : 0))
+            try await Task.sleep(for: .milliseconds(300))
         case "deselect":
             // What the system's typing aids can do to a selection.
             guard let editor = window?.firstResponder as? NSTextView else { throw Failure("no field editing") }
@@ -601,6 +611,7 @@ enum DebugDriver {
         out["inspectorShown"] = "\(all.contains { String(describing: type(of: $0)).hasPrefix("WKInspector") && !$0.isHiddenOrHasHiddenAncestor })"
         out["sidebarWidth"] = "\(Int(browser.settings.sidebarWidth))"
         out["update"] = Updates.shared.state
+        out["updateStatus"] = Updates.shared.statusLine()
         out["windows"] = "\(NSApp.windows.filter { $0.isVisible && $0.level == .normal && !($0 is NSPanel) && $0.contentView != nil }.count)"
         out["privateTabs"] = Browser.debugPrivate.map { $0.tabs.values.map(\.displayTitle).sorted().joined(separator: " | ") } ?? "none"
         if let main = Browser.debugShared {
