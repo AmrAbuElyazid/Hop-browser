@@ -2,8 +2,6 @@
 
 A small, fast browser for macOS 26, built on the WebKit engine that ships with macOS. It's organized the way Arc was: a sidebar of tabs, spaces with their own profiles, pinned tabs in nested folders, and unpinned tabs that archive themselves.
 
-The code still calls itself Ark, its working name (the Swift package, its folders and types); the app is Hop.
-
 ## Build and run
 
 Requires macOS 26 and Xcode 26 (Swift 6.2 or later).
@@ -27,7 +25,7 @@ certificate under the hardened runtime, notarized by Apple and stapled, so it
 opens on any Mac. It needs notarytool's credentials in your Keychain once, as
 `xcrun notarytool store-credentials hop-notary --apple-id <you> --team-id <team>`
 (with an app-specific password from account.apple.com), or name another profile
-in `ARK_NOTARY_PROFILE`.
+in `HOP_NOTARY_PROFILE`.
 
 Use `install` for the copy you browse with: `build/` is rebuilt by every test run.
 It's signed with Developer ID under the hardened runtime, as releases are (but
@@ -37,7 +35,7 @@ The first install signed this way is, to macOS, a different signer than an
 Apple Development build: expect it to ask once more for each saved password in
 the Keychain, and for camera, microphone, location and Dia access.
 
-`ARK_SIGN_IDENTITY` picks another certificate.
+`HOP_SIGN_IDENTITY` picks another certificate.
 
 The app icon is `Resources/AppIcon.icon`, an Icon Composer document (Icon
 Composer comes with Xcode); the build compiles it with `actool`.
@@ -47,7 +45,7 @@ Composer comes with Xcode); the build compiles it with `actool`.
 developer.apple.com/contact/request/macos-browsers-passkeys). Once it's granted,
 make a provisioning profile for the bundle id with it (Developer ID for
 `sh.amr.hop`) and save it as
-`~/Library/Developer/Hop/<bundle id>.provisionprofile`, or point `ARK_PROFILE`
+`~/Library/Developer/Hop/<bundle id>.provisionprofile`, or point `HOP_PROFILE`
 at it. The build embeds it and signs with the entitlement (with Developer ID for
 a Developer ID profile); without one, passkeys stay off and pages get WebKit's
 own WebAuthn.
@@ -115,9 +113,9 @@ Hop by hand. The first release on a Mac asks whether `generate_appcast` and
 ### Testing the interface (debug builds)
 
 ```
-Scripts/build.sh && Scripts/drive.sh Tests/UI/*.ark
+Scripts/build.sh && Scripts/drive.sh Tests/UI/*.hop
 swift test                      # logic that needs no screen
-ARK_REAL_DATA=1 swift test      # also read this Mac's Dia and Arc data, and time a real-sized session
+HOP_REAL_DATA=1 swift test      # also read this Mac's Dia and Arc data, and time a real-sized session
 ```
 
 The UI scripts need an unlocked screen. Each script in `Tests/UI` plays real key presses, clicks and drags into Hop's window and checks what happened: what has the keyboard, what the command bar offers, where a dragged tab ended up. Hop comes to the front for a few seconds per script, runs on a throwaway copy of `Tests/Fixtures`, and quits; your real data is never touched. `Scripts/drive.sh` with no arguments lists the script commands (including `snapshot` to save a picture of the window). Nothing needs screen-recording or accessibility permission, and release builds don't contain the driver.

@@ -16,16 +16,16 @@
 # which updates compare, is the build's UTC time (20261120153012), so a build
 # is newer than every build made before it.
 #
-# ARK_SIGN_IDENTITY overrides the certificate. dist notarizes with the
+# HOP_SIGN_IDENTITY overrides the certificate. dist notarizes with the
 # credentials notarytool keeps in your Keychain as "hop-notary" (or
-# ARK_NOTARY_PROFILE); make them once with
+# HOP_NOTARY_PROFILE); make them once with
 #   xcrun notarytool store-credentials hop-notary --apple-id <you> --team-id <team>
 #
-# For Scripts/test-update.sh only, debug builds take ARK_VERSION and ARK_BUILD
-# (in place of VERSION and the time), ARK_UPDATE_FEED and ARK_UPDATE_KEY (a
-# test feed and its key, which turn the updater on), ARK_HARDENED=1 (signed
-# like dist, but not notarized), and ARK_RELAUNCH_DATA_DIR with
-# ARK_RELAUNCH_SCRIPT (what the build runs when Sparkle reopens it after
+# For Scripts/test-update.sh only, debug builds take HOP_VERSION and HOP_BUILD
+# (in place of VERSION and the time), HOP_UPDATE_FEED and HOP_UPDATE_KEY (a
+# test feed and its key, which turn the updater on), HOP_HARDENED=1 (signed
+# like dist, but not notarized), and HOP_RELAUNCH_DATA_DIR with
+# HOP_RELAUNCH_SCRIPT (what the build runs when Sparkle reopens it after
 # updating: a debug build opened plainly would use your real data).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -35,7 +35,6 @@ CONFIG=debug
 [[ "$MODE" == "release" || "$MODE" == "install" || "$MODE" == "dist" ]] && CONFIG=release
 # Debug builds are the test builds: a separate app to macOS ("Hop Debug"),
 # with their own WebKit data and caches, so they never mix with your Hop.
-# The code calls itself Ark (its old working name); the app is Hop.
 if [[ "$CONFIG" == "release" ]]; then BUNDLE_ID=sh.amr.hop; NAME=Hop
 else BUNDLE_ID=sh.amr.hop.debug; NAME="Hop Debug"; fi
 
@@ -45,15 +44,15 @@ else BUNDLE_ID=sh.amr.hop.debug; NAME="Hop Debug"; fi
 UPDATE_FEED=https://amr.sh/hop/updates/appcast.xml
 UPDATE_KEY=5D6co+JM0ie2l89hsQ9TOHuBafJFkuOaJNE+pT64xr4=
 if [[ "$CONFIG" == "debug" ]]; then
-  UPDATE_FEED="${ARK_UPDATE_FEED:-}"
-  UPDATE_KEY="${ARK_UPDATE_KEY:-}"
+  UPDATE_FEED="${HOP_UPDATE_FEED:-}"
+  UPDATE_KEY="${HOP_UPDATE_KEY:-}"
 fi
 # Signed like the public download: Developer ID under the hardened runtime.
 HARDENED=false
-[[ "$MODE" == "dist" || "$MODE" == "install" || ( "$CONFIG" == "debug" && "${ARK_HARDENED:-}" == 1 ) ]] && HARDENED=true
+[[ "$MODE" == "dist" || "$MODE" == "install" || ( "$CONFIG" == "debug" && "${HOP_HARDENED:-}" == 1 ) ]] && HARDENED=true
 
 swift build -c "$CONFIG"
-BIN="$(swift build -c "$CONFIG" --show-bin-path)/Ark"
+BIN="$(swift build -c "$CONFIG" --show-bin-path)/Hop"
 
 APP=build/Hop.app
 rm -rf "$APP"
@@ -64,8 +63,8 @@ install_name_tool -add_rpath @executable_path/../Frameworks "$APP/Contents/MacOS
 VERSION="$(tr -d '[:space:]' < VERSION)"
 BUILD="$(date -u +%Y%m%d%H%M%S)"
 if [[ "$CONFIG" == "debug" ]]; then
-  VERSION="${ARK_VERSION:-$VERSION}"
-  BUILD="${ARK_BUILD:-$BUILD}"
+  VERSION="${HOP_VERSION:-$VERSION}"
+  BUILD="${HOP_BUILD:-$BUILD}"
 fi
 COMMIT="$(git rev-parse --short=10 HEAD 2>/dev/null || echo unknown)"
 [[ -n "$(git status --porcelain 2>/dev/null)" ]] && COMMIT+="-dirty"
@@ -91,9 +90,9 @@ if [[ -n "$UPDATE_FEED" && -n "$UPDATE_KEY" ]]; then
   # A test feed on this Mac is plain http (Scripts/test-update.sh).
   [[ "$CONFIG" == "debug" ]] && pb "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true"
 fi
-if [[ "$CONFIG" == "debug" && -n "${ARK_RELAUNCH_DATA_DIR:-}" && -n "${ARK_RELAUNCH_SCRIPT:-}" ]]; then
-  /usr/libexec/PlistBuddy -c "Add :LSEnvironment:ARK_DATA_DIR string $ARK_RELAUNCH_DATA_DIR" \
-    -c "Add :LSEnvironment:ARK_SCRIPT string $ARK_RELAUNCH_SCRIPT" "$APP/Contents/Info.plist" >/dev/null
+if [[ "$CONFIG" == "debug" && -n "${HOP_RELAUNCH_DATA_DIR:-}" && -n "${HOP_RELAUNCH_SCRIPT:-}" ]]; then
+  /usr/libexec/PlistBuddy -c "Add :LSEnvironment:HOP_DATA_DIR string $HOP_RELAUNCH_DATA_DIR" \
+    -c "Add :LSEnvironment:HOP_SCRIPT string $HOP_RELAUNCH_SCRIPT" "$APP/Contents/Info.plist" >/dev/null
 fi
 
 # Sparkle, trimmed to what Hop uses: Apple silicon only, and without its XPC
@@ -116,15 +115,15 @@ if ! icon_log=$(xcrun actool Resources/AppIcon.icon --compile "$APP/Contents/Res
   exit 1
 fi
 
-IDENTITY="${ARK_SIGN_IDENTITY:-Apple Development}"
-[[ "$HARDENED" == true && -z "${ARK_SIGN_IDENTITY:-}" ]] && IDENTITY="Developer ID Application"
+IDENTITY="${HOP_SIGN_IDENTITY:-Apple Development}"
+[[ "$HARDENED" == true && -z "${HOP_SIGN_IDENTITY:-}" ]] && IDENTITY="Developer ID Application"
 # Entitlements to sign with, as plist lines.
 KEYS=""
 # Passkeys need Apple's web browser passkey entitlement, which only counts
 # with a provisioning profile that grants it. Put the profile for this bundle
 # id at ~/Library/Developer/Hop/<bundle id>.provisionprofile (or point
-# ARK_PROFILE at it); without one, Hop is built as before, passkeys off.
-PROFILE="${ARK_PROFILE:-$HOME/Library/Developer/Hop/$BUNDLE_ID.provisionprofile}"
+# HOP_PROFILE at it); without one, Hop is built as before, passkeys off.
+PROFILE="${HOP_PROFILE:-$HOME/Library/Developer/Hop/$BUNDLE_ID.provisionprofile}"
 if [[ -f "$PROFILE" ]]; then
   decoded=$(mktemp)
   trap 'rm -f "$decoded"' EXIT
@@ -138,7 +137,7 @@ if [[ -f "$PROFILE" ]]; then
     echo "warning: $PROFILE isn't a profile for $BUNDLE_ID with the passkey entitlement${APP_ID:+ (it is for $APP_ID)}; building without it" >&2
   else
     # A Developer ID profile signs with Developer ID; a development one with Apple Development.
-    [[ "$(read_profile ProvisionsAllDevices)" == "true" && -z "${ARK_SIGN_IDENTITY:-}" ]] && IDENTITY="Developer ID Application"
+    [[ "$(read_profile ProvisionsAllDevices)" == "true" && -z "${HOP_SIGN_IDENTITY:-}" ]] && IDENTITY="Developer ID Application"
     cp "$PROFILE" "$APP/Contents/embedded.provisionprofile"
     KEYS+="  <key>com.apple.application-identifier</key><string>$TEAM.$BUNDLE_ID</string>
   <key>com.apple.developer.team-identifier</key><string>$TEAM</string>
@@ -182,12 +181,12 @@ if [[ "$MODE" == "dist" ]]; then
   rm -f "$ZIP"
   ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
   echo "Sending $ZIP to Apple to notarize (a few minutes)…"
-  result=$(xcrun notarytool submit "$ZIP" --keychain-profile "${ARK_NOTARY_PROFILE:-hop-notary}" --wait --output-format json)
+  result=$(xcrun notarytool submit "$ZIP" --keychain-profile "${HOP_NOTARY_PROFILE:-hop-notary}" --wait --output-format json)
   status=$(plutil -extract status raw - <<< "$result" 2>/dev/null || true)
   if [[ "$status" != "Accepted" ]]; then
     echo "$result" >&2
     id=$(plutil -extract id raw - <<< "$result" 2>/dev/null || true)
-    [[ -n "$id" ]] && xcrun notarytool log "$id" --keychain-profile "${ARK_NOTARY_PROFILE:-hop-notary}" >&2
+    [[ -n "$id" ]] && xcrun notarytool log "$id" --keychain-profile "${HOP_NOTARY_PROFILE:-hop-notary}" >&2
     rm -f "$ZIP"
     exit 1
   fi

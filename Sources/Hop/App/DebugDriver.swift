@@ -1,0 +1,972 @@
+import AppKit
+import PDFKit
+import SwiftUI
+import WebKit
+
+extension View {
+    /// Names a view so the debug driver can find it on screen. Does nothing
+    /// in release builds.
+    func testLabel(_ label: String) -> some View {
+        #if DEBUG
+        modifier(TestLabel(label: label))
+        #else
+        self
+        #endif
+    }
+}
+
+#if DEBUG
+/// A view's label can change where it stands (a split pane showing another
+/// tab): the frame moves to the new name.
+private struct TestLabel: ViewModifier {
+    let label: String
+    @State private var frame: CGRect?
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                frame = $0
+                DebugLabels.frames[label] = $0
+            }
+            .onChange(of: label) { old, new in
+                DebugLabels.frames[old] = nil
+                if let frame { DebugLabels.frames[new] = frame }
+            }
+            .onDisappear { DebugLabels.frames[label] = nil }
+    }
+}
+
+/// Where each labeled view is, in the window's top-left coordinates.
+enum DebugLabels {
+    static var frames: [String: CGRect] = [:]
+}
+
+/// Debug builds only. Launched with HOP_SCRIPT=/path/script, Hop plays the
+/// script against its own window: real key and mouse events, sent through
+/// the app the way the system sends them, then reports what happened.
+/// See Scripts/drive.sh. Nothing listens and nothing outside the launch can
+/// start it; release builds don't contain it.
+enum DebugDriver {
+    struct Failure: Error, CustomStringConvertible {
+        let description: String
+        init(_ description: String) { self.description = description }
+    }
+
+    private static var failures = 0
+    private static var eventNumber = 0
+    private static var pressed = NSPoint.zero
+    private static var printed: [URL] = []
+    /// The last file `saveas` wrote.
+    private static var saved: URL?
+    /// Set by `call faketranslation`: Translate Page uses this instead of
+    /// macOS's translation, whose languages may not be on this Mac.
+    static var fakeTranslation: (([String], Locale.Language) -> [String])?
+
+    /// While a script runs, printing makes a PDF in its data folder instead
+    /// of showing the print sheet (see Browser.printPage).
+    static func nextPrintFile() -> URL? {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["HOP_SCRIPT"] != nil, let data = environment["HOP_DATA_DIR"], !data.isEmpty else { return nil }
+        let file = URL(fileURLWithPath: data).appendingPathComponent("printed-\(printed.count + 1).pdf")
+        printed.append(file)
+        return file
+    }
+
+    static func runIfAsked() {
+        let environment = ProcessInfo.processInfo.environment
+        guard let path = environment["HOP_SCRIPT"] else { return }
+        // Scripts click, drag and delete; they only ever get a throwaway copy.
+        guard let data = environment["HOP_DATA_DIR"], !data.isEmpty,
+              URL(fileURLWithPath: data).standardizedFileURL != Store.realFolder.standardizedFileURL else {
+            log("refusing to run: HOP_DATA_DIR must name a throwaway data folder (use Scripts/drive.sh)")
+            exit(2)
+        }
+        guard let script = try? String(contentsOfFile: path, encoding: .utf8) else {
+            log("can't read \(path)")
+            return
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.5))
+            await run(script)
+        }
+    }
+
+    static func log(_ text: String) {
+        print("[drive] " + text)
+        fflush(stdout)
+    }
+
+    private static func run(_ script: String) async {
+        // Each script starts at the main window's default size. macOS keeps
+        // the size the last run left (scroll.hop makes it small), and drags
+        // are in points, so results would depend on which script ran before.
+        window?.setContentSize(HopApp.mainWindowSize)
+        window?.center()
+        for (number, raw) in script.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.isEmpty || line.hasPrefix("#") { continue }
+            let words = tokenize(line)
+            do {
+                try await perform(words)
+            } catch {
+                failures += 1
+                log("FAIL line \(number + 1) `\(line)`: \(error)")
+            }
+        }
+        log(failures == 0 ? "PASS" : "\(failures) FAILED")
+        exit(failures == 0 ? 0 : 1)
+    }
+
+    // MARK: - Commands
+
+    private static func perform(_ words: [String]) async throws {
+        guard let command = words.first else { return }
+        let args = Array(words.dropFirst())
+        func arg(_ i: Int) throws -> String {
+            guard args.indices.contains(i) else { throw Failure("\(command) needs argument \(i + 1)") }
+            return args[i]
+        }
+        func number(_ i: Int, _ fallback: Double) -> Double {
+            args.indices.contains(i) ? Double(args[i]) ?? fallback : fallback
+        }
+
+        // Input goes to the window in front, as a person's would. If something
+        // else came forward (you clicked another app), Hop comes back first.
+        if ["key", "type", "typefast", "click", "drag", "dragonto", "dragby", "press", "middleclick", "move"].contains(command) {
+            await ensureKey()
+        }
+
+        switch command {
+        case "wait":
+            try await Task.sleep(for: .seconds(number(0, 0.5)))
+        case "activate":
+            NSApp.activate()
+            window?.makeKeyAndOrderFront(nil)
+            try await Task.sleep(for: .milliseconds(300))
+            log("active=\(NSApp.isActive) key=\(window?.isKeyWindow ?? false)")
+            if window?.isKeyWindow != true { await ensureKey() }
+        case "key":
+            try await key(arg(0))
+        case "type":
+            for character in try arg(0) {
+                try await key(String(character), literal: true)
+            }
+        case "typefast":
+            // All at once, as a fast typist's keys arrive while the app is busy.
+            for character in try arg(0) {
+                try await key(String(character), literal: true, pause: false)
+            }
+            try await Task.sleep(for: .milliseconds(300))
+        case "click":
+            let point = try point(for: arg(0), fx: number(1, 0.5), fy: number(2, 0.5))
+            try await click(at: point, count: Int(number(3, 1)))
+        case "drag", "dragonto":
+            // drag FROM TO [fraction of TO's height] [extra x at the end] [hold seconds]
+            // `drag` aims at where TO is once FROM is lifted, as a hand puts a
+            // row where another one is (that one steps aside). `dragonto`
+            // follows TO as it moves, for dropping onto a folder.
+            let start = try point(for: arg(0))
+            let target = try arg(1), fy = number(2, 0.5), dx = number(3, 0)
+            var aim: NSPoint?
+            try await drag(from: start, hold: number(4, 0.25)) {
+                if command == "drag", let aim { return aim }
+                var end = try point(for: target, fy: fy)
+                end.x += dx
+                aim = end
+                return end
+            }
+        case "dragby":
+            // dragby FROM DX DY
+            let start = try point(for: arg(0))
+            let end = NSPoint(x: start.x + number(1, 0), y: start.y - number(2, 0))
+            try await drag(from: start, hold: 0.25) { end }
+        case "press":
+            // press LABEL / moveto LABEL [fy [dx]] / release: a drag in steps, to look at it midway.
+            pressed = try point(for: arg(0))
+            mouse(.leftMouseDown, at: pressed)
+            try await Task.sleep(for: .milliseconds(80))
+            pressed.y -= 6
+            mouse(.leftMouseDragged, at: pressed)
+            try await Task.sleep(for: .milliseconds(250))
+        case "moveto":
+            var end = try point(for: arg(0), fy: number(1, 0.5))
+            end.x += number(2, 0)
+            for i in 1...12 {
+                let t = Double(i) / 12
+                mouse(.leftMouseDragged, at: NSPoint(x: pressed.x + (end.x - pressed.x) * t, y: pressed.y + (end.y - pressed.y) * t))
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            pressed = end
+            try await Task.sleep(for: .milliseconds(350))
+        case "release":
+            mouse(.leftMouseUp, at: pressed)
+            try await Task.sleep(for: .milliseconds(400))
+        case "swipe":
+            // swipe LABEL left|right: two fingers across it on a trackpad.
+            let point = try point(for: arg(0))
+            let left = try arg(1) == "left"
+            guard let window, let screen = NSScreen.screens.first else { throw Failure("no window") }
+            let global = window.convertPoint(toScreen: point)
+            let location = CGPoint(x: global.x, y: screen.frame.height - global.y)
+            let phases: [Int64] = [1, 2, 2, 2, 2, 2, 4]   // began, changed…, ended
+            for phase in phases {
+                guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
+                                       wheel1: 0, wheel2: phase == 4 ? 0 : (left ? -20 : 20), wheel3: 0) else { continue }
+                cg.location = location
+                cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+                cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+                if let event = NSEvent(cgEvent: cg) { send(event) }
+                try await Task.sleep(for: .milliseconds(16))
+            }
+            try await Task.sleep(for: .milliseconds(400))
+        case "holdctrl", "releasekeys":
+            // A modifier pressed or let go on its own, as when ⌃ is released after ⌃Tab.
+            guard let cg = CGEvent(keyboardEventSource: nil, virtualKey: 59, keyDown: command == "holdctrl") else { break }
+            cg.type = .flagsChanged
+            cg.flags = command == "holdctrl" ? .maskControl : []
+            if let event = NSEvent(cgEvent: cg) { send(event) }
+            try await Task.sleep(for: .milliseconds(150))
+        case "middleclick":
+            let point = try point(for: arg(0))
+            mouse(.otherMouseDown, at: point)
+            try await Task.sleep(for: .milliseconds(30))
+            mouse(.otherMouseUp, at: point)
+            try await Task.sleep(for: .milliseconds(300))
+        case "sidebutton":
+            // sidebutton back|forward: a mouse's side button, over the page.
+            guard let webView = Browser.debugShared?.pageTab?.webView else { throw Failure("no page in front") }
+            let point = webView.convert(NSPoint(x: webView.bounds.midX, y: webView.bounds.midY), to: nil)
+            let button = try arg(0) == "back" ? 3 : 4
+            mouse(.otherMouseDown, at: point, button: button)
+            try await Task.sleep(for: .milliseconds(30))
+            mouse(.otherMouseUp, at: point, button: button)
+            try await Task.sleep(for: .milliseconds(300))
+        case "menupick":
+            // menupick TITLE: picks from the right-click menu on screen, which closes it.
+            guard let menu = PageView.openMenu else { throw Failure("no right-click menu open") }
+            guard let index = menu.items.firstIndex(where: { $0.title == (try? arg(0)) }) else {
+                menu.cancelTracking()
+                throw Failure("the menu has no “\(try arg(0))”")
+            }
+            menu.performActionForItem(at: index)
+            menu.cancelTracking()
+            try await Task.sleep(for: .milliseconds(400))
+        case "scrollend":
+            // The biggest scroll view in the window in front, to its end (Settings' last section).
+            func scrollViews(in view: NSView) -> [NSScrollView] {
+                (view as? NSScrollView).map { [$0] } ?? view.subviews.flatMap(scrollViews)
+            }
+            guard let content = window?.contentView,
+                  let scroll = scrollViews(in: content).max(by: { $0.frame.height < $1.frame.height }),
+                  let document = scroll.documentView else { throw Failure("nothing scrolls") }
+            document.scroll(NSPoint(x: 0, y: document.isFlipped ? document.bounds.maxY : 0))
+            try await Task.sleep(for: .milliseconds(300))
+        case "deselect":
+            // What the system's typing aids can do to a selection.
+            guard let editor = window?.firstResponder as? NSTextView else { throw Failure("no field editing") }
+            editor.setSelectedRange(NSRange(location: (editor.string as NSString).length, length: 0))
+        case "move":
+            mouse(.mouseMoved, at: try point(for: arg(0), fx: number(1, 0.5), fy: number(2, 0.5)))
+            try await Task.sleep(for: .milliseconds(300))
+        case "call" where args.first == "import":
+            try await importFixture(args.dropFirst().first)
+        case "call":
+            try call(arg(0), Array(args.dropFirst()))
+            try await Task.sleep(for: .milliseconds(250))
+        case "snapshot":
+            await DebugSnapshot.capture(to: URL(fileURLWithPath: try arg(0)))
+        case "screenshot":
+            // The window as the screen shows it (the window must be on screen; see `raise`).
+            do { try await DebugSnapshot.captureScreen(to: URL(fileURLWithPath: try arg(0))) }
+            catch { throw Failure("screenshot: \(error)") }
+        case "dump":
+            for (name, value) in state().sorted(by: { $0.key < $1.key }) { log("  \(name) = \(value)") }
+        case "expect":
+            let name = try arg(0), expected = expand(try arg(1))
+            let actual = state()[name] ?? "<none>"
+            guard actual == expected else { throw Failure("\(name) is “\(actual)”, expected “\(expected)”") }
+            log("ok \(name) = \(actual)")
+        case "show":
+            // show NAME: writes one state value to the log.
+            let name = try arg(0)
+            log("\(name) = \(state()[name] ?? "<none>")")
+        case "waitfor":
+            // waitfor NAME VALUE [seconds]: for things that take a moment to appear.
+            let name = try arg(0), expected = expand(try arg(1))
+            let deadline = Date.now.addingTimeInterval(number(2, 2))
+            while state()[name] != expected {
+                guard Date.now < deadline else { throw Failure("\(name) is “\(state()[name] ?? "<none>")”, waited for “\(expected)”") }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            log("ok \(name) = \(expected)")
+        case "clickjs", "rightclickjs":
+            // clickjs CSS-SELECTOR [shift|cmd|opt|cmdshift|middle]: a real click on that element of the page in front.
+            // rightclickjs CSS-SELECTOR: opens its right-click menu (see menupick), and doesn't wait for it.
+            guard let webView = Browser.debugShared?.pageTab?.webView else { throw Failure("no page in front") }
+            let found = try await webView.callAsyncJavaScript(
+                "var e = document.querySelector(selector); if (!e) return null; var r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2];",
+                arguments: ["selector": try arg(0)], contentWorld: .defaultClient) as? [Double]
+            guard let found, found.count == 2 else { throw Failure("nothing in the page matches \(try arg(0))") }
+            let inView = NSPoint(x: found[0], y: webView.isFlipped ? found[1] : webView.bounds.height - found[1])
+            let point = webView.convert(inView, to: nil)
+            var flags: NSEvent.ModifierFlags = []
+            var kinds: (down: NSEvent.EventType, up: NSEvent.EventType) = (.leftMouseDown, .leftMouseUp)
+            switch args.count > 1 ? args[1] : "" {
+            case "shift": flags = .shift
+            case "cmd": flags = .command
+            case "opt": flags = .option
+            case "cmdshift": flags = [.command, .shift]
+            case "middle": kinds = (.otherMouseDown, .otherMouseUp)
+            default: break
+            }
+            if command == "rightclickjs" {
+                // The menu runs a loop of its own; this goes on while it's open.
+                mouse(.rightMouseDown, at: point)
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(40))
+                    mouse(.rightMouseUp, at: point)
+                }
+                try await Task.sleep(for: .milliseconds(600))
+                break
+            }
+            mouse(kinds.down, at: point, flags: flags)
+            try await Task.sleep(for: .milliseconds(40))
+            mouse(kinds.up, at: point, flags: flags)
+            try await Task.sleep(for: .milliseconds(400))
+        case "js":
+            // js EXPRESSION: run in the page in front (counts as a click, as Hop's own scripts do).
+            guard let webView = Browser.debugShared?.pageTab?.webView else { throw Failure("no page in front") }
+            _ = try? await webView.callAsyncJavaScript(try arg(0), contentWorld: .defaultClient)
+            try await Task.sleep(for: .milliseconds(400))
+        case "expectjs", "expectjsin":
+            // expectjs EXPRESSION VALUE: run in the page in front (Hop's world), compare.
+            // expectjsin TAB EXPRESSION VALUE: in the page of the tab with that title.
+            let offset = command == "expectjsin" ? 1 : 0
+            let expression = try arg(offset), expected = try arg(offset + 1)
+            let target = command == "expectjsin"
+                ? Browser.debugShared?.debugTab(args[0])
+                : Browser.debugShared?.selectedTab
+            guard let webView = target?.webView else { throw Failure("no page to run that in") }
+            let result = try await webView.callAsyncJavaScript("return \(expression)", contentWorld: .defaultClient)
+            let actual = result.map { "\($0)" } ?? "nil"
+            guard actual == expected else { throw Failure("\(expression) is “\(actual)”, expected “\(expected)”") }
+            log("ok \(expression) = \(actual)")
+        case "expect-has":
+            let name = try arg(0), expected = expand(try arg(1))
+            let actual = state()[name] ?? "<none>"
+            guard actual.contains(expected) else { throw Failure("\(name) is “\(actual)”, expected it to contain “\(expected)”") }
+            log("ok \(name) contains \(expected)")
+        case "views":
+            // Every web view in the window: kind, frame, whether it's drawn.
+            func walk(_ view: NSView, _ depth: Int) {
+                if view is WKWebView || String(describing: type(of: view)).contains("Inspector") {
+                    log("  \(String(repeating: " ", count: depth))\(type(of: view)) \(view.frame) hidden=\(view.isHiddenOrHasHiddenAncestor) alpha=\(view.alphaValue)")
+                }
+                view.subviews.forEach { walk($0, depth + 1) }
+            }
+            if let frame = window?.contentView?.superview { walk(frame, 0) }
+        case "zoomto":
+            // What View › Zoom does, to a scale (1 is Actual Size).
+            Browser.debugShared?.zoom(to: CGFloat(number(0, 1)))
+            try await Task.sleep(for: .seconds(1))
+        case "magnify":
+            // Where a pinch on the trackpad ends: the page magnified about its middle.
+            guard let page = Browser.debugShared?.pageTab?.webView else { throw Failure("no page") }
+            page.setMagnification(CGFloat(number(0, 1)), centeredAt: NSPoint(x: page.bounds.midX, y: page.bounds.midY))
+            try await Task.sleep(for: .seconds(1))
+        case "hover":
+            // The pointer moving over the page at a labeled place, handed to
+            // each of the page's tracking areas that hears movement (WebKit's
+            // own among them), as AppKit hands a real one over. An event made
+            // here doesn't reach tracking areas through the window; only the
+            // real pointer does. Needs neither the keys nor the cursor. The
+            // last added goes first, ahead of WebKit's: AppKit's order isn't
+            // known, and this one is the harder for the PDF's bar.
+            guard let page = Browser.debugShared?.pageTab?.webView, let window = page.window else { throw Failure("no page") }
+            let at = try point(for: arg(0), fx: number(1, 0.5), fy: number(2, 0.5))
+            guard let event = NSEvent.mouseEvent(with: .mouseMoved, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                 windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)
+            else { throw Failure("no event") }
+            let moved = #selector(NSResponder.mouseMoved(with:))
+            let inPage = page.convert(at, from: nil)
+            for area in page.trackingAreas.reversed() where area.options.contains(.mouseMoved)
+                && (area.options.contains(.inVisibleRect) ? page.visibleRect : area.rect).contains(inPage) {
+                if let owner = area.owner as? NSObject, owner.responds(to: moved) { owner.perform(moved, with: event) }
+            }
+            try await Task.sleep(for: .milliseconds(400))
+        case "pdfbar":
+            // pdfbar zoomin|zoomout|download|hide: a button on WebKit's PDF bar,
+            // pressed as WebKit's own tests press it (Open in Preview is left
+            // out: it opens Preview). `hide` lets it fade, as it does by itself.
+            guard let page = Browser.debugShared?.pageTab?.webView,
+                  let bar = (page.value(forKey: "_pdfHUDs") as? NSSet)?.anyObject() as? NSView else { throw Failure("no PDF bar") }
+            if try arg(0) == "hide" {
+                bar.perform(NSSelectorFromString("_hideForTesting"))
+            } else {
+                let controls = ["zoomin": "plus.magnifyingglass", "zoomout": "minus.magnifyingglass", "download": "arrow.down.circle"]
+                guard let control = controls[try arg(0)] else { throw Failure("pdfbar zoomin|zoomout|download|hide") }
+                bar.perform(NSSelectorFromString("_performActionForControl:"), with: control)
+            }
+            try await Task.sleep(for: .milliseconds(600))
+        case "raise":
+            // On top of every window, without taking the keys from the app in
+            // front, and kept there for the rest of the run: a page no longer
+            // on screen stops drawing.
+            window?.level = .floating
+            window?.orderFrontRegardless()
+        case "expect-not":
+            let name = try arg(0), unwanted = try arg(1)
+            let actual = state()[name] ?? "<none>"
+            guard !actual.contains(unwanted) else { throw Failure("\(name) contains “\(unwanted)”") }
+            log("ok \(name) doesn't contain \(unwanted)")
+        case "menus":
+            // Every menu item with a shortcut, to see what a key would do.
+            func walk(_ menu: NSMenu, _ path: String) {
+                for item in menu.items {
+                    if !item.keyEquivalent.isEmpty {
+                        log("  \(path)\(item.title) = \(item.keyEquivalentModifierMask.rawValue >> 16)+\(item.keyEquivalent.debugDescription) enabled=\(item.isEnabled)")
+                    }
+                    if let sub = item.submenu { walk(sub, path + item.title + " › ") }
+                }
+            }
+            if let main = NSApp.mainMenu { walk(main, "") }
+        case "labels":
+            log(DebugLabels.frames.keys.sorted().joined(separator: ", "))
+        case "log":
+            log(args.joined(separator: " "))
+        case "quit":
+            // Quits as ⌘Q does (saving), to check what a relaunch brings back.
+            log("quitting")
+            NSApp.terminate(nil)
+        default:
+            throw Failure("unknown command \(command)")
+        }
+    }
+
+    /// Model actions, for setting up a test rather than testing input.
+    /// import arc|dia: everything, from the fixtures' made-up browser data,
+    /// the way the Move Over sheet reads it (Dia's pinned tabs included).
+    private static func importFixture(_ name: String?) async throws {
+        guard let browser = Browser.debugShared else { throw Failure("no browser") }
+        let source: ImportSource = name == "dia" ? .dia : .arc
+        let bundle = await ImportBundle.read(source, sidebar: true, history: true, archive: true)
+        let result = browser.migrate(bundle)
+        log("imported \(result.spaces) spaces, \(result.tabs) tabs, \(result.favorites) favorites, \(result.history) history, \(result.archived) archived")
+        try await Task.sleep(for: .milliseconds(250))
+    }
+
+    private static func call(_ action: String, _ args: [String]) throws {
+        guard let browser = Browser.debugShared else { throw Failure("no browser") }
+        switch action {
+        case "toggleSidebar": browser.toggleSidebar()
+        case "peek": browser.sidebarPeeking = true
+        case "newFolder": browser.newFolder()
+        case "open":
+            // {data} is this run's data folder, where the fixtures are;
+            // {web} the local server drive.sh runs over it.
+            guard let text = args.first.map(expand), let url = URL(string: text) else { throw Failure("open needs a URL") }
+            browser.newTab(url)
+        case "reader":
+            browser.toggleReader()
+        case "checkupdates":
+            // A check with no window, as the hourly one is (Scripts/test-update.sh).
+            Updates.shared.checkQuietly()
+        case "installnow":
+            // Restart to Update without its question (Scripts/test-update.sh).
+            Updates.shared.installNowForTest()
+        case "saveas":
+            // saveas webarchive|source|pdf: what Save As writes, into this run's
+            // data folder, without the panel.
+            let formats: [String: SaveFormat] = ["webarchive": .webArchive, "source": .pageSource, "pdf": .pdf]
+            guard let format = args.first.flatMap({ formats[$0] }), let tab = browser.pageTab, let webView = tab.webView,
+                  let data = ProcessInfo.processInfo.environment["HOP_DATA_DIR"] else { throw Failure("saveas webarchive|source|pdf") }
+            let folder = URL(fileURLWithPath: data).appendingPathComponent("saved", isDirectory: true)
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let file = folder.appendingPathComponent(Browser.fileName(for: tab) + "." + (format.type.preferredFilenameExtension ?? ""))
+            Task {
+                try? await browser.writePage(of: tab, webView: webView, as: format, to: file)
+                saved = file
+            }
+        case "faketranslation":
+            fakeTranslation = { texts, to in texts.map { (to.languageCode?.identifier ?? "?").uppercased() + ":" + $0.uppercased() } }
+        case "cancelsheet":
+            // Dismisses the sheet over the main window (the save panel runs out
+            // of the app, so keys don't reach it).
+            guard let window, let sheet = window.attachedSheet else { throw Failure("no sheet") }
+            if let panel = sheet as? NSSavePanel { panel.cancel(nil) } else { window.endSheet(sheet, returnCode: .cancel) }
+        case "openurl":
+            // A link handed over by another app, the way macOS hands them.
+            guard let url = args.first.map(expand).flatMap(URL.init(string:)) else { throw Failure("openurl URL") }
+            NSWorkspace.shared.open([url], withApplicationAt: Bundle.main.bundleURL, configuration: NSWorkspace.OpenConfiguration())
+        case "favorite":
+            guard let title = args.first, let tab = browser.debugTab(title) else { throw Failure("no tab \(args)") }
+            browser.addToFavorites(tab)
+        case "unfavorite":
+            guard let title = args.first, let tab = browser.debugTab(title) else { throw Failure("no tab \(args)") }
+            browser.moveFavoriteToPinned(tab)
+        case "siteblocker":
+            // siteblocker HOST on|off
+            guard args.count == 2 else { throw Failure("siteblocker HOST on|off") }
+            browser.setBlocker(args[1] != "off", for: args[0])
+        case "printpage": browser.printPage()
+        case "find":
+            browser.findQuery = args.first ?? ""
+            browser.showFind()
+            browser.find(backwards: false)
+        case "openfront":
+            // openfront URL: a new tab in the window in front, whichever it is.
+            guard let text = args.first.map(expand), let url = URL(string: text), let front = Browser.front else {
+                throw Failure("openfront needs a URL and a window")
+            }
+            front.newTab(url)
+        case "closewindow":
+            window?.performClose(nil)
+        case "deletepasswords":
+            Passwords.all().forEach(Passwords.delete)
+        case "privateopen":
+            let data = ProcessInfo.processInfo.environment["HOP_DATA_DIR"] ?? ""
+            guard let text = args.first?.replacingOccurrences(of: "{data}", with: data), let url = URL(string: text),
+                  let privateBrowser = Browser.debugPrivate else { throw Failure("no private window, or no URL") }
+            privateBrowser.newTab(url)
+        case "split":
+            // split A B: select A, then split it with B.
+            guard args.count == 2, let a = browser.debugTab(args[0]),
+                  let b = browser.debugTab(args[1]) else { throw Failure("split A B") }
+            browser.select(a)
+            browser.splitWithCurrent(b)
+        case "space":
+            guard let name = args.first, let space = browser.spaces.first(where: { $0.name == name }) else { throw Failure("no space \(args)") }
+            browser.switchToSpace(space)
+        case "blockads":
+            browser.settings.blockAds = args.first != "off"
+            if args.count < 2 { browser.reload() }
+        case "close":
+            guard let title = args.first,
+                  let tab = browser.debugTab(title) else { throw Failure("no tab \(args)") }
+            browser.close(tab)
+        case "openbehind":
+            // A link opened behind the page, as the middle button opens it.
+            guard let url = args.first.flatMap({ URL(string: expand($0)) }), let tab = browser.pageTab else { throw Failure("openbehind URL") }
+            browser.openInNewTab(url, from: tab, background: true)
+        case "select":
+            guard let title = args.first,
+                  let tab = browser.debugTab(title) else { throw Failure("no tab \(args)") }
+            browser.select(tab)
+        case "resize":
+            guard args.count == 2, let w = Double(args[0]), let h = Double(args[1]), let window else { throw Failure("resize W H") }
+            window.setContentSize(NSSize(width: w, height: h))
+        case "suggestions":
+            browser.settings.searchSuggestions = args.first != "off"
+        default: throw Failure("unknown action \(action)")
+        }
+    }
+
+    /// macOS lets Hop come forward only when the app in front allows it
+    /// (the one that launched the test does; one you're using doesn't). Input
+    /// can't be tested from behind, so the run stops rather than reporting
+    /// failures that aren't Hop's.
+    private static func ensureKey() async {
+        guard let window, NSApp.keyWindow !== window else { return }
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+        for _ in 0..<20 where NSApp.keyWindow !== window {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        guard NSApp.keyWindow !== window else {
+            log("(Hop lost the front and got it back)")
+            return
+        }
+        let front = NSWorkspace.shared.frontmostApplication?.localizedName ?? "another app"
+        log("STOPPED: Hop can't come to the front while \(front) is in use. Run again from the app that starts the test, without using other apps meanwhile.")
+        exit(3)
+    }
+
+    // MARK: - What's on screen
+
+    /// The window in front, or the first one there is.
+    /// {data} is this run's data folder, where the fixtures are; {web} the
+    /// local server drive.sh runs over it.
+    private static func expand(_ text: String) -> String {
+        let data = ProcessInfo.processInfo.environment["HOP_DATA_DIR"] ?? ""
+        let web = "http://localhost:" + (ProcessInfo.processInfo.environment["HOP_TEST_PORT"] ?? "0")
+        return text.replacingOccurrences(of: "{data}", with: data).replacingOccurrences(of: "{web}", with: web)
+    }
+
+    private static var window: NSWindow? {
+        func ours(_ window: NSWindow) -> Bool {
+            window.isVisible && [.normal, .floating].contains(window.level) && window.contentView != nil && !(window is NSPanel)
+        }
+        if let key = NSApp.keyWindow, ours(key) { return key }
+        return NSApp.windows.first(where: ours)
+    }
+
+    /// What a saved file says: a PDF's text, a web archive's page, a page's source.
+    private static func savedText(_ file: URL) -> String {
+        let text: String
+        switch file.pathExtension {
+        case "pdf":
+            text = PDFDocument(url: file)?.string ?? ""
+        case "webarchive":
+            let archive = (try? Data(contentsOf: file)).flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) } as? [String: Any]
+            let main = archive?["WebMainResource"] as? [String: Any]
+            let url = main?["WebResourceURL"] as? String ?? ""
+            text = url + " " + ((main?["WebResourceData"] as? Data).map { PageSource.decode($0, contentType: nil) } ?? "")
+        default:
+            text = (try? Data(contentsOf: file)).map { PageSource.decode($0, contentType: nil) } ?? ""
+        }
+        return text.replacingOccurrences(of: "\n", with: " ")
+    }
+
+    static func state() -> [String: String] {
+        var out: [String: String] = [:]
+        guard let browser = Browser.debugShared else { return ["error": "no browser"] }
+        let window = window
+        out["active"] = "\(NSApp.isActive)"
+        out["key"] = "\(window?.isKeyWindow ?? false)"
+
+        switch window?.firstResponder {
+        case let editor as NSTextView where editor.isFieldEditor:
+            let field = editor.delegate as? NSTextField
+            out["responder"] = "field:" + (field?.identifier?.rawValue ?? "?")
+            out["fieldText"] = editor.string
+            out["fieldSelection"] = (editor.string as NSString).substring(with: editor.selectedRange())
+        case is WKWebView:
+            // A page, whichever kind of view Hop makes for it.
+            out["responder"] = "WKWebView"
+        case let responder?:
+            out["responder"] = String(describing: type(of: responder))
+        case nil:
+            out["responder"] = "none"
+        }
+
+        let space = browser.currentSpace
+        out["space"] = space.name
+        out["spaces"] = browser.spaces.map(\.name).joined(separator: " | ")
+        out["profiles"] = browser.profiles.map(\.name).joined(separator: " | ")
+        out["spaceProfile"] = browser.profiles.first { $0.id == space.profileID }?.name ?? "?"
+        out["sidebar"] = browser.sidebarVisible ? "visible" : (browser.sidebarPeeking ? "peeking" : "hidden")
+        out["selected"] = browser.selectedTab?.displayTitle ?? "none"
+        out["selectedURL"] = browser.selectedTab?.url?.absoluteString ?? "none"
+        out["pinned"] = describe(space.pinned, browser: browser, depth: 0).joined(separator: " | ")
+        out["today"] = space.today.compactMap { browser.tabs[$0]?.displayTitle }.joined(separator: " | ")
+        out["renaming"] = browser.renamingFolderID.flatMap { id in space.pinned.folders.first { $0.id == id }?.folder.name } ?? "none"
+        out["commandBar"] = browser.commandBar.map { "\($0)" } ?? "none"
+        if let model = CommandBarModel.debugCurrent {
+            let items = CommandSearch.items(for: model, in: browser)
+            out["commandItems"] = items.map(\.title).joined(separator: " | ")
+            out["commandSelection"] = "\(model.selection(in: items))"
+        }
+        out["zoomed"] = "\(window?.isZoomed ?? false)"
+        out["inspector"] = browser.inspector().map { Browser.isVisible($0) ? "visible" : "hidden" } ?? "none"
+        if let editor = window?.firstResponder as? NSTextView, editor.isFieldEditor {
+            out["fieldAids"] = editor.isAutomaticSpellingCorrectionEnabled || editor.isAutomaticTextCompletionEnabled
+                || editor.inlinePredictionType != .no ? "on" : "off"
+        }
+        // Web views kept out of sight in the page area, and whether a docked inspector shows.
+        func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
+        let all = window?.contentView.map(views) ?? []
+        out["parked"] = "\(all.filter { $0 is WKWebView && $0.isHidden && !String(describing: type(of: $0)).hasPrefix("WKInspector") }.count)"
+        out["inspectorShown"] = "\(all.contains { String(describing: type(of: $0)).hasPrefix("WKInspector") && !$0.isHiddenOrHasHiddenAncestor })"
+        out["sidebarWidth"] = "\(Int(browser.settings.sidebarWidth))"
+        // Whether the front browser knows its window, and it's the key one.
+        out["frontKnowsWindow"] = Browser.front.map { $0.window == nil ? "unknown" : ($0.window === NSApp.keyWindow ? "key" : "not key") } ?? "no browser"
+        out["update"] = Updates.shared.state
+        out["updateStatus"] = Updates.shared.statusLine()
+        out["windows"] = "\(NSApp.windows.filter { $0.isVisible && [.normal, .floating].contains($0.level) && !($0 is NSPanel) && $0.contentView != nil }.count)"
+        out["privateTabs"] = Browser.debugPrivate.map { $0.tabs.values.map(\.displayTitle).sorted().joined(separator: " | ") } ?? "none"
+        if let main = Browser.debugShared {
+            out["mainHistoryArticle"] = main.history(for: main.currentSpace.profileID).search("Long Article", limit: 5)
+                .map(\.title).joined(separator: " | ")
+            out["mainTabs"] = "\(main.tabs.count)"
+        }
+        out["keyWindow"] = NSApp.keyWindow.map { $0.title.isEmpty ? ($0.identifier?.rawValue ?? "untitled") : $0.title } ?? "none"
+        out["frontPrivate"] = "\((NSApp.keyWindow?.title ?? "") == "Private")"
+        out["passwordOffer"] = switch browser.passwordOffer {
+        case .fill(let host, let accounts)?: "fill:\(host):" + accounts.map(\.username).joined(separator: ",")
+        case .save(let credential, _, let update)?: (update ? "update:" : "save:") + "\(credential.host):\(credential.username)"
+        case nil: "none"
+        }
+        out["savedPasswords"] = Passwords.all().map { "\($0.host):\($0.username)" }.joined(separator: " | ")
+        out["blocking"] = browser.tabs.values.compactMap { tab in
+            tab.webView.map { "\(tab.displayTitle)=\(Blocker.shared.isOn($0.configuration.userContentController))" }
+        }.sorted().joined(separator: " | ")
+        out["peekBlocking"] = browser.peek?.webView.map { "\(Blocker.shared.isOn($0.configuration.userContentController))" } ?? "none"
+        out["findMissed"] = "\(browser.findMissed)"
+        out["library"] = "\(browser.showingLibrary)"
+        out["switcher"] = browser.switcher.map { s in s.tabs.compactMap { browser.tabs[$0]?.displayTitle }.enumerated()
+            .map { $0.offset == s.index ? "[\($0.element)]" : $0.element }.joined(separator: " | ") } ?? "none"
+        out["littleTabs"] = browser.littleTabs.values.map { $0.url?.absoluteString ?? "?" }.sorted().joined(separator: " | ")
+        out["favorites"] = browser.currentFavorites.map(\.displayTitle).joined(separator: " | ")
+        out["awake"] = browser.tabs.values.filter(\.isAwake).map(\.displayTitle).sorted().joined(separator: " | ")
+        // The pages actually drawn in the window, not just chosen.
+        out["onScreen"] = browser.tabs.values.filter { tab in
+            tab.webView.map { $0.window != nil && !$0.isHiddenOrHasHiddenAncestor && $0.bounds.width > 20 && $0.bounds.height > 20 } ?? false
+        }.map(\.displayTitle).sorted().joined(separator: " | ")
+        out["selectedHost"] = browser.selectedTab?.webView.map { page in
+            var chain: [String] = []
+            var view: NSView? = page.superview
+            while let v = view, chain.count < 6 { chain.append("\(type(of: v))\(v.window == nil ? "(no window)" : "")"); view = v.superview }
+            return chain.joined(separator: " < ")
+        } ?? "no page"
+        out["split"] = browser.visibleSplit.map { "\($0.first.displayTitle) | \($0.second.displayTitle) @ \(String(format: "%.2f", $0.fraction))" } ?? "none"
+        out["readerAvailable"] = "\(browser.selectedTab?.readerAvailable ?? false)"
+        out["reader"] = browser.reader.map { "\($0.title) | \($0.site) | \($0.byline)" } ?? "none"
+        out["readerHTML"] = browser.reader?.html.replacingOccurrences(of: "\n", with: " ") ?? ""
+        out["source"] = browser.source.map { $0.live ? "live" : ($0.truncated ? "truncated" : "fetched") } ?? "none"
+        out["sourceText"] = browser.source?.text.replacingOccurrences(of: "\n", with: " ") ?? ""
+        out["translation"] = browser.pageTab?.translation.map { t in
+            "\(t.from.languageCode?.identifier ?? "?") → \(t.to.languageCode?.identifier ?? "?")" + (t.finished ? "" : " …")
+        } ?? "none"
+        out["windowBrowsers"] = "\(browser.library.browsers.count)"
+        out["archive"] = browser.archive.map(\.title).joined(separator: " | ")
+        if let front = Browser.front {
+            out["frontWindow"] = front.isPrivate ? "private" : (front.isFirstWindow ? "first" : "other")
+            out["frontSpace"] = front.currentSpace.name
+            out["frontSelected"] = front.selectedTab?.displayTitle ?? "none"
+            out["frontToday"] = front.currentSpace.today.compactMap { front.tabs[$0]?.displayTitle }.joined(separator: " | ")
+            out["frontPinned"] = describe(front.currentSpace.pinned, browser: front, depth: 0).joined(separator: " | ")
+        }
+        out["peek"] = browser.peek?.url?.absoluteString ?? "none"
+        out["pointerIgnored"] = browser.selectedTab?.webView.map { "\(($0.value(forKey: "ignoresMouseMoveEvents") as? Bool) ?? false)" } ?? "none"
+        out["menu"] = PageView.openMenu?.items.map(\.title).filter { !$0.isEmpty }.joined(separator: " | ") ?? "none"
+        out["announced"] = browser.downloads.announced.map { "\($0.filename) \($0.state)" } ?? "none"
+        out["downloads"] = browser.downloads.items.map { "\($0.filename) \($0.state)" }.joined(separator: " | ")
+        out["loading"] = "\(browser.selectedTab?.isLoading ?? false)"
+        out["siteZoom"] = browser.prefs(for: browser.selectedTab?.url).zoom.map { String(format: "%.1f", $0) } ?? "none"
+        out["pageZoom"] = browser.selectedTab?.webView.map { String(format: "%.1f", $0.pageZoom) } ?? "none"
+        out["pdfName"] = browser.pageTab?.pdfName ?? "none"
+        out["pdfBar"] = browser.pageTab?.webView.map(PDFPages.barState) ?? "none"
+        // Whether any of the window shows: WebKit stops drawing (and drops a PDF's bar) when none does.
+        out["windowVisible"] = "\(window?.occlusionState.contains(.visible) ?? false)"
+        out["dragging"] = "\(browser.sidebarDragging)"
+        let prints = printed.compactMap { PDFDocument(url: $0) }
+        out["printed"] = "\(prints.count)"
+        out["printedPages"] = prints.last.map { "\($0.pageCount)" } ?? "0"
+        out["printedText"] = prints.last?.string?.replacingOccurrences(of: "\n", with: " ") ?? ""
+        out["saved"] = saved?.lastPathComponent ?? "none"
+        out["savedText"] = saved.map(savedText) ?? ""
+        // Page Source saves the bytes the server sent: the fixture's own.
+        // A PDF saves as the file itself.
+        if let saved, ["html", "pdf"].contains(saved.pathExtension), let page = browser.pageTab?.url,
+           let data = ProcessInfo.processInfo.environment["HOP_DATA_DIR"] {
+            let served = URL(fileURLWithPath: data).appendingPathComponent(page.lastPathComponent)
+            out["savedSameAsServed"] = "\(FileManager.default.contentsEqual(atPath: saved.path, andPath: served.path))"
+        }
+        // A sheet over the main window: the print sheet, a save panel.
+        out["sheetOpen"] = "\(window?.attachedSheet != nil)"
+        out["buttons"] = (window?.standardWindowButton(.closeButton)?.isHidden ?? true) ? "hidden" : "shown"
+        return out
+    }
+
+    private static func describe(_ nodes: [PinnedNode], browser: Browser, depth: Int) -> [String] {
+        let indent = String(repeating: ">", count: depth)
+        return nodes.flatMap { node -> [String] in
+            switch node {
+            case .tab(let id):
+                return [indent + (browser.tabs[id]?.displayTitle ?? "?")]
+            case .folder(let folder):
+                return [indent + "[\(folder.name)\(folder.isOpen ? "" : " closed")]"]
+                    + describe(folder.children, browser: browser, depth: depth + 1)
+            }
+        }
+    }
+
+    private static func point(for label: String, fx: Double = 0.5, fy: Double = 0.5) throws -> NSPoint {
+        guard let window, let content = window.contentView else { throw Failure("no window") }
+        guard let frame = DebugLabels.frames[label] else {
+            throw Failure("nothing labeled “\(label)” on screen; have: " + DebugLabels.frames.keys.sorted().joined(separator: ", "))
+        }
+        let x = frame.minX + frame.width * fx
+        let y = frame.minY + frame.height * fy
+        return NSPoint(x: x, y: content.bounds.height - y)
+    }
+
+    // MARK: - Sending events
+
+    private static func send(_ event: NSEvent) {
+        guard let window else { return }
+        if NSApp.keyWindow === window {
+            // Into the app's queue, as the system delivers them, so views
+            // that track the mouse in a loop of their own still see the rest.
+            NSApp.postEvent(event, atStart: false)
+            return
+        }
+        // Not the key window (Hop wasn't allowed to come forward): route the
+        // way NSApplication would, so shortcuts still reach the menus.
+        if event.type == .keyDown, !event.modifierFlags.intersection([.command, .control]).isEmpty {
+            if window.performKeyEquivalent(with: event) { return }
+            if NSApp.mainMenu?.performKeyEquivalent(with: event) == true { return }
+        }
+        window.sendEvent(event)
+    }
+
+    private static func key(_ combo: String, literal: Bool = false, pause: Bool = true) async throws {
+        guard let window else { throw Failure("no window") }
+        var flags: NSEvent.ModifierFlags = []
+        var name = combo
+        if !literal {
+            let parts = combo.split(separator: "+").map(String.init)
+            name = parts.last ?? combo
+            for part in parts.dropLast() {
+                switch part.lowercased() {
+                case "cmd": flags.insert(.command)
+                case "shift": flags.insert(.shift)
+                case "opt", "alt": flags.insert(.option)
+                case "ctrl": flags.insert(.control)
+                default: throw Failure("unknown modifier \(part)")
+                }
+            }
+        }
+        guard let (code, characters, special) = keyInfo(literal ? name : name.lowercased(), literal: literal) else {
+            throw Failure("unknown key \(name)")
+        }
+        if special { flags.formUnion([.function, .numericPad]) }
+        // A shortcut is made from the key itself, as the keyboard makes it, so
+        // macOS works out its characters (and which menu item it means) the
+        // way it does for a real press.
+        if !literal, !flags.intersection([.command, .control, .option, .shift]).isEmpty {
+            for down in [true, false] {
+                guard let cg = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) else { continue }
+                var cgFlags: CGEventFlags = []
+                if flags.contains(.command) { cgFlags.insert(.maskCommand) }
+                if flags.contains(.shift) { cgFlags.insert(.maskShift) }
+                if flags.contains(.option) { cgFlags.insert(.maskAlternate) }
+                if flags.contains(.control) { cgFlags.insert(.maskControl) }
+                if special { cgFlags.insert(.maskSecondaryFn); cgFlags.insert(.maskNumericPad) }
+                cg.flags = cgFlags
+                if let event = NSEvent(cgEvent: cg) { send(event) }
+            }
+            try await Task.sleep(for: .milliseconds(pause ? 40 : 0))
+            return
+        }
+        if literal, let first = name.first, first.isUppercase { flags.insert(.shift) }
+        let shown = flags.contains(.shift) && !literal ? characters.uppercased() : characters
+        let ignoring = literal ? characters.lowercased() : characters
+        for type in [NSEvent.EventType.keyDown, .keyUp] {
+            guard let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags,
+                                               timestamp: ProcessInfo.processInfo.systemUptime,
+                                               windowNumber: window.windowNumber, context: nil,
+                                               characters: shown, charactersIgnoringModifiers: ignoring,
+                                               isARepeat: false, keyCode: code)
+            else { throw Failure("couldn't make key event") }
+            send(event)
+        }
+        if pause { try await Task.sleep(for: .milliseconds(40)) }
+    }
+
+    private static func keyInfo(_ name: String, literal: Bool) -> (UInt16, String, Bool)? {
+        func function(_ value: Int) -> String { String(UnicodeScalar(value)!) }
+        if !literal {
+            switch name {
+            case "return", "enter": return (36, "\r", false)
+            case "escape", "esc": return (53, "\u{1b}", false)
+            case "tab": return (48, "\t", false)
+            case "delete", "backspace": return (51, "\u{7f}", false)
+            case "space": return (49, " ", false)
+            case "up": return (126, function(NSUpArrowFunctionKey), true)
+            case "down": return (125, function(NSDownArrowFunctionKey), true)
+            case "left": return (123, function(NSLeftArrowFunctionKey), true)
+            case "right": return (124, function(NSRightArrowFunctionKey), true)
+            case "end": return (119, function(NSEndFunctionKey), true)
+            default: break
+            }
+        }
+        guard name.count == 1, let character = name.first else { return nil }
+        let codes: [Character: UInt16] = [
+            "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12,
+            "w": 13, "e": 14, "r": 15, "y": 16, "t": 17, "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23,
+            "=": 24, "9": 25, "7": 26, "-": 27, "8": 28, "0": 29, "]": 30, "o": 31, "u": 32, "[": 33, "i": 34,
+            "p": 35, "l": 37, "j": 38, "'": 39, "k": 40, ";": 41, "\\": 42, ",": 43, "/": 44, "n": 45, "m": 46,
+            ".": 47, " ": 49, "`": 50,
+        ]
+        return (codes[Character(character.lowercased())] ?? 0, String(character), false)
+    }
+
+    private static func mouse(_ type: NSEvent.EventType, at point: NSPoint, count: Int = 1, flags: NSEvent.ModifierFlags = [],
+                              button: Int = 2) {
+        guard let window else { return }
+        eventNumber += 1
+        guard var event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: flags,
+                                             timestamp: ProcessInfo.processInfo.systemUptime,
+                                             windowNumber: window.windowNumber, context: nil,
+                                             eventNumber: eventNumber, clickCount: count,
+                                             pressure: type == .leftMouseUp ? 0 : 1)
+        else { return }
+        // The middle button is button 2 (the side ones 3 and 4), which an event made this way doesn't say.
+        if type == .otherMouseDown || type == .otherMouseUp, let cg = event.cgEvent {
+            cg.setIntegerValueField(.mouseEventButtonNumber, value: Int64(button))
+            event = NSEvent(cgEvent: cg) ?? event
+        }
+        send(event)
+    }
+
+    private static func click(at point: NSPoint, count: Int) async throws {
+        for n in 1...max(1, count) {
+            mouse(.leftMouseDown, at: point, count: n)
+            try await Task.sleep(for: .milliseconds(30))
+            mouse(.leftMouseUp, at: point, count: n)
+            try await Task.sleep(for: .milliseconds(60))
+        }
+        try await Task.sleep(for: .milliseconds(150))
+    }
+
+    /// Presses, moves in small steps the way a hand does, holds, and lets go.
+    /// `target` is asked again at every step, since what's aimed at can move.
+    private static func drag(from start: NSPoint, hold: Double, target: () throws -> NSPoint) async throws {
+        mouse(.leftMouseDown, at: start)
+        try await Task.sleep(for: .milliseconds(80))
+        // Lift it first, as a hand does before aiming.
+        var current = NSPoint(x: start.x, y: start.y - 6)
+        mouse(.leftMouseDragged, at: current)
+        try await Task.sleep(for: .milliseconds(250))
+        let steps = 30
+        for i in 1...steps {
+            let end = try target()
+            let remaining = Double(steps - i + 1)
+            current = NSPoint(x: current.x + (end.x - current.x) / remaining, y: current.y + (end.y - current.y) / remaining)
+            mouse(.leftMouseDragged, at: current)
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        // Settle on where the target ended up once things stopped moving.
+        for _ in 0..<3 {
+            try await Task.sleep(for: .milliseconds(150))
+            current = try target()
+            mouse(.leftMouseDragged, at: current)
+        }
+        try await Task.sleep(for: .seconds(hold))
+        mouse(.leftMouseUp, at: current)
+        try await Task.sleep(for: .milliseconds(400))
+    }
+
+    private static func tokenize(_ line: String) -> [String] {
+        var words: [String] = []
+        var current = ""
+        var quoted = false
+        var hasWord = false
+        for character in line {
+            if character == "\"" {
+                quoted.toggle()
+                hasWord = true
+            } else if character == " ", !quoted {
+                if hasWord { words.append(current) }
+                current = ""
+                hasWord = false
+            } else {
+                current.append(character)
+                hasWord = true
+            }
+        }
+        if hasWord { words.append(current) }
+        return words
+    }
+}
+#endif
+
+#if DEBUG
+extension Browser {
+    /// A tab by its title, or by the start of it (pages rename themselves as they load).
+    func debugTab(_ title: String) -> BrowserTab? {
+        tabs.values.first { $0.displayTitle == title } ?? tabs.values.first { $0.displayTitle.hasPrefix(title) }
+    }
+}
+#endif

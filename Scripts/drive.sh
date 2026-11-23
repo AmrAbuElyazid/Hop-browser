@@ -3,7 +3,7 @@
 # mouse drags sent into its window, with checks on what happened. Runs on a
 # throwaway copy of Tests/Fixtures, so your real Hop data is never touched.
 #
-#   Scripts/drive.sh Tests/UI/commandbar.ark [more scripts…]
+#   Scripts/drive.sh Tests/UI/commandbar.hop [more scripts…]
 #
 # Script commands (one per line, # for comments):
 #   activate                       bring Hop forward (needed for real key routing)
@@ -29,7 +29,7 @@ cd "$(dirname "$0")/.."
 
 status=0
 for script in "$@"; do
-  data=$(mktemp -d /tmp/ark-drive.XXXXXX)
+  data=$(mktemp -d /tmp/hop-drive.XXXXXX)
   cp -R Tests/Fixtures/. "$data/"
   # Its tabs moved to the present, in the order they were used, whenever
   # the fixture was saved: unpinned tabs archive after 12 hours, which
@@ -55,7 +55,7 @@ json.dump(state, open(path, "w"), indent=1)
   # A script that starts "# background" is opened behind the app in front,
   # as Sparkle reopens Hop after an update.
   behind=(); [[ "$(head -1 "$script")" == "# background"* ]] && behind=(-g)
-  open -n -W ${behind[@]+"${behind[@]}"} --env ARK_DATA_DIR="$data" --env ARK_SCRIPT="$script" --env ARK_TEST_PORT="$port" \
+  open -n -W ${behind[@]+"${behind[@]}"} --env HOP_DATA_DIR="$data" --env HOP_SCRIPT="$script" --env HOP_TEST_PORT="$port" \
     --stdout "$data/log.txt" --stderr "$data/log.txt" build/Hop.app &
   opener=$!
   for _ in $(seq 1 720); do kill -0 "$opener" 2>/dev/null || break; sleep 0.25; done

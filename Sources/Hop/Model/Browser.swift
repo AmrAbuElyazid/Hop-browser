@@ -1,0 +1,1300 @@
+import AppKit
+import SwiftUI
+import Translation
+import WebKit
+
+enum CommandBarMode: Hashable {
+    /// ⌘T: whatever is chosen opens in a new tab.
+    case newTab
+    /// ⌘L: whatever is chosen replaces the current tab's page.
+    case editCurrent
+}
+
+/// Where a dragged sidebar item lands.
+enum DropTarget: Equatable {
+    /// Next to another item, at its level.
+    case before(UUID), after(UUID)
+    /// Inside a folder: at the end, or first.
+    case into(UUID), firstIn(UUID)
+    case pinnedEnd, todayStart
+
+    var anchor: UUID? {
+        switch self {
+        case .before(let id), .after(let id), .into(let id), .firstIn(let id): id
+        case .pinnedEnd, .todayStart: nil
+        }
+    }
+}
+
+/// Everything a main window shows, and every change to it. What every
+/// window shares lives in its Library (see Library).
+///
+/// Observation is per property: a row reads its own tab's title, so a ticking
+/// title redraws that row and nothing else.
+@Observable
+final class Browser {
+    /// This window's copies of the spaces: their shared parts kept in step
+    /// with the other windows', their Today and selection its own.
+    var spaces: [Space] {
+        didSet {
+            for space in spaces where space.owner == nil { space.owner = self }
+            if !receiving { library.spacesChanged(in: self) }
+        }
+    }
+    var tabs: [UUID: BrowserTab]
+    var currentSpaceID: UUID
+    let library: Library
+    /// The window's id; the first window's is its own.
+    let windowID: UUID
+    /// Taking in another window's change, which isn't passed on again.
+    @ObservationIgnored var receiving = false
+
+    // Shared by every window: kept in the library.
+    var profiles: [Profile] {
+        get { library.profiles }
+        set { library.profiles = newValue }
+    }
+    var archive: [ArchivedTab] {
+        get { library.archive }
+        set { library.archive = newValue }
+    }
+    var settings: AppSettings {
+        get { library.settings }
+        set { library.settings = newValue }
+    }
+    /// Per-site choices: blocker, zoom, camera and microphone.
+    var sites: [String: SitePrefs] {
+        get { library.sites }
+        set { library.sites = newValue }
+    }
+    /// Which Hop profile each browser profile was brought into ("dia:Profile 2").
+    var importedProfiles: [String: UUID] {
+        get { library.importedProfiles }
+        set { library.importedProfiles = newValue }
+    }
+    var downloads: DownloadManager { library.downloads }
+
+    // On screen right now; never saved.
+    var commandBar: CommandBarMode?
+    var findVisible = false
+    var findQuery = ""
+    var findMissed = false
+    var sidebarVisible = true
+    /// The sidebar showing over the page while hidden, from hovering the window's edge.
+    var sidebarPeeking = false
+    var renamingFolderID: UUID?
+    var editingSpaceID: UUID?
+    var creatingSpace = false
+    /// The import sheet is open.
+    var importing = false
+    /// The Library (archive and history) is open.
+    var showingLibrary = false
+    /// A link open in Peek, over the page (see Browser+Peek).
+    var peek: BrowserTab? {
+        didSet { if (peek == nil) != (oldValue == nil) { coverPages(peek != nil) } }
+    }
+    /// The pages a peek covers, ignoring the pointer until it closes.
+    @ObservationIgnored var coveredPages = NSHashTable<WKWebView>.weakObjects()
+    /// Little Hop windows' tabs, by window id (see Browser+Little).
+    var littleTabs: [UUID: BrowserTab] = [:]
+    /// The Little Hop window in front, whose page the page commands act on.
+    var activeLittleID: UUID?
+    /// ⌃Tab held: the recent tabs and the one chosen (see Browser+Switcher).
+    var switcher: Switcher?
+    /// The article in front, in Reader.
+    var reader: ReaderPage?
+    /// The page's HTML in front, in View Page Source.
+    var source: SourcePage?
+    /// Asks macOS for a translation session (see `MainView`'s translation
+    /// task); changing it, or invalidating it, asks again.
+    var translationRequest: TranslationSession.Configuration?
+    @ObservationIgnored var translatingTabID: UUID?
+    /// Counts Reader and Source requests: only the last one asked for shows.
+    @ObservationIgnored var pageViewRequest = 0
+    /// The password bar over the page, if it's offering something.
+    var passwordOffer: PasswordOffer? {
+        didSet { if passwordOffer == nil { passwordSaveFailed = false } }
+    }
+    /// The Keychain refused the last save; the bar says so.
+    var passwordSaveFailed = false
+    @ObservationIgnored var fillTarget: FillTarget?
+    /// Reader's and View Page Source's own views, for Find and Print.
+    @ObservationIgnored weak var readerWebView: WKWebView?
+    @ObservationIgnored weak var sourceWebView: WKWebView?
+    @ObservationIgnored var hidingFillOffer: Task<Void, Never>?
+    /// A tab or folder is being dragged in the sidebar.
+    var sidebarDragging = false
+    /// Cookies brought over from another browser, still going into WebKit.
+    @ObservationIgnored var cookieImport: Task<Void, Never>?
+    /// Opens Hop's other windows (Little Hop, private); its window sets it.
+    @ObservationIgnored var openWindow: OpenWindowAction?
+    /// The window this browser shows in, from when it's shown.
+    @ObservationIgnored weak var window: NSWindow? {
+        didSet { if window != nil { Self.windowed.add(self) } }
+    }
+    /// Every browser in a window, for the keyboard to find the one in front.
+    nonisolated(unsafe) static let windowed = NSHashTable<Browser>.weakObjects()
+    /// Links waiting for the private window opened for them, by its id.
+    static var privateLinks: [UUID: URL] = [:]
+
+    @ObservationIgnored private var recentlyClosed: [TabRecord] = []
+    @ObservationIgnored private var clock: Timer?
+    @ObservationIgnored private var askingForCapture = false
+
+    // MARK: - Launch
+
+    static func load() -> Browser {
+        let snapshot = readSnapshot()
+        return Browser(snapshot: snapshot, library: Library(snapshot: snapshot))
+    }
+
+    private static func readSnapshot() -> Snapshot {
+        let url = Store.stateURL
+        if let data = try? Data(contentsOf: url) {
+            if let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data) { return snapshot }
+            Store.setAside(url)
+        }
+        let profile = Profile(id: UUID(), name: "Personal")
+        let space = SpaceRecord(id: UUID(), name: "Personal", tint: .blue, profileID: profile.id,
+                                pinned: [], today: [], selectedTabID: nil)
+        return Snapshot(profiles: [profile], spaces: [space], tabs: [], currentSpaceID: space.id,
+                        archive: [], settings: AppSettings())
+    }
+
+    /// A private window's: site data only in memory, nothing saved.
+    let isPrivate: Bool
+
+    /// A private window's browser: one space, a store that lives only in
+    /// memory, no history, no session, no site icons on disk. Closing the
+    /// window (closeEverything) leaves nothing behind.
+    static func makePrivate(settings: AppSettings) -> Browser {
+        let profile = Profile(id: UUID(), name: "Private")
+        let space = SpaceRecord(id: UUID(), name: "Private", tint: .graphite, profileID: profile.id,
+                                pinned: [], today: [], selectedTabID: nil)
+        var settings = settings
+        settings.searchSuggestions = false
+        settings.completeAddresses = false
+        let snapshot = Snapshot(profiles: [profile], spaces: [space], tabs: [], currentSpaceID: space.id,
+                                archive: [], settings: settings)
+        return Browser(snapshot: snapshot, library: Library(snapshot: snapshot, isPrivate: true), isPrivate: true)
+    }
+
+    /// Another main window's browser, over the same library: the window
+    /// saved at the last quit with this id, or a new one, empty or with a
+    /// link, in the space it was opened from.
+    static func makeWindow(id: UUID, library: Library) -> Browser? {
+        guard let main = library.main, !library.isPrivate else { return nil }
+        let saved = library.windowsToRestore.first { $0.id == id }
+        library.windowsToRestore.removeAll { $0.id == id }
+        let opening = library.opening.removeValue(forKey: id)
+        let mine = Dictionary((saved?.spaces ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        // Every space as the first window has it, with this window's Today and selection.
+        let spaces = main.spaces.map { space in
+            let own = mine[space.id]
+            return SpaceRecord(id: space.id, name: space.name, tint: space.tint, profileID: space.profileID,
+                               pinned: space.pinned, today: own?.today ?? [], selectedTabID: own?.selectedTabID,
+                               split: own?.split, favorites: space.favorites, recent: own?.recent ?? [], source: space.source)
+        }
+        // Its own copy of each pinned tab and favorite: where it had got to in
+        // this window, or asleep at its pinned page.
+        let savedTabs = Dictionary((saved?.tabs ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let sharedIDs = main.spaces.flatMap { $0.favorites + $0.pinned.tabIDs }
+        let shared = sharedIDs.compactMap { id -> TabRecord? in
+            guard let original = main.tabs[id] else { return nil }
+            guard var own = savedTabs[id] else { return original.sharedCopy }
+            own.spaceID = original.spaceID
+            own.pinnedURL = original.pinnedURL ?? original.url
+            return own
+        }
+        let unpinned = (saved?.tabs ?? []).filter { !Set(sharedIDs).contains($0.id) }
+        let snapshot = Snapshot(profiles: library.profiles, spaces: spaces, tabs: shared + unpinned,
+                                currentSpaceID: saved?.currentSpaceID ?? opening?.spaceID ?? main.currentSpaceID,
+                                archive: [], settings: library.settings)
+        let browser = Browser(snapshot: snapshot, library: library, windowID: id)
+        if let url = opening?.url { browser.newTab(url) }
+        return browser
+    }
+
+    /// Every page let go, and with them the in-memory store.
+    func closeEverything() {
+        closePeek()
+        closePageViews()
+        for tab in tabs.values { teardown(tab) }
+        tabs = [:]
+        for space in spaces { space.favorites = []; space.pinned = []; space.today = []; space.recent = []; space.selectedTabID = nil }
+        library.forgetEverything()
+        recentlyClosed = []
+        clock?.invalidate()
+        library.remove(self)
+    }
+
+    /// Another main window closed. Its unpinned tabs go to the archive,
+    /// where they can be found again; at quit they stay for next time.
+    func closeWindow() {
+        guard library.main !== self, !library.terminating else { return }
+        closePeek()
+        closePageViews()
+        for space in spaces {
+            for id in space.today { if let tab = tabs[id] { archiveTab(tab, save: false, reselecting: false) } }
+        }
+        for tab in tabs.values { teardown(tab) }
+        tabs = [:]
+        clock?.invalidate()
+        clock = nil
+        library.remove(self)
+        library.scheduleSave()
+    }
+
+    private init(snapshot: Snapshot, library: Library, isPrivate: Bool = false, windowID: UUID = UUID()) {
+        self.isPrivate = isPrivate
+        self.library = library
+        self.windowID = windowID
+        // A damaged or hand-edited file is made consistent before anything
+        // relies on it: every id once, every tab in exactly one list, of its
+        // own space.
+        let profiles = library.profiles
+        let profileIDs = Set(profiles.map(\.id))
+
+        var seenSpaces = Set<UUID>()
+        var spaces = snapshot.spaces.filter { seenSpaces.insert($0.id).inserted }.map(Space.init(record:))
+        if spaces.isEmpty { spaces = [Space(name: "Personal", tint: .blue, profileID: profiles[0].id)] }
+        for space in spaces where !profileIDs.contains(space.profileID) {
+            space.profileID = profiles[0].id
+        }
+
+        let spaceIDs = Set(spaces.map(\.id))
+        var tabs: [UUID: BrowserTab] = [:]
+        // Favorites as older versions kept them, per profile. One whose last
+        // space is gone is kept; it's given one of its profile's below.
+        let legacyFavorites = snapshot.favorites ?? [:]
+        let legacyIDs = Set(legacyFavorites.values.flatMap { $0 })
+        for record in snapshot.tabs where (spaceIDs.contains(record.spaceID) || legacyIDs.contains(record.id)) && tabs[record.id] == nil {
+            tabs[record.id] = BrowserTab(record: record)
+        }
+        var claimed = Set<UUID>()
+        for space in spaces {
+            space.favorites = space.favorites.filter { id in tabs[id]?.spaceID == space.id && claimed.insert(id).inserted }
+            space.pinned = space.pinned.pruned { id in tabs[id]?.spaceID == space.id && claimed.insert(id).inserted }
+            space.today = space.today.filter { id in tabs[id]?.spaceID == space.id && claimed.insert(id).inserted }
+        }
+        // A profile's row stays together: in the space you were in, if it's
+        // one of the profile's, or else in its first space, or else in a
+        // space made for it (its last space was deleted or moved away).
+        for (key, ids) in legacyFavorites.sorted(by: { $0.key < $1.key }) {
+            guard let profileID = UUID(uuidString: key), profileIDs.contains(profileID),
+                  ids.contains(where: { tabs[$0] != nil && !claimed.contains($0) }) else { continue }
+            let home = spaces.first(where: { $0.id == snapshot.currentSpaceID && $0.profileID == profileID })
+                ?? spaces.first(where: { $0.profileID == profileID })
+                ?? {
+                    let made = Space(name: profiles.first { $0.id == profileID }?.name ?? "Favorites", tint: .graphite, profileID: profileID)
+                    spaces.append(made)
+                    return made
+                }()
+            for id in ids {
+                guard let tab = tabs[id], !claimed.contains(id) else { continue }
+                claimed.insert(id)
+                tab.spaceID = home.id
+                home.favorites.append(id)
+            }
+        }
+        let records = Dictionary(snapshot.spaces.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for space in spaces {
+            // A favorite always has a page to go back to.
+            for id in space.favorites where tabs[id]?.pinnedURL == nil { tabs[id]?.pinnedURL = tabs[id]?.url }
+            let mine = Set(space.allTabIDs)
+            if let selected = space.selectedTabID, !mine.contains(selected) { space.selectedTabID = nil }
+            if let split = space.split, Set(split.tabIDs).count != 2 || !split.tabIDs.allSatisfy(mine.contains) {
+                space.split = nil
+            }
+            if records[space.id]?.recent == nil {
+                // Older files didn't keep it: the tabs you'd evidently been on,
+                // latest first.
+                let opened = space.allTabIDs.compactMap { tabs[$0] }
+                    .filter { space.today.contains($0.id) || $0.interactionState != nil }
+                    .sorted { $0.lastActive > $1.lastActive }.map(\.id)
+                space.recent = ([space.selectedTabID].compactMap { $0 } + opened.filter { $0 != space.selectedTabID })
+            } else {
+                var seen = Set<UUID>()
+                space.recent = space.recent.filter { mine.contains($0) && seen.insert($0).inserted }
+            }
+        }
+        tabs = tabs.filter { claimed.contains($0.key) }
+
+        self.spaces = spaces
+        self.tabs = tabs
+        self.currentSpaceID = spaceIDs.contains(snapshot.currentSpaceID) ? snapshot.currentSpaceID : spaces[0].id
+        for space in spaces { space.owner = self }
+        library.add(self)
+        start()
+        #if DEBUG
+        if isPrivate { Browser.debugPrivate = self } else if library.main === self { Browser.debugShared = self }
+        #endif
+    }
+
+    #if DEBUG
+    /// For the debug tools only.
+    static weak var debugShared: Browser?
+    static weak var debugPrivate: Browser?
+    #endif
+
+    private func start() {
+        Blocker.shared.compile()
+        ReservedShortcuts.install()
+        // ⌃Tab goes to the browser of the window in front.
+        SwitcherKeys.install()
+        if let tab = selectedTab {
+            wake(tab)
+            if let split = split(of: tab) { split.tabIDs.compactMap { tabs[$0] }.forEach(wake) }
+        }
+        clock = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            // The command bar's search index, built before you first type,
+            // and icons for pins no page has shown yet.
+            if let self {
+                self.history(for: self.currentSpace.profileID).warm()
+                self.prefetchIcons()
+            }
+            try? await Task.sleep(for: .seconds(3))
+            self?.tick()
+        }
+        if !isPrivate, library.main === self { removePendingProfileData() }
+    }
+
+    // MARK: - Lookups
+
+    /// Every page with a tab: the window's tabs, a peek, Little Hop windows'.
+    var allPages: [BrowserTab] { Array(tabs.values) + [peek].compactMap { $0 } + Array(littleTabs.values) }
+
+    /// Every main window's pages: a site's choices apply in all of them.
+    var everyWindowsPages: [BrowserTab] { library.browsers.flatMap(\.allPages) }
+
+    var currentSpace: Space { space(currentSpaceID) ?? spaces[0] }
+    var selectedTab: BrowserTab? { currentSpace.selectedTabID.flatMap { tabs[$0] } }
+
+    func space(_ id: UUID) -> Space? { spaces.first { $0.id == id } }
+
+    func dataStore(for profileID: UUID) -> WKWebsiteDataStore { library.dataStore(for: profileID) }
+
+    func history(for profileID: UUID) -> HistoryStore { library.history(for: profileID) }
+
+    // MARK: - Waking and sleeping
+
+    /// Gives a tab its web view, restoring where it was.
+    func wake(_ tab: BrowserTab) {
+        guard tab.webView == nil, let space = space(tab.spaceID) else { return }
+        let webView = WebFactory.makeWebView(dataStore: dataStore(for: space.profileID), browser: self)
+        attach(webView, to: tab)
+        if let state = tab.interactionState {
+            tab.interactionState = nil
+            webView.interactionState = state
+        } else if let url = tab.url ?? tab.pinnedURL {
+            WebFactory.load(url, in: webView)
+        }
+    }
+
+    func attach(_ webView: WKWebView, to tab: BrowserTab) {
+        tab.controller = TabController(tab: tab, browser: self, webView: webView)
+        (webView as? PageView)?.isPrivate = isPrivate
+        tab.webView = webView
+    }
+
+    /// Lets go of a tab's web view; it keeps its address and history.
+    func sleep(_ tab: BrowserTab, keepingState: Bool = true) {
+        // Forgetting applies to a tab that's already asleep too.
+        if !keepingState { tab.interactionState = nil }
+        guard let webView = tab.webView else { return }
+        if keepingState { tab.interactionState = webView.interactionState as? Data }
+        teardown(tab)
+    }
+
+    func teardown(_ tab: BrowserTab) {
+        tab.controller?.detach()
+        tab.controller = nil
+        if let webView = tab.webView {
+            NotificationCenter.default.post(name: WebHost.pageClosed, object: webView)
+        }
+        tab.webView?.removeFromSuperview()
+        tab.webView = nil
+        tab.isLoading = false
+        tab.progress = 0
+        tab.usingCamera = false
+        tab.usingMicrophone = false
+        tab.readerAvailable = false
+        tab.translation = nil
+        closePageViews(of: tab)
+    }
+
+    // MARK: - Opening and selecting
+
+    func select(_ tab: BrowserTab) {
+        if peek !== tab { closePeek() }
+        passwordOffer = nil
+        closePageViews(except: tab)
+        let previous = selectedTab
+        if previous !== tab { floatVideo(leaving: previous, arriving: tab) }
+        if tab.spaceID != currentSpaceID { currentSpaceID = tab.spaceID }
+        guard let space = space(tab.spaceID) else { return }
+        // A tab's clock starts when you leave it, not when you arrived.
+        previous?.lastActive = .now
+        wake(tab)
+        tab.lastActive = .now
+        space.selectedTabID = tab.id
+        space.visited(tab.id)
+        // Its other half, if it's in a split.
+        if let split = split(of: tab) { split.tabIDs.compactMap { tabs[$0] }.forEach(wake) }
+        findVisible = false
+        scheduleSave()
+    }
+
+    @discardableResult
+    func newTab(_ url: URL?, in space: Space? = nil, select shouldSelect: Bool = true) -> BrowserTab {
+        let space = space ?? currentSpace
+        let tab = BrowserTab(spaceID: space.id, url: url)
+        tabs[tab.id] = tab
+        space.today.insert(tab.id, at: 0)
+        if shouldSelect { select(tab) } else { wake(tab) }
+        scheduleSave()
+        return tab
+    }
+
+    func load(_ url: URL, in tab: BrowserTab) {
+        closePageViews(of: tab)
+        tab.url = url
+        tab.interactionState = nil
+        if let webView = tab.webView { WebFactory.load(url, in: webView) } else { wake(tab) }
+        scheduleSave()
+    }
+
+    func open(_ url: URL, mode: CommandBarMode) {
+        commandBar = nil
+        // ⌘L changes the page in front: the peek's, while one is open.
+        if mode == .editCurrent, let tab = pageTab { load(url, in: tab) } else { newTab(url) }
+    }
+
+    func showCommandBar(_ mode: CommandBarMode) {
+        let mode = mode == .editCurrent && pageTab == nil ? CommandBarMode.newTab : mode
+        guard commandBar != mode else { return }
+        KeyBuffer.hold(for: "commandbar")
+        commandBar = mode
+    }
+
+    /// A link from another app.
+    func openExternal(_ url: URL) { newTab(url) }
+
+    /// ⌘-click or the middle button: a new tab in the link's space, which
+    /// loads behind the page; with ⇧, in front.
+    func openInNewTab(_ url: URL, from opener: BrowserTab, background: Bool) {
+        guard let space = space(opener.spaceID) else { return }
+        let tab = newTab(url, in: space, select: !background)
+        if background { space.openedBehind(tab.id) }
+    }
+
+    /// A link in a new private window of its own.
+    func openPrivateWindow(_ url: URL) {
+        guard let openWindow else { return }
+        let id = UUID()
+        Browser.privateLinks[id] = url
+        openWindow(id: "private", value: id)
+    }
+
+    /// A popup the page opened becomes a tab, keeping its link to its opener
+    /// (sign-in windows need it).
+    func adopt(_ webView: WKWebView, openedBy opener: BrowserTab, url: URL?, background: Bool) {
+        guard let space = space(opener.spaceID) else { return }
+        let tab = BrowserTab(spaceID: space.id, url: url)
+        tabs[tab.id] = tab
+        space.today.insert(tab.id, at: 0)
+        attach(webView, to: tab)
+        if background { space.openedBehind(tab.id) } else { select(tab) }
+        scheduleSave()
+    }
+
+    func selectAdjacent(_ step: Int) {
+        let order = currentSpace.allTabIDs.compactMap { tabs[$0] }
+        guard !order.isEmpty else { return }
+        guard let current = selectedTab, let index = order.firstIndex(where: { $0 === current }) else {
+            select(step > 0 ? order[0] : order[order.count - 1])
+            return
+        }
+        select(order[((index + step) % order.count + order.count) % order.count])
+    }
+
+    /// ⌘1–⌘8 pick that tab; ⌘9 the last.
+    func selectTab(number n: Int) {
+        let order = currentSpace.allTabIDs.compactMap { tabs[$0] }
+        guard !order.isEmpty else { return }
+        if n == 9 { select(order[order.count - 1]) } else if n <= order.count { select(order[n - 1]) }
+    }
+
+    // MARK: - Closing
+
+    func close(_ tab: BrowserTab) {
+        if tab === peek { return closePeek() }
+        if let little = littleTabs.first(where: { $0.value === tab })?.key { return closeLittle(little) }
+        guard let space = space(tab.spaceID) else { return }
+        let wasSelected = space.selectedTabID == tab.id
+        // Closed is closed: it's no longer a tab to go back to.
+        space.recent.removeAll { $0 == tab.id }
+        // It leaves its split (a pinned tab too, or the other half would
+        // wake it straight back up); the other half shows on its own.
+        let otherHalf = leaveSplit(tab)
+        if tab.isPinned {
+            // As in Arc, a pinned tab or favorite stays: closing it unloads
+            // it and sends it back to its pinned page.
+            sleep(tab, keepingState: false)
+            tab.url = tab.pinnedURL
+        } else {
+            recentlyClosed.append(tab.record)
+            if recentlyClosed.count > 30 { recentlyClosed.removeFirst() }
+            space.today.removeAll { $0 == tab.id }
+            teardown(tab)
+            tabs[tab.id] = nil
+        }
+        if wasSelected { reselect(otherHalf ?? previousTab(in: space), in: space) }
+        scheduleSave()
+    }
+
+    /// The tab a space shows next. A space that isn't on screen only
+    /// remembers it: a popup closing in the background doesn't pull you there.
+    private func reselect(_ tab: BrowserTab?, in space: Space) {
+        if space.id == currentSpaceID, let tab {
+            select(tab)
+        } else {
+            space.selectedTabID = tab?.id
+        }
+    }
+
+    /// The tab to go back to when the one in front goes: the last one you
+    /// were on (a popup's opener, usually). Never a tab you haven't opened,
+    /// or a pinned tab you've closed since: with none left, the space shows
+    /// nothing rather than loading an old bookmark.
+    func previousTab(in space: Space) -> BrowserTab? {
+        let mine = Set(space.allTabIDs)
+        return space.recent.lazy.filter { $0 != space.selectedTabID && mine.contains($0) }.compactMap { self.tabs[$0] }.first
+    }
+
+    func closeSelected() {
+        if commandBar != nil { commandBar = nil; return }
+        // The Little Hop window in front comes first; a peek in the main window waits.
+        if let little = activeLittleID {
+            NSApp.keyWindow?.performClose(nil)
+            return closeLittle(little)
+        }
+        if peek != nil { return closePeek() }
+        if let tab = selectedTab { return close(tab) }
+        // An empty private or other window closes, as an empty window does
+        // elsewhere. The first window stays: Little Hop and links from other
+        // apps go there.
+        if isPrivate || !isFirstWindow, let window = window ?? NSApp.keyWindow, window.isKeyWindow { window.performClose(nil) }
+    }
+
+    /// Removes a pinned tab for good.
+    func remove(_ tab: BrowserTab) {
+        guard let space = space(tab.spaceID) else { return }
+        let wasSelected = space.selectedTabID == tab.id
+        let otherHalf = leaveSplit(tab)
+        space.forget(tab.id)
+        teardown(tab)
+        tabs[tab.id] = nil
+        if wasSelected { reselect(otherHalf ?? previousTab(in: space), in: space) }
+        scheduleSave()
+    }
+
+    func reopenClosed() {
+        guard var record = recentlyClosed.popLast() else { return }
+        let space = space(record.spaceID) ?? currentSpace
+        record.spaceID = space.id
+        record.pinnedURL = nil
+        record.lastActive = .now
+        let tab = BrowserTab(record: record)
+        tabs[tab.id] = tab
+        space.today.insert(tab.id, at: 0)
+        select(tab)
+    }
+
+    // MARK: - Archive
+
+    func archiveTab(_ tab: BrowserTab, save: Bool = true, reselecting: Bool = true) {
+        guard !tab.isPinned, let space = space(tab.spaceID) else { return }
+        // Local files are kept too; only a tab with no page at all is just dropped.
+        if let url = tab.url, ["http", "https", "file"].contains(url.scheme?.lowercased() ?? "") {
+            archive.insert(ArchivedTab(url: url, title: tab.displayTitle, archivedAt: .now, spaceID: space.id), at: 0)
+            if archive.count > 500 { archive.removeLast(archive.count - 500) }
+        }
+        let wasSelected = space.selectedTabID == tab.id
+        let otherHalf = leaveSplit(tab)
+        space.forget(tab.id)
+        teardown(tab)
+        tabs[tab.id] = nil
+        if wasSelected, reselecting { reselect(otherHalf ?? previousTab(in: space), in: space) }
+        if save { scheduleSave() }
+    }
+
+    /// Archives every unpinned tab in the current space.
+    func clearToday() {
+        let space = currentSpace
+        for id in space.today {
+            if let tab = tabs[id] { archiveTab(tab, save: false, reselecting: false) }
+        }
+        if space.selectedTabID == nil { reselect(previousTab(in: space), in: space) }
+        scheduleSave()
+    }
+
+    func removeFromArchive(_ archived: ArchivedTab) {
+        archive.removeAll { $0.id == archived.id }
+        scheduleSave()
+    }
+
+    func restore(_ archived: ArchivedTab) {
+        archive.removeAll { $0.id == archived.id }
+        commandBar = nil
+        newTab(archived.url, in: space(archived.spaceID) ?? currentSpace)
+    }
+
+    // MARK: - Pinning, folders, dragging
+
+    func togglePin(_ tab: BrowserTab) {
+        // A favorite's way down is to the pinned tabs.
+        if isFavorite(tab) { return moveFavoriteToPinned(tab) }
+        move(tab.id, to: tab.isPinned ? .todayStart : .pinnedEnd)
+    }
+
+    func togglePinSelected() {
+        if let tab = selectedTab { togglePin(tab) }
+    }
+
+    func returnHome(_ tab: BrowserTab) {
+        if let home = tab.pinnedURL { load(home, in: tab) }
+    }
+
+    /// Moves a tab or folder within the current space: reordering, nesting,
+    /// pinning (into the pinned area) or unpinning (into Today).
+    func move(_ id: UUID, to target: DropTarget) {
+        let space = currentSpace
+        let fromToday = space.today.contains(id)
+        let fromFavorites = space.favorites.contains(id)
+        guard let moving = fromToday || fromFavorites ? PinnedNode.tab(id) : space.pinned.node(id) else { return }
+        if let anchor = target.anchor {
+            if anchor == id { return }
+            // A folder can't go inside itself.
+            if case .folder(let folder) = moving, folder.children.contains(id: anchor) { return }
+        }
+
+        var pinned = space.pinned
+        var today = space.today
+        var favorites = space.favorites
+        if fromFavorites { favorites.removeAll { $0 == id } } else if fromToday { today.removeAll { $0 == id } } else { pinned.remove(id: id) }
+
+        enum Place { case pinned(parent: UUID?, index: Int, open: Bool), today(Int) }
+        let place: Place
+        switch target {
+        case .pinnedEnd:
+            place = .pinned(parent: nil, index: pinned.count, open: true)
+        case .todayStart:
+            place = .today(0)
+        case .into(let folderID):
+            // Dropped on a folder: filed away, without opening it.
+            guard case .folder(let folder)? = pinned.node(folderID) else { return }
+            place = .pinned(parent: folderID, index: folder.children.count, open: false)
+        case .firstIn(let folderID):
+            guard case .folder? = pinned.node(folderID) else { return }
+            place = .pinned(parent: folderID, index: 0, open: true)
+        case .before(let anchor), .after(let anchor):
+            let offset = target == .after(anchor) ? 1 : 0
+            if let index = today.firstIndex(of: anchor) {
+                place = .today(index + offset)
+            } else if let location = pinned.location(of: anchor) {
+                place = .pinned(parent: location.parent, index: location.index + offset, open: true)
+            } else {
+                return
+            }
+        }
+
+        switch place {
+        case .today(let index):
+            guard case .tab(let tabID) = moving else { return }   // folders stay pinned
+            today.insert(tabID, at: min(index, today.count))
+            tabs[tabID]?.pinnedURL = nil
+        case .pinned(let parent, let index, let open):
+            if case .tab(let tabID) = moving, let tab = tabs[tabID], tab.pinnedURL == nil {
+                guard let url = tab.url else { return }   // an empty tab has nothing to pin
+                tab.pinnedURL = url
+            }
+            guard pinned.insert(moving, parent: parent, at: index, opening: open) else { return }
+        }
+        space.favorites = favorites
+        space.pinned = pinned
+        space.today = today
+        scheduleSave()
+    }
+
+    func newFolder(parent: UUID? = nil) {
+        let folder = Folder(name: "New Folder")
+        currentSpace.pinned.insert(.folder(folder), parent: parent, at: .max)
+        KeyBuffer.hold(for: "rename")
+        renamingFolderID = folder.id
+        scheduleSave()
+    }
+
+    func newFolder(containing tab: BrowserTab) {
+        let folder = Folder(name: "New Folder")
+        currentSpace.pinned.insert(.folder(folder), parent: nil, at: .max)
+        move(tab.id, to: .into(folder.id))
+        KeyBuffer.hold(for: "rename")
+        renamingFolderID = folder.id
+    }
+
+    func renameFolder(_ id: UUID, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        currentSpace.pinned.updateFolder(id) { $0.name = name.isEmpty ? "Untitled" : name }
+        renamingFolderID = nil
+        scheduleSave()
+    }
+
+    func toggleFolder(_ id: UUID) {
+        currentSpace.pinned.updateFolder(id) { $0.isOpen.toggle() }
+        scheduleSave()
+    }
+
+    /// Deletes a folder. Its tabs aren't lost: they move to Today.
+    func deleteFolder(_ id: UUID) {
+        let space = currentSpace
+        guard case .folder(let folder)? = space.pinned.node(id) else { return }
+        var pinned = space.pinned
+        pinned.remove(id: id)
+        for tabID in folder.children.tabIDs {
+            tabs[tabID]?.pinnedURL = nil
+            space.today.insert(tabID, at: 0)
+        }
+        space.pinned = pinned
+        scheduleSave()
+    }
+
+    // MARK: - Spaces and profiles
+
+    func switchToSpace(_ space: Space) {
+        guard space.id != currentSpaceID else { return }
+        closePeek()
+        closePageViews()
+        floatVideo(leaving: selectedTab, arriving: space.selectedTabID.flatMap { tabs[$0] })
+        selectedTab?.lastActive = .now
+        currentSpaceID = space.id
+        findVisible = false
+        if let tab = selectedTab {
+            wake(tab)
+            tab.lastActive = .now
+            if let split = split(of: tab) { split.tabIDs.compactMap { tabs[$0] }.forEach(wake) }
+        }
+        scheduleSave()
+    }
+
+    /// The next or previous space, by a swipe; it stops at the ends.
+    func switchSpace(by step: Int) {
+        guard let index = spaces.firstIndex(where: { $0.id == currentSpaceID }) else { return }
+        let target = index + step
+        guard spaces.indices.contains(target) else { return }
+        withAnimation(.snappy(duration: 0.25)) { switchToSpace(spaces[target]) }
+    }
+
+    func switchToSpace(number n: Int) {
+        guard n >= 1, n <= spaces.count else { return }
+        switchToSpace(spaces[n - 1])
+    }
+
+    @discardableResult
+    func createSpace(name: String, tint: SpaceTint, profileID: UUID) -> Space {
+        let space = Space(name: name.isEmpty ? "Space \(spaces.count + 1)" : name, tint: tint, profileID: profileID)
+        spaces.append(space)
+        switchToSpace(space)
+        return space
+    }
+
+    func update(_ space: Space, name: String, tint: SpaceTint, profileID: UUID) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !name.isEmpty { space.name = name }
+        space.tint = tint
+        if space.profileID != profileID {
+            // Its pages were signed in under the old profile; they come back under the new one.
+            // A peek or a Little Hop window from the space goes too: it still
+            // has the old profile's sign-ins.
+            if peek?.spaceID == space.id { closePeek() }
+            for (id, tab) in littleTabs where tab.spaceID == space.id { closeLittle(id) }
+            for id in space.allTabIDs { if let tab = tabs[id] { sleep(tab) } }
+            space.profileID = profileID
+            if space.id == currentSpaceID { shownTabs(in: space).compactMap { tabs[$0] }.forEach(wake) }
+        }
+        scheduleSave()
+    }
+
+    func delete(_ space: Space) {
+        guard spaces.count > 1 else { return }
+        if peek?.spaceID == space.id { closePeek() }
+        for (id, tab) in littleTabs where tab.spaceID == space.id { closeLittle(id) }
+        for id in space.allTabIDs {
+            if let tab = tabs[id] { teardown(tab) }
+            tabs[id] = nil
+        }
+        spaces.removeAll { $0.id == space.id }
+        if currentSpaceID == space.id {
+            currentSpaceID = spaces[0].id
+            if let tab = selectedTab { wake(tab) }
+        }
+        scheduleSave()
+    }
+
+    @discardableResult
+    func createProfile(named name: String) -> Profile {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let profile = Profile(id: UUID(), name: name.isEmpty ? "Profile \(profiles.count + 1)" : name)
+        profiles.append(profile)
+        scheduleSave()
+        return profile
+    }
+
+    func rename(_ profile: Profile, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, let index = profiles.firstIndex(where: { $0.id == profile.id }) else { return }
+        profiles[index].name = name
+        scheduleSave()
+    }
+
+    /// Deletes a profile with its cookies, site data and history. Its spaces
+    /// move to another profile.
+    func delete(_ profile: Profile) {
+        guard profiles.count > 1, let fallback = profiles.first(where: { $0.id != profile.id }) else { return }
+        for space in spaces where space.profileID == profile.id {
+            update(space, name: space.name, tint: space.tint, profileID: fallback.id)
+        }
+        profiles.removeAll { $0.id == profile.id }
+        library.forget(profile: profile.id)
+        try? FileManager.default.removeItem(at: Store.historyURL(profile.id))
+        library.pendingRemovals.insert(profile.id)
+        scheduleSave()
+        // WebKit removes a store only once no page uses it; its last pages
+        // are let go a moment after their tabs sleep.
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            self?.removePendingProfileData()
+        }
+    }
+
+    /// Removes deleted profiles' site data. A profile stays on the list, which
+    /// is saved, until WebKit confirms; anything left is tried again at launch.
+    private func removePendingProfileData() {
+        guard !library.pendingRemovals.isEmpty else { return }
+        WKWebsiteDataStore.fetchAllDataStoreIdentifiers { [weak self] existing in
+            guard let self else { return }
+            let existing = Set(existing)
+            for id in self.library.pendingRemovals {
+                guard existing.contains(id) else {
+                    self.library.pendingRemovals.remove(id)
+                    continue
+                }
+                WKWebsiteDataStore.remove(forIdentifier: id) { [weak self] error in
+                    if let error {
+                        NSLog("Hop: a deleted profile's data is still in use; will retry (%@)", error.localizedDescription)
+                        return
+                    }
+                    self?.library.pendingRemovals.remove(id)
+                    self?.scheduleSave()
+                }
+            }
+            self.scheduleSave()
+        }
+    }
+
+    // MARK: - Icons
+
+    /// Icons for pinned tabs and favorites no page has shown yet, such as
+    /// ones brought over from another browser; a few sites at a time.
+    func prefetchIcons() {
+        guard !isPrivate else { return }
+        let hosts = Set(tabs.values.filter { $0.favicon == nil && ($0.isPinned) }.compactMap { ($0.url ?? $0.pinnedURL)?.host() })
+        guard !hosts.isEmpty else { return }
+        Task { [weak self] in
+            var pending = Array(hosts)
+            while !pending.isEmpty {
+                let batch = pending.prefix(4)
+                pending.removeFirst(batch.count)
+                await withTaskGroup(of: (String, NSImage?).self) { group in
+                    for host in batch { group.addTask { @MainActor in (host, await Favicons.prefetch(host: host)) } }
+                    for await (host, image) in group {
+                        guard let image, let self else { continue }
+                        for tab in self.tabs.values where tab.favicon == nil && (tab.url ?? tab.pinnedURL)?.host() == host {
+                            tab.favicon = image
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Floating video
+
+    /// ⇧⌘P: the page's video floats, or comes back.
+    func toggleFloatingVideo() {
+        guard let webView = pageTab?.webView else { return }
+        Task { _ = await FloatingVideo.run(FloatingVideo.float(byHand: true), in: webView) }
+    }
+
+    /// As in Arc: a video playing in the tab you leave floats, and one
+    /// floating from the tab you come back to returns to its page.
+    private func floatVideo(leaving: BrowserTab?, arriving: BrowserTab?) {
+        guard settings.floatVideos else { return }
+        // Moving between the two halves of a split: both stay on screen.
+        if let split = visibleSplit, let leaving, let arriving,
+           [split.first, split.second].contains(where: { $0 === leaving }),
+           [split.first, split.second].contains(where: { $0 === arriving }) { return }
+        if let webView = leaving?.webView {
+            Task { _ = await FloatingVideo.run(FloatingVideo.float(byHand: false), in: webView) }
+        }
+        if let webView = arriving?.webView {
+            Task { _ = await FloatingVideo.run(FloatingVideo.back, in: webView) }
+        }
+    }
+
+    // MARK: - Sites
+
+    /// The key a site's choices are kept under: its host, without "www.".
+    static func siteKey(_ url: URL?) -> String? {
+        guard let url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              var host = url.host()?.lowercased(), !host.isEmpty else { return nil }
+        if host.hasPrefix("www.") { host.removeFirst(4) }
+        return host
+    }
+
+    func prefs(for url: URL?) -> SitePrefs {
+        Self.siteKey(url).flatMap { sites[$0] } ?? SitePrefs()
+    }
+
+    func updateSite(_ key: String, _ change: (inout SitePrefs) -> Void) {
+        var prefs = sites[key] ?? SitePrefs()
+        change(&prefs)
+        sites[key] = prefs.isEmpty ? nil : prefs
+        scheduleSave()
+    }
+
+    /// Whether ads are blocked on a page at this address.
+    /// Private windows always block.
+    func blocksAds(on url: URL?) -> Bool {
+        isPrivate || (settings.blockAds && !prefs(for: url).blockerOff)
+    }
+
+    /// The blocker switched on or off for a site: its open pages reload under the new choice.
+    func setBlocker(_ on: Bool, for key: String) {
+        updateSite(key) { $0.blockerOff = !on }
+        for tab in everyWindowsPages where Self.siteKey(tab.url) == key {
+            guard let webView = tab.webView else { continue }
+            Blocker.shared.tune(webView.configuration.userContentController, on: blocksAds(on: tab.url))
+            webView.reload()
+        }
+    }
+
+    func retuneBlocker() {
+        for tab in allPages {
+            guard let webView = tab.webView else { continue }
+            Blocker.shared.tune(webView.configuration.userContentController, on: blocksAds(on: tab.url))
+        }
+    }
+
+    /// A camera or microphone answer changed in the site panel. Blocking stops
+    /// any capture the site's open pages have going, not just future asks.
+    func setCapture(camera: Bool?? = .none, microphone: Bool?? = .none, for key: String) {
+        updateSite(key) { prefs in
+            if case .some(let value) = camera { prefs.camera = value }
+            if case .some(let value) = microphone { prefs.microphone = value }
+        }
+        for tab in everyWindowsPages where Self.siteKey(tab.url) == key {
+            guard let webView = tab.webView else { continue }
+            if case .some(false) = camera { webView.setCameraCaptureState(.none) }
+            if case .some(false) = microphone { webView.setMicrophoneCaptureState(.none) }
+        }
+    }
+
+    /// A page asking for the camera or microphone. A remembered answer is
+    /// used; otherwise only the page on screen may ask, one question at a time.
+    func askForCapture(_ type: WKMediaCaptureType, host: String, tab: BrowserTab, in webView: WKWebView) async -> WKPermissionDecision {
+        guard let key = Self.siteKey(URL(string: "https://" + host)) else { return .deny }
+        let prefs = sites[key] ?? SitePrefs()
+        let answers: [Bool?] = switch type {
+        case .camera: [prefs.camera]
+        case .microphone: [prefs.microphone]
+        default: [prefs.camera, prefs.microphone]
+        }
+        if answers.contains(false) { return .deny }
+        if answers.allSatisfy({ $0 == true }) { return .grant }
+        guard pageTab === tab, !askingForCapture, let window = webView.window else { return .deny }
+
+        askingForCapture = true
+        defer { askingForCapture = false }
+        let wants = switch type {
+        case .camera: "your camera"
+        case .microphone: "your microphone"
+        default: "your camera and microphone"
+        }
+        let alert = NSAlert()
+        alert.messageText = "Allow “\(key)” to use \(wants)?"
+        alert.informativeText = "You can change this later from the lock in the address bar."
+        alert.addButton(withTitle: "Allow")
+        alert.addButton(withTitle: "Don’t Allow")
+        alert.showsSuppressionButton = true
+        alert.suppressionButton?.title = "Remember for this site"
+        alert.suppressionButton?.state = .on
+        let allowed = await alert.beginSheetModal(for: window) == .alertFirstButtonReturn
+        if alert.suppressionButton?.state == .on {
+            updateSite(key) { prefs in
+                if type != .microphone { prefs.camera = allowed }
+                if type != .camera { prefs.microphone = allowed }
+            }
+        }
+        return allowed ? .grant : .deny
+    }
+
+    /// The site panel's location answer. Blocking reloads the site's open
+    /// pages, which ends anything still watching where you are; WebKit has
+    /// no way to take back an answer from a page that has it.
+    func setLocation(_ value: Bool?, for key: String) {
+        updateSite(key) { $0.location = value }
+        guard value == false else { return }
+        for tab in everyWindowsPages where Self.siteKey(tab.url) == key {
+            tab.webView?.reload()
+        }
+    }
+
+    /// A page asking for your location: remembered per site, else asked,
+    /// for the page in front only. Private windows never remember.
+    func askForLocation(host: String, tab: BrowserTab, in webView: WKWebView) async -> WKPermissionDecision {
+        guard let key = Self.siteKey(URL(string: "https://" + host)) else { return .deny }
+        if let remembered = sites[key]?.location, !isPrivate { return remembered ? .grant : .deny }
+        guard pageTab === tab, !askingForCapture, let window = webView.window else { return .deny }
+        askingForCapture = true
+        defer { askingForCapture = false }
+        let alert = NSAlert()
+        alert.messageText = "Allow “\(key)” to know your location?"
+        alert.informativeText = "You can change this later from the lock in the address bar."
+        alert.addButton(withTitle: "Allow")
+        alert.addButton(withTitle: "Don’t Allow")
+        if !isPrivate {
+            alert.showsSuppressionButton = true
+            alert.suppressionButton?.title = "Remember for this site"
+            alert.suppressionButton?.state = .on
+        }
+        let allowed = await alert.beginSheetModal(for: window) == .alertFirstButtonReturn
+        if !isPrivate, alert.suppressionButton?.state == .on { updateSite(key) { $0.location = allowed } }
+        return allowed ? .grant : .deny
+    }
+
+    /// Clears a site's cookies, storage and cache in the current space's profile.
+    func clearData(for key: String) async {
+        let store = dataStore(for: currentSpace.profileID)
+        let types = WKWebsiteDataStore.allWebsiteDataTypes()
+        let records = await store.dataRecords(ofTypes: types)
+        let matching = records.filter { record in
+            let name = record.displayName.lowercased()
+            return name == key || name.hasSuffix("." + key) || key.hasSuffix("." + name)
+        }
+        await store.removeData(ofTypes: types, for: matching)
+        selectedTab?.webView?.reload()
+    }
+
+    // MARK: - The page in front
+
+    func goBack() { pageTab?.webView?.goBack() }
+    func goForward() { pageTab?.webView?.goForward() }
+    func stopLoading() { pageTab?.webView?.stopLoading() }
+
+    func reload() {
+        guard let tab = pageTab else { return }
+        if let webView = tab.webView { webView.reload() } else { wake(tab) }
+    }
+
+    /// The tab an article in Reader came from: a window's tab, a Little Hop
+    /// window's, or the peek, whichever it is.
+    func readerTab(_ id: UUID) -> BrowserTab? {
+        tabs[id] ?? littleTabs[id] ?? (peek?.id == id ? peek : nil)
+    }
+
+    /// ⇧⌘R: the article in front in Reader, or back to the page.
+    func toggleReader() {
+        if reader != nil {
+            withAnimation(.snappy(duration: 0.2)) { reader = nil }
+            return
+        }
+        guard let tab = pageTab, let webView = tab.webView else { return }
+        let address = tab.url
+        pageViewRequest += 1
+        let request = pageViewRequest
+        Task {
+            guard let page = await Reader.page(for: tab, in: webView), pageTab === tab, tab.url == address,
+                  pageViewRequest == request else { return }
+            withAnimation(.snappy(duration: 0.2)) {
+                source = nil
+                reader = page
+            }
+        }
+    }
+
+    /// Reader and View Page Source show a tab's page in a view of their own.
+    /// This closes them: for one tab, for every tab but one, or all.
+    func closePageViews(of tab: BrowserTab? = nil, except kept: BrowserTab? = nil) {
+        func goes(_ id: UUID) -> Bool { (tab == nil || tab?.id == id) && kept?.id != id }
+        if let page = reader, goes(page.tabID) { reader = nil }
+        if let page = source, goes(page.tabID) { source = nil }
+    }
+
+    /// Reloads without anything from the cache.
+    func reloadFromOrigin() {
+        guard let tab = pageTab else { return }
+        if let webView = tab.webView { webView.reloadFromOrigin() } else { wake(tab) }
+    }
+
+    /// Zoom is remembered per site, as in Safari. A PDF's zoom is its own:
+    /// WebKit draws its pages again at the new size, about the middle of
+    /// what's showing, and it isn't the site's.
+    func zoom(to scale: CGFloat) {
+        guard let tab = pageTab, let webView = tab.webView else { return }
+        let scale = min(3, max(0.5, (scale * 100).rounded() / 100))
+        webView.pageZoom = scale
+        if tab.pdfName == nil, let key = Self.siteKey(tab.url) {
+            updateSite(key) { $0.zoom = abs(scale - 1) < 0.001 ? nil : Double(scale) }
+        }
+    }
+
+    func zoom(by step: CGFloat) {
+        guard let webView = pageTab?.webView else { return }
+        zoom(to: webView.pageZoom + step)
+    }
+
+    /// A page arriving on a site gets that site's zoom.
+    func applySiteZoom(_ webView: WKWebView, url: URL?) {
+        let zoom = CGFloat(prefs(for: url).zoom ?? 1)
+        if abs(webView.pageZoom - zoom) > 0.001 { webView.pageZoom = zoom }
+    }
+
+    func copySelectedURL() {
+        guard let url = pageTab?.url else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(url.absoluteString, forType: .string)
+    }
+
+    func toggleSidebar() {
+        withAnimation(.snappy(duration: 0.25)) {
+            sidebarVisible.toggle()
+            sidebarPeeking = false
+        }
+    }
+
+    /// What's showing: the source or the article while one is up, else the
+    /// page in front. Find searches it and Print prints it.
+    var frontWebView: WKWebView? {
+        // Only while it's showing: a Little Hop window's, when that window is in front.
+        func shown(_ id: UUID) -> Bool { littleTabs[id] == nil || activeLittleID == id }
+        if let page = source, shown(page.tabID), let view = sourceWebView { return view }
+        if let page = reader, shown(page.tabID), let view = readerWebView { return view }
+        return pageTab?.webView
+    }
+
+    func showFind() {
+        guard frontWebView != nil, !findVisible else { return }
+        KeyBuffer.hold(for: "find")
+        findVisible = true
+    }
+
+    func find(backwards: Bool) {
+        guard let webView = frontWebView else { return }
+        guard !findQuery.isEmpty else {
+            findMissed = false
+            showFind()
+            return
+        }
+        let configuration = WKFindConfiguration()
+        configuration.backwards = backwards
+        configuration.wraps = true
+        configuration.caseSensitive = false
+        webView.find(findQuery, configuration: configuration) { [weak self] result in
+            self?.findMissed = !result.matchFound
+        }
+    }
+
+    // MARK: - Told by a tab's controller
+
+    func didFinishLoading(_ tab: BrowserTab, in webView: WKWebView) {
+        guard let url = webView.url, let space = space(tab.spaceID) else { return }
+        if !isPrivate {
+            // WebKit gives a PDF an empty title; the tab has its name.
+            history(for: space.profileID).record(url, title: webView.title.flatMap { $0.isEmpty ? nil : $0 } ?? tab.title)
+            Favicons.refresh(for: tab, webView: webView)
+        }
+        Task { [weak tab] in
+            let article = await Reader.looksLikeArticle(webView)
+            if let tab, tab.webView === webView { tab.readerAvailable = article }
+        }
+        scheduleSave()
+    }
+
+    /// Titles tick on some sites, so a title change saves nothing by itself.
+    func titleChanged(_ tab: BrowserTab) {
+        guard let url = tab.url, let space = space(tab.spaceID) else { return }
+        history(for: space.profileID).updateTitle(url, tab.title)
+    }
+
+    func urlChanged(_ tab: BrowserTab) { scheduleSave() }
+
+    // MARK: - Housekeeping
+
+    /// Every minute: idle tabs sleep, and old unpinned tabs archive.
+    private func tick() {
+        let now = Date.now
+        let visible = Set([selectedTab?.id].compactMap { $0} + (visibleSplit.map { [$0.first.id, $0.second.id] } ?? []))
+        if let limit = settings.sleepAfter.seconds {
+            for tab in tabs.values where tab.isAwake && !visible.contains(tab.id) && now.timeIntervalSince(tab.lastActive) > limit {
+                guard let webView = tab.webView,
+                      webView.cameraCaptureState != .active, webView.microphoneCaptureState != .active
+                else { continue }
+                // Music playing in a background tab keeps it awake.
+                webView.requestMediaPlaybackState { [weak self, weak tab] state in
+                    guard let self, let tab, state != .playing, tab.id != self.selectedTab?.id,
+                          self.visibleSplit.map({ $0.first !== tab && $0.second !== tab }) ?? true else { return }
+                    self.sleep(tab)
+                }
+            }
+        }
+        if let limit = settings.archiveAfter.seconds {
+            for space in spaces {
+                let shown = shownTabs(in: space)
+                for id in space.today where !shown.contains(id) {
+                    guard let tab = tabs[id], now.timeIntervalSince(tab.lastActive) > limit else { continue }
+                    guard let webView = tab.webView else {
+                        archiveTab(tab, save: false)
+                        continue
+                    }
+                    // Same protection as sleeping: a call or a stream in progress stays.
+                    if webView.cameraCaptureState == .active || webView.microphoneCaptureState == .active { continue }
+                    webView.requestMediaPlaybackState { [weak self, weak tab] state in
+                        guard let self, let tab, state != .playing,
+                              let space = self.space(tab.spaceID), !self.shownTabs(in: space).contains(tab.id) else { return }
+                        self.archiveTab(tab)
+                    }
+                }
+            }
+        }
+        scheduleSave()
+    }
+
+    /// Saves every window, at most every two seconds (see Library).
+    func scheduleSave() { library.scheduleSave() }
+
+    func saveNow() { library.saveNow() }
+
+    /// What this window keeps of its own, when it isn't the first.
+    var windowRecord: WindowRecord {
+        WindowRecord(id: windowID, currentSpaceID: currentSpaceID,
+                     spaces: spaces.map { WindowSpaceRecord(id: $0.id, today: $0.today, selectedTabID: $0.selectedTabID,
+                                                            split: $0.split, recent: $0.recent) },
+                     // Its copies of pinned tabs too, with where they'd got to.
+                     tabs: tabs.values.map(\.record))
+    }
+}

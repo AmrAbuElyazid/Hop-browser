@@ -60,14 +60,14 @@ FEED="http://127.0.0.1:$PORT/appcast.xml"
 # The new build, when Sparkle reopens it after Restart to Update, runs this
 # on throwaway data of its own and quits, saving.
 RELAUNCH_DATA="$WORK/relaunch-data"
-printf '%s\n' "wait 1" "quit" > "$WORK/relaunched.ark"
+printf '%s\n' "wait 1" "quit" > "$WORK/relaunched.hop"
 
 build_version() { # version build folder [relaunch]
   local relaunch_data="" relaunch_script=""
-  [[ "${4:-}" == relaunch ]] && { relaunch_data="$RELAUNCH_DATA"; relaunch_script="$WORK/relaunched.ark"; }
-  ARK_VERSION="$1" ARK_BUILD="$2" ARK_UPDATE_FEED="$FEED" ARK_UPDATE_KEY="$PUBLIC" \
-    ARK_HARDENED=$([[ "$PASS" == hardened ]] && echo 1 || echo 0) \
-    ARK_RELAUNCH_DATA_DIR="$relaunch_data" ARK_RELAUNCH_SCRIPT="$relaunch_script" \
+  [[ "${4:-}" == relaunch ]] && { relaunch_data="$RELAUNCH_DATA"; relaunch_script="$WORK/relaunched.hop"; }
+  HOP_VERSION="$1" HOP_BUILD="$2" HOP_UPDATE_FEED="$FEED" HOP_UPDATE_KEY="$PUBLIC" \
+    HOP_HARDENED=$([[ "$PASS" == hardened ]] && echo 1 || echo 0) \
+    HOP_RELAUNCH_DATA_DIR="$relaunch_data" HOP_RELAUNCH_SCRIPT="$relaunch_script" \
     Scripts/build.sh >"$WORK/build.log" 2>&1 || { cat "$WORK/build.log"; fail "build $1"; }
   rm -rf "$3"; mkdir -p "$3"
   ditto build/Hop.app "$3/Hop.app"
@@ -95,9 +95,9 @@ run_old() { # name expect-in-log script-lines…
   local name="$1" expected="$2"; shift 2
   local data; data=$(mktemp -d "$WORK/data-$name.XXXX")
   cp -R Tests/Fixtures/. "$data/"
-  printf '%s\n' "$@" > "$WORK/$name.ark"
+  printf '%s\n' "$@" > "$WORK/$name.hop"
   rm -f "$WORK/$name.log"
-  open -n -W --env ARK_DATA_DIR="$data" --env ARK_SCRIPT="$WORK/$name.ark" --env ARK_UPDATE_TEST=1 \
+  open -n -W --env HOP_DATA_DIR="$data" --env HOP_SCRIPT="$WORK/$name.hop" --env HOP_UPDATE_TEST=1 \
     --stdout "$WORK/$name.log" --stderr "$WORK/$name.log" "$WORK/app/Hop.app" &
   local opener=$!
   for _ in $(seq 1 360); do kill -0 "$opener" 2>/dev/null || break; sleep 0.25; done

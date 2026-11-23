@@ -5,12 +5,12 @@ This file is copied into the app (Contents/Resources/THIRD_PARTY_NOTICES.md).
 
 ## Search
 
-https://github.com/driceroland/Search — used in `Sources/Ark/Web/Inspector.swift`,
-`Sources/Ark/Web/Blocker.swift` (from `Shield.swift` and `YouTubeAds.swift`) and
-`Sources/Ark/Model/Import.swift` (Arc's sidebar, from `ImportArc.swift`) and
-`Sources/Ark/Web/FloatingVideo.swift` (from `NativePiP.swift`) and
-`Sources/Ark/Web/SiteLocation.swift` (from `SiteLocation.swift`) and
-`Sources/Ark/Model/ImportPasswords.swift` (Chromium's password recipe, from `Import.swift`).
+https://github.com/driceroland/Search — used in `Sources/Hop/Web/Inspector.swift`,
+`Sources/Hop/Web/Blocker.swift` (from `Shield.swift` and `YouTubeAds.swift`) and
+`Sources/Hop/Model/Import.swift` (Arc's sidebar, from `ImportArc.swift`) and
+`Sources/Hop/Web/FloatingVideo.swift` (from `NativePiP.swift`) and
+`Sources/Hop/Web/SiteLocation.swift` (from `SiteLocation.swift`) and
+`Sources/Hop/Model/ImportPasswords.swift` (Chromium's password recipe, from `Import.swift`).
 
 ```
 MIT License
@@ -39,7 +39,7 @@ SOFTWARE.
 ## Sparkle
 
 https://sparkle-project.org — version 2.10.1, embedded as `Contents/Frameworks/Sparkle.framework`
-(trimmed and re-signed by `Scripts/build.sh`), used by `Sources/Ark/App/Updates.swift`.
+(trimmed and re-signed by `Scripts/build.sh`), used by `Sources/Hop/App/Updates.swift`.
 
 ```
 Copyright (c) 2006-2013 Andy Matuschak.

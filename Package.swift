@@ -2,18 +2,18 @@
 import PackageDescription
 
 let package = Package(
-    name: "Ark",
+    name: "Hop",
     platforms: [.macOS(.v26)],
     dependencies: [
-        // Updates (see Sources/Ark/App/Updates.swift). Pinned: build.sh trims and
+        // Updates (see Sources/Hop/App/Updates.swift). Pinned: build.sh trims and
         // re-signs the framework, and release.sh uses this release's own tools.
         .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1"),
     ],
     targets: [
         .executableTarget(
-            name: "Ark",
+            name: "Hop",
             dependencies: [.product(name: "Sparkle", package: "Sparkle")],
-            path: "Sources/Ark",
+            path: "Sources/Hop",
             swiftSettings: [
                 // The whole app is interface and WebKit, both main-thread by nature.
                 .defaultIsolation(MainActor.self),
@@ -21,11 +21,11 @@ let package = Package(
             ]
         ),
         // Logic that needs no screen: `swift test`. Interface behaviour is
-        // tested by driving the app (Scripts/drive.sh Tests/UI/*.ark).
+        // tested by driving the app (Scripts/drive.sh Tests/UI/*.hop).
         .testTarget(
-            name: "ArkTests",
-            dependencies: ["Ark"],
-            path: "Tests/ArkTests",
+            name: "HopTests",
+            dependencies: ["Hop"],
+            path: "Tests/HopTests",
             swiftSettings: [
                 .defaultIsolation(MainActor.self),
                 .swiftLanguageMode(.v5),

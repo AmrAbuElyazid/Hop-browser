@@ -116,7 +116,7 @@ KEY_IN_BUILD="$(sed -n 's/^UPDATE_KEY=//p' Scripts/build.sh)"
 KEY_IN_KEYCHAIN="$("$BIN/generate_keys" --account "$ACCOUNT" -p 2>/dev/null)" \
   || die "no update key in your Keychain (Sparkle's generate_keys --account $ACCOUNT; see README › Releasing)"
 [[ "$KEY_IN_BUILD" == "$KEY_IN_KEYCHAIN" ]] || die "the Keychain's update key isn't the one in Scripts/build.sh"
-xcrun notarytool history --keychain-profile "${ARK_NOTARY_PROFILE:-hop-notary}" >/dev/null 2>&1 \
+xcrun notarytool history --keychain-profile "${HOP_NOTARY_PROFILE:-hop-notary}" >/dev/null 2>&1 \
   || die "notarizing isn't set up (see README › Build and run, dist)"
 
 # ── 2. Tests ─────────────────────────────────────────────────────────────────

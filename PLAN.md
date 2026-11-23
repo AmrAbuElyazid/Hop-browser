@@ -2,7 +2,7 @@
 
 A small, fast WebKit browser for macOS 26, organized the way Arc was: a sidebar, spaces, pinned tabs in nested folders, and unpinned tabs that archive themselves.
 
-Named Hop on 2026-11-18 (bundle id `sh.amr.hop`, from the amr.sh domain). Its working name was Ark, which the code still uses; earlier entries here say Ark.
+Named Hop on 2026-11-18 (bundle id `sh.amr.hop`, from the amr.sh domain); renamed throughout from its early working name (Ark) on 2026-11-23.
 
 ## Ground rules (lessons from auditing Search)
 
@@ -27,7 +27,7 @@ Named Hop on 2026-11-18 (bundle id `sh.amr.hop`, from the amr.sh domain). Its wo
 - [x] Sidebar drag rebuilt: rows step aside, folders open when held over, sideways picks depth, edge auto-scroll
 - [x] Command bar: keys typed right after ⌘T are kept, addresses complete inline, live search suggestions
 - [x] Hidden sidebar slides out from the window's left edge
-- [x] UI test driver (`Scripts/drive.sh Tests/UI/*.ark`): real input into the window, no permissions needed
+- [x] UI test driver (`Scripts/drive.sh Tests/UI/*.hop`): real input into the window, no permissions needed
 - [x] Middle-click closes a tab; double-clicking the top of the window zooms it (follows System Settings)
 - [x] Web Inspector: Inspect Element in the page menu, Develop menu (⌥⌘I, ⌥⌘J, ⌥⌘C, ⌥⌘R)
 
@@ -42,14 +42,14 @@ Named Hop on 2026-11-18 (bundle id `sh.amr.hop`, from the amr.sh domain). Its wo
   - its own window, visibly marked, with a non-persistent `WKWebsiteDataStore` shared by its tabs, so its cookies and site data exist only in memory and are gone when it closes
   - nothing written: no history, no session in `state.json`, no favicon cache, no command-bar memory; downloads still save, as in Safari
   - suggestions and inline completion off by default there; the blocker always on
-  - needs Ark to support more than one window first (the window and its tabs become a unit the Browser holds several of)
+  - needs Hop to support more than one window first (the window and its tabs become a unit the Browser holds several of)
 
 ### Phase 3: passwords
 - [x] Passwords in the login Keychain: a bar offers to save on sign-in and to fill when a sign-in field is focused (filling only on a click, into the frame that asked, on https or localhost); Settings › Passwords lists them, showing or copying behind Touch ID
 - Apple Passwords (iCloud Keychain) through Apple's helper, as Search does (`ApplePasswords*.swift`, ~1,400 lines with its pairing)
-- Passkeys: built, waiting on Apple's `web-browser.public-key-credential` entitlement (being requested under team WK36M23SMM). Ark replaces navigator.credentials in pages, relays requests through its own script world (pages never see a handler) and runs them through AuthenticationServices with the frame's real origin. The page side is tested in a web view; the sheet itself can only be tried once a profile with the entitlement is in ~/Library/Developer/Ark/
+- Passkeys: built, waiting on Apple's `web-browser.public-key-credential` entitlement (being requested under team WK36M23SMM). Hop replaces navigator.credentials in pages, relays requests through its own script world (pages never see a handler) and runs them through AuthenticationServices with the frame's real origin. The page side is tested in a web view; the sheet itself can only be tried once a profile with the entitlement is in ~/Library/Developer/Hop/
 - [x] Import from Arc (spaces, pinned tabs, folders, favorites, history) and Dia (bookmarks bar, history)
-- [x] Import passwords from Arc and Dia (macOS asks before handing over their key; ones already in Ark are kept)
+- [x] Import passwords from Arc and Dia (macOS asks before handing over their key; ones already in Hop are kept)
 
 ### Phase 4: power features
 - [x] Split view: two tabs side by side, draggable divider, click a pane to focus it
@@ -70,19 +70,19 @@ Each item is its own commit. The screen locked overnight, so the UI scripts (Tes
 - [x] Review follow-ups (below) and location prompts
 - [x] Sol review loop over the night's work (3 rounds, plus a 4th on high-risk fixes), install, morning report
 
-### After moving over, 2026-11-18 (the user's first day on Ark)
+### After moving over, 2026-11-18 (the user's first day on Hop)
 - [x] Favorites are each space's own, as in Dia (they were shared by a profile's spaces, which made them follow you around; N14 and N24 go with it)
 - [x] Closing a tab goes back to the last tab you were on; nothing you haven't opened is ever loaded for you (closing used to load the next bookmark down)
 - [x] Sign-ins: Dia's and Arc's cookies come over into the matching profile (same Keychain key as passwords, asked once); 2,795 of the user's Dia cookies qualify (partitioned and expired ones are left)
 - [x] Site icons for what comes over: from the browser's own icon cache (Chromium's Favicons file), then from what a site's home page names (notion.so's icon isn't at /favicon.ico)
-- [x] Dia's pinned tabs (the rest of its icon grid) come over as each space's favorites. Dia keeps them in an encrypted database, so Ark asks Dia over AppleScript (opening it hidden if needed); checked against the real Dia: 12 icons for MySpace, in order
+- [x] Dia's pinned tabs (the rest of its icon grid) come over as each space's favorites. Dia keeps them in an encrypted database, so Hop asks Dia over AppleScript (opening it hidden if needed); checked against the real Dia: 12 icons for MySpace, in order
 
 - [x] Sol review loop over the day's work (5 rounds: 20 findings, 19 fixed, 1 declined: unspecified SameSite stays WebKit's default rather than Lax)
 
 ### Everyday browser behavior, 2026-11-18 (the user's second batch)
 - [x] Links as in other browsers: the middle button and ⌘ open a tab behind the page, ⇧ with either a tab in front, ⌥ downloads. The middle button did nothing: WebKit gives buttons as a mask (middle = 4), not AppKit's numbers
 - [x] The right-click menu says "Open Link in New Tab" for WebKit's "New Window" (a tab, behind the page), and adds "Open Link in New Window" (a Little Hop window; from a private window, another private window) and "Open Link in Private Window". Images, videos and frames say "New Tab" too
-- [x] "Download Linked File" and "Download Image" start downloads (WebKit hands them over through a delegate method Ark didn't answer, so they never began)
+- [x] "Download Linked File" and "Download Image" start downloads (WebKit hands them over through a delegate method Hop didn't answer, so they never began)
 - [x] A download shows a card in the window's corner: progress, then done (click to open, or show in Finder) or failed; the Dock's Downloads stack bounces. UI test runs download into their own folder
 - [x] ⌫ outside a text field no longer goes back (WebKit's default); the mouse's side buttons go back and forward
 - [x] ⌘W closes an empty private window, and closes Settings rather than a tab behind it
@@ -119,13 +119,13 @@ WebKit's own page menu already has Back, Forward, Reload and Inspect Element. St
   - ⌘+/⌘−/⌘0 zoom the PDF about the middle of the view (WebKit's own zoom for it) and aren't the site's zoom; a site's zoom isn't put on its PDFs; the site panel's zoom row hides on a PDF. History gets the PDF's name
   - Save As writes the PDF (`_getMainResourceData`: the file that arrived, with anything typed into its form), named for it, once all of it has arrived; View Page Source and Translate are off for PDFs. ⌘F and Print already worked. Names are kept by address, for a PDF brought back from history without a new response
   - Blurry zoom didn't reproduce: ⌘+, the bar's zoom and where a pinch ends all redraw sharp, in captures of the window as the screen shows it (Scripts/drive.sh `screenshot`, ScreenCaptureKit on Hop's own window, no permission needed). Ask what was zoomed if it comes back: a PDF inside a web page (a frame) zooms with the page, not by itself
-  - Tests/UI/pdf.ark runs behind other apps: `raise` floats Hop's window on top without taking the keys
+  - Tests/UI/pdf.hop runs behind other apps: `raise` floats Hop's window on top without taking the keys
 - [ ] PDFs, maybe: Hop's own viewer (PDFKit) with a bar that stays (page x of n, thumbnails, contents, fit width), if WebKit's falls short for the user
 - [x] ⌃Tab:
   - A tab opened from a link behind the page (middle button, ⌘-click, a popup opened behind) is next in line after the one you're on, so one ⌃Tab reaches it, and closing the current tab goes there. Imported tabs still don't count. With every other tab opened that way, ⌃Tab used to do nothing at all: likely the "sometimes doesn't work" report
   - Acts only when its window is the key window: in Little Hop, Settings or a sheet, ⌃Tab is theirs (it used to switch the main window's tab out of sight). The ⌃Tab list is dropped when its window loses key, as the ⌃ release never arrives
-  - 0.2.1 broke ⌃Tab entirely (the user, 2026-11-23): a browser learned its window only on didBecomeKey, from NSApp.keyWindow, which is nil while Hop isn't active, and Sparkle reopens Hop behind the app in front. Each browser now takes its window from its view as soon as it's in one, and ⌃Tab finds the browser by the window taking the keys (Browser.windowed). Tests/UI/background.ark opens Hop behind (drive.sh: a first line "# background")
-  - A PDF in front (same tab, its own tab or a peek) didn't stop ⌃Tab with the driver's keys (Tests/UI/switcher.ark); the report was likely a PDF opened behind the page. Real key presses can't be sent from here: if it happens again, note what was in front
+  - 0.2.1 broke ⌃Tab entirely (the user, 2026-11-23): a browser learned its window only on didBecomeKey, from NSApp.keyWindow, which is nil while Hop isn't active, and Sparkle reopens Hop behind the app in front. Each browser now takes its window from its view as soon as it's in one, and ⌃Tab finds the browser by the window taking the keys (Browser.windowed). Tests/UI/background.hop opens Hop behind (drive.sh: a first line "# background")
+  - A PDF in front (same tab, its own tab or a peek) didn't stop ⌃Tab with the driver's keys (Tests/UI/switcher.hop); the report was likely a PDF opened behind the page. Real key presses can't be sent from here: if it happens again, note what was in front
 - [x] Review leftovers: Settings says whether checking, downloading or installing went wrong (Sparkle's error codes are numbered by stage); "Checked … ago" ticks each minute; Scripts/test-update.sh checks Settings' line in every case and leaves a picture of the Updates section in build/; Hop-0.1.0.zip removed from the site (goes out with the next release's push)
 
 ### Later

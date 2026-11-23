@@ -4,17 +4,17 @@
 #
 #   Scripts/snapshot.sh OUT.png [commandbar|find] [DATA_DIR]
 #
-# DATA_DIR defaults to /tmp/ark-test; put a state.json there to stage a session.
+# DATA_DIR defaults to /tmp/hop-test; put a state.json there to stage a session.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 OUT="${1:?usage: Scripts/snapshot.sh OUT.png [commandbar|find] [DATA_DIR]}"
 SHOW="${2:-}"
-DATA="${3:-/tmp/ark-test}"
+DATA="${3:-/tmp/hop-test}"
 mkdir -p "$DATA"
 rm -f "$OUT"
 
-ARK_DATA_DIR="$DATA" ARK_SNAPSHOT="$OUT" ARK_SNAPSHOT_SHOW="$SHOW" ARK_SNAPSHOT_DELAY="${ARK_SNAPSHOT_DELAY:-5}" \
+HOP_DATA_DIR="$DATA" HOP_SNAPSHOT="$OUT" HOP_SNAPSHOT_SHOW="$SHOW" HOP_SNAPSHOT_DELAY="${HOP_SNAPSHOT_DELAY:-5}" \
   build/Hop.app/Contents/MacOS/Hop >"$DATA/log.txt" 2>&1 &
 PID=$!
 for _ in $(seq 1 80); do [[ -s "$OUT" ]] && break; sleep 0.25; done

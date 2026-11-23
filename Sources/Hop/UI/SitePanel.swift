@@ -1,0 +1,79 @@
+import SwiftUI
+
+/// What Hop does on the site in front: the blocker, zoom, camera and
+/// microphone, and its stored data. Opened from the lock in the address pill.
+struct SitePanel: View {
+    @Environment(Browser.self) private var browser
+    let url: URL
+    @State private var confirmingClear = false
+    @State private var cleared = false
+
+    var body: some View {
+        let key = Browser.siteKey(url) ?? ""
+        let prefs = browser.prefs(for: url)
+        let secure = url.scheme == "https"
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Label(key, systemImage: secure ? "lock.fill" : "globe")
+                    .font(.headline)
+                Text(secure ? "The connection is encrypted." : "The connection isn’t encrypted.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Divider()
+            Toggle("Block ads and trackers", isOn: Binding(
+                get: { browser.blocksAds(on: url) },
+                set: { browser.setBlocker($0, for: key) }))
+                .disabled(browser.isPrivate || !browser.settings.blockAds)
+            if browser.isPrivate {
+                Text("Always on in private windows.").font(.caption).foregroundStyle(.secondary)
+            } else if !browser.settings.blockAds {
+                Text("Off for every site in Settings.").font(.caption).foregroundStyle(.secondary)
+            } else if let trouble = Blocker.shared.trouble {
+                Text("Not blocking: \(trouble)").font(.caption).foregroundStyle(.red)
+            }
+            // A PDF zooms itself, not as its site does.
+            if browser.pageTab?.pdfName == nil {
+                HStack {
+                    Text("Zoom")
+                    Spacer()
+                    Button { browser.zoom(by: -0.1) } label: { Image(systemName: "minus") }
+                    Text("\(Int(((prefs.zoom ?? 1) * 100).rounded()))%")
+                        .monospacedDigit()
+                        .frame(width: 44)
+                    Button { browser.zoom(by: 0.1) } label: { Image(systemName: "plus") }
+                    Button("Reset") { browser.zoom(to: 1) }
+                        .disabled(prefs.zoom == nil)
+                }
+                .buttonStyle(.borderless)
+            }
+            permission("Camera", value: prefs.camera) { value in browser.setCapture(camera: value, for: key) }
+            permission("Microphone", value: prefs.microphone) { value in browser.setCapture(microphone: value, for: key) }
+            permission("Location", value: prefs.location) { value in browser.setLocation(value, for: key) }
+            Divider()
+            Button(cleared ? "Cookies and Site Data Cleared" : "Clear Cookies and Site Data…") { confirmingClear = true }
+                .disabled(cleared)
+        }
+        .padding(16)
+        .frame(width: 290)
+        .confirmationDialog("Clear cookies and data for “\(key)”?", isPresented: $confirmingClear) {
+            Button("Clear", role: .destructive) {
+                Task {
+                    await browser.clearData(for: key)
+                    cleared = true
+                }
+            }
+        } message: {
+            Text("You’ll be signed out of it in this space’s profile, and its page reloads.")
+        }
+    }
+
+    private func permission(_ title: String, value: Bool?, set: @escaping (Bool?) -> Void) -> some View {
+        Picker(title, selection: Binding(get: { value.map { $0 ? 1 : 2 } ?? 0 },
+                                         set: { set($0 == 0 ? nil : $0 == 1) })) {
+            Text("Ask").tag(0)
+            Text("Allow").tag(1)
+            Text("Block").tag(2)
+        }
+    }
+}
