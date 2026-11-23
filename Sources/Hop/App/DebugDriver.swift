@@ -26,13 +26,14 @@ private struct TestLabel: ViewModifier {
         content
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
                 frame = $0
-                DebugLabels.frames[label] = $0
+                // An empty label names nothing (a view labeled only some of the time).
+                if !label.isEmpty { DebugLabels.frames[label] = $0 }
             }
             .onChange(of: label) { old, new in
-                DebugLabels.frames[old] = nil
-                if let frame { DebugLabels.frames[new] = frame }
+                if !old.isEmpty { DebugLabels.frames[old] = nil }
+                if let frame, !new.isEmpty { DebugLabels.frames[new] = frame }
             }
-            .onDisappear { DebugLabels.frames[label] = nil }
+            .onDisappear { if !label.isEmpty { DebugLabels.frames[label] = nil } }
     }
 }
 

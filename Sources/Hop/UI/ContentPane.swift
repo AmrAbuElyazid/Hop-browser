@@ -2,61 +2,96 @@ import AppKit
 import SwiftUI
 import WebKit
 
-/// The page, on a rounded card beside the sidebar.
+/// The pages beside the sidebar: the selected tab on a rounded card, or its
+/// split's panes on cards of their own with the space's backdrop showing in
+/// the gaps between them.
 struct ContentPane: View {
     @Environment(Browser.self) private var browser
+    @Environment(TabDragSession.self) private var session
+    @State private var frame: CGRect = .zero
 
     var body: some View {
         let tab = browser.selectedTab
+        let split = browser.visibleSplit
+        let shown: [BrowserTab] = split?.tabs ?? tab.map { [$0] } ?? []
         ZStack(alignment: .top) {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color(nsColor: .textBackgroundColor))
-                .shadow(color: .black.opacity(0.16), radius: 5, y: 1)
-            if let split = browser.visibleSplit {
-                SplitContent(first: split.first, second: split.second, fraction: split.fraction)
-            } else {
-                // Always there, even with no page to show: it keeps pages parked
-                // with their inspector open while another space is empty.
-                WebContent(webView: tab?.webView)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                if tab?.webView == nil {
-                    EmptyTabView()
-                }
-                if let tab, tab.isLoading {
-                    ProgressLine(progress: tab.progress, tint: browser.currentSpace.tint.color)
-                }
+            if shown.isEmpty {
+                // No page: the card on its own, for the empty state.
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color(nsColor: .textBackgroundColor))
+                    .shadow(color: .black.opacity(0.16), radius: 5, y: 1)
+            }
+            // Always there, even with no page to show: it keeps pages with
+            // their inspector open mounted while another space is empty.
+            PaneStage(shown: shown, split: split, overlays: overlays(shown: shown))
+            if split == nil, tab?.webView == nil {
+                EmptyTabView()
             }
             Color.clear.allowsHitTesting(false).testLabel("content")
+            DropPreviewOverlay(preview: session.preview, origin: frame.origin, size: frame.size)
             if let peek = browser.peek {
                 PeekCard(tab: peek)
-            }
-            // A Little Hop window shows these itself, for its own page.
-            if let page = browser.reader, browser.activeLittleID == nil, browser.littleTabs[page.tabID] == nil {
-                ReaderCard(page: page)
-            }
-            if let page = browser.source, browser.activeLittleID == nil, browser.littleTabs[page.tabID] == nil {
-                SourceCard(page: page)
-            }
-            if let offer = browser.passwordOffer, browser.activeLittleID == nil {
-                PasswordBar(offer: offer)
-            }
-            if browser.findVisible, browser.activeLittleID == nil, browser.pageTab?.webView != nil {
-                FindBar()
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
+                // Over a peek, these belong to it.
+                if let page = browser.reader, page.tabID == peek.id, browser.activeLittleID == nil {
+                    ReaderCard(page: page)
+                }
+                if let page = browser.source, page.tabID == peek.id, browser.activeLittleID == nil {
+                    SourceCard(page: page)
+                }
+                if let offer = browser.passwordOffer, browser.activeLittleID == nil {
+                    PasswordBar(offer: offer)
+                }
+                if browser.findVisible, browser.activeLittleID == nil, browser.pageTab?.webView != nil {
+                    FindBar()
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                }
             }
         }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
+    }
+
+    /// Which pane each card goes over. A Little Hop window shows these
+    /// itself, for its own page; a peek's go over the peek.
+    private func overlays(shown: [BrowserTab]) -> PaneOverlays {
+        guard browser.activeLittleID == nil, browser.peek == nil else { return PaneOverlays() }
+        let ids = Set(shown.map(\.id))
+        let focused = browser.selectedTab.flatMap { ids.contains($0.id) ? $0.id : nil }
+        var overlays = PaneOverlays()
+        if let page = browser.reader, ids.contains(page.tabID), browser.littleTabs[page.tabID] == nil {
+            overlays.reader = page.tabID
+        }
+        if let page = browser.source, ids.contains(page.tabID), browser.littleTabs[page.tabID] == nil {
+            overlays.source = page.tabID
+        }
+        if browser.passwordOffer != nil {
+            // Over the page whose form asked, else the focused one.
+            let target = browser.fillTarget?.webView
+            overlays.password = shown.first { target != nil && $0.webView === target }?.id ?? focused
+        }
+        if browser.findVisible, browser.selectedTab?.webView != nil {
+            overlays.find = focused
+        }
+        return overlays
     }
 }
 
-/// Holds the selected tab's web view. Switching tabs swaps the view in place,
-/// so a tab's page is never rebuilt just because you looked away.
+/// Holds one tab's web view. Each tab on screen keeps its own host as it
+/// moves between being alone and being in a split, so its page is never
+/// taken out of the window just because the layout changed.
 struct WebContent: NSViewRepresentable {
     let webView: WKWebView?
+    /// The pane you're in: its page takes the keys when it arrives.
+    var isFocused = true
+    /// Out of sight, still mounted (its inspector is open).
+    var visible = true
 
     func makeNSView(context: Context) -> WebHost { WebHost() }
 
-    func updateNSView(_ host: WebHost, context: Context) { host.show(webView) }
+    func updateNSView(_ host: WebHost, context: Context) {
+        if host.isHidden == visible { host.isHidden = !visible }
+        host.show(webView, isFocused: isFocused && visible)
+    }
 }
 
 final class WebHost: NSView {
@@ -105,15 +140,24 @@ final class WebHost: NSView {
         guard window == nil else { return }
         for case let page as WKWebView in subviews where !Self.isInspector(page) {
             let others = Self.hosts.allObjects.filter { $0 !== self && $0.wanted === page }
-            if let other = others.first(where: { $0.window != nil }) ?? others.first { other.show(page) }
+            if let other = others.first(where: { $0.window != nil }) ?? others.first { other.show(page, isFocused: other.focused) }
         }
     }
 
-    /// Shows a page, or none.
-    func show(_ webView: WKWebView?) {
+    /// Whether this host's pane is the one you're in.
+    private var focused = false
+
+    /// Shows a page, or none. Only the focused pane's page takes the keys:
+    /// as it arrives, or as its pane becomes the focused one.
+    func show(_ webView: WKWebView?, isFocused: Bool = true) {
+        let gainedFocus = isFocused && !focused
+        focused = isFocused
         wanted = webView
         let current = subviews.first { $0 is WKWebView && !$0.isHidden && !Self.isInspector($0) } as? WKWebView
-        guard current !== webView || (webView != nil && webView?.superview !== self) else { return }
+        guard current !== webView || (webView != nil && webView?.superview !== self) else {
+            if gainedFocus { focus(webView) }
+            return
+        }
         // A page that went away (slept, closed) takes its inspector with it.
         for (key, entry) in parked where entry.page.superview !== self {
             entry.inspector.forEach { $0.removeFromSuperview() }
@@ -138,8 +182,18 @@ final class WebHost: NSView {
             webView.autoresizingMask = [.width, .height]
             addSubview(webView)
         }
-        DispatchQueue.main.async { [weak webView] in
-            guard let webView, let window = webView.window, !(window.firstResponder is NSTextView) else { return }
+        if isFocused { focus(webView) }
+    }
+
+    /// Hands the keys to the page, unless you're typing somewhere (the
+    /// command bar, Find) or it has them already.
+    private func focus(_ webView: WKWebView?) {
+        DispatchQueue.main.async { [weak self, weak webView] in
+            guard let self, self.focused, let webView, webView.superview === self, let window = webView.window,
+                  !(window.firstResponder is NSTextView) else { return }
+            if let responder = window.firstResponder as? NSView, responder === webView || responder.isDescendant(of: webView) {
+                return
+            }
             window.makeFirstResponder(webView)
         }
     }

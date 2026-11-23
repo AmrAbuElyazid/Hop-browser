@@ -5,6 +5,8 @@ import Translation
 struct MainView: View {
     @Environment(Browser.self) private var browser
     @Environment(\.openWindow) private var openWindow
+    /// This window's drags of tabs, favorites and panes (see TabDragSession).
+    @State private var dragSession = TabDragSession()
 
     var body: some View {
         @Bindable var browser = browser
@@ -13,6 +15,7 @@ struct MainView: View {
                 if browser.sidebarVisible {
                     Sidebar()
                         .frame(width: browser.settings.sidebarWidth)
+                        .modifier(ReportsSidebarFrame())
                         .overlay(alignment: .trailing) { SidebarResizer() }
                         .transition(.move(edge: .leading).combined(with: .opacity))
                 }
@@ -51,9 +54,17 @@ struct MainView: View {
             guard key else { return browser.switcherCancel() }
             Browser.front = browser
         })
-        .background(WindowEventWatch(kinds: [.otherMouseDown, .otherMouseUp]) { event, _ in
-            MouseSideButtons.handle(event, browser: browser)
+        .background(WindowEventWatch(kinds: [.otherMouseDown, .otherMouseUp]) { event, window in
+            MouseSideButtons.handle(event, in: window, browser: browser, session: dragSession)
         })
+        // Escape calls off a drag, putting back what it carried.
+        .background(WindowEventWatch(kinds: [.keyDown]) { event, _ in
+            guard dragSession.isActive, event.keyCode == 53 else { return false }
+            dragSession.cancel()
+            return true
+        })
+        // The dragged row, tile or chip, above the sidebar and the pages.
+        .overlay { DragGhostLayer() }
         .overlay(alignment: .bottomLeading) {
             DownloadAnnouncement(downloads: browser.downloads,
                                  width: browser.sidebarVisible ? browser.settings.sidebarWidth - 16 : 280)
@@ -72,6 +83,7 @@ struct MainView: View {
         .sheet(isPresented: $browser.importing) { ImportSheet() }
         .sheet(isPresented: $browser.showingLibrary) { LibraryView() }
         .sheet(item: editingSpace) { SpaceEditor(space: $0) }
+        .environment(dragSession)
     }
 
     private var editingSpace: Binding<Space?> {
@@ -131,6 +143,7 @@ struct SidebarPeek: View {
                 Sidebar()
                     .frame(width: browser.settings.sidebarWidth)
                     .frame(maxHeight: .infinity)
+                    .modifier(ReportsSidebarFrame())
                     .background {
                         ZStack {
                             Rectangle().fill(.regularMaterial)
@@ -300,15 +313,41 @@ struct WindowEventWatch: NSViewRepresentable {
 
 /// A mouse's side buttons go back and forward, as in other browsers.
 /// WebKit leaves them to the app.
+/// In a split, they act on the pane under the pointer, which becomes the
+/// one you're in.
 enum MouseSideButtons {
-    /// True if the event was one of them, and taken.
+    /// True if the event was one of them, and taken. For a window of one page (Little Hop).
     static func handle(_ event: NSEvent, browser: Browser) -> Bool {
         guard event.buttonNumber == 3 || event.buttonNumber == 4 else { return false }
-        // Acted on when let go, as a click is; the press goes nowhere either.
         if event.type == .otherMouseUp {
             if event.buttonNumber == 3 { browser.goBack() } else { browser.goForward() }
         }
         return true
+    }
+
+    /// True if the event was one of them, and taken.
+    static func handle(_ event: NSEvent, in window: NSWindow, browser: Browser, session: TabDragSession) -> Bool {
+        guard event.buttonNumber == 3 || event.buttonNumber == 4 else { return false }
+        // Acted on when let go, as a click is; the press goes nowhere either.
+        guard event.type == .otherMouseUp else { return true }
+        if let tab = pane(under: event, in: window, browser: browser, session: session) {
+            if browser.selectedTab !== tab { browser.focusPane(tab) }
+            if event.buttonNumber == 3 { tab.webView?.goBack() } else { tab.webView?.goForward() }
+        } else if event.buttonNumber == 3 {
+            browser.goBack()
+        } else {
+            browser.goForward()
+        }
+        return true
+    }
+
+    /// The split pane under the pointer, when nothing covers the panes.
+    private static func pane(under event: NSEvent, in window: NSWindow, browser: Browser, session: TabDragSession) -> BrowserTab? {
+        guard let split = browser.visibleSplit, browser.peek == nil, browser.activeLittleID == nil,
+              browser.commandBar == nil, let content = window.contentView else { return nil }
+        let point = CGPoint(x: event.locationInWindow.x, y: content.bounds.height - event.locationInWindow.y)
+        guard let id = session.pane(at: point) else { return nil }
+        return split.tabs.first { $0.id == id }
     }
 }
 

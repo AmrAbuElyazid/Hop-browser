@@ -76,6 +76,8 @@ struct AddressPill: View {
     var body: some View {
         let url = browser.pageTab?.url
         let site = Browser.siteKey(url) != nil ? url : nil
+        // The split on screen, unless a peek or a Little Hop window is what the pill is about.
+        let split = browser.peek == nil && browser.activeLittleID == nil ? browser.visibleSplit : nil
         HStack(spacing: 0) {
             if let site {
                 // The site's own settings: blocker, zoom, camera, data.
@@ -111,24 +113,31 @@ struct AddressPill: View {
                 .font(.system(size: 12.5))
                 .padding(.leading, site == nil ? 10 : 0)
                 .padding(.trailing, browser.pageTab?.readerAvailable == true ? 22 : 0)
+                .padding(.trailing, split == nil ? 0 : 20)
                 .padding(.trailing, 10)
                 .frame(height: 32)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .overlay(alignment: .trailing) {
-                if browser.pageTab?.readerAvailable == true {
-                    Button { browser.toggleReader() } label: {
-                        Image(systemName: browser.reader == nil ? "doc.plaintext" : "doc.plaintext.fill")
-                            .font(.system(size: 11))
-                            .foregroundStyle(browser.reader == nil ? Color.secondary : Color.accentColor)
-                            .frame(width: 26, height: 32)
-                            .contentShape(Rectangle())
+                HStack(spacing: 0) {
+                    if let split {
+                        SplitIndicator(split: split)
                     }
-                    .buttonStyle(.plain)
-                    .help("Reader (⇧⌘R)")
-                    .testLabel("reader-button")
+                    if browser.pageTab?.readerAvailable == true {
+                        Button { browser.toggleReader() } label: {
+                            Image(systemName: browser.reader == nil ? "doc.plaintext" : "doc.plaintext.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(browser.reader == nil ? Color.secondary : Color.accentColor)
+                                .frame(width: 26, height: 32)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Reader (⇧⌘R)")
+                        .testLabel("reader-button")
+                    }
                 }
+                .padding(.trailing, browser.pageTab?.readerAvailable == true ? 0 : 4)
             }
         }
         .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 10))
@@ -137,6 +146,32 @@ struct AddressPill: View {
         .contextMenu {
             Button("Copy URL") { browser.copySelectedURL() }
         }
+    }
+}
+
+/// In the address pill while a split shows: a bar per pane, the one you're
+/// in lit. Clicking moves to the next pane.
+struct SplitIndicator: View {
+    @Environment(Browser.self) private var browser
+    let split: VisibleSplit
+
+    var body: some View {
+        Button { browser.focusAdjacentPane(1) } label: {
+            HStack(spacing: 2) {
+                ForEach(split.tabs.indices, id: \.self) { index in
+                    RoundedRectangle(cornerRadius: 1, style: .continuous)
+                        .fill(Color.primary.opacity(index == split.focusedIndex ? 0.7 : 0.22))
+                        .frame(width: split.tabs.count > 2 ? 3 : 4, height: 10)
+                }
+            }
+            .frame(width: 20, height: 32)
+            .contentShape(Rectangle())
+            .animation(.snappy(duration: 0.18), value: split.focusedIndex)
+        }
+        .buttonStyle(.plain)
+        .help("Next Pane (⌃⇧])")
+        .accessibilityLabel("Pane \(split.focusedIndex + 1) of \(split.tabs.count)")
+        .testLabel("split-indicator")
     }
 }
 
