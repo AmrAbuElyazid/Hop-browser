@@ -1151,10 +1151,17 @@ final class Browser {
         if let webView = tab.webView { webView.reloadFromOrigin() } else { wake(tab) }
     }
 
-    /// Zoom is remembered per site, as in Safari.
+    /// Zoom is remembered per site, as in Safari. A PDF zooms itself:
+    /// WebKit draws its pages again at the new size, about the middle of
+    /// what's showing (page zoom would jump elsewhere in it), and it isn't
+    /// the site's zoom.
     func zoom(to scale: CGFloat) {
         guard let tab = pageTab, let webView = tab.webView else { return }
         let scale = min(3, max(0.5, (scale * 100).rounded() / 100))
+        if tab.pdfName != nil {
+            webView.setMagnification(scale, centeredAt: NSPoint(x: webView.bounds.midX, y: webView.bounds.midY))
+            return
+        }
         webView.pageZoom = scale
         if let key = Self.siteKey(tab.url) {
             updateSite(key) { $0.zoom = abs(scale - 1) < 0.001 ? nil : Double(scale) }

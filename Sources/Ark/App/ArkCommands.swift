@@ -85,7 +85,7 @@ struct ArkCommands: Commands {
             Button(browser.reader == nil ? "Show Reader" : "Hide Reader") { browser.toggleReader() }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
             Button(browser.translationTitle) { browser.toggleTranslation() }
-                .disabled(browser.pageTab?.webView == nil)
+                .disabled(browser.pageTab?.webView == nil || browser.pageTab?.pdfName != nil)
             Button("Close Split View") { browser.closeSplit() }
                 .disabled(browser.visibleSplit == nil)
             Button("Float Video") { browser.toggleFloatingVideo() }
@@ -107,7 +107,7 @@ struct ArkCommands: Commands {
                 .keyboardShortcut("c", modifiers: [.command, .option])
             Button(browser.source == nil ? "View Page Source" : "Hide Page Source") { browser.toggleSource() }
                 .keyboardShortcut("u", modifiers: [.command, .option])
-                .disabled(browser.source == nil && browser.pageTab?.webView == nil)
+                .disabled(browser.source == nil && (browser.pageTab?.webView == nil || browser.pageTab?.pdfName != nil))
             Divider()
             Button("Reload Ignoring Cache") { browser.reloadFromOrigin() }
                 .keyboardShortcut("r", modifiers: [.command, .option])

@@ -32,18 +32,21 @@ struct SitePanel: View {
             } else if let trouble = Blocker.shared.trouble {
                 Text("Not blocking: \(trouble)").font(.caption).foregroundStyle(.red)
             }
-            HStack {
-                Text("Zoom")
-                Spacer()
-                Button { browser.zoom(by: -0.1) } label: { Image(systemName: "minus") }
-                Text("\(Int(((prefs.zoom ?? 1) * 100).rounded()))%")
-                    .monospacedDigit()
-                    .frame(width: 44)
-                Button { browser.zoom(by: 0.1) } label: { Image(systemName: "plus") }
-                Button("Reset") { browser.zoom(to: 1) }
-                    .disabled(prefs.zoom == nil)
+            // A PDF zooms itself, not as its site does.
+            if browser.pageTab?.pdfName == nil {
+                HStack {
+                    Text("Zoom")
+                    Spacer()
+                    Button { browser.zoom(by: -0.1) } label: { Image(systemName: "minus") }
+                    Text("\(Int(((prefs.zoom ?? 1) * 100).rounded()))%")
+                        .monospacedDigit()
+                        .frame(width: 44)
+                    Button { browser.zoom(by: 0.1) } label: { Image(systemName: "plus") }
+                    Button("Reset") { browser.zoom(to: 1) }
+                        .disabled(prefs.zoom == nil)
+                }
+                .buttonStyle(.borderless)
             }
-            .buttonStyle(.borderless)
             permission("Camera", value: prefs.camera) { value in browser.setCapture(camera: value, for: key) }
             permission("Microphone", value: prefs.microphone) { value in browser.setCapture(microphone: value, for: key) }
             permission("Location", value: prefs.location) { value in browser.setLocation(value, for: key) }

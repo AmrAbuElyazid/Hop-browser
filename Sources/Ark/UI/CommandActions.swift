@@ -110,8 +110,8 @@ enum CommandAction: String, CaseIterable {
         case .copyURL: return browser.pageTab?.url != nil
         case .savePage: return browser.pageTab?.webView != nil
         case .printPage: return browser.frontWebView != nil
-        case .translate: return browser.pageTab?.webView != nil
-        case .viewSource: return browser.pageTab?.webView != nil
+        // A PDF has no page to translate or source to show.
+        case .translate, .viewSource: return browser.pageTab.map { $0.webView != nil && $0.pdfName == nil } ?? false
         case .reader: return browser.pageTab?.readerAvailable == true || browser.reader != nil
         case .closeSplit: return browser.visibleSplit != nil
         case .clearToday: return !browser.currentSpace.today.isEmpty

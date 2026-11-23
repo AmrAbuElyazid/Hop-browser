@@ -18,9 +18,14 @@
 #   expect-has NAME TEXT           check NAME contains TEXT
 #   snapshot OUT.png | dump | show NAME | labels | wait SECONDS | log TEXT | quit (as ⌘Q, saving)
 #   scrollend                      scroll the window in front to its end (Settings' last section)
+#   raise                          put Hop's window on top without taking the keys (for "# background")
+#   screenshot OUT.png             the window as the screen shows it, pixel for pixel (must be on screen)
+#   hover LABEL [fx fy]            the pointer moving over the page there, without the keys
+#   zoomto SCALE | magnify SCALE   View › Zoom to a scale | where a pinch ends
+#   pdfbar zoomin|zoomout|download|hide   a button on WebKit's PDF bar
 set -uo pipefail
 cd "$(dirname "$0")/.."
-[[ $# -ge 1 ]] || { sed -n '2,21p' "$0"; exit 2; }
+[[ $# -ge 1 ]] || { sed -n '2,26p' "$0"; exit 2; }
 
 status=0
 for script in "$@"; do

@@ -8,6 +8,9 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     private weak var browser: Browser?
     private weak var webView: WKWebView?
     private var observations: [NSKeyValueObservation] = []
+    /// The file name the page arriving in the main frame would have, from
+    /// its response: a PDF's name, once it's shown.
+    private var arrivingName: String?
 
     init(tab: BrowserTab, browser: Browser, webView: WKWebView) {
         self.tab = tab
@@ -52,6 +55,8 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     private func titleChanged(_ title: String) {
+        // A PDF has no title of its own: its file name, as in Safari.
+        let title = title.isEmpty ? tab?.pdfName ?? "" : title
         guard let tab, tab.title != title else { return }
         tab.title = title
         browser?.titleChanged(tab)
@@ -112,6 +117,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
+        if response.isForMainFrame { arrivingName = response.response.suggestedFilename }
         if !response.canShowMIMEType { return .download }
         if response.isForMainFrame, let http = response.response as? HTTPURLResponse,
            let disposition = http.value(forHTTPHeaderField: "Content-Disposition"),
@@ -129,6 +135,14 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         browser?.downloads.track(download)
     }
 
+    /// The download button on WebKit's PDF bar, which hands the file over
+    /// whole, through a method outside WebKit's public interface;
+    /// unanswered, the button does nothing.
+    @objc(_webView:saveDataToFile:suggestedFilename:mimeType:originatingURL:)
+    func saveData(_ webView: WKWebView, data: Data, suggestedFilename: String, mimeType: String?, originatingURL: URL?) {
+        browser?.downloads.save(data, named: suggestedFilename, from: originatingURL)
+    }
+
     /// "Download Linked File" and "Download Image" from the right-click
     /// menu. WebKit hands these over only through this method, outside its
     /// public interface; unanswered, they never start.
@@ -138,7 +152,15 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        browser?.applySiteZoom(webView, url: webView.url)
+        let pdf = PDFPages.isShowingPDF(webView) ? PDFPages.fileName(arrivingName, url: webView.url) : nil
+        arrivingName = nil
+        (webView as? PageView)?.showsPDF = pdf != nil
+        let wasPDF = tab?.pdfName != nil
+        tab?.pdfName = pdf
+        // Its title is its name, until a page after it has its own.
+        if pdf != nil || wasPDF { titleChanged(webView.title ?? "") }
+        // A PDF zooms itself (see Browser.zoom); a site's zoom is for its pages.
+        if pdf == nil { browser?.applySiteZoom(webView, url: webView.url) }
         // Whatever the address, a new page means its article in Reader, its
         // source and its translation are gone.
         guard let tab, let browser else { return }

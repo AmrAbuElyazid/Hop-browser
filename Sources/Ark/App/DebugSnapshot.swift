@@ -1,5 +1,6 @@
 #if DEBUG
 import AppKit
+import ScreenCaptureKit
 import WebKit
 
 /// Debug builds only, for checking the interface without screen-recording
@@ -32,7 +33,7 @@ enum DebugSnapshot {
 
     static func capture(to url: URL) async {
         // The window in front (Settings, say), or else the first one.
-        func shown(_ window: NSWindow) -> Bool { window.isVisible && window.contentView != nil && window.level == .normal }
+        func shown(_ window: NSWindow) -> Bool { window.isVisible && window.contentView != nil && [.normal, .floating].contains(window.level) }
         guard let window = NSApp.keyWindow.flatMap({ shown($0) ? $0 : nil }) ?? NSApp.windows.first(where: shown),
               let frameView = window.contentView?.superview
         else { NSLog("Ark snapshot: no window"); return }
@@ -43,11 +44,17 @@ enum DebugSnapshot {
         var standIns: [NSView] = []
         for webView in webViews(in: frameView) where !webView.isHiddenOrHasHiddenAncestor {
             guard let image = try? await webView.takeSnapshot(configuration: nil) else { continue }
-            let standIn = NSImageView(frame: webView.frame)
+            let standIn = NSImageView(frame: webView.bounds)
             standIn.image = image
             standIn.imageScaling = .scaleAxesIndependently
             standIn.autoresizingMask = [.width, .height]
-            webView.superview?.addSubview(standIn, positioned: .above, relativeTo: webView)
+            // Over the page's content, under WebKit's own controls on it (a PDF's bar).
+            if let content = webView.subviews.first {
+                webView.addSubview(standIn, positioned: .above, relativeTo: content)
+            } else {
+                standIn.frame = webView.frame
+                webView.superview?.addSubview(standIn, positioned: .above, relativeTo: webView)
+            }
             standIns.append(standIn)
         }
         defer { standIns.forEach { $0.removeFromSuperview() } }
@@ -60,6 +67,37 @@ enum DebugSnapshot {
         } catch {
             NSLog("Ark snapshot: %@", error.localizedDescription)
         }
+    }
+
+    /// The window as it is on screen, pixel for pixel: what the window
+    /// server shows, pages and WebKit's own controls included, at the
+    /// screen's resolution. An app may picture its own windows without
+    /// Screen Recording permission. The window must be on screen.
+    static func captureScreen(to url: URL) async throws {
+        func shown(_ window: NSWindow) -> Bool { window.isVisible && window.contentView != nil && [.normal, .floating].contains(window.level) }
+        guard let window = NSApp.keyWindow.flatMap({ shown($0) ? $0 : nil }) ?? NSApp.windows.first(where: shown) else {
+            throw CaptureFailure("no window")
+        }
+        let content = try await SCShareableContent.currentProcess
+        guard let mine = content.windows.first(where: { $0.windowID == CGWindowID(window.windowNumber) }) else {
+            throw CaptureFailure("window not shareable")
+        }
+        let filter = SCContentFilter(desktopIndependentWindow: mine)
+        let configuration = SCStreamConfiguration()
+        let scale = CGFloat(filter.pointPixelScale)
+        configuration.width = Int(filter.contentRect.width * scale)
+        configuration.height = Int(filter.contentRect.height * scale)
+        configuration.showsCursor = false
+        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
+        guard let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
+            throw CaptureFailure("no PNG")
+        }
+        try data.write(to: url)
+    }
+
+    struct CaptureFailure: Error, CustomStringConvertible {
+        let description: String
+        init(_ description: String) { self.description = description }
     }
 
     private static func webViews(in view: NSView) -> [WKWebView] {

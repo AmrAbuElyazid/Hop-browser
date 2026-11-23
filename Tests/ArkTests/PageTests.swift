@@ -169,5 +169,34 @@ extension AllTests {
             #expect(Store.isScratch)
             #expect(Store.downloads.path.hasPrefix(Store.folder.path))
         }
+
+        @Test func aPDFIsNamedForItsFile() {
+            let url = URL(string: "https://example.com/papers/a%20study.pdf")
+            #expect(PDFPages.fileName("report.pdf", url: url) == "report.pdf")
+            // WebKit names a PDF without the extension as it saves it: with one.
+            #expect(PDFPages.fileName("2401.12345v1", url: url) == "2401.12345v1.pdf")
+            #expect(PDFPages.fileName(nil, url: url) == "a study.pdf")
+            // Only a name, never a path out of where it's saved.
+            #expect(PDFPages.fileName("../../secret.pdf", url: url) == "secret.pdf")
+            #expect(PDFPages.fileName(nil, url: URL(string: "https://example.com/")) == "download.pdf")
+        }
+
+        @Test func aFileHandedOverIsSavedAsADownload() throws {
+            let downloads = DownloadManager()
+            let data = Data("%PDF-1.4 hop".utf8)
+            downloads.save(data, named: "handed.pdf", from: URL(string: "https://example.com/handed.pdf"))
+            downloads.save(data, named: "handed.pdf", from: nil)
+            defer { downloads.items.compactMap(\.destination).forEach { try? FileManager.default.removeItem(at: $0) } }
+            // Listed like downloads, newest first; the second gets a name of its own.
+            #expect(downloads.items.map(\.filename) == ["handed 2.pdf", "handed.pdf"])
+            #expect(downloads.items.allSatisfy { $0.state == .finished })
+            #expect(downloads.announced === downloads.items.first)
+            let first = try #require(downloads.items.last?.destination)
+            #expect(try Data(contentsOf: first) == data)
+            #expect(first.deletingLastPathComponent().path == Store.downloads.path)
+            // Marked as from the web, as WebKit marks what it downloads.
+            let quarantine = try first.resourceValues(forKeys: [.quarantinePropertiesKey]).quarantineProperties
+            #expect(quarantine?[kLSQuarantineAgentNameKey as String] as? String == "Hop")
+        }
     }
 }

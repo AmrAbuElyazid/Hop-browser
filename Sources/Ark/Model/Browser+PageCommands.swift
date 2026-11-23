@@ -99,7 +99,7 @@ extension Browser {
             withAnimation(.snappy(duration: 0.2)) { source = nil }
             return
         }
-        guard let tab = tab ?? pageTab, let webView = tab.webView else { return }
+        guard let tab = tab ?? pageTab, let webView = tab.webView, tab.pdfName == nil else { return }
         let address = tab.url
         pageViewRequest += 1
         let request = pageViewRequest
@@ -168,10 +168,12 @@ extension Browser {
     func savePage(_ tab: BrowserTab? = nil) {
         guard let tab = tab ?? pageTab, let webView = tab.webView, let window = webView.window,
               window.attachedSheet == nil else { return }
-        let chooser = SaveChooser(name: Self.fileName(for: tab), format: Self.lastSaveFormat)
+        // A PDF is saved as itself, the file that arrived.
+        let chooser = tab.pdfName == nil ? SaveChooser(name: Self.fileName(for: tab), format: Self.lastSaveFormat)
+            : SaveChooser(name: Self.fileName(for: tab), format: .pdf, formats: [.pdf])
         Task {
             guard let (url, format) = await chooser.run(over: window) else { return }
-            Self.lastSaveFormat = format
+            if tab.pdfName == nil { Self.lastSaveFormat = format }
             do {
                 try await writePage(of: tab, webView: webView, as: format, to: url)
             } catch {
@@ -198,6 +200,10 @@ extension Browser {
             guard !fetched.live else { throw SaveFailure.notRefetched }
             try fetched.data.write(to: url, options: .atomic)
         case .pdf:
+            if tab.pdfName != nil, let original = await PDFPages.originalData(of: webView) {
+                try original.write(to: url, options: .atomic)
+                return
+            }
             guard await PagePrinter.savePDF(of: webView, title: tab.displayTitle, to: url) else { throw SaveFailure.noPDF }
         }
     }
@@ -216,8 +222,10 @@ extension Browser {
     }
 
     /// The tab's title as a file name, without what file names can't hold.
+    /// A PDF keeps its own name.
     static func fileName(for tab: BrowserTab) -> String {
-        let title = tab.displayTitle.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+        let name = tab.pdfName.map { ($0 as NSString).deletingPathExtension } ?? tab.displayTitle
+        let title = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
             .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
         return title.isEmpty ? "Page" : String(title.prefix(120))
     }
@@ -229,27 +237,32 @@ final class SaveChooser: NSObject {
     private let panel = NSSavePanel()
     private let popup = NSPopUpButton()
     private var format: SaveFormat
+    private let formats: [SaveFormat]
 
-    init(name: String, format: SaveFormat) {
+    /// With one format there's nothing to choose.
+    init(name: String, format: SaveFormat, formats: [SaveFormat] = SaveFormat.allCases) {
         self.format = format
+        self.formats = formats
         super.init()
         panel.canCreateDirectories = true
         panel.isExtensionHidden = false
-        popup.addItems(withTitles: SaveFormat.allCases.map(\.title))
-        popup.selectItem(at: SaveFormat.allCases.firstIndex(of: format) ?? 0)
-        popup.target = self
-        popup.action = #selector(formatChanged)
-        let label = NSTextField(labelWithString: "Format:")
-        let row = NSStackView(views: [label, popup])
-        row.edgeInsets = NSEdgeInsets(top: 10, left: 16, bottom: 10, right: 16)
-        panel.accessoryView = row
+        if formats.count > 1 {
+            popup.addItems(withTitles: formats.map(\.title))
+            popup.selectItem(at: formats.firstIndex(of: format) ?? 0)
+            popup.target = self
+            popup.action = #selector(formatChanged)
+            let label = NSTextField(labelWithString: "Format:")
+            let row = NSStackView(views: [label, popup])
+            row.edgeInsets = NSEdgeInsets(top: 10, left: 16, bottom: 10, right: 16)
+            panel.accessoryView = row
+        }
         panel.allowedContentTypes = [format.type]
         panel.nameFieldStringValue = name + "." + (format.type.preferredFilenameExtension ?? "")
     }
 
     @objc private func formatChanged() {
         let old = format
-        format = SaveFormat.allCases[popup.indexOfSelectedItem]
+        format = formats[popup.indexOfSelectedItem]
         // The name you typed stays; only its extension follows the format.
         var name = panel.nameFieldStringValue
         if let ext = old.type.preferredFilenameExtension, name.lowercased().hasSuffix("." + ext) {
@@ -268,7 +281,7 @@ final class SaveChooser: NSObject {
 extension Browser {
     /// Translate Page, or Show Original on a page that's translated.
     func toggleTranslation(for tab: BrowserTab? = nil) {
-        guard let tab = tab ?? pageTab, let webView = tab.webView else { return }
+        guard let tab = tab ?? pageTab, let webView = tab.webView, tab.pdfName == nil || tab.translation != nil else { return }
         if tab.translation != nil {
             tab.translation = nil
             Task { await PageTranslation.restore(webView) }

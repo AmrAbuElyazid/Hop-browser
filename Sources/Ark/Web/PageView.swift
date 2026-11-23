@@ -14,6 +14,14 @@ final class PageView: WKWebView {
     /// Its tab is in a private window, which offers no "Private Window" of its own.
     var isPrivate = false
 
+    /// It's showing a PDF, in WebKit's viewer.
+    var showsPDF = false
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        if showsPDF { PDFPages.showBar(on: self) }
+    }
+
     /// The menu's last pick, until WebKit asks for the window. WebKit asks
     /// a moment later, once the page has answered, so the pick is kept
     /// briefly and only once.

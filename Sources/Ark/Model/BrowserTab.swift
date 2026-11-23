@@ -19,6 +19,8 @@ final class BrowserTab: Identifiable {
     var readerAvailable = false
     /// The page is translated, or being translated (see PageTranslation).
     var translation: PageTranslation.State?
+    /// The page is a PDF, shown by WebKit's viewer: its file name.
+    var pdfName: String?
     /// The page has the camera or microphone on right now.
     var usingCamera = false
     var usingMicrophone = false

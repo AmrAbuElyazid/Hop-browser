@@ -48,6 +48,33 @@ final class DownloadManager {
         announce(item)
     }
 
+    /// A file the page hands over whole (the download button on a PDF's
+    /// bar): written into Downloads under a name not taken, marked as from
+    /// the web as WebKit marks its downloads, and listed like one.
+    func save(_ data: Data, named name: String, from origin: URL?) {
+        let item = DownloadItem(filename: DownloadDelegate.safeName(name))
+        items.insert(item, at: 0)
+        announce(item)
+        let destination = delegate.unused(item.filename, in: Store.downloads)
+        item.filename = destination.lastPathComponent
+        item.destination = destination
+        do {
+            try data.write(to: destination, options: .withoutOverwriting)
+            var values = URLResourceValues()
+            var quarantine: [String: Any] = [kLSQuarantineAgentNameKey as String: "Hop",
+                                             kLSQuarantineTypeKey as String: kLSQuarantineTypeWebDownload as String]
+            if let origin { quarantine[kLSQuarantineDataURLKey as String] = origin }
+            values.quarantineProperties = quarantine
+            var marked = destination
+            try? marked.setResourceValues(values)
+            item.state = .finished
+            item.fraction = 1
+        } catch {
+            item.state = .failed
+        }
+        ended(item)
+    }
+
     /// A new download takes the card, whatever it was showing.
     func announce(_ item: DownloadItem) {
         hiding?.cancel()
@@ -138,7 +165,7 @@ final class DownloadDelegate: NSObject, WKDownloadDelegate {
     }
 
     /// WebKit won't overwrite a file, so a taken name gains a number.
-    private func unused(_ name: String, in folder: URL) -> URL {
+    func unused(_ name: String, in folder: URL) -> URL {
         let base = (name as NSString).deletingPathExtension
         let ext = (name as NSString).pathExtension
         var candidate = folder.appendingPathComponent(name)

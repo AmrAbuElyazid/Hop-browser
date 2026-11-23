@@ -275,6 +275,10 @@ enum DebugDriver {
             try await Task.sleep(for: .milliseconds(250))
         case "snapshot":
             await DebugSnapshot.capture(to: URL(fileURLWithPath: try arg(0)))
+        case "screenshot":
+            // The window as the screen shows it (the window must be on screen; see `raise`).
+            do { try await DebugSnapshot.captureScreen(to: URL(fileURLWithPath: try arg(0))) }
+            catch { throw Failure("screenshot: \(error)") }
         case "dump":
             for (name, value) in state().sorted(by: { $0.key < $1.key }) { log("  \(name) = \(value)") }
         case "expect":
@@ -361,6 +365,45 @@ enum DebugDriver {
                 view.subviews.forEach { walk($0, depth + 1) }
             }
             if let frame = window?.contentView?.superview { walk(frame, 0) }
+        case "zoomto":
+            // What View › Zoom does, to a scale (1 is Actual Size).
+            Browser.debugShared?.zoom(to: CGFloat(number(0, 1)))
+            try await Task.sleep(for: .seconds(1))
+        case "magnify":
+            // Where a pinch on the trackpad ends: the page magnified about its middle.
+            guard let page = Browser.debugShared?.pageTab?.webView else { throw Failure("no page") }
+            page.setMagnification(CGFloat(number(0, 1)), centeredAt: NSPoint(x: page.bounds.midX, y: page.bounds.midY))
+            try await Task.sleep(for: .seconds(1))
+        case "hover":
+            // The pointer moving over the page at a labeled place, handed to
+            // the page itself, so it needs neither the keys nor the cursor.
+            guard let page = Browser.debugShared?.pageTab?.webView, let window = page.window else { throw Failure("no page") }
+            let at = try point(for: arg(0), fx: number(1, 0.5), fy: number(2, 0.5))
+            guard let event = NSEvent.mouseEvent(with: .mouseMoved, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                 windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)
+            else { throw Failure("no event") }
+            page.mouseMoved(with: event)
+            try await Task.sleep(for: .milliseconds(400))
+        case "pdfbar":
+            // pdfbar zoomin|zoomout|download|hide: a button on WebKit's PDF bar,
+            // pressed as WebKit's own tests press it (Open in Preview is left
+            // out: it opens Preview). `hide` lets it fade, as it does by itself.
+            guard let page = Browser.debugShared?.pageTab?.webView,
+                  let bar = (page.value(forKey: "_pdfHUDs") as? NSSet)?.anyObject() as? NSView else { throw Failure("no PDF bar") }
+            if try arg(0) == "hide" {
+                bar.perform(NSSelectorFromString("_hideForTesting"))
+            } else {
+                let controls = ["zoomin": "plus.magnifyingglass", "zoomout": "minus.magnifyingglass", "download": "arrow.down.circle"]
+                guard let control = controls[try arg(0)] else { throw Failure("pdfbar zoomin|zoomout|download|hide") }
+                bar.perform(NSSelectorFromString("_performActionForControl:"), with: control)
+            }
+            try await Task.sleep(for: .milliseconds(600))
+        case "raise":
+            // On top of every window, without taking the keys from the app in
+            // front, and kept there for the rest of the run: a page no longer
+            // on screen stops drawing.
+            window?.level = .floating
+            window?.orderFrontRegardless()
         case "expect-not":
             let name = try arg(0), unwanted = try arg(1)
             let actual = state()[name] ?? "<none>"
@@ -455,6 +498,7 @@ enum DebugDriver {
             // siteblocker HOST on|off
             guard args.count == 2 else { throw Failure("siteblocker HOST on|off") }
             browser.setBlocker(args[1] != "off", for: args[0])
+        case "printpage": browser.printPage()
         case "find":
             browser.findQuery = args.first ?? ""
             browser.showFind()
@@ -490,6 +534,10 @@ enum DebugDriver {
             guard let title = args.first,
                   let tab = browser.debugTab(title) else { throw Failure("no tab \(args)") }
             browser.close(tab)
+        case "openbehind":
+            // A link opened behind the page, as the middle button opens it.
+            guard let url = args.first.flatMap({ URL(string: expand($0)) }), let tab = browser.pageTab else { throw Failure("openbehind URL") }
+            browser.openInNewTab(url, from: tab, background: true)
         case "select":
             guard let title = args.first,
                   let tab = browser.debugTab(title) else { throw Failure("no tab \(args)") }
@@ -536,7 +584,7 @@ enum DebugDriver {
 
     private static var window: NSWindow? {
         func ours(_ window: NSWindow) -> Bool {
-            window.isVisible && window.level == .normal && window.contentView != nil && !(window is NSPanel)
+            window.isVisible && [.normal, .floating].contains(window.level) && window.contentView != nil && !(window is NSPanel)
         }
         if let key = NSApp.keyWindow, ours(key) { return key }
         return NSApp.windows.first(where: ours)
@@ -614,7 +662,7 @@ enum DebugDriver {
         out["frontKnowsWindow"] = Browser.front.map { $0.window == nil ? "unknown" : ($0.window === NSApp.keyWindow ? "key" : "not key") } ?? "no browser"
         out["update"] = Updates.shared.state
         out["updateStatus"] = Updates.shared.statusLine()
-        out["windows"] = "\(NSApp.windows.filter { $0.isVisible && $0.level == .normal && !($0 is NSPanel) && $0.contentView != nil }.count)"
+        out["windows"] = "\(NSApp.windows.filter { $0.isVisible && [.normal, .floating].contains($0.level) && !($0 is NSPanel) && $0.contentView != nil }.count)"
         out["privateTabs"] = Browser.debugPrivate.map { $0.tabs.values.map(\.displayTitle).sorted().joined(separator: " | ") } ?? "none"
         if let main = Browser.debugShared {
             out["mainHistoryArticle"] = main.history(for: main.currentSpace.profileID).search("Long Article", limit: 5)
@@ -676,6 +724,10 @@ enum DebugDriver {
         out["loading"] = "\(browser.selectedTab?.isLoading ?? false)"
         out["siteZoom"] = browser.prefs(for: browser.selectedTab?.url).zoom.map { String(format: "%.1f", $0) } ?? "none"
         out["pageZoom"] = browser.selectedTab?.webView.map { String(format: "%.1f", $0.pageZoom) } ?? "none"
+        out["pdfName"] = browser.pageTab?.pdfName ?? "none"
+        out["pdfBar"] = browser.pageTab?.webView.map(PDFPages.barState) ?? "none"
+        // Whether any of the window shows: WebKit stops drawing (and drops a PDF's bar) when none does.
+        out["windowVisible"] = "\(window?.occlusionState.contains(.visible) ?? false)"
         out["dragging"] = "\(browser.sidebarDragging)"
         let prints = printed.compactMap { PDFDocument(url: $0) }
         out["printed"] = "\(prints.count)"
@@ -684,7 +736,8 @@ enum DebugDriver {
         out["saved"] = saved?.lastPathComponent ?? "none"
         out["savedText"] = saved.map(savedText) ?? ""
         // Page Source saves the bytes the server sent: the fixture's own.
-        if let saved, saved.pathExtension == "html", let page = browser.pageTab?.url,
+        // A PDF saves as the file itself.
+        if let saved, ["html", "pdf"].contains(saved.pathExtension), let page = browser.pageTab?.url,
            let data = ProcessInfo.processInfo.environment["ARK_DATA_DIR"] {
             let served = URL(fileURLWithPath: data).appendingPathComponent(page.lastPathComponent)
             out["savedSameAsServed"] = "\(FileManager.default.contentsEqual(atPath: saved.path, andPath: served.path))"
