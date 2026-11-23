@@ -47,4 +47,11 @@ extension Browser {
         withAnimation(.snappy(duration: 0.22)) { space.favorites = list }
         scheduleSave()
     }
+
+    /// Puts a space's favorites back in an order they had (a drag called off).
+    func restoreFavorites(_ order: [UUID], in space: Space) {
+        guard order != space.favorites, Set(order) == Set(space.favorites) else { return }
+        withAnimation(.snappy(duration: 0.22)) { space.favorites = order }
+        scheduleSave()
+    }
 }

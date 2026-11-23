@@ -24,6 +24,14 @@ final class TabDragSession {
         /// A pane's grabber, above the page.
         case pane(UUID)
 
+        /// Picked up from the sidebar's list.
+        var isSidebarRow: Bool {
+            switch self {
+            case .tab, .folder, .split: true
+            case .favorite, .pane: false
+            }
+        }
+
         /// The tab it carries, for a source that can open in a split.
         var tabID: UUID? {
             switch self {
@@ -80,6 +88,39 @@ final class TabDragSession {
         preview = nil
         target = nil
         willLand = true
+        peekSlidOut = false
+    }
+
+    /// Over the pages, where a carried tab would land, shown as a preview.
+    func aimAtContent(dragging id: UUID?) {
+        if isOverContent, let id, let found = SplitDropZones(session: self).preview(at: location, dragging: id) {
+            target = found.0
+            if preview != found.1 { preview = found.1 }
+        } else {
+            target = nil
+            if preview != nil { preview = nil }
+        }
+    }
+
+    /// A drag carried out of a peeking sidebar slides it away (still there,
+    /// so the drag that started in it goes on), and back at the window's edge.
+    func followPeek(in browser: Browser) {
+        guard !browser.sidebarVisible, browser.sidebarPeeking else { return }
+        if location.x > browser.settings.sidebarWidth + 40, !peekSlidOut {
+            withAnimation(.snappy(duration: 0.22)) { peekSlidOut = true }
+        } else if location.x <= 10, peekSlidOut {
+            withAnimation(.snappy(duration: 0.22)) { peekSlidOut = false }
+        }
+    }
+
+    /// Once let go (or called off): a sidebar that slid away stays away.
+    func settlePeek(in browser: Browser) {
+        guard peekSlidOut else { return }
+        withAnimation(.snappy(duration: 0.22)) { browser.sidebarPeeking = false }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            guard let self, !self.isActive else { return }
+            self.peekSlidOut = false
+        }
     }
 
     /// Over the sidebar (a peeking one too, unless it slid away).
@@ -115,6 +156,103 @@ enum SplitDropTarget: Equatable {
     case insert(index: Int)
     /// In place of this pane.
     case replace(UUID)
+}
+
+/// Where a tab dragged over the pages would land, worked out from the
+/// pages' frames alone. One page: its left or right half splits it. Fewer
+/// panes than the most: the outer edges add a pane there, the band around
+/// each gap adds one between, the rest of a pane replaces it. A full split:
+/// only replacing.
+struct SplitDropZones {
+    struct Pane: Equatable {
+        let id: UUID
+        let frame: CGRect
+    }
+
+    let content: CGRect
+    let panes: [Pane]
+    let maxPanes: Int
+
+    /// Just past the sidebar's edge nothing happens yet.
+    static let deadzone: CGFloat = 16
+    /// The outer edge of the first and last pane that adds a pane there.
+    static let edgeShare: CGFloat = 0.22
+    /// The band around a gap that adds a pane there, as a share of the content.
+    static let bandShare: CGFloat = 0.18
+
+    init(content: CGRect, panes: [Pane], maxPanes: Int = SplitRecord.maxPanes) {
+        self.content = content
+        self.panes = panes
+        self.maxPanes = maxPanes
+    }
+
+    init(session: TabDragSession) {
+        self.init(content: session.contentFrame, panes: session.panes.map { Pane(id: $0.id, frame: $0.frame) })
+    }
+
+    /// `dragging`: the tab being carried, or nil for something that can't
+    /// open in a split (a folder, a whole split). Nothing that would leave
+    /// things as they are: the page alone onto itself, a pane onto its own
+    /// place.
+    func target(at point: CGPoint, dragging: UUID?) -> SplitDropTarget? {
+        guard let dragging, !panes.isEmpty, content.contains(point),
+              point.x >= content.minX + Self.deadzone, let target = rawTarget(at: point) else { return nil }
+        if let own = panes.firstIndex(where: { $0.id == dragging }) {
+            guard panes.count > 1 else { return nil }
+            switch target {
+            case .replace(let id) where id == dragging: return nil
+            case .insert(let index) where index == own || index == own + 1: return nil
+            default: break
+            }
+        }
+        return target
+    }
+
+    private func rawTarget(at point: CGPoint) -> SplitDropTarget? {
+        let x = point.x
+        if panes.count == 1 {
+            return x < content.midX ? .insert(index: 0) : .insert(index: 1)
+        }
+        if panes.count < maxPanes, let first = panes.first?.frame, let last = panes.last?.frame {
+            if x < first.minX + first.width * Self.edgeShare { return .insert(index: 0) }
+            if x > last.maxX - last.width * Self.edgeShare { return .insert(index: panes.count) }
+            let reach = content.width * Self.bandShare / 2
+            for index in 0..<(panes.count - 1) {
+                let middle = (panes[index].frame.maxX + panes[index + 1].frame.minX) / 2
+                if abs(x - middle) <= reach { return .insert(index: index + 1) }
+            }
+        }
+        // A pane's body, or the gap beside it: the nearest pane.
+        func distance(_ frame: CGRect) -> CGFloat { x < frame.minX ? frame.minX - x : x > frame.maxX ? x - frame.maxX : 0 }
+        return panes.min { distance($0.frame) < distance($1.frame) }.map { .replace($0.id) }
+    }
+
+    /// Where the page would go: the pane it replaces, or the slot it would
+    /// take with the panes evened out.
+    func previewRect(for target: SplitDropTarget) -> CGRect? {
+        switch target {
+        case .replace(let id):
+            return panes.first { $0.id == id }?.frame
+        case .insert(let index):
+            let frames = PaneGeometry.frames(widths: SplitRecord.normalizedWidths(nil, count: panes.count + 1), in: content)
+            return frames.indices.contains(index) ? frames[index] : nil
+        }
+    }
+
+    func label(for target: SplitDropTarget) -> String {
+        switch target {
+        case .replace: "Replace"
+        case .insert(let index) where index == 0: "Split Left"
+        case .insert(let index) where index == panes.count: "Split Right"
+        case .insert: "Insert Here"
+        }
+    }
+
+    /// The target and its preview at `point`, for the session.
+    func preview(at point: CGPoint, dragging id: UUID) -> (SplitDropTarget, TabDragSession.Preview)? {
+        guard let target = target(at: point, dragging: id), let rect = previewRect(for: target) else { return nil }
+        return (target, TabDragSession.Preview(rect: rect, label: label(for: target), tabID: id))
+    }
 }
 
 /// Keeps the session told where a sidebar is. A sidebar that goes away
@@ -227,7 +365,7 @@ struct DragGhostLayer: View {
     @ViewBuilder
     private func morphing(_ source: TabDragSession.Source, chip: Bool, point: CGPoint, origin: CGPoint) -> some View {
         let frame = shape(chip: chip, point: point, origin: origin)
-        ZStack {
+        ZStack(alignment: .leading) {
             if chip, let tab = source.tabID.flatMap({ browser.tabs[$0] }) {
                 DragChip(tab: tab, detail: nil)
                     .transition(.opacity)
@@ -261,7 +399,7 @@ struct DragGhostLayer: View {
         switch source {
         case .favorite(let id):
             if let tab = browser.tabs[id] {
-                FavoriteTile(tab: tab)
+                FavoriteTile(tab: tab, lifted: true)
                     .shadow(color: .black.opacity(0.22), radius: 10, y: 4)
                     .scaleEffect(1.04)
             }
@@ -288,8 +426,10 @@ private struct LiftedRow: View {
             if case .folder(let folder)? = space.pinned.node(id) {
                 FolderRow(folder: folder, depth: 0, targeted: false, lifted: true)
             }
-        case .split:
-            EmptyView()
+        case .split(let id):
+            if let split = browser.split(id: id, in: space) {
+                SplitRow(split: split, tabs: split.tabIDs.compactMap { browser.tabs[$0] }, depth: 0, lifted: true)
+            }
         case .tab(let id), .pane(let id), .favorite(let id):
             if let tab = browser.tabs[id] {
                 TabRow(tab: tab, depth: 0, lifted: true)
@@ -304,23 +444,24 @@ struct DragChip: View {
     let detail: String?
 
     var body: some View {
+        // Hugs its title, never wider than 220pt.
         HStack(spacing: 7) {
             Favicon(tab: tab)
             Text(tab.displayTitle)
                 .font(.system(size: 12.5, weight: .medium))
                 .lineLimit(1)
                 .truncationMode(.tail)
+                .frame(maxWidth: detail == nil ? 160 : 100, alignment: .leading)
             if let detail {
                 Text(detail)
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
+                    .fixedSize()
             }
         }
         .padding(.horizontal, 12)
         .frame(height: 32)
-        .frame(maxWidth: 220)
-        .fixedSize(horizontal: true, vertical: false)
-        .frame(maxWidth: 220)
+        .fixedSize()
         .glassEffect(.regular, in: .capsule)
         .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
         .testLabel("drag-chip")

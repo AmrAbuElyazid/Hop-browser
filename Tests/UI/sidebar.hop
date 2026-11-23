@@ -66,9 +66,11 @@ drag "folder:Reading" "tab:Hacker News" 0.5
 expect today "Example Domain | Hacker News"
 expect-has pinned "[Reading]"
 
-# Carried out of the sidebar and let go: nothing moves.
-dragby "tab:Hacker News" 500 0
+# Carried out of the sidebar (out of the window, to the left) and let go:
+# nothing moves. Carried right, onto the pages, it would open in a split.
+dragby "tab:Hacker News" -160 0
 expect today "Example Domain | Hacker News"
+expect split none
 
 # Hiding the sidebar mid-drag drops nothing and leaves nothing stuck.
 press "tab:Hacker News"

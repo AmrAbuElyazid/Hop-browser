@@ -182,6 +182,7 @@ struct SplitIndicator: View {
 /// close up, and a slot opens where it would land.
 struct SidebarList: View {
     @Environment(Browser.self) private var browser
+    @Environment(TabDragSession.self) private var session
     @State private var drag: DragState?
     /// A press that didn't start on a row; ignored until released.
     @State private var ignoringPress = false
@@ -202,6 +203,8 @@ struct SidebarList: View {
     struct DragState: Equatable {
         var id: UUID
         var isFolder: Bool
+        /// A split's row, carried whole.
+        var splitID: UUID?
         var startDepth: Int
         /// The pointer's distance below the row's top when it was picked up.
         var grab: CGFloat
@@ -230,11 +233,12 @@ struct SidebarList: View {
             .padding(.bottom, 16)
             .frame(maxWidth: .infinity, alignment: .topLeading)
             .coordinateSpace(.named(SidebarLayout.coordinateSpace))
-            .overlay(alignment: .topLeading) {
-                if let drag { lifted(drag) }
-            }
             .simultaneousGesture(dragGesture)
-            .onChange(of: pressing) { if !pressing, drag != nil { cancelDrag() } }
+            .onChange(of: pressing) {
+                guard !pressing else { return }
+                if drag != nil { cancelDrag() }
+                ignoringPress = false
+            }
             .animation(.snappy(duration: 0.22), value: elements.map(\.id))
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { contentFrame = $0 }
@@ -244,6 +248,12 @@ struct SidebarList: View {
         .scrollPosition($scroll)
         .scrollIndicators(.never)
         .onChange(of: browser.currentSpaceID) { cancelDrag() }
+        .onChange(of: session.cancels) {
+            // Escape: put it back, and ignore the rest of this press.
+            guard drag != nil else { return }
+            cancelDrag()
+            ignoringPress = true
+        }
         .onDisappear { cancelDrag() }
         .onScrollGeometryChange(for: ScrollMetrics.self) { geometry in
             ScrollMetrics(offset: geometry.contentOffset.y, viewport: geometry.containerSize.height,
@@ -260,7 +270,9 @@ struct SidebarList: View {
 
     private func layout(hiding id: UUID?) -> SidebarLayout {
         let space = browser.currentSpace
-        return SidebarLayout(pinned: space.pinned, today: space.today, hiding: id) { browser.tabs[$0] != nil }
+        return SidebarLayout(pinned: space.pinned, today: space.today, splits: space.splits, hiding: id) {
+            browser.tabs[$0] != nil
+        }
     }
 
     @ViewBuilder
@@ -285,6 +297,8 @@ struct SidebarList: View {
                     if case .folder(let folder)? = space.pinned.node(row.id) {
                         FolderRow(folder: folder, depth: row.depth, targeted: drag?.placement == .into(row.id))
                     }
+                } else if let splitID = row.splitID, let split = browser.split(id: splitID, in: space) {
+                    SplitRow(split: split, tabs: row.splitTabIDs.compactMap { browser.tabs[$0] }, depth: row.depth)
                 } else if let tab = browser.tabs[row.id] {
                     TabRow(tab: tab, depth: row.depth)
                 }
@@ -307,43 +321,29 @@ struct SidebarList: View {
         }
     }
 
-    /// The row being dragged, following the pointer up and down and showing
-    /// how deep it would land.
-    @ViewBuilder
-    private func lifted(_ drag: DragState) -> some View {
-        let depth = drag.placement?.gap?.depth ?? 0
-        Group {
-            if drag.isFolder {
-                if case .folder(let folder)? = browser.currentSpace.pinned.node(drag.id) {
-                    FolderRow(folder: folder, depth: 0, targeted: false, lifted: true)
-                }
-            } else if let tab = browser.tabs[drag.id] {
-                TabRow(tab: tab, depth: 0, lifted: true)
-            }
-        }
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
-            .fill(.regularMaterial)
-            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.primary.opacity(0.08)))
-            .shadow(color: .black.opacity(0.22), radius: 10, y: 4))
-        .frame(width: width - CGFloat(depth) * SidebarLayout.indent, height: SidebarLayout.rowHeight - 1)
-        .scaleEffect(1.02)
-        .opacity(drag.placement == nil ? 0.55 : 1)
-        .offset(x: CGFloat(depth) * SidebarLayout.indent, y: drag.location.y - drag.grab)
-        .animation(.snappy(duration: 0.18), value: depth)
-        .allowsHitTesting(false)
-    }
-
-    /// The middle button closes the tab it's on, as in other browsers.
+    /// The middle button closes the tab it's on, as in other browsers; on
+    /// a split's row, the tab of the segment it's on.
     private func middleClicked(_ event: NSEvent, in window: NSWindow) -> Bool {
         // Not through something covering the sidebar (the command bar, a sheet).
         guard event.buttonNumber == 2, drag == nil, browser.commandBar == nil, !browser.creatingSpace,
               browser.editingSpaceID == nil, let content = window.contentView else { return false }
         let point = CGPoint(x: event.locationInWindow.x, y: content.bounds.height - event.locationInWindow.y)
         guard visibleFrame.contains(point),
-              let row = layout(hiding: nil).row(at: point.y - contentFrame.minY)?.row, !row.isFolder,
-              let tab = browser.tabs[row.id] else { return false }
+              let row = layout(hiding: nil).row(at: point.y - contentFrame.minY)?.row, !row.isFolder else { return false }
+        var id = row.id
+        if row.isSplit {
+            let index = SplitRow.segment(at: point.x - contentFrame.minX, width: width, depth: row.depth,
+                                         count: row.splitTabIDs.count)
+            id = row.splitTabIDs[index]
+        }
+        guard let tab = browser.tabs[id] else { return false }
         withAnimation(.snappy(duration: 0.22)) { browser.close(tab) }
         return true
+    }
+
+    /// Where the pointer is in the window, from where it is in the list.
+    private func windowPoint(_ location: CGPoint) -> CGPoint {
+        CGPoint(x: contentFrame.minX + location.x, y: contentFrame.minY + location.y)
     }
 
     // MARK: Dragging
@@ -368,9 +368,16 @@ struct SidebarList: View {
                     let start = layout(hiding: row.id).placement(y: picked.top + SidebarLayout.rowHeight / 2,
                                                                  depthHint: row.depth, isFolder: row.isFolder,
                                                                  current: .gap(held, .pinnedEnd))
-                    drag = DragState(id: row.id, isFolder: row.isFolder, startDepth: row.depth,
+                    guard !session.isActive else {
+                        ignoringPress = true
+                        return
+                    }
+                    drag = DragState(id: row.id, isFolder: row.isFolder, splitID: row.splitID, startDepth: row.depth,
                                      grab: value.startLocation.y - picked.top, startX: value.startLocation.x,
                                      location: value.location, placement: start)
+                    let source: TabDragSession.Source = if let splitID = row.splitID { .split(splitID) }
+                        else if row.isFolder { .folder(row.id) } else { .tab(row.id) }
+                    session.begin(source, at: windowPoint(value.location))
                     browser.sidebarDragging = true
                 }
                 drag?.location = value.location
@@ -380,24 +387,34 @@ struct SidebarList: View {
             .onEnded { _ in finish() }
     }
 
-    /// Works out where the dragged row would land now.
+    /// Works out where the dragged row would land now: a slot in the list,
+    /// or (a tab carried onto the pages) a place in a split.
     private func place() {
         guard let current = drag else { return }
-        // The row went away under the drag (closed, archived).
-        guard current.isFolder ? browser.currentSpace.pinned.node(current.id) != nil : browser.tabs[current.id] != nil else {
+        // The row went away under the drag (closed, archived, its split ended).
+        let exists = if let splitID = current.splitID { browser.split(id: splitID) != nil }
+            else if current.isFolder { browser.currentSpace.pinned.node(current.id) != nil }
+            else { browser.tabs[current.id] != nil }
+        guard exists else {
             cancelDrag()
             return
         }
+        session.location = windowPoint(current.location)
+        session.followPeek(in: browser)
+        let carriesTab = !current.isFolder && current.splitID == nil
+        session.aimAtContent(dragging: carriesTab ? current.id : nil)
         let layout = layout(hiding: current.id)
         let middle = current.location.y - current.grab + SidebarLayout.rowHeight / 2
         let depthHint = current.startDepth + Int(((current.location.x - current.startX) / SidebarLayout.indent).rounded())
-        // Carried well out of the sidebar: letting go puts it back.
-        let outside = current.location.x < -30 || current.location.x > width + 40
+        // Carried well out of the sidebar (or onto the pages): letting go
+        // there leaves the list as it was.
+        let outside = current.location.x < -30 || current.location.x > width + 40 || session.isOverContent
         func placement(at y: CGFloat) -> SidebarPlacement? {
             outside ? nil : layout.placement(y: y, depthHint: depthHint, isFolder: current.isFolder,
                                              current: current.placement)
         }
         let next = placement(at: middle)
+        defer { showGhost() }
         guard next != current.placement else { return }
         // A pointer resting on a boundary doesn't make the slot flicker:
         // it has to go a few points past.
@@ -405,6 +422,18 @@ struct SidebarList: View {
            placement(at: middle - 4) == current.placement || placement(at: middle + 4) == current.placement { return }
         drag?.placement = next
         scheduleSpringLoad(next)
+    }
+
+    /// Tells the window how the dragged row looks: where it is, how deep it
+    /// would land, and whether letting go would put it anywhere.
+    private func showGhost() {
+        guard let drag else { return }
+        let depth = CGFloat(drag.placement?.gap?.depth ?? 0)
+        let ghost = TabDragSession.Ghost.row(leading: contentFrame.minX + depth * SidebarLayout.indent,
+                                             width: width - depth * SidebarLayout.indent, grab: drag.grab)
+        if session.ghost != ghost { withAnimation(.snappy(duration: 0.18)) { session.ghost = ghost } }
+        let lands = drag.placement != nil || session.target != nil
+        if session.willLand != lands { session.willLand = lands }
     }
 
     /// Holding a row over a closed folder opens it.
@@ -445,10 +474,20 @@ struct SidebarList: View {
 
     private func finish() {
         let done = drag
+        let target = session.target
         stopTasks()
         guard let done else { return }
+        endSession()
         withAnimation(.snappy(duration: 0.25)) {
-            if let placement = done.placement { browser.move(done.id, to: placement.target) }
+            if let target, done.splitID == nil, !done.isFolder, let tab = browser.tabs[done.id] {
+                browser.dropInSplit(tab, at: target)
+            } else if let placement = done.placement {
+                if let splitID = done.splitID {
+                    browser.moveSplit(splitID, to: placement.target)
+                } else {
+                    browser.move(done.id, to: placement.target)
+                }
+            }
             drag = nil
             browser.sidebarDragging = false
         }
@@ -457,11 +496,19 @@ struct SidebarList: View {
     /// Puts a drag back without moving anything.
     private func cancelDrag() {
         stopTasks()
-        guard drag != nil || browser.sidebarDragging else { return }
+        // A flag left set with no drag going anywhere is cleared too.
+        guard drag != nil || (browser.sidebarDragging && !session.isActive) else { return }
+        endSession()
         withAnimation(.snappy(duration: 0.25)) {
             drag = nil
             browser.sidebarDragging = false
         }
+    }
+
+    /// The window's part of a drag this list started.
+    private func endSession() {
+        if session.source?.isSidebarRow == true { session.end() }
+        session.settlePeek(in: browser)
     }
 
     private func stopTasks() {

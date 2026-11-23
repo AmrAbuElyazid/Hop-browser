@@ -60,6 +60,137 @@ extension AllTests {
             #expect(rest.placement(y: todayTop + 40, depthHint: 0, isFolder: false).target == .after(t1))
         }
 
+        // MARK: Splits as one row
+
+        @Test func todaySplitOfTwoIsOneRowAtItsFirstTab() {
+            let t3 = UUID()
+            let split = SplitRecord(tabIDs: [t2, t3])
+            let rows = SidebarLayout(pinned: tree, today: [t1, t2, t3], splits: [split]).today
+            #expect(rows.map(\.id) == [t1, t2])
+            #expect(rows[1].splitID == split.id)
+            #expect(rows[1].splitTabIDs == [t2, t3])
+            #expect(!rows[0].isSplit)
+        }
+
+        @Test func todaySplitOfThreeKeepsPaneOrder() {
+            let t3 = UUID()
+            // Panes t3 | t1 | t2: the row sits at t1 (first in Today) and lists panes in order.
+            let split = SplitRecord(tabIDs: [t3, t1, t2])
+            let rows = SidebarLayout(pinned: tree, today: [t1, t2, t3], splits: [split]).today
+            #expect(rows.map(\.id) == [t1])
+            #expect(rows[0].splitTabIDs == [t3, t1, t2])
+        }
+
+        @Test func pinnedSplitSitsAtItsFirstPinnedTabInTreeOrder() {
+            // b is inside the folder, a above it: a hosts, b has no row of its own.
+            let split = SplitRecord(tabIDs: [b, a])
+            let rows = SidebarLayout(pinned: tree, today: [t1, t2], splits: [split]).pinned
+            #expect(rows.map(\.id) == [a, f, c])
+            #expect(rows[0].splitID == split.id)
+            #expect(rows[0].splitTabIDs == [b, a])
+            #expect(rows[0].depth == 0)
+        }
+
+        @Test func mixedSplitIsHostedInPinnedAndBorrowsItsTodayTab() {
+            let split = SplitRecord(tabIDs: [t1, b])
+            let layout = SidebarLayout(pinned: tree, today: [t1, t2], splits: [split])
+            #expect(layout.pinned.map(\.id) == [a, f, b, c])
+            #expect(layout.pinned[2].splitTabIDs == [t1, b])
+            #expect(layout.pinned[2].depth == 1)
+            #expect(layout.pinned[2].parent == f)
+            #expect(layout.today.map(\.id) == [t2])
+        }
+
+        @Test func splitWithAMissingTabIsJustATab() {
+            let gone = UUID()
+            let split = SplitRecord(tabIDs: [t1, gone])
+            let rows = SidebarLayout(pinned: tree, today: [t1, t2], splits: [split]) { $0 != gone }.today
+            #expect(rows.map(\.id) == [t1, t2])
+            #expect(rows.allSatisfy { !$0.isSplit })
+        }
+
+        @Test func aSplitRowIsPickedAndDraggedLikeATab() {
+            let split = SplitRecord(tabIDs: [t1, t2])
+            let full = SidebarLayout(pinned: tree, today: [t1, t2], splits: [split])
+            // Today starts below the header, the four pinned rows, the divider and New Tab.
+            let todayTop = 28 + 4 * SidebarLayout.rowHeight + 18 + SidebarLayout.rowHeight
+            let picked = full.row(at: todayTop + 10)
+            #expect(picked?.row.splitID == split.id)
+            #expect(picked?.row.id == t1)
+            // Lifted, the whole split leaves the list...
+            let lifted = SidebarLayout(pinned: tree, today: [t1, t2], splits: [split], hiding: t1)
+            #expect(lifted.today.isEmpty)
+            // ...and lands where a tab would: above A, or inside the folder.
+            #expect(lifted.placement(y: top(0) + 4, depthHint: 0, isFolder: false).target == .before(a))
+            #expect(lifted.placement(y: top(1) + 15, depthHint: 0, isFolder: false) == .into(f))
+        }
+
+        // MARK: Drop zones over the pages
+
+        let content = CGRect(x: 264, y: 8, width: 1008, height: 800)
+        let p0 = UUID(), p1 = UUID(), p2 = UUID(), dragged = UUID()
+
+        func zones(_ ids: [UUID]) -> SplitDropZones {
+            let widths = SplitRecord.normalizedWidths(nil, count: ids.count)
+            let frames = PaneGeometry.frames(widths: widths, in: content)
+            return SplitDropZones(content: content, panes: zip(ids, frames).map { SplitDropZones.Pane(id: $0, frame: $1) })
+        }
+
+        func at(_ x: CGFloat) -> CGPoint { CGPoint(x: x, y: 300) }
+
+        @Test func onePageSplitsByHalfPastADeadzone() {
+            let one = zones([p0])
+            #expect(one.target(at: at(content.minX + 10), dragging: dragged) == nil)
+            #expect(one.target(at: at(content.minX + 200), dragging: dragged) == .insert(index: 0))
+            #expect(one.target(at: at(content.maxX - 200), dragging: dragged) == .insert(index: 1))
+            // The page alone, onto itself; or something that isn't a tab.
+            #expect(one.target(at: at(content.maxX - 200), dragging: p0) == nil)
+            #expect(one.target(at: at(content.maxX - 200), dragging: nil) == nil)
+            #expect(one.target(at: CGPoint(x: content.midX, y: content.maxY + 5), dragging: dragged) == nil)
+        }
+
+        @Test func twoPanesHaveEdgesABandAndBodies() {
+            // Panes 264…764 and 772…1272; the gap's middle is 768.
+            let two = zones([p0, p1])
+            #expect(two.target(at: at(content.minX + 50), dragging: dragged) == .insert(index: 0))
+            #expect(two.target(at: at(464), dragging: dragged) == .replace(p0))
+            #expect(two.target(at: at(768), dragging: dragged) == .insert(index: 1))
+            #expect(two.target(at: at(1000), dragging: dragged) == .replace(p1))
+            #expect(two.target(at: at(content.maxX - 20), dragging: dragged) == .insert(index: 2))
+            #expect(two.label(for: .insert(index: 0)) == "Split Left")
+            #expect(two.label(for: .insert(index: 1)) == "Insert Here")
+            #expect(two.label(for: .insert(index: 2)) == "Split Right")
+            #expect(two.label(for: .replace(p0)) == "Replace")
+        }
+
+        @Test func aPaneNeverTargetsItsOwnPlace() {
+            let two = zones([p0, p1])
+            #expect(two.target(at: at(464), dragging: p0) == nil)
+            #expect(two.target(at: at(768), dragging: p0) == nil)
+            #expect(two.target(at: at(content.minX + 50), dragging: p0) == nil)
+            #expect(two.target(at: at(content.maxX - 20), dragging: p0) == .insert(index: 2))
+            #expect(two.target(at: at(1000), dragging: p0) == .replace(p1))
+        }
+
+        @Test func aFullSplitOnlyReplaces() {
+            let three = zones([p0, p1, p2])
+            let frames = three.panes.map(\.frame)
+            #expect(three.target(at: at(content.minX + 30), dragging: dragged) == .replace(p0))
+            #expect(three.target(at: at(frames[1].midX), dragging: dragged) == .replace(p1))
+            #expect(three.target(at: at((frames[0].maxX + frames[1].minX) / 2 - 1), dragging: dragged) == .replace(p0))
+            #expect(three.target(at: at(content.maxX - 10), dragging: dragged) == .replace(p2))
+        }
+
+        @Test func previewsShowWhereThePageWouldGo() {
+            let one = zones([p0])
+            #expect(one.previewRect(for: .insert(index: 0))?.minX == content.minX)
+            #expect(one.previewRect(for: .insert(index: 1))?.maxX == content.maxX)
+            let two = zones([p0, p1])
+            #expect(two.previewRect(for: .replace(p1)) == two.panes[1].frame)
+            let middle = two.previewRect(for: .insert(index: 1))
+            #expect(middle.map { abs($0.midX - content.midX) < 1 } == true)
+        }
+
         @Test func peerSitesShareARegistrableName() {
             #expect(Browser.site(of: "mail.google.com") == "google.com")
             #expect(Browser.site(of: "news.bbc.co.uk") == "bbc.co.uk")

@@ -59,12 +59,14 @@ struct PaneGrabber: View {
     }
 
     private var pill: some View {
+        // Hugs the host, never wider than 260pt.
         HStack(spacing: 6) {
             Favicon(tab: tab)
             Text(host)
                 .font(.system(size: 12, weight: .medium))
                 .lineLimit(1)
                 .truncationMode(.middle)
+                .frame(maxWidth: 200)
             Image(systemName: "chevron.down")
                 .font(.system(size: 9, weight: .semibold))
                 .foregroundStyle(.secondary)
@@ -72,9 +74,7 @@ struct PaneGrabber: View {
         .padding(.leading, 6)
         .padding(.trailing, 10)
         .frame(height: 26)
-        .frame(maxWidth: 260)
-        .fixedSize(horizontal: true, vertical: false)
-        .frame(maxWidth: 260)
+        .fixedSize()
     }
 
     private var host: String {

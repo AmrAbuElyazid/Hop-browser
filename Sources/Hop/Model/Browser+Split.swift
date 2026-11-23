@@ -226,6 +226,37 @@ extension Browser {
         return tab
     }
 
+    /// A tab dragged onto the pages and let go (see SplitDropZones): into the
+    /// split on screen (a new pane, or in place of one), or beside the page
+    /// shown alone. The tab dropped is the one you're in afterwards.
+    func dropInSplit(_ tab: BrowserTab, at target: SplitDropTarget) {
+        guard tab.spaceID == currentSpaceID else { return }
+        if let visible = visibleSplit {
+            let own = visible.tabs.firstIndex { $0 === tab }
+            switch target {
+            case .insert(let index):
+                if let own {
+                    movePane(tab, to: index > own ? index - 1 : index)
+                    focusPane(tab)
+                } else {
+                    let anchor = visible.tabs[min(max(index - 1, 0), visible.tabs.count - 1)]
+                    openInSplit(tab, beside: anchor, placement: .at(index), focusIncoming: true)
+                }
+            case .replace(let id):
+                guard id != tab.id, let slot = visible.tabs.firstIndex(where: { $0.id == id }) else { return }
+                if own != nil {
+                    movePane(tab, to: slot)
+                    focusPane(tab)
+                } else if let anchor = visible.tabs.first(where: { $0.id != id }) {
+                    openInSplit(tab, beside: anchor, placement: .replace(id), focusIncoming: true)
+                }
+            }
+        } else if let selected = selectedTab, selected !== tab {
+            openInSplit(tab, beside: selected, placement: target == .insert(index: 0) ? .leading : .trailing,
+                        focusIncoming: true)
+        }
+    }
+
     /// Replaces `oldTab` inside its split with `newTab`, returning `oldTab` to the sidebar.
     func replacePane(_ oldTab: BrowserTab, with newTab: BrowserTab) {
         guard oldTab !== newTab, oldTab.spaceID == newTab.spaceID,
@@ -374,8 +405,9 @@ extension Browser {
     func moveSplit(_ splitID: UUID, to target: DropTarget) {
         let space = currentSpace
         guard let split = split(id: splitID, in: space) else { return }
-        let memberIDs = split.tabIDs.filter { tabs[$0] != nil }
-        guard memberIDs.count >= 2 else { return }
+        // Favorites in it stay favorites; the rest move together.
+        let memberIDs = split.tabIDs.filter { tabs[$0] != nil && !space.favorites.contains($0) }
+        guard !memberIDs.isEmpty else { return }
         if let anchor = target.anchor, memberIDs.contains(anchor) { return }
 
         // If moving into pinned, every unpinned member must have a URL to pin.

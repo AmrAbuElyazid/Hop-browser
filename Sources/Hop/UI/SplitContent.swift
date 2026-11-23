@@ -87,6 +87,9 @@ struct PaneStage: View {
     /// A pane drag called off (Escape): ignored until the mouse comes up.
     @State private var ignoringLift = false
     @State private var stageFrame: CGRect = .zero
+    /// The pages told to ignore the pointer, to tell them back however
+    /// the layout changed meanwhile.
+    @State private var ignoring = NSHashTable<WKWebView>.weakObjects()
 
     private var widths: [Double] {
         if let liveWidths, liveWidths.count == shown.count { return liveWidths }
@@ -154,6 +157,9 @@ struct PaneStage: View {
             ignoringLift = true
             endLift()
         }
+        // Anything carried over the pages: they show no hovers meanwhile.
+        .onChange(of: session.isActive) { ignorePointer(session.isActive) }
+        .onDisappear { if lift != nil { endLift() } }
     }
 
     /// The pages to keep in the window: those on screen, and any with their
@@ -187,8 +193,16 @@ struct PaneStage: View {
     /// Pages ignore the pointer while something is dragged over them, so
     /// none shows hovers or sets its own cursor. A peek's cover stays.
     private func ignorePointer(_ ignores: Bool) {
-        for page in shown.compactMap(\.webView) {
-            WebFactory.ignoresPointer(page, ignores || browser.coveredPages.contains(page))
+        if ignores {
+            for page in shown.compactMap(\.webView) {
+                WebFactory.ignoresPointer(page, true)
+                ignoring.add(page)
+            }
+        } else {
+            for page in ignoring.allObjects {
+                WebFactory.ignoresPointer(page, browser.coveredPages.contains(page))
+            }
+            ignoring.removeAllObjects()
         }
     }
 
@@ -234,7 +248,7 @@ struct PaneStage: View {
 
     private func endLift() {
         withAnimation(.snappy(duration: 0.25)) { lift = nil }
-        session.end()
+        if case .pane? = session.source { session.end() }
         ignorePointer(false)
     }
 }

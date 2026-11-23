@@ -1,9 +1,11 @@
 import CoreGraphics
 import Foundation
 
-/// A tab or folder as the sidebar lists it.
+/// A tab, folder or split as the sidebar lists it.
 struct SidebarRow: Equatable {
     enum Section { case pinned, today }
+    /// The tab or folder; for a split, its host tab, so drops next to it
+    /// stay about tabs.
     let id: UUID
     let isFolder: Bool
     let isOpen: Bool
@@ -11,6 +13,11 @@ struct SidebarRow: Equatable {
     /// The folder it's in; nil at the top level and in Today.
     let parent: UUID?
     let section: Section
+    /// A split shown as one row: its id and its tabs in pane order.
+    var splitID: UUID? = nil
+    var splitTabIDs: [UUID] = []
+
+    var isSplit: Bool { splitID != nil }
 }
 
 /// Where the dragged row would go, shown as an empty slot in the list.
@@ -85,15 +92,43 @@ struct SidebarLayout {
     let pinned: [SidebarRow]
     let today: [SidebarRow]
 
-    /// `hiding`: the row being dragged, left out with everything inside it.
-    init(pinned tree: [PinnedNode], today ids: [UUID], hiding hidden: UUID? = nil, exists: (UUID) -> Bool = { _ in true }) {
+    /// `splits`: each shows as one row where its host tab is (its first
+    /// pinned tab in tree order, else its first Today tab), and its other
+    /// tabs, Today ones it borrows included, have no row of their own.
+    /// `hiding`: the row being dragged, left out with everything inside it
+    /// (for a split, its host's id).
+    init(pinned tree: [PinnedNode], today ids: [UUID], splits: [SplitRecord] = [], hiding hidden: UUID? = nil,
+         exists: (UUID) -> Bool = { _ in true }) {
+        // Which split each tab is in, and the host showing it.
+        var splitOf: [UUID: SplitRecord] = [:]
+        var hosts: [UUID: (split: SplitRecord, tabs: [UUID])] = [:]
+        let pinnedOrder = tree.tabIDs
+        for split in splits {
+            let members = split.tabIDs.filter(exists)
+            guard members.count >= 2 else { continue }
+            let set = Set(members)
+            guard let host = pinnedOrder.first(where: set.contains) ?? ids.first(where: set.contains) else { continue }
+            hosts[host] = (split, members)
+            for id in members { splitOf[id] = split }
+        }
+        /// A tab's row: a split's where it hosts one, none where it's in one
+        /// it doesn't host, else its own.
+        func row(for id: UUID, depth: Int, parent: UUID?, section: SidebarRow.Section) -> SidebarRow? {
+            if let hosted = hosts[id] {
+                return SidebarRow(id: id, isFolder: false, isOpen: false, depth: depth, parent: parent, section: section,
+                                  splitID: hosted.split.id, splitTabIDs: hosted.tabs)
+            }
+            guard splitOf[id] == nil else { return nil }
+            return SidebarRow(id: id, isFolder: false, isOpen: false, depth: depth, parent: parent, section: section)
+        }
+
         var rows: [SidebarRow] = []
         func walk(_ nodes: [PinnedNode], depth: Int, parent: UUID?) {
             for node in nodes where node.id != hidden {
                 switch node {
                 case .tab(let id):
-                    guard exists(id) else { continue }
-                    rows.append(SidebarRow(id: id, isFolder: false, isOpen: false, depth: depth, parent: parent, section: .pinned))
+                    guard exists(id), let row = row(for: id, depth: depth, parent: parent, section: .pinned) else { continue }
+                    rows.append(row)
                 case .folder(let folder):
                     rows.append(SidebarRow(id: folder.id, isFolder: true, isOpen: folder.isOpen, depth: depth,
                                            parent: parent, section: .pinned))
@@ -103,8 +138,8 @@ struct SidebarLayout {
         }
         walk(tree, depth: 0, parent: nil)
         pinned = rows
-        today = ids.filter { $0 != hidden && exists($0) }.map {
-            SidebarRow(id: $0, isFolder: false, isOpen: false, depth: 0, parent: nil, section: .today)
+        today = ids.filter { $0 != hidden && exists($0) }.compactMap {
+            row(for: $0, depth: 0, parent: nil, section: .today)
         }
     }
 

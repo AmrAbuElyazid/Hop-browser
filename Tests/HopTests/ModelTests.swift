@@ -446,6 +446,55 @@ extension AllTests {
             #expect(!pinned.isPinned && !today1.isPinned)
         }
 
+        @Test func droppingATabOnThePagesSplitsInsertsAndReplaces() throws {
+            let browser = Scratch.browser()
+            let a = browser.newTab(URL(string: "https://a.example/")!)
+            let b = browser.newTab(URL(string: "https://b.example/")!)
+            let c = browser.newTab(URL(string: "https://c.example/")!)
+            let d = browser.newTab(URL(string: "https://d.example/")!)
+            browser.select(a)
+
+            // Onto the left half of a page alone: a split with the dropped tab leading, and in front.
+            browser.dropInSplit(b, at: .insert(index: 0))
+            #expect(browser.visibleSplit?.tabs.map(\.id) == [b.id, a.id])
+            #expect(browser.selectedTab === b)
+
+            // Into the band between two panes: a third pane there.
+            browser.dropInSplit(c, at: .insert(index: 1))
+            #expect(browser.visibleSplit?.tabs.map(\.id) == [b.id, c.id, a.id])
+            #expect(browser.selectedTab === c)
+
+            // Onto a pane of a full split: in its place; the one replaced goes back to the sidebar.
+            browser.dropInSplit(d, at: .replace(a.id))
+            #expect(browser.visibleSplit?.tabs.map(\.id) == [b.id, c.id, d.id])
+            #expect(browser.split(of: a) == nil)
+            #expect(browser.tabs[a.id] != nil)
+
+            // A pane dropped onto another pane of its own split moves there.
+            browser.dropInSplit(b, at: .replace(d.id))
+            #expect(browser.visibleSplit?.tabs.map(\.id) == [c.id, d.id, b.id])
+            #expect(browser.selectedTab === b)
+        }
+
+        @Test func movingASplitRowKeepsItsFavoritesWhereTheyAre() throws {
+            let browser = Scratch.browser()
+            let fav = browser.newTab(URL(string: "https://fav.example/")!)
+            browser.addToFavorites(fav)
+            let t = browser.newTab(URL(string: "https://t.example/")!)
+            let u = browser.newTab(URL(string: "https://u.example/")!)
+            browser.select(t)
+            browser.openInSplit(fav, placement: .trailing, focusIncoming: false)
+            browser.openInSplit(u, placement: .trailing, focusIncoming: false)
+            let split = try #require(browser.currentSpace.splits.first)
+            #expect(split.tabIDs.count == 3)
+
+            // Pinning the split's row pins its Today tabs; the favorite stays a favorite.
+            browser.moveSplit(split.id, to: .pinnedEnd)
+            #expect(browser.currentSpace.favorites == [fav.id])
+            #expect(browser.currentSpace.pinned.tabIDs == [t.id, u.id])
+            #expect(browser.currentSpace.splits.first?.tabIDs.count == 3)
+        }
+
         @Test func splitCommandSearchPrioritizesPreviousNonVisibleTab() {
             let browser = Scratch.browser()
             let a = browser.newTab(URL(string: "https://a.example/")!)

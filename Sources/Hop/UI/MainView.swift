@@ -119,6 +119,7 @@ struct SidebarResizer: View {
 /// the window's left edge, and away again once it leaves.
 struct SidebarPeek: View {
     @Environment(Browser.self) private var browser
+    @Environment(TabDragSession.self) private var session
     @State private var hide: Task<Void, Never>?
 
     var body: some View {
@@ -154,10 +155,16 @@ struct SidebarPeek: View {
                     }
                     .clipShape(UnevenRoundedRectangle(bottomTrailingRadius: 12, topTrailingRadius: 12, style: .continuous))
                     .shadow(color: .black.opacity(0.28), radius: 16, x: 3)
+                    // A tab carried out of it onto the pages: it slides away,
+                    // still there, so the drag that started in it goes on.
+                    .offset(x: session.peekSlidOut ? -(browser.settings.sidebarWidth + 24) : 0)
                     .transition(.move(edge: .leading))
             }
         }
         .frame(maxHeight: .infinity, alignment: .leading)
+        .onChange(of: browser.sidebarPeeking) {
+            if browser.sidebarPeeking, !session.isActive { session.peekSlidOut = false }
+        }
     }
 
     private func show() {
