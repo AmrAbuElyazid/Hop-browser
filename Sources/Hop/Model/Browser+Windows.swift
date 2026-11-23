@@ -80,7 +80,14 @@ extension Browser {
         let stillShared = Set(spaces.flatMap { $0.sharedTabIDs })
         for id in before.subtracting(after) {
             space.recent.removeAll { $0 == id }
-            let otherHalf = tabs[id].flatMap { leaveSplit($0) }
+            let otherHalf: BrowserTab? = {
+                guard let existing = split(containing: id, in: space),
+                      let slot = existing.tabIDs.firstIndex(of: id) else { return nil }
+                let remaining = existing.tabIDs.filter { $0 != id }
+                let neighborID = remaining.indices.contains(slot) ? remaining[slot] : remaining.last
+                return neighborID.flatMap { tabs[$0] }
+            }()
+            space.removeFromSplits(id)
             let wasSelected = space.selectedTabID == id
             if wasSelected { space.selectedTabID = nil }
             if !stillShared.contains(id), !space.today.contains(id), let tab = tabs[id] {
@@ -91,6 +98,7 @@ extension Browser {
                 if space.id == currentSpaceID { select(next) } else { space.selectedTabID = next.id }
             }
         }
+        validateSplits(in: space)
     }
 
     /// The first window, or another.

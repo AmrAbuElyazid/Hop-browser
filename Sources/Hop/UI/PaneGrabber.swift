@@ -16,6 +16,7 @@ struct PaneGrabber: View {
     let onEnd: () -> Void
     @State private var hovering = false
     @State private var expanded = false
+    @State private var menuOpen = false
     @State private var expanding: Task<Void, Never>?
     @State private var collapsing: Task<Void, Never>?
     @Namespace private var glass
@@ -31,11 +32,14 @@ struct PaneGrabber: View {
                         .glassEffectTransition(.matchedGeometry)
                         .padding(.top, 2)
                 } else {
+                    // Resting hit area stays strictly inside the 8pt top margin
+                    // so clicks at the top center of the page always reach the page,
+                    // and the capsule sits 1pt clear of the focus ring below it.
                     Capsule()
-                        .fill(Color.primary.opacity(raised ? 0.4 : 0.16))
+                        .fill(Color.primary.opacity(raised ? 0.45 : 0.22))
                         .frame(width: raised ? 44 : 32, height: raised ? 5 : 4)
-                        .padding(.top, raised ? 1.5 : 2)
-                        .frame(width: 64, height: 14, alignment: .top)
+                        .padding(.top, raised ? 0.5 : 1)
+                        .frame(width: 64, height: 8, alignment: .top)
                 }
             }
         }
@@ -43,7 +47,8 @@ struct PaneGrabber: View {
         .onHover { inside in hovered(inside) }
         .pointerStyle(dragging ? .grabActive : .grabIdle)
         .onTapGesture {
-            if expanded { showMenu() } else { expand(after: .zero) }
+            if !expanded { expanded = true }
+            showMenu()
         }
         .gesture(DragGesture(minimumDistance: 3, coordinateSpace: .global)
             .onChanged { value in
@@ -54,15 +59,15 @@ struct PaneGrabber: View {
             .onEnded { _ in onEnd() })
         .animation(.snappy(duration: 0.2), value: raised)
         .animation(.snappy(duration: 0.24), value: expanded)
-        .help(tab.displayTitle)
+        .help(expanded ? "" : tab.displayTitle)
         .testLabel("pane-handle:" + tab.displayTitle)
     }
 
     private var pill: some View {
-        // Hugs the host, never wider than 260pt.
+        // Hugs the host (or title when two panes share a host), never wider than 260pt.
         HStack(spacing: 6) {
             Favicon(tab: tab)
-            Text(host)
+            Text(pillLabel)
                 .font(.system(size: 12, weight: .medium))
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -77,7 +82,13 @@ struct PaneGrabber: View {
         .fixedSize()
     }
 
-    private var host: String {
+    private var pillLabel: String {
+        let host = Self.host(of: tab)
+        let duplicate = split.tabs.contains { $0.id != tab.id && Self.host(of: $0) == host }
+        return duplicate ? tab.displayTitle : host
+    }
+
+    private static func host(of tab: BrowserTab) -> String {
         tab.url.map { URLInput.display($0, hostOnly: true) } ?? tab.displayTitle
     }
 
@@ -90,10 +101,11 @@ struct PaneGrabber: View {
         } else {
             expanding?.cancel()
             expanding = nil
+            guard !menuOpen else { return }
             collapsing?.cancel()
             collapsing = Task {
                 try? await Task.sleep(for: .milliseconds(220))
-                guard !Task.isCancelled, !hovering else { return }
+                guard !Task.isCancelled, !hovering, !menuOpen else { return }
                 expanded = false
             }
         }
@@ -113,6 +125,8 @@ struct PaneGrabber: View {
     private func showMenu() {
         let space = browser.currentSpace
         let count = split.tabs.count
+        let record = browser.split(id: split.id, in: space)
+        let allPinned = record.map { browser.isAllPinned($0, in: space) } ?? false
         var entries: [ActionMenu.Entry] = []
         if count == 2 {
             entries.append(.item("Swap Panes") { browser.swapPanes(in: split.id) })
@@ -126,10 +140,16 @@ struct PaneGrabber: View {
             entries.append(.item("Separate Tab") { browser.separatePane(tab) })
         }
         entries.append(.item("Replace With…") { browser.showCommandBar(.split(replacing: tab.id)) })
-        let shared = space.sharedTabIDs.contains(tab.id)
-        entries.append(.item(shared ? "Unload" : "Close Tab") {
-            withAnimation(.snappy(duration: 0.22)) { browser.close(tab) }
-        })
+        if allPinned, let record {
+            entries.append(.item("Unload Split View") {
+                withAnimation(.snappy(duration: 0.22)) { browser.unloadPinnedSplit(record, in: space) }
+            })
+        } else {
+            let shared = space.sharedTabIDs.contains(tab.id)
+            entries.append(.item(shared ? "Unload" : "Close Tab") {
+                withAnimation(.snappy(duration: 0.22)) { browser.close(tab) }
+            })
+        }
         entries.append(.divider)
         entries.append(.item("Copy Link", enabled: tab.url != nil) {
             guard let url = tab.url else { return }
@@ -139,7 +159,11 @@ struct PaneGrabber: View {
         entries.append(.item("Reload") {
             if let page = tab.webView { page.reload() } else { browser.wake(tab) }
         })
+        collapsing?.cancel()
+        collapsing = nil
+        menuOpen = true
         ActionMenu.popUp(entries)
+        menuOpen = false
         if !hovering { expanded = false }
     }
 }

@@ -113,7 +113,7 @@ struct AddressPill: View {
                 .font(.system(size: 12.5))
                 .padding(.leading, site == nil ? 10 : 0)
                 .padding(.trailing, browser.pageTab?.readerAvailable == true ? 22 : 0)
-                .padding(.trailing, split == nil ? 0 : 20)
+                .padding(.trailing, split == nil ? 0 : 24)
                 .padding(.trailing, 10)
                 .frame(height: 32)
                 .contentShape(Rectangle())
@@ -149,28 +149,32 @@ struct AddressPill: View {
     }
 }
 
-/// In the address pill while a split shows: a bar per pane, the one you're
-/// in lit. Clicking moves to the next pane.
+/// In the address pill while a split shows: a mini split-window outline with
+/// the focused pane filled. Clicking moves to the next pane.
 struct SplitIndicator: View {
     @Environment(Browser.self) private var browser
     let split: VisibleSplit
 
     var body: some View {
+        let count = split.tabs.count
         Button { browser.focusAdjacentPane(1) } label: {
-            HStack(spacing: 2) {
+            HStack(spacing: 1.5) {
                 ForEach(split.tabs.indices, id: \.self) { index in
-                    RoundedRectangle(cornerRadius: 1, style: .continuous)
-                        .fill(Color.primary.opacity(index == split.focusedIndex ? 0.7 : 0.22))
-                        .frame(width: split.tabs.count > 2 ? 3 : 4, height: 10)
+                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                        .fill(Color.primary.opacity(index == split.focusedIndex ? 0.78 : 0.14))
                 }
             }
-            .frame(width: 20, height: 32)
+            .padding(2)
+            .frame(width: count > 2 ? 22 : 18, height: 12)
+            .overlay(RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.32), lineWidth: 1))
+            .frame(width: 24, height: 32)
             .contentShape(Rectangle())
             .animation(.snappy(duration: 0.18), value: split.focusedIndex)
         }
         .buttonStyle(.plain)
         .help("Next Pane (⌃⇧])")
-        .accessibilityLabel("Pane \(split.focusedIndex + 1) of \(split.tabs.count)")
+        .accessibilityLabel("Pane \(split.focusedIndex + 1) of \(count)")
         .testLabel("split-indicator")
     }
 }
@@ -208,8 +212,10 @@ struct SidebarList: View {
         var startDepth: Int
         /// The pointer's distance below the row's top when it was picked up.
         var grab: CGFloat
+        /// Start x in window (`.global`) coordinates.
         var startX: CGFloat
-        /// The pointer, in list coordinates.
+        /// The pointer, in window (`.global`) coordinates, so sliding a peeking
+        /// sidebar off-screen never shifts drag coordinates.
         var location: CGPoint
         var placement: SidebarPlacement?
     }
@@ -260,9 +266,9 @@ struct SidebarList: View {
                           content: geometry.contentSize.height)
         } action: { old, new in
             metrics = new
-            // The list moved under a still pointer: it's now over something else.
+            // The list moved under a still pointer: re-evaluate placement with
+            // the updated scroll offset (location stays in window coordinates).
             if drag != nil, old.offset != new.offset {
-                drag?.location.y += new.offset - old.offset
                 place()
             }
         }
@@ -322,7 +328,8 @@ struct SidebarList: View {
     }
 
     /// The middle button closes the tab it's on, as in other browsers; on
-    /// a split's row, the tab of the segment it's on.
+    /// a split's row, it unloads an all-pinned split intact or closes the
+    /// segment under the pointer.
     private func middleClicked(_ event: NSEvent, in window: NSWindow) -> Bool {
         // Not through something covering the sidebar (the command bar, a sheet).
         guard event.buttonNumber == 2, drag == nil, browser.commandBar == nil, !browser.creatingSpace,
@@ -330,32 +337,46 @@ struct SidebarList: View {
         let point = CGPoint(x: event.locationInWindow.x, y: content.bounds.height - event.locationInWindow.y)
         guard visibleFrame.contains(point),
               let row = layout(hiding: nil).row(at: point.y - contentFrame.minY)?.row, !row.isFolder else { return false }
-        var id = row.id
-        if row.isSplit {
-            let index = SplitRow.segment(at: point.x - contentFrame.minX, width: width, depth: row.depth,
-                                         count: row.splitTabIDs.count)
-            id = row.splitTabIDs[index]
+        let space = browser.currentSpace
+        if row.isSplit, let splitID = row.splitID, let split = browser.split(id: splitID, in: space) {
+            if browser.isAllPinned(split, in: space) {
+                withAnimation(.snappy(duration: 0.22)) { browser.unloadPinnedSplit(split, in: space) }
+                return true
+            }
+            let expandedIndex: Int = {
+                guard browser.visibleSplit?.id == split.id,
+                      let focused = space.selectedTabID,
+                      let idx = row.splitTabIDs.firstIndex(of: focused) else { return 0 }
+                return idx
+            }()
+            let index = SplitRow.segment(at: point.x - visibleFrame.minX, width: width, depth: row.depth,
+                                         count: row.splitTabIDs.count, expandedIndex: expandedIndex)
+            guard row.splitTabIDs.indices.contains(index), let tab = browser.tabs[row.splitTabIDs[index]] else { return false }
+            withAnimation(.snappy(duration: 0.22)) { browser.close(tab) }
+            return true
         }
-        guard let tab = browser.tabs[id] else { return false }
+        guard let tab = browser.tabs[row.id] else { return false }
         withAnimation(.snappy(duration: 0.22)) { browser.close(tab) }
         return true
     }
 
-    /// Where the pointer is in the window, from where it is in the list.
-    private func windowPoint(_ location: CGPoint) -> CGPoint {
-        CGPoint(x: contentFrame.minX + location.x, y: contentFrame.minY + location.y)
+    /// Converts a window (`.global`) point into list-content coordinates.
+    /// Only used while the sidebar is stationary (not slid out).
+    private func localPoint(_ global: CGPoint) -> CGPoint {
+        CGPoint(x: global.x - visibleFrame.minX, y: global.y - visibleFrame.minY + metrics.offset)
     }
 
     // MARK: Dragging
 
     private var dragGesture: some Gesture {
-        DragGesture(minimumDistance: 4, coordinateSpace: .named(SidebarLayout.coordinateSpace))
+        DragGesture(minimumDistance: 4, coordinateSpace: .global)
             .updating($pressing) { _, pressing, _ in pressing = true }
             .onChanged { value in
                 if drag == nil {
                     guard !ignoringPress else { return }
+                    let localStart = localPoint(value.startLocation)
                     let full = layout(hiding: nil)
-                    guard let picked = full.row(at: value.startLocation.y),
+                    guard let picked = full.row(at: localStart.y),
                           browser.renamingFolderID != picked.row.id
                     else {
                         ignoringPress = true
@@ -373,11 +394,11 @@ struct SidebarList: View {
                         return
                     }
                     drag = DragState(id: row.id, isFolder: row.isFolder, splitID: row.splitID, startDepth: row.depth,
-                                     grab: value.startLocation.y - picked.top, startX: value.startLocation.x,
+                                     grab: localStart.y - picked.top, startX: value.startLocation.x,
                                      location: value.location, placement: start)
                     let source: TabDragSession.Source = if let splitID = row.splitID { .split(splitID) }
                         else if row.isFolder { .folder(row.id) } else { .tab(row.id) }
-                    session.begin(source, at: windowPoint(value.location))
+                    session.begin(source, at: value.location)
                     browser.sidebarDragging = true
                 }
                 drag?.location = value.location
@@ -385,6 +406,12 @@ struct SidebarList: View {
                 updateAutoScroll()
             }
             .onEnded { _ in finish() }
+    }
+
+    private func isOutsideList(_ point: CGPoint) -> Bool {
+        if session.peekSlidOut || session.isOverContent { return true }
+        let localX = point.x - visibleFrame.minX
+        return localX < -30 || localX > width + 40
     }
 
     /// Works out where the dragged row would land now: a slot in the list,
@@ -399,16 +426,17 @@ struct SidebarList: View {
             cancelDrag()
             return
         }
-        session.location = windowPoint(current.location)
+        session.location = current.location
         session.followPeek(in: browser)
         let carriesTab = !current.isFolder && current.splitID == nil
         session.aimAtContent(dragging: carriesTab ? current.id : nil)
         let layout = layout(hiding: current.id)
-        let middle = current.location.y - current.grab + SidebarLayout.rowHeight / 2
+        let local = localPoint(current.location)
+        let middle = local.y - current.grab + SidebarLayout.rowHeight / 2
         let depthHint = current.startDepth + Int(((current.location.x - current.startX) / SidebarLayout.indent).rounded())
         // Carried well out of the sidebar (or onto the pages): letting go
         // there leaves the list as it was.
-        let outside = current.location.x < -30 || current.location.x > width + 40 || session.isOverContent
+        let outside = isOutsideList(current.location)
         func placement(at y: CGFloat) -> SidebarPlacement? {
             outside ? nil : layout.placement(y: y, depthHint: depthHint, isFolder: current.isFolder,
                                              current: current.placement)
@@ -429,7 +457,7 @@ struct SidebarList: View {
     private func showGhost() {
         guard let drag else { return }
         let depth = CGFloat(drag.placement?.gap?.depth ?? 0)
-        let ghost = TabDragSession.Ghost.row(leading: contentFrame.minX + depth * SidebarLayout.indent,
+        let ghost = TabDragSession.Ghost.row(leading: visibleFrame.minX + depth * SidebarLayout.indent,
                                              width: width - depth * SidebarLayout.indent, grab: drag.grab)
         if session.ghost != ghost { withAnimation(.snappy(duration: 0.18)) { session.ghost = ghost } }
         let lands = drag.placement != nil || session.target != nil
@@ -450,8 +478,13 @@ struct SidebarList: View {
     }
 
     private func updateAutoScroll() {
-        guard let drag else { return }
-        let y = drag.location.y - metrics.offset
+        guard let drag, !isOutsideList(drag.location) else {
+            autoScrollSpeed = 0
+            autoScroll?.cancel()
+            autoScroll = nil
+            return
+        }
+        let y = drag.location.y - visibleFrame.minY
         let edge: CGFloat = 30
         if y < edge {
             autoScrollSpeed = -min(14, (edge - y) / 2.5)

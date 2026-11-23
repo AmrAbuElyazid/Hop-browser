@@ -283,13 +283,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         Blocker.shared.tune(configuration.userContentController, on: browser.blocksAds(on: url))
         let popup = WebFactory.prepare(PageView(frame: .zero, configuration: configuration))
         if picked == .split, browser.littleTabs[tab.id] == nil {
-            let adopted = browser.adopt(popup, openedBy: tab, url: url, background: true)
-            if browser.peek === tab {
-                browser.closePeek()
-                browser.openInSplit(adopted)
-            } else {
-                browser.openInSplit(adopted, beside: tab)
-            }
+            browser.adoptInSplit(popup, openedBy: tab, url: url)
             return popup
         }
         browser.adopt(popup, openedBy: tab, url: url,

@@ -78,7 +78,7 @@ struct TabMenu: View {
         }
         Button("Duplicate") { if let url = tab.url { browser.newTab(url) } }
         if let split = browser.split(of: tab) {
-            Button("Separate from Split View") { browser.separatePane(tab) }
+            Button("Separate Tab") { browser.separatePane(tab) }
             Button("Separate Tabs") { browser.separateSplit(split.id) }
         } else {
             Button("Open in Split View") { browser.openInSplit(tab) }
@@ -104,17 +104,24 @@ struct SplitRow: View {
     let depth: Int
     var lifted = false
     @State private var hovering = false
+    @State private var hoveredSegmentID: UUID?
 
-    /// The segments start after this (the row's leading padding, before depth).
-    static let leadingPadding: CGFloat = 4
+    /// The segments start after this (2pt + 6pt segment padding = 8pt, aligned with TabRow).
+    static let leadingPadding: CGFloat = 2
     static let trailingPadding: CGFloat = 4
+    /// Width of a collapsed favicon-only segment in a 3-pane row.
+    static let compactSegmentWidth: CGFloat = 28
 
     var body: some View {
         let space = browser.currentSpace
         let onScreen = browser.visibleSplit?.id == split.id
         let hovered = hovering && !browser.sidebarDragging && !lifted
+        let activeHoverID = hovered ? hoveredSegmentID : nil
         let allPinned = browser.isAllPinned(split, in: space)
         let compact = tabs.count >= 3
+        // In a 3-pane row, keep unfocused/unhovered segments compact (favicon only)
+        // so the focused or hovered segment always gets a readable title.
+        let expandedID: UUID? = compact ? (activeHoverID ?? (onScreen ? space.selectedTabID : nil) ?? tabs.first?.id) : nil
         HStack(spacing: 0) {
             ForEach(Array(tabs.enumerated()), id: \.element.id) { index, tab in
                 if index > 0 {
@@ -122,8 +129,14 @@ struct SplitRow: View {
                         .fill(Color.primary.opacity(0.12))
                         .frame(width: 1, height: 14)
                 }
+                let showTitle = !compact || tab.id == expandedID
+                let segHovered = activeHoverID == tab.id
                 SplitSegment(tab: tab, split: split, focused: onScreen && space.selectedTabID == tab.id,
-                             compact: compact, closable: hovered && !allPinned, lifted: lifted)
+                             showTitle: showTitle, closable: segHovered && !allPinned, lifted: lifted,
+                             onHoverChanged: { inside in
+                                 if inside { hoveredSegmentID = tab.id }
+                                 else if hoveredSegmentID == tab.id { hoveredSegmentID = nil }
+                             })
             }
             if hovered, allPinned {
                 RowButton(symbol: "minus", help: "Unload Split View") {
@@ -136,7 +149,11 @@ struct SplitRow: View {
         .frame(height: rowHeight)
         .background(RowBackground(selected: onScreen, hovering: hovered))
         .contentShape(Rectangle())
-        .onHover { hovering = $0 }
+        .onHover { inside in
+            hovering = inside
+            if !inside { hoveredSegmentID = nil }
+        }
+        .animation(.snappy(duration: 0.16), value: expandedID)
         // Between segments: about the pane you're in, else the first.
         .contextMenu {
             if let tab = tabs.first(where: { $0.id == space.selectedTabID }) ?? tabs.first {
@@ -150,10 +167,22 @@ struct SplitRow: View {
 
     /// Which segment an x (from the row's leading edge, depth included) is
     /// in, for clicks that don't come through SwiftUI (the middle button).
-    static func segment(at x: CGFloat, width: CGFloat, depth: Int, count: Int) -> Int {
+    static func segment(at x: CGFloat, width: CGFloat, depth: Int, count: Int, expandedIndex: Int = 0) -> Int {
+        guard count > 1 else { return 0 }
         let start = leadingPadding + CGFloat(depth) * SidebarLayout.indent
         let usable = max(1, width - start - trailingPadding)
-        return min(max(Int(((x - start) / usable) * CGFloat(count)), 0), max(0, count - 1))
+        if count < 3 {
+            return min(max(Int(((x - start) / usable) * CGFloat(count)), 0), count - 1)
+        }
+        let collapsed = compactSegmentWidth
+        let expanded = max(collapsed, usable - collapsed * CGFloat(count - 1) - CGFloat(count - 1))
+        var cursor = start
+        for index in 0..<count {
+            let segWidth = index == expandedIndex ? expanded : collapsed
+            if x < cursor + segWidth + 0.5 || index == count - 1 { return index }
+            cursor += segWidth + 1
+        }
+        return count - 1
     }
 }
 
@@ -164,28 +193,32 @@ private struct SplitSegment: View {
     let tab: BrowserTab
     let split: SplitRecord
     let focused: Bool
-    let compact: Bool
-    /// Hovering a Today (or mixed) split: each segment can close its tab.
+    /// False in a 3-pane row for unfocused, unhovered segments (favicon only).
+    let showTitle: Bool
+    /// Hovering this segment in a Today or mixed split: show its close button.
     let closable: Bool
     let lifted: Bool
+    let onHoverChanged: (Bool) -> Void
 
     var body: some View {
         let dark = scheme == .dark
-        HStack(spacing: compact ? 5 : 6) {
+        HStack(spacing: 6) {
             Favicon(tab: tab)
                 .overlay(alignment: .topTrailing) {
                     if tab.usingCamera || tab.usingMicrophone {
                         Circle().fill(.red).frame(width: 5, height: 5).offset(x: 2, y: -2)
                     }
                 }
-            Text(tab.displayTitle)
-                .font(.system(size: 12.5))
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .foregroundStyle(focused || tab.isAwake ? .primary : .secondary)
-                .layoutPriority(-1)
-            Spacer(minLength: 0)
-            if closable {
+            if showTitle {
+                Text(tab.displayTitle)
+                    .font(.system(size: 13))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .foregroundStyle(focused || tab.isAwake ? .primary : .secondary)
+                    .layoutPriority(-1)
+                Spacer(minLength: 0)
+            }
+            if closable, showTitle {
                 Button { withAnimation(.snappy(duration: 0.22)) { browser.close(tab) } } label: {
                     Image(systemName: tab.isPinned ? "minus" : "xmark")
                         .font(.system(size: 9, weight: .bold))
@@ -197,19 +230,23 @@ private struct SplitSegment: View {
                 .help(tab.isPinned ? "Unload" : "Close Tab")
             }
         }
-        .padding(.leading, compact ? 5 : 6)
-        .padding(.trailing, closable ? 2 : (compact ? 4 : 6))
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.leading, showTitle ? 6 : 0)
+        .padding(.trailing, showTitle ? (closable ? 2 : 6) : 0)
+        .frame(width: showTitle ? nil : SplitRow.compactSegmentWidth, alignment: .center)
+        .frame(maxWidth: showTitle ? .infinity : nil, maxHeight: .infinity)
+        .layoutPriority(showTitle ? 1 : 0)
         .background {
             if focused {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(Color.white.opacity(dark ? 0.14 : 0.55))
+                    .shadow(color: .black.opacity(dark ? 0 : 0.06), radius: 1, y: 0.5)
                     .padding(.vertical, 3)
                     .padding(.horizontal, 1)
             }
         }
         .contentShape(Rectangle())
         .onTapGesture { browser.select(tab) }
+        .onHover { onHoverChanged($0) }
         .contextMenu { SplitRowMenu(split: split, tab: tab) }
         .help(tab.displayTitle)
         .testLabel(lifted ? "lifted-seg" : "tab:" + tab.displayTitle)
@@ -226,13 +263,27 @@ struct SplitRowMenu: View {
         let space = browser.currentSpace
         let allPinned = browser.isAllPinned(split, in: space)
         let members = split.tabIDs.compactMap { browser.tabs[$0] }
+        let anyPinned = members.contains(where: \.isPinned)
         let title = tab.displayTitle
-        Button("Remove “\(title)” from Split View") { browser.separatePane(tab) }
-        Button(tab.isPinned ? "Unload “\(title)”" : "Close “\(title)”") {
-            withAnimation(.snappy(duration: 0.22)) { browser.close(tab) }
+        let index = split.tabIDs.firstIndex(of: tab.id)
+        let movable = members.filter { !space.favorites.contains($0.id) }
+        let canPinIntoFolder = !movable.isEmpty && movable.allSatisfy { $0.pinnedURL != nil || $0.url != nil }
+
+        Button("Separate “\(title)”") { browser.separatePane(tab) }
+        if !allPinned {
+            Button(tab.isPinned ? "Unload “\(title)”" : "Close “\(title)”") {
+                withAnimation(.snappy(duration: 0.22)) { browser.close(tab) }
+            }
         }
         Divider()
-        Button("Swap Panes") { browser.swapPanes(in: split.id) }
+        if members.count == 2 {
+            Button("Swap Panes") { browser.swapPanes(in: split.id) }
+        } else if let index {
+            Button("Move Left") { browser.movePane(tab, to: index - 1) }
+                .disabled(index == 0)
+            Button("Move Right") { browser.movePane(tab, to: index + 1) }
+                .disabled(index >= members.count - 1)
+        }
         Button("Separate Tabs") { browser.separateSplit(split.id) }
         Button(allPinned ? "Unpin Split View" : "Pin Split View") { browser.togglePinSplit(split.id) }
             .keyboardShortcut("d")
@@ -242,21 +293,26 @@ struct SplitRowMenu: View {
                     withAnimation(.snappy(duration: 0.25)) { browser.moveSplit(split.id, to: .into(entry.folder.id)) }
                 }
             }
+            if !space.pinned.folders.isEmpty { Divider() }
+            Button("New Folder…") {
+                withAnimation(.snappy(duration: 0.25)) { browser.newFolder(containingSplit: split.id) }
+            }
         }
-        .disabled(space.pinned.folders.isEmpty)
+        .disabled(!canPinIntoFolder)
         Button("Copy Links") {
             let links = members.compactMap { $0.url?.absoluteString }
             guard !links.isEmpty else { return }
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(links.joined(separator: "\n"), forType: .string)
         }
+        .disabled(members.allSatisfy { $0.url == nil })
         Divider()
         if allPinned {
             Button("Unload Split View") {
                 withAnimation(.snappy(duration: 0.22)) { browser.unloadPinnedSplit(split, in: space) }
             }
         } else {
-            Button("Close Tabs") {
+            Button(anyPinned ? "Close & Unload" : "Close Tabs") {
                 withAnimation(.snappy(duration: 0.22)) { members.forEach(browser.close) }
             }
         }

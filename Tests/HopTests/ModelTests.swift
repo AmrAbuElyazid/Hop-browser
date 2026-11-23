@@ -495,6 +495,74 @@ extension AllTests {
             #expect(browser.currentSpace.splits.first?.tabIDs.count == 3)
         }
 
+        @Test func splitReviewEdgeCases() throws {
+            let browser = Scratch.browser()
+            let folder = Folder(name: "Closed", isOpen: false)
+            browser.currentSpace.pinned.append(.folder(folder))
+            let top = browser.newTab(URL(string: "https://top.example/")!)
+            let anchor = browser.newTab(URL(string: "https://anchor.example/")!)
+            let p = browser.newTab(URL(string: "https://p.example/")!)
+            browser.togglePin(p)
+            // Select anchor (not at index 0 of Today) and openNewTabInSplit: row must stay after top, not jump above it.
+            browser.move(top.id, to: .todayStart)
+            browser.select(anchor)
+            let opened = browser.openNewTabInSplit(URL(string: "https://opened.example/")!, beside: anchor)
+            #expect(browser.currentSpace.today.first == top.id)
+            let split = try #require(browser.split(of: anchor))
+            #expect(browser.hostTabID(of: split, in: browser.currentSpace) == anchor.id)
+
+            // 3-pane swapPanes when the last pane is focused swaps with the previous pane (not wrapping to 0).
+            let third = browser.newTab(URL(string: "https://third.example/")!)
+            browser.openInSplit(third, beside: opened, placement: .trailing, focusIncoming: true)
+            #expect(browser.visibleSplit?.tabs.map(\.id) == [anchor.id, opened.id, third.id])
+            browser.swapPanes()
+            #expect(browser.visibleSplit?.tabs.map(\.id) == [anchor.id, third.id, opened.id])
+
+            // Mixed Pinned+Today split moved into a closed folder keeps Today unpinned, keeps the folder closed,
+            // and falls back to hosting at the visible Today tab so nothing disappears from the sidebar.
+            browser.separateSplit()
+            browser.select(p)
+            browser.openInSplit(anchor, placement: .trailing, focusIncoming: true)
+            let mixed = try #require(browser.split(of: p))
+            browser.moveSplit(mixed.id, to: .into(folder.id))
+            #expect(!anchor.isPinned)
+            if case .folder(let movedFolder)? = browser.currentSpace.pinned.node(folder.id) {
+                #expect(!movedFolder.isOpen)
+                #expect(movedFolder.children.tabIDs == [p.id])
+            } else {
+                Issue.record("expected closed folder")
+            }
+            #expect(browser.hostTabID(of: mixed, in: browser.currentSpace) == anchor.id)
+            #expect(browser.sidebarOrder(in: browser.currentSpace).contains { $0 === anchor || $0 === p })
+
+            // Housekeeping treats splits as one unit: an old unfocused pane doesn't archive while its partner is fresh.
+            let old = Date.now.addingTimeInterval(-60 * 60 * 24)
+            anchor.lastActive = old
+            p.lastActive = .now
+            browser.select(top) // leave the split
+            anchor.lastActive = old
+            p.lastActive = .now
+            #expect(browser.effectiveLastActive(of: anchor, in: browser.currentSpace) == p.lastActive)
+            browser.runHousekeeping(now: .now)
+            #expect(browser.tabs[anchor.id] != nil)
+            #expect(browser.split(of: anchor) != nil)
+
+            // ⌘D on an all-favorites split moves both down into Pinned while keeping them paired.
+            browser.separateSplit(mixed.id)
+            let f1 = browser.newTab(URL(string: "https://f1.example/")!)
+            let f2 = browser.newTab(URL(string: "https://f2.example/")!)
+            browser.addToFavorites(f1)
+            browser.addToFavorites(f2)
+            browser.select(f1)
+            browser.openInSplit(f2, placement: .trailing, focusIncoming: true)
+            let favSplit = try #require(browser.visibleSplit)
+            browser.togglePinSplit(favSplit.id)
+            #expect(browser.currentSpace.favorites.isEmpty)
+            #expect(browser.currentSpace.pinned.tabIDs.contains(f1.id))
+            #expect(browser.currentSpace.pinned.tabIDs.contains(f2.id))
+            #expect(browser.split(of: f1)?.id == favSplit.id)
+        }
+
         @Test func splitCommandSearchPrioritizesPreviousNonVisibleTab() {
             let browser = Scratch.browser()
             let a = browser.newTab(URL(string: "https://a.example/")!)

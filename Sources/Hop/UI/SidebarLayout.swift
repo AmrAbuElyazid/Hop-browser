@@ -64,7 +64,7 @@ enum SidebarElement: Identifiable, Equatable {
         switch self {
         case .header: "header"
         case .emptyPinned: "empty"
-        case .row(let row): row.id.uuidString
+        case .row(let row): row.splitID.map { "split:" + $0.uuidString } ?? row.id.uuidString
         case .gap: "gap"
         case .divider: "divider"
         case .newTab: "newtab"
@@ -92,9 +92,18 @@ struct SidebarLayout {
     let pinned: [SidebarRow]
     let today: [SidebarRow]
 
+    /// The member whose sidebar slot hosts a split row: the first *visible*
+    /// pinned member (never one hidden inside a closed folder), else the first
+    /// Today member. Favorites never host a row (Favorite+Favorite splits keep
+    /// badges on their tiles instead).
+    static func hostTabID(for members: [UUID], pinned tree: [PinnedNode], today ids: [UUID]) -> UUID? {
+        let set = Set(members)
+        return tree.visibleTabIDs.first(where: set.contains) ?? ids.first(where: set.contains)
+    }
+
     /// `splits`: each shows as one row where its host tab is (its first
-    /// pinned tab in tree order, else its first Today tab), and its other
-    /// tabs, Today ones it borrows included, have no row of their own.
+    /// visible pinned tab in tree order, else its first Today tab), and its
+    /// other tabs, Today ones it borrows included, have no row of their own.
     /// `hiding`: the row being dragged, left out with everything inside it
     /// (for a split, its host's id).
     init(pinned tree: [PinnedNode], today ids: [UUID], splits: [SplitRecord] = [], hiding hidden: UUID? = nil,
@@ -102,12 +111,12 @@ struct SidebarLayout {
         // Which split each tab is in, and the host showing it.
         var splitOf: [UUID: SplitRecord] = [:]
         var hosts: [UUID: (split: SplitRecord, tabs: [UUID])] = [:]
-        let pinnedOrder = tree.tabIDs
+        let visiblePinned = tree.visibleTabIDs
         for split in splits {
             let members = split.tabIDs.filter(exists)
             guard members.count >= 2 else { continue }
             let set = Set(members)
-            guard let host = pinnedOrder.first(where: set.contains) ?? ids.first(where: set.contains) else { continue }
+            guard let host = visiblePinned.first(where: set.contains) ?? ids.first(where: set.contains) else { continue }
             hosts[host] = (split, members)
             for id in members { splitOf[id] = split }
         }

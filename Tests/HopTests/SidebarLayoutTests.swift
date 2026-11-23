@@ -101,6 +101,31 @@ extension AllTests {
             #expect(layout.today.map(\.id) == [t2])
         }
 
+        @Test func collapsedFolderHostFallsBackToVisibleMember() {
+            let closedTree: [PinnedNode] = [.tab(a), .folder(Folder(id: f, name: "F", isOpen: false, children: [.tab(b), .tab(c)]))]
+            // Mixed split: b is inside closed folder F, t1 is in Today -> falls back to t1 so nothing vanishes.
+            let mixed = SplitRecord(tabIDs: [b, t1])
+            let layout = SidebarLayout(pinned: closedTree, today: [t1, t2], splits: [mixed])
+            #expect(layout.pinned.map(\.id) == [a, f])
+            #expect(layout.today.map(\.id) == [t1, t2])
+            #expect(layout.today[0].splitID == mixed.id)
+            #expect(layout.today[0].splitTabIDs == [b, t1])
+            // All-pinned split tucked inside a closed folder stays inside it without leaking rows.
+            let insideClosed = SplitRecord(tabIDs: [b, c])
+            let hiddenLayout = SidebarLayout(pinned: closedTree, today: [t1, t2], splits: [insideClosed])
+            #expect(hiddenLayout.pinned.map(\.id) == [a, f])
+            #expect(hiddenLayout.today.map(\.id) == [t1, t2])
+            #expect(hiddenLayout.today.allSatisfy { !$0.isSplit })
+        }
+
+        @Test func compactThreePaneSegmentHitTestingMatchesExpandedLayout() {
+            // 240pt row, depth 0, 3 panes with middle segment (index 1) expanded:
+            // leading=2, trailing=4 -> usable=234; collapsed=28, expanded=234-56-2=176.
+            #expect(SplitRow.segment(at: 12, width: 240, depth: 0, count: 3, expandedIndex: 1) == 0)
+            #expect(SplitRow.segment(at: 100, width: 240, depth: 0, count: 3, expandedIndex: 1) == 1)
+            #expect(SplitRow.segment(at: 225, width: 240, depth: 0, count: 3, expandedIndex: 1) == 2)
+        }
+
         @Test func splitWithAMissingTabIsJustATab() {
             let gone = UUID()
             let split = SplitRecord(tabIDs: [t1, gone])

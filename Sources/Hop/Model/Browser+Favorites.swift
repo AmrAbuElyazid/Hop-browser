@@ -18,7 +18,6 @@ extension Browser {
     func addToFavorites(_ tab: BrowserTab) {
         guard !isPrivate, !isFavorite(tab), let space = space(tab.spaceID), let url = tab.url ?? tab.pinnedURL else { return }
         withAnimation(.snappy(duration: 0.22)) {
-            leaveSplit(tab)
             space.pinned.remove(id: tab.id)
             space.today.removeAll { $0 == tab.id }
             if tab.pinnedURL == nil { tab.pinnedURL = url }

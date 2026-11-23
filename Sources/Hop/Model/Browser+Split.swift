@@ -1,4 +1,5 @@
 import SwiftUI
+import WebKit
 
 /// The split currently on screen, with live tab references and normalized widths.
 struct VisibleSplit: Equatable {
@@ -7,8 +8,6 @@ struct VisibleSplit: Equatable {
     let widths: [Double]
     let focusedIndex: Int
 
-    var first: BrowserTab { tabs[0] }
-    var second: BrowserTab { tabs[1] }
     var fraction: Double { widths.first ?? 0.5 }
 
     static func == (lhs: VisibleSplit, rhs: VisibleSplit) -> Bool {
@@ -68,14 +67,11 @@ extension Browser {
     }
 
     /// The member whose position in the sidebar hosts the unified SplitRow:
-    /// the first pinned member in tree order (borrowing any Today members), or
-    /// else the first Today member. Favorites never host a row (so a
-    /// Favorite+Favorite split returns nil and keeps badges on both tiles).
+    /// the first visible pinned member in tree order (borrowing any Today
+    /// members), or else the first Today member. Favorites never host a row
+    /// (a Favorite+Favorite split returns nil and keeps badges on both tiles).
     func hostTabID(of split: SplitRecord, in space: Space) -> UUID? {
-        let members = Set(split.tabIDs)
-        if let pinnedHost = space.pinned.tabIDs.first(where: members.contains) { return pinnedHost }
-        if let todayHost = space.today.first(where: members.contains) { return todayHost }
-        return nil
+        SidebarLayout.hostTabID(for: split.tabIDs.filter { tabs[$0] != nil }, pinned: space.pinned, today: space.today)
     }
 
     /// The most recently focused member of `split` in `space`.
@@ -86,8 +82,8 @@ extension Browser {
     }
 
     /// Tabs in `space` in visual sidebar order, with each split collapsed to one
-    /// entry at its host position (resolving to its most recently focused pane).
-    /// Used by ⌘1–9 and ⇧⌘[ / ⇧⌘] so keyboard order matches what's on screen.
+    /// entry at its visible host position (resolving to its most recently focused
+    /// pane). Used by ⌘1–9 and ⇧⌘[ / ⇧⌘] so keyboard order matches what's on screen.
     func sidebarOrder(in space: Space) -> [BrowserTab] {
         var result: [BrowserTab] = []
         var seenSplits = Set<UUID>()
@@ -102,12 +98,12 @@ extension Browser {
             }
         }
 
-        // Favorites that have no Pinned/Today split host appear in the favorites row.
+        // Favorites that have no visible Pinned/Today split host appear in the favorites row.
         for id in space.favorites {
             if let split = split(containing: id, in: space), hostTabID(of: split, in: space) != nil { continue }
             emit(id)
         }
-        for id in space.pinned.tabIDs {
+        for id in space.pinned.visibleTabIDs {
             if let split = split(containing: id, in: space), hostTabID(of: split, in: space) != id { continue }
             emit(id)
         }
@@ -137,21 +133,23 @@ extension Browser {
 
         // Already in the same split as anchor: reorder if an explicit slot was asked, else just focus.
         if let existingIdx = space.splits.firstIndex(where: { $0.tabIDs.contains(anchor.id) && $0.tabIDs.contains(incoming.id) }) {
-            switch placement {
-            case .leading:
-                movePane(incoming, to: 0)
-            case .trailing:
-                movePane(incoming, to: space.splits[existingIdx].tabIDs.count - 1)
-            case .at(let slot):
-                movePane(incoming, to: slot)
-            case .replace(let targetID) where targetID != incoming.id:
-                if let targetIdx = space.splits[existingIdx].tabIDs.firstIndex(of: targetID) {
-                    movePane(incoming, to: targetIdx)
+            withAnimation(.snappy(duration: 0.25)) {
+                switch placement {
+                case .leading:
+                    movePane(incoming, to: 0)
+                case .trailing:
+                    movePane(incoming, to: space.splits[existingIdx].tabIDs.count - 1)
+                case .at(let slot):
+                    movePane(incoming, to: slot)
+                case .replace(let targetID) where targetID != incoming.id:
+                    if let targetIdx = space.splits[existingIdx].tabIDs.firstIndex(of: targetID) {
+                        movePane(incoming, to: targetIdx)
+                    }
+                default:
+                    break
                 }
-            default:
-                break
+                if focusIncoming { select(incoming) }
             }
-            if focusIncoming { select(incoming) }
             return
         }
 
@@ -213,14 +211,25 @@ extension Browser {
         scheduleSave()
     }
 
+    /// Where a new tab opened directly into a split belongs in `space.today`:
+    /// right after the anchor's Today slot (or its split's Today host) so the
+    /// split row stays in place instead of jumping to the top of Today.
+    private func splitInsertionIndex(beside anchor: BrowserTab?, in space: Space) -> Int {
+        guard let anchor else { return 0 }
+        let hostID = split(containing: anchor.id, in: space).flatMap { hostTabID(of: $0, in: space) } ?? anchor.id
+        if let index = space.today.firstIndex(of: hostID) { return index + 1 }
+        return 0
+    }
+
     /// Creates a new unpinned tab at `url` and opens it straight into a split beside `anchor`.
     @discardableResult
     func openNewTabInSplit(_ url: URL, beside anchor: BrowserTab? = nil,
                            placement: SplitPlacement = .trailing, focusIncoming: Bool = true) -> BrowserTab {
         let anchor = anchor ?? selectedTab
         let space = anchor.flatMap { self.space($0.spaceID) } ?? currentSpace
+        let insertion = splitInsertionIndex(beside: anchor, in: space)
         return withAnimation(.snappy(duration: 0.25)) {
-            let tab = newTab(url, in: space, select: false)
+            let tab = newTab(url, in: space, select: false, at: insertion)
             if let anchor {
                 openInSplit(tab, beside: anchor, placement: placement, focusIncoming: focusIncoming)
             } else if focusIncoming {
@@ -228,6 +237,37 @@ extension Browser {
             }
             return tab
         }
+    }
+
+    /// Adopts a popup web view (right-click › Open Link in Split View) straight
+    /// into a split in one animation transaction. When opened from a Peek card,
+    /// clears the peek without tearing down its web view inside its own delegate.
+    @discardableResult
+    func adoptInSplit(_ webView: WKWebView, openedBy opener: BrowserTab, url: URL?) -> BrowserTab {
+        let space = space(opener.spaceID) ?? currentSpace
+        let closingPeek: BrowserTab? = peek === opener ? peek : nil
+        let anchor = closingPeek != nil ? selectedTab : opener
+        let insertion = splitInsertionIndex(beside: anchor, in: space)
+        let tab = BrowserTab(spaceID: space.id, url: url)
+        withAnimation(.snappy(duration: 0.25)) {
+            if let closingPeek {
+                closePageViews(of: closingPeek)
+                peek = nil
+            }
+            tabs[tab.id] = tab
+            space.today.insert(tab.id, at: min(insertion, space.today.count))
+            attach(webView, to: tab)
+            if let anchor {
+                openInSplit(tab, beside: anchor, placement: .trailing, focusIncoming: true)
+            } else {
+                select(tab)
+                scheduleSave()
+            }
+        }
+        if let closingPeek {
+            DispatchQueue.main.async { [weak self] in self?.sleep(closingPeek, keepingState: false) }
+        }
+        return tab
     }
 
     /// A tab dragged onto the pages and let go (see SplitDropZones): into the
@@ -285,11 +325,6 @@ extension Browser {
         }
         screenChanged(from: before, to: shownTabs(in: space), focusedLeaving: focusedBefore)
         scheduleSave()
-    }
-
-    /// Alias kept for existing callers and commands.
-    func closeSplit(_ splitID: UUID? = nil) {
-        separateSplit(splitID)
     }
 
     /// Pulls a single tab out of its split without closing it. If 2+ panes remain
@@ -364,7 +399,7 @@ extension Browser {
         scheduleSave()
     }
 
-    /// ⌃⇧\: swaps panes (for 2 panes swaps them; for 3 swaps the focused pane with its neighbor).
+    /// ⌃⇧\: swaps panes (for 2 panes swaps them; for 3 swaps the focused pane with its adjacent neighbor).
     func swapPanes(in splitID: UUID? = nil) {
         let space = currentSpace
         guard let id = splitID ?? visibleSplit?.id,
@@ -373,7 +408,7 @@ extension Browser {
         guard split.tabIDs.count >= 2 else { return }
         var widths = SplitRecord.normalizedWidths(split.widths, count: split.tabIDs.count)
         let focusedSlot = space.selectedTabID.flatMap { split.tabIDs.firstIndex(of: $0) } ?? 0
-        let otherSlot = (focusedSlot + 1) % split.tabIDs.count
+        let otherSlot = focusedSlot + 1 < split.tabIDs.count ? focusedSlot + 1 : focusedSlot - 1
         split.tabIDs.swapAt(focusedSlot, otherSlot)
         widths.swapAt(focusedSlot, otherSlot)
         split.widths = widths
@@ -400,34 +435,45 @@ extension Browser {
     func focusPane(_ tab: BrowserTab) {
         select(tab)
         DispatchQueue.main.async { [weak tab] in
-            guard let webView = tab?.webView, let window = webView.window else { return }
+            guard let webView = tab?.webView, let window = webView.window,
+                  !(window.firstResponder is NSTextView) else { return }
             window.makeFirstResponder(webView)
         }
     }
 
     // MARK: - Sidebar operations on a whole split
 
-    /// Moves every member of `splitID` together to `target`, pinning or unpinning as implied.
+    /// Moves a split's sidebar members together to `target`, pinning or unpinning
+    /// as implied. Reordering a mixed Pinned+Today split inside Pinned moves only
+    /// its pinned members and keeps Today members borrowed.
     func moveSplit(_ splitID: UUID, to target: DropTarget) {
         let space = currentSpace
         guard let split = split(id: splitID, in: space) else { return }
-        // Favorites in it stay favorites; the rest move together.
-        let memberIDs = split.tabIDs.filter { tabs[$0] != nil && !space.favorites.contains($0) }
-        guard !memberIDs.isEmpty else { return }
-        if let anchor = target.anchor, memberIDs.contains(anchor) { return }
-
-        // If moving into pinned, every unpinned member must have a URL to pin.
         let targetsPinned: Bool = switch target {
         case .pinnedEnd, .into, .firstIn: true
         case .todayStart: false
         case .before(let anchor), .after(let anchor): !space.today.contains(anchor)
         }
+        let pinnedMembers = split.tabIDs.filter { tabs[$0] != nil && space.pinned.contains(id: $0) }
+        // Favorites stay favorites; pinned-to-pinned moves keep Today tabs borrowed.
+        let memberIDs = targetsPinned && !pinnedMembers.isEmpty
+            ? pinnedMembers
+            : split.tabIDs.filter { tabs[$0] != nil && !space.favorites.contains($0) }
+        guard !memberIDs.isEmpty else { return }
+        if let anchor = target.anchor, memberIDs.contains(anchor) { return }
+
+        // If moving into pinned, every unpinned member must have a URL to pin.
         if targetsPinned {
             for id in memberIDs {
                 if let tab = tabs[id], tab.pinnedURL == nil, tab.url == nil { return }
             }
         }
 
+        // Filing into a folder appends each member in order without opening a closed folder.
+        if case .into(let folderID) = target {
+            for id in memberIDs { move(id, to: .into(folderID)) }
+            return
+        }
         // Move the first member to `target`, then chain the remaining members right after it.
         move(memberIDs[0], to: target)
         for index in 1..<memberIDs.count {
@@ -435,12 +481,24 @@ extension Browser {
         }
     }
 
-    /// ⌘D on a split: pins every unpinned member, or unpins all members if already all pinned.
+    /// ⌘D on a split: pins every unpinned member, unpins all members if already all
+    /// pinned, or moves an all-favorites split down into Pinned.
     func togglePinSplit(_ splitID: UUID) {
         let space = currentSpace
         guard let split = split(id: splitID, in: space) else { return }
         if isAllPinned(split, in: space) {
-            moveSplit(splitID, to: .todayStart)
+            let members = split.tabIDs.compactMap { tabs[$0] }
+            if !members.isEmpty, members.allSatisfy({ space.favorites.contains($0.id) }) {
+                withAnimation(.snappy(duration: 0.22)) {
+                    for tab in members {
+                        space.favorites.removeAll { $0 == tab.id }
+                        space.pinned.append(.tab(tab.id))
+                    }
+                }
+                scheduleSave()
+            } else {
+                moveSplit(splitID, to: .todayStart)
+            }
         } else {
             // Pin all members beside the existing pinned host if there is one, else at the end of Pinned.
             if let pinnedHost = space.pinned.tabIDs.first(where: { split.tabIDs.contains($0) }) {

@@ -147,7 +147,7 @@ struct FavoriteTile: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(Color.white.opacity(selected || lifted ? (dark ? 0.2 : 0.75) : hovered ? (dark ? 0.12 : 0.45) : (dark ? 0.06 : 0.25)))
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(space.tint.color.opacity(selected ? 0.7 : splitOnScreen ? 0.35 : 0), lineWidth: 1.5)
+                .strokeBorder(space.tint.color.opacity(selected ? 0.85 : splitOnScreen ? 0.45 : 0), lineWidth: 1.5)
             Favicon(tab: tab)
                 .scaleEffect(1.25)
             if tab.usingCamera || tab.usingMicrophone {
@@ -156,12 +156,15 @@ struct FavoriteTile: View {
                     .padding(5)
             }
             if split != nil {
-                // In a split: a small mark, lit while its split is on screen.
+                // In a split: a crisp split badge on a subtle backing pill, lit while its split is on screen.
                 Image(systemName: "rectangle.split.2x1.fill")
-                    .font(.system(size: 7, weight: .semibold))
-                    .foregroundStyle(splitOnScreen ? AnyShapeStyle(space.tint.color) : AnyShapeStyle(.tertiary))
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(splitOnScreen ? AnyShapeStyle(space.tint.color) : AnyShapeStyle(.secondary))
+                    .padding(.horizontal, 3)
+                    .padding(.vertical, 1.5)
+                    .background(Capsule().fill(Color(nsColor: .windowBackgroundColor).opacity(dark ? 0.55 : 0.72)))
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                    .padding(5)
+                    .padding(3.5)
                     .help("In Split View")
             }
         }
@@ -182,7 +185,7 @@ struct FavoriteTile: View {
             }
             Divider()
             if let split {
-                Button("Separate from Split View") { browser.separatePane(tab) }
+                Button("Separate Tab") { browser.separatePane(tab) }
                 Button("Separate Tabs") { browser.separateSplit(split.id) }
             } else {
                 Button("Open in Split View") { browser.openInSplit(tab) }

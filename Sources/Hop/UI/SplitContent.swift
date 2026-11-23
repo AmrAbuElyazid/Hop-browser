@@ -110,7 +110,6 @@ struct PaneStage: View {
                         let lifted = lift?.id == tab.id
                         PaneView(tab: tab, visible: slot != nil, inSplit: split != nil, lifted: lifted, overlays: overlays)
                             .offset(x: lifted ? lift?.offset ?? 0 : 0)
-                            .zIndex(lifted ? 1 : 0)
                             .layoutValue(key: PaneSlot.self, value: slot)
                     }
                 }
@@ -123,18 +122,22 @@ struct PaneStage: View {
                 }
                 if let split, frames.count == split.tabs.count, split.tabs.count >= 2 {
                     let available = PaneGeometry.available(width: bounds.width, count: frames.count)
-                    ForEach(0..<(frames.count - 1), id: \.self) { index in
-                        SplitDivider(splitID: split.id, index: index, frames: frames, widths: widths, available: available,
-                                     liveWidths: $liveWidths, resizing: $resizing, ignorePointer: ignorePointer)
+                    if lift == nil {
+                        ForEach(0..<(frames.count - 1), id: \.self) { index in
+                            SplitDivider(splitID: split.id, index: index, frames: frames, widths: widths, available: available,
+                                         liveWidths: $liveWidths, resizing: $resizing, ignorePointer: ignorePointer)
+                        }
                     }
                     ForEach(Array(split.tabs.enumerated()), id: \.element.id) { index, tab in
-                        let frame = frames[index].offsetBy(dx: lift?.id == tab.id ? lift?.offset ?? 0 : 0, dy: 0)
-                        PaneGrabber(tab: tab, split: split, index: index,
-                                    dragging: lift?.id == tab.id,
-                                    onDrag: { paneDragged(tab, index: index, frames: frames, value: $0) },
-                                    onEnd: { paneDropped(tab) })
-                            .frame(width: frame.width, height: 40, alignment: .top)
-                            .offset(x: frame.minX, y: frame.minY - 8)
+                        if lift == nil || lift?.id == tab.id {
+                            let frame = frames[index].offsetBy(dx: lift?.id == tab.id ? lift?.offset ?? 0 : 0, dy: 0)
+                            PaneGrabber(tab: tab, split: split, index: index,
+                                        dragging: lift?.id == tab.id,
+                                        onDrag: { paneDragged(tab, index: index, frames: frames, value: $0) },
+                                        onEnd: { paneDropped(tab) })
+                                .frame(width: frame.width, height: 40, alignment: .top)
+                                .offset(x: frame.minX, y: frame.minY - 8)
+                        }
                     }
                 }
             }
@@ -211,13 +214,17 @@ struct PaneStage: View {
     private func paneDragged(_ tab: BrowserTab, index: Int, frames: [CGRect], value: DragGesture.Value) {
         guard !ignoringLift else { return }
         if lift?.id != tab.id {
+            guard !session.isActive else {
+                ignoringLift = true
+                return
+            }
             lift = PaneLift(id: tab.id, from: index)
             session.begin(.pane(tab.id), at: value.location)
             ignorePointer(true)
         }
         session.location = value.location
-        // A little give, not a relayout: past a neighbor's middle it moves there on drop.
-        let offset = 40 * tanh(value.translation.width / 140)
+        // A gentle give without reordering views: past a neighbor's middle it moves there on drop.
+        let offset = 24 * tanh(value.translation.width / 120)
         let x = value.location.x - stageFrame.minX
         let right = frames.indices.filter { $0 > index && x > frames[$0].midX }.max()
         let left = frames.indices.filter { $0 < index && x < frames[$0].midX }.min()
@@ -258,6 +265,7 @@ struct PaneStage: View {
 struct PaneView: View {
     @Environment(Browser.self) private var browser
     @Environment(\.appearsActive) private var appearsActive
+    @Environment(\.colorScheme) private var scheme
     let tab: BrowserTab
     /// On screen; otherwise kept mounted out of sight (its inspector is open).
     let visible: Bool
@@ -299,13 +307,21 @@ struct PaneView: View {
         .opacity(visible ? 1 : 0)
         .allowsHitTesting(visible)
         .overlay {
-            // Outside the card, in the gap: it never covers the page or the divider.
+            // Outside the card, in the gap: never covers the page or the divider.
+            // Boosted in dark mode and kept legible when inactive so the focused
+            // pane stays unmistakable against a same-hue space backdrop.
             if inSplit, visible, focused {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(browser.currentSpace.tint.color.opacity(appearsActive ? 0.8 : 0.3), lineWidth: 2)
-                    .padding(-2)
-                    .allowsHitTesting(false)
-                    .transition(.opacity)
+                let dark = scheme == .dark
+                let tint = browser.currentSpace.tint.color
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(tint.opacity(appearsActive ? 0.95 : 0.55), lineWidth: 2)
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(Color.white.opacity(appearsActive ? (dark ? 0.35 : 0) : (dark ? 0.2 : 0.12)), lineWidth: 1.5)
+                }
+                .padding(-2)
+                .allowsHitTesting(false)
+                .transition(.opacity)
             }
         }
         .animation(.easeInOut(duration: 0.15), value: appearsActive)
@@ -384,7 +400,7 @@ struct SplitDivider: View {
         .onHover { inside in withAnimation(.easeOut(duration: 0.12)) { hovering = inside } }
         .pointerStyle(pointer)
         .gesture(drag)
-        .simultaneousGesture(TapGesture(count: 2).onEnded { browser.equalizeSplit() })
+        .simultaneousGesture(TapGesture(count: 2).onEnded { browser.equalizeSplit(splitID) })
         .accessibilityElement()
         .accessibilityLabel("Split View Divider")
         .accessibilityValue("\(Int((widths[index] * 100).rounded())) percent")
@@ -400,7 +416,7 @@ struct SplitDivider: View {
     }
 
     private var drag: some Gesture {
-        DragGesture(minimumDistance: 1, coordinateSpace: .global)
+        DragGesture(minimumDistance: 3, coordinateSpace: .global)
             .onChanged { value in
                 if start == nil {
                     start = widths

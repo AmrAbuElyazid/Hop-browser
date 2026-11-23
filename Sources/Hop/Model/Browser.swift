@@ -317,23 +317,6 @@ final class Browser {
             for id in space.favorites where tabs[id]?.pinnedURL == nil { tabs[id]?.pinnedURL = tabs[id]?.url }
             let mine = Set(space.allTabIDs)
             if let selected = space.selectedTabID, !mine.contains(selected) { space.selectedTabID = nil }
-            // Validate splits: distinct valid IDs in this space, no tab in two splits,
-            // 2...maxPanes per split, normalized widths.
-            var claimedInSplits = Set<UUID>()
-            var validSplits: [SplitRecord] = []
-            for split in space.splits {
-                var ids: [UUID] = []
-                var widths: [Double] = []
-                let rawWidths = split.widths.count == split.tabIDs.count
-                    ? split.widths : SplitRecord.normalizedWidths(nil, count: split.tabIDs.count)
-                for (index, id) in split.tabIDs.enumerated() where mine.contains(id) && claimedInSplits.insert(id).inserted {
-                    ids.append(id)
-                    widths.append(rawWidths[index])
-                    if ids.count == SplitRecord.maxPanes { break }
-                }
-                if ids.count >= 2 { validSplits.append(SplitRecord(id: split.id, tabIDs: ids, widths: widths)) }
-            }
-            space.splits = validSplits
             if records[space.id]?.recent == nil {
                 // Older files didn't keep it: the tabs you'd evidently been on,
                 // latest first.
@@ -351,7 +334,10 @@ final class Browser {
         self.spaces = spaces
         self.tabs = tabs
         self.currentSpaceID = spaceIDs.contains(snapshot.currentSpaceID) ? snapshot.currentSpaceID : spaces[0].id
-        for space in spaces { space.owner = self }
+        for space in spaces {
+            space.owner = self
+            validateSplits(in: space)
+        }
         library.add(self)
         start()
         #if DEBUG
@@ -465,15 +451,20 @@ final class Browser {
         let focusedBefore = previous?.id
         if tab.spaceID != currentSpaceID { currentSpaceID = tab.spaceID }
         guard let space = space(tab.spaceID) else { return }
-        // A tab's clock starts when you leave it, not when you arrived.
-        previous?.lastActive = .now
+        // A tab's clock starts when you leave it, not when you arrived. Stamp
+        // every visible split pane leaving or arriving so unfocused panes don't
+        // sleep or archive ahead of the pane you were working in.
+        let now = Date.now
+        previous?.lastActive = now
         wake(tab)
-        tab.lastActive = .now
+        tab.lastActive = now
         space.selectedTabID = tab.id
         space.visited(tab.id)
         // Wake all companions if it's in a split.
         if let split = split(of: tab) { split.tabIDs.compactMap { tabs[$0] }.forEach(wake) }
         let after = shownTabs(in: space)
+        for id in before.subtracting(after) { tabs[id]?.lastActive = now }
+        for id in after { tabs[id]?.lastActive = now }
         closePageViews(keeping: after)
         if previous !== tab {
             screenChanged(from: before, to: after, focusedLeaving: focusedBefore)
@@ -483,11 +474,12 @@ final class Browser {
     }
 
     @discardableResult
-    func newTab(_ url: URL?, in space: Space? = nil, select shouldSelect: Bool = true) -> BrowserTab {
+    func newTab(_ url: URL?, in space: Space? = nil, select shouldSelect: Bool = true, at index: Int? = nil) -> BrowserTab {
         let space = space ?? currentSpace
         let tab = BrowserTab(spaceID: space.id, url: url)
         tabs[tab.id] = tab
-        space.today.insert(tab.id, at: 0)
+        let slot = min(max(index ?? 0, 0), space.today.count)
+        space.today.insert(tab.id, at: slot)
         if shouldSelect { select(tab) } else { wake(tab) }
         scheduleSave()
         return tab
@@ -607,7 +599,10 @@ final class Browser {
             tabs[tab.id] = nil
         }
         if wasSelected { reselect(otherHalf ?? previousTab(in: space), in: space) }
-        screenChanged(from: before, to: shownTabs(in: currentSpace), focusedLeaving: focusedBefore)
+        let after = shownTabs(in: currentSpace)
+        let now = Date.now
+        for id in before.subtracting(after) { tabs[id]?.lastActive = now }
+        screenChanged(from: before, to: after, focusedLeaving: focusedBefore)
         scheduleSave()
     }
 
@@ -823,6 +818,14 @@ final class Browser {
         renamingFolderID = folder.id
     }
 
+    func newFolder(containingSplit splitID: UUID) {
+        let folder = Folder(name: "New Folder")
+        currentSpace.pinned.insert(.folder(folder), parent: nil, at: .max)
+        moveSplit(splitID, to: .into(folder.id))
+        KeyBuffer.hold(for: "rename")
+        renamingFolderID = folder.id
+    }
+
     func renameFolder(_ id: UUID, to name: String) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         currentSpace.pinned.updateFolder(id) { $0.name = name.isEmpty ? "Untitled" : name }
@@ -857,13 +860,19 @@ final class Browser {
         closePageViews()
         let before = shownTabs(in: currentSpace)
         let focusedBefore = selectedTab?.id
-        selectedTab?.lastActive = .now
+        let now = Date.now
+        for id in before { tabs[id]?.lastActive = now }
         currentSpaceID = space.id
         findVisible = false
         if let tab = selectedTab {
             wake(tab)
-            tab.lastActive = .now
-            if let split = split(of: tab) { split.tabIDs.compactMap { tabs[$0] }.forEach(wake) }
+            tab.lastActive = now
+            if let split = split(of: tab) {
+                for companion in split.tabIDs.compactMap({ tabs[$0] }) {
+                    wake(companion)
+                    companion.lastActive = now
+                }
+            }
         }
         screenChanged(from: before, to: shownTabs(in: space), focusedLeaving: focusedBefore)
         scheduleSave()
@@ -1340,14 +1349,33 @@ final class Browser {
     // MARK: - Housekeeping
 
     /// Every minute: idle tabs sleep, and old unpinned tabs archive.
+    /// Splits age as one unit (by their most recently active member) so one
+    /// pane never sleeps or archives out from under its companion.
     private func tick() {
-        let now = Date.now
+        runHousekeeping(now: .now)
+    }
+
+    func effectiveLastActive(of tab: BrowserTab, in space: Space) -> Date {
+        guard let split = split(containing: tab.id, in: space) else { return tab.lastActive }
+        return split.tabIDs.compactMap { tabs[$0]?.lastActive }.max() ?? tab.lastActive
+    }
+
+    private func splitHasActiveCapture(_ tab: BrowserTab, in space: Space) -> Bool {
+        let ids = split(containing: tab.id, in: space)?.tabIDs ?? [tab.id]
+        return ids.contains { id in
+            guard let webView = tabs[id]?.webView else { return false }
+            return webView.cameraCaptureState == .active || webView.microphoneCaptureState == .active
+        }
+    }
+
+    func runHousekeeping(now: Date = .now) {
         let visible = shownTabs(in: currentSpace)
         if let limit = settings.sleepAfter.seconds {
-            for tab in tabs.values where tab.isAwake && !visible.contains(tab.id) && now.timeIntervalSince(tab.lastActive) > limit {
-                guard let webView = tab.webView,
-                      webView.cameraCaptureState != .active, webView.microphoneCaptureState != .active
-                else { continue }
+            for tab in tabs.values where tab.isAwake && !visible.contains(tab.id) {
+                guard let space = space(tab.spaceID),
+                      now.timeIntervalSince(effectiveLastActive(of: tab, in: space)) > limit,
+                      !splitHasActiveCapture(tab, in: space),
+                      let webView = tab.webView else { continue }
                 // Music playing in a background tab keeps it awake.
                 webView.requestMediaPlaybackState { [weak self, weak tab] state in
                     guard let self, let tab, state != .playing,
@@ -1359,14 +1387,20 @@ final class Browser {
         if let limit = settings.archiveAfter.seconds {
             for space in spaces {
                 let shown = shownTabs(in: space)
+                // Compute split activity up front before archiving mutates splits.
+                var lastActiveFor: [UUID: Date] = [:]
                 for id in space.today where !shown.contains(id) {
-                    guard let tab = tabs[id], now.timeIntervalSince(tab.lastActive) > limit else { continue }
+                    if let tab = tabs[id] { lastActiveFor[id] = effectiveLastActive(of: tab, in: space) }
+                }
+                for id in space.today where !shown.contains(id) {
+                    guard let tab = tabs[id], let active = lastActiveFor[id],
+                          now.timeIntervalSince(active) > limit,
+                          !splitHasActiveCapture(tab, in: space) else { continue }
                     guard let webView = tab.webView else {
                         archiveTab(tab, save: false)
                         continue
                     }
                     // Same protection as sleeping: a call or a stream in progress stays.
-                    if webView.cameraCaptureState == .active || webView.microphoneCaptureState == .active { continue }
                     webView.requestMediaPlaybackState { [weak self, weak tab] state in
                         guard let self, let tab, state != .playing,
                               let space = self.space(tab.spaceID), !self.shownTabs(in: space).contains(tab.id) else { return }

@@ -30,6 +30,16 @@ extension Array where Element == PinnedNode {
         }
     }
 
+    /// Tabs currently visible in the sidebar (omitting tabs inside closed folders).
+    var visibleTabIDs: [UUID] {
+        flatMap { node -> [UUID] in
+            switch node {
+            case .tab(let id): [id]
+            case .folder(let folder): folder.isOpen ? folder.children.visibleTabIDs : []
+            }
+        }
+    }
+
     var folders: [FolderEntry] { folders(depth: 0) }
 
     private func folders(depth: Int) -> [FolderEntry] {

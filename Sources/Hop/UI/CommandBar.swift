@@ -204,6 +204,21 @@ struct CommandBar: View {
 
     private var opensInSplit: Bool { mode.isSplit || (mode == .newTab && optionHeld && browser.selectedTab != nil) }
 
+    private func willSplit(_ item: CommandItem) -> Bool {
+        guard opensInSplit else { return false }
+        let replacing: UUID? = if case .split(let id) = mode { id } else { nil }
+        switch item.kind {
+        case .command:
+            return false
+        case .tab(let tab):
+            guard tab.spaceID == browser.currentSpaceID else { return false }
+            if replacing == nil, browser.visibleSplit?.tabs.contains(where: { $0 === tab }) == true { return false }
+            return true
+        default:
+            return true
+        }
+    }
+
     var body: some View {
         let items = CommandSearch.items(for: model, in: browser, mode: mode)
         GeometryReader { geometry in
@@ -267,7 +282,7 @@ struct CommandBar: View {
                             VStack(spacing: 2) {
                                 let selection = model.selection(in: items)
                                 ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                                    CommandRow(item: item, selected: index == selection, splitHint: opensInSplit)
+                                    CommandRow(item: item, selected: index == selection, splitHint: willSplit(item))
                                         .id(item.id)
                                         .onTapGesture { run(item, asSplit: opensInSplit) }
                                 }
@@ -332,8 +347,12 @@ struct CommandBar: View {
         case .tab(let tab):
             browser.commandBar = nil
             if effectiveMode.isSplit, tab.spaceID == browser.currentSpaceID, browser.selectedTab != nil {
-                let placement: SplitPlacement = replacing.map { .replace($0) } ?? .trailing
-                browser.openInSplit(tab, placement: placement, focusIncoming: true)
+                if replacing == nil, browser.visibleSplit?.tabs.contains(where: { $0 === tab }) == true {
+                    browser.focusPane(tab)
+                } else {
+                    let placement: SplitPlacement = replacing.map { .replace($0) } ?? .trailing
+                    browser.openInSplit(tab, placement: placement, focusIncoming: true)
+                }
             } else {
                 browser.select(tab)
             }
