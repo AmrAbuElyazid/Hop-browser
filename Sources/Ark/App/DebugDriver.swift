@@ -610,6 +610,8 @@ enum DebugDriver {
         out["parked"] = "\(all.filter { $0 is WKWebView && $0.isHidden && !String(describing: type(of: $0)).hasPrefix("WKInspector") }.count)"
         out["inspectorShown"] = "\(all.contains { String(describing: type(of: $0)).hasPrefix("WKInspector") && !$0.isHiddenOrHasHiddenAncestor })"
         out["sidebarWidth"] = "\(Int(browser.settings.sidebarWidth))"
+        // Whether the front browser knows its window, and it's the key one.
+        out["frontKnowsWindow"] = Browser.front.map { $0.window == nil ? "unknown" : ($0.window === NSApp.keyWindow ? "key" : "not key") } ?? "no browser"
         out["update"] = Updates.shared.state
         out["updateStatus"] = Updates.shared.statusLine()
         out["windows"] = "\(NSApp.windows.filter { $0.isVisible && $0.level == .normal && !($0 is NSPanel) && $0.contentView != nil }.count)"

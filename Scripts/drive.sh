@@ -47,7 +47,10 @@ json.dump(state, open(path, "w"), indent=1)
   port=$((20000 + RANDOM % 20000))
   python3 -m http.server "$port" --bind 127.0.0.1 --directory "$data" >/dev/null 2>&1 &
   server=$!
-  open -n -W --env ARK_DATA_DIR="$data" --env ARK_SCRIPT="$script" --env ARK_TEST_PORT="$port" \
+  # A script that starts "# background" is opened behind the app in front,
+  # as Sparkle reopens Hop after an update.
+  behind=(); [[ "$(head -1 "$script")" == "# background"* ]] && behind=(-g)
+  open -n -W ${behind[@]+"${behind[@]}"} --env ARK_DATA_DIR="$data" --env ARK_SCRIPT="$script" --env ARK_TEST_PORT="$port" \
     --stdout "$data/log.txt" --stderr "$data/log.txt" build/Hop.app &
   opener=$!
   for _ in $(seq 1 720); do kill -0 "$opener" 2>/dev/null || break; sleep 0.25; done

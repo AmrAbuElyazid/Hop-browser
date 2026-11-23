@@ -100,8 +100,11 @@ struct TakesKeyOnOpen: NSViewRepresentable {
     }
 }
 
-/// Tells whether this view's window is the one in front.
+/// Tells whether this view's window is the one in front, and which window
+/// it is as soon as it's in one: a window made key while Hop wasn't active
+/// (Sparkle reopening it, say) can take the keys without any notice.
 struct KeyWindowWatch: NSViewRepresentable {
+    var window: (NSWindow) -> Void = { _ in }
     let changed: (Bool) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -110,13 +113,16 @@ struct KeyWindowWatch: NSViewRepresentable {
         let view = WatchView()
         context.coordinator.view = view
         context.coordinator.changed = changed
+        context.coordinator.window = window
         let center = NotificationCenter.default
         let coordinator = context.coordinator
-        // A window already in front when this arrives (its content came a
-        // moment after it opened) has sent its notice already.
         view.arrived = { [weak coordinator] window in
-            guard window.isKeyWindow else { return }
-            DispatchQueue.main.async { coordinator?.changed(true) }
+            DispatchQueue.main.async {
+                coordinator?.window(window)
+                // A window already in front when this arrives (its content
+                // came a moment after it opened) has sent its notice already.
+                if window.isKeyWindow { coordinator?.changed(true) }
+            }
         }
         coordinator.observers = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification].map { name in
             center.addObserver(forName: name, object: nil, queue: .main) { [weak coordinator] note in
@@ -129,7 +135,10 @@ struct KeyWindowWatch: NSViewRepresentable {
         return view
     }
 
-    func updateNSView(_ view: NSView, context: Context) { context.coordinator.changed = changed }
+    func updateNSView(_ view: NSView, context: Context) {
+        context.coordinator.changed = changed
+        context.coordinator.window = window
+    }
 
     static func dismantleNSView(_ view: NSView, coordinator: Coordinator) {
         coordinator.observers.forEach(NotificationCenter.default.removeObserver)
@@ -138,6 +147,7 @@ struct KeyWindowWatch: NSViewRepresentable {
     final class Coordinator {
         weak var view: NSView?
         var changed: (Bool) -> Void = { _ in }
+        var window: (NSWindow) -> Void = { _ in }
         var observers: [NSObjectProtocol] = []
     }
 

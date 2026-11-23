@@ -51,18 +51,20 @@ struct Switcher: Equatable {
 enum SwitcherKeys {
     private static var monitor: Any?
 
-    static func install(_ browser: @escaping @MainActor () -> Browser?) {
+    static func install() {
         guard monitor == nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { event in
             let consumed = MainActor.assumeIsolated { () -> Bool in
-                guard let browser = browser() else { return false }
+                let browsers = Browser.windowed.allObjects
+                let open = browsers.first { $0.switcher != nil }
                 if event.type == .flagsChanged {
-                    if browser.switcher != nil, !event.modifierFlags.contains(.control) { browser.switcherCommit() }
+                    if let open, !event.modifierFlags.contains(.control) { open.switcherCommit() }
                     return false
                 }
-                // Only in the browser's own window: in Little Hop's, Settings
-                // or a sheet, ⌃Tab is theirs.
-                guard browser.switcher != nil || (browser.window != nil && browser.window === NSApp.keyWindow) else { return false }
+                // The browser of the window taking the keys (main or private).
+                // In Little Hop's, Settings or a sheet, ⌃Tab is theirs.
+                let window = event.window ?? NSApp.keyWindow
+                guard let browser = open ?? browsers.first(where: { window != nil && $0.window === window }) else { return false }
                 let flags = event.modifierFlags.intersection([.command, .control, .option])
                 if event.keyCode == 48, flags == .control {   // Tab
                     browser.switcherStep(backwards: event.modifierFlags.contains(.shift))

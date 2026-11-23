@@ -128,8 +128,12 @@ final class Browser {
     @ObservationIgnored var cookieImport: Task<Void, Never>?
     /// Opens Ark's other windows (Little Hop, private); its window sets it.
     @ObservationIgnored var openWindow: OpenWindowAction?
-    /// The window this browser shows in, once it has been in front.
-    @ObservationIgnored weak var window: NSWindow?
+    /// The window this browser shows in, from when it's shown.
+    @ObservationIgnored weak var window: NSWindow? {
+        didSet { if window != nil { Self.windowed.add(self) } }
+    }
+    /// Every browser in a window, for the keyboard to find the one in front.
+    nonisolated(unsafe) static let windowed = NSHashTable<Browser>.weakObjects()
     /// Links waiting for the private window opened for them, by its id.
     static var privateLinks: [UUID: URL] = [:]
 
@@ -337,7 +341,7 @@ final class Browser {
         Blocker.shared.compile()
         ReservedShortcuts.install()
         // ⌃Tab goes to the browser of the window in front.
-        if !isPrivate { SwitcherKeys.install { Browser.front } }
+        SwitcherKeys.install()
         if let tab = selectedTab {
             wake(tab)
             if let split = split(of: tab) { split.tabIDs.compactMap { tabs[$0] }.forEach(wake) }

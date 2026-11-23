@@ -1,0 +1,7 @@
+# background
+# Opened behind the app in front, as Sparkle reopens Hop after an update:
+# the window's browser knows its window before it ever takes the keys, so
+# ⌃Tab works once you click into it. In 0.2.1 it didn't, and ⌃Tab did nothing.
+wait 2
+expect keyWindow none
+expect frontKnowsWindow "not key"
