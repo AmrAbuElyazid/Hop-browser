@@ -444,10 +444,11 @@ extension Browser {
                 return await tell("This page is already in \(PageTranslation.name(of: to)).", over: webView)
             }
             guard tab.webView === webView, tab.translation == nil else { return }
-            tab.translation = PageTranslation.State(from: from, to: to)
+            let state = PageTranslation.State(from: from, to: to)
+            tab.translation = state
             #if DEBUG
-            if let fake = DebugDriver.fakeTranslation {
-                return await translate(tab, in: webView, run: tab.translation?.id ?? UUID()) { texts in fake(texts, to) }
+            if DebugDriver.fakeTranslation {
+                return await translate(tab, in: webView, run: state.id, with: PageTranslation.FakeTranslator(target: to))
             }
             #endif
             translatingTabID = tab.id
@@ -472,19 +473,19 @@ extension Browser {
             tab.translation = nil
             return await tell("Hop couldn’t translate this page.", detail: error.localizedDescription, over: webView)
         }
-        await translate(tab, in: webView, run: run) { try await PageTranslation.translate($0, with: session) }
+        await translate(tab, in: webView, run: run, with: PageTranslation.SystemTranslator(session: session))
     }
 
     /// Translates the page for one run: not one started since, after Show
     /// Original and Translate again, with another session.
     private func translate(_ tab: BrowserTab, in webView: WKWebView, run: UUID,
-                           with translator: ([String]) async throws -> [String]) async {
+                           with translator: any PageTranslator) async {
         let address = tab.url
         guard tab.translation?.id == run, tab.webView === webView else { return }
         do {
-            try await PageTranslation.run(in: webView, stillWanted: { [weak tab] in
+            try await PageTranslation.run(in: webView, run: run, stillWanted: { [weak tab] in
                 tab?.webView === webView && tab?.url == address && tab?.translation?.id == run
-            }, translate: translator)
+            }, translator: translator)
             if tab.webView === webView, tab.translation?.id == run { tab.translation?.finished = true }
         } catch {
             guard tab.translation?.id == run else { return }

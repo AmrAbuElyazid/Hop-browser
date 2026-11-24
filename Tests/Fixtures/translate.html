@@ -3,9 +3,17 @@
 <body>
 <h1>Bonjour le monde</h1>
 <p id="p">Ceci est une page en français, avec <a id="link" href="#suite">un lien</a> au milieu de la phrase. Nous parlons de la cuisine, des voyages et de la vie quotidienne à Paris.</p>
+<p id="mixed">Exécutez <code id="inline-code">npm test</code> pour continuer.</p>
+<p id="br-block">Première ligne<br>Deuxième ligne</p>
 <p>Les enfants jouent dans le jardin pendant que les parents préparent le dîner, et tout le monde attend le dessert avec impatience.</p>
 <code id="code">const bonjour = 1;</code>
 <p id="keep" translate="no">Hop</p>
 <input id="field" value="ne pas traduire">
 <div id="blank" style="height: 200px"></div>
+<script>
+document.getElementById('link').addEventListener('click', function (e) {
+  e.preventDefault();
+  document.body.dataset.clicked = '1';
+});
+</script>
 </body></html>

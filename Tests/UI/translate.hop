@@ -1,7 +1,7 @@
-# Translate Page: the page's language told from its text, each piece of
-# text translated in place (links, code and translate="no" as they were),
-# and Show Original putting it all back. Scripts use a stand-in translator:
-# macOS's languages may not be on this Mac.
+# Translate Page: the page's language told from its text, whole sentences
+# translated across inline links (keeping href, listeners, inline code and
+# translate="no" intact), and Show Original putting it all back. Scripts use
+# a stand-in translator: macOS's languages may not be on this Mac.
 activate
 call faketranslation
 call open "{web}/translate.html"
@@ -12,9 +12,18 @@ expect-has menu "Print… | Translate to English | View Page Source"
 menupick "Translate to English"
 waitfor translation "fr → en" 5
 expectjs "document.querySelector('h1').textContent" "EN:BONJOUR LE MONDE"
-expectjs "document.getElementById('link').textContent" "EN:UN LIEN"
+# Inline link is translated inside its sentence (no block prefix mid-sentence).
+expectjs "document.getElementById('link').textContent" "UN LIEN"
 expectjs "document.getElementById('link').getAttribute('href')" "#suite"
 expectjs "document.getElementById('p').textContent.indexOf('EN:CECI EST') === 0" "1"
+# Page-world click listener on the link survives translation untouched.
+clickjs "#link"
+expectjs "document.body.dataset.clicked" "1"
+# Inline <code> stays verbatim while the sentence around it translates.
+expectjs "document.getElementById('inline-code').textContent" "npm test"
+expectjs "document.getElementById('mixed').textContent" "EN:EXÉCUTEZ npm test POUR CONTINUER."
+# <br> splits into separate blocks.
+expectjs "document.getElementById('br-block').textContent" "EN:PREMIÈRE LIGNEEN:DEUXIÈME LIGNE"
 expectjs "document.getElementById('code').textContent" "const bonjour = 1;"
 expectjs "document.getElementById('keep').textContent" "Hop"
 expectjs "document.getElementById('field').value" "ne pas traduire"
@@ -26,6 +35,8 @@ expect-has menu "Print… | Show Original | View Page Source"
 menupick "Show Original"
 waitfor translation none 3
 expectjs "document.querySelector('h1').textContent" "Bonjour le monde"
+expectjs "document.getElementById('link').textContent" "un lien"
+expectjs "document.getElementById('mixed').textContent" "Exécutez npm test pour continuer."
 waitfor selected "Bonjour" 3
 
 # The command bar does it too, and loading another page ends it.

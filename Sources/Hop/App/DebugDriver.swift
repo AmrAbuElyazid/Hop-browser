@@ -74,9 +74,9 @@ enum DebugDriver {
     private static var saved: URL?
     /// The last PDF written for "Open in Preview" during a UI script.
     private static var previewedPDF: URL?
-    /// Set by `call faketranslation`: Translate Page uses this instead of
-    /// macOS's translation, whose languages may not be on this Mac.
-    static var fakeTranslation: (([String], Locale.Language) -> [String])?
+    /// Set by `call faketranslation`: Translate Page uses `PageTranslation.FakeTranslator`
+    /// instead of macOS's translation, whose languages may not be on this Mac.
+    static var fakeTranslation = false
 
     /// While a script runs, printing makes a PDF in its data folder instead
     /// of showing the print sheet (see Browser.printPage).
@@ -505,7 +505,7 @@ enum DebugDriver {
                 saved = file
             }
         case "faketranslation":
-            fakeTranslation = { texts, to in texts.map { (to.languageCode?.identifier ?? "?").uppercased() + ":" + $0.uppercased() } }
+            fakeTranslation = true
         case "cancelsheet":
             // Dismisses the sheet over the main window (the save panel runs out
             // of the app, so keys don't reach it).
