@@ -203,6 +203,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        tab?.translation = nil
         webView.reload()
     }
 

@@ -112,8 +112,10 @@ extension AllTests {
         }
 
         private final class LoadWaiter: NSObject, WKNavigationDelegate {
+            var expected: WKNavigation?
             var continuation: CheckedContinuation<Void, Never>?
             func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+                guard expected == nil || navigation === expected else { return }
                 continuation?.resume()
                 continuation = nil
             }
@@ -125,7 +127,7 @@ extension AllTests {
             webView.navigationDelegate = waiter
             await withCheckedContinuation { continuation in
                 waiter.continuation = continuation
-                webView.loadHTMLString(html, baseURL: URL(string: "https://example.test/"))
+                waiter.expected = webView.loadHTMLString(html, baseURL: URL(string: "https://example.test/"))
             }
             webView.navigationDelegate = nil
             return webView
@@ -188,6 +190,140 @@ extension AllTests {
             #expect(try await eval("document.getElementById('p').textContent") == "Ceci est un lien ici.")
             #expect(try await eval("document.getElementById('mixed').textContent") == "Lancez npm test vite.")
             #expect(try await eval("document.getElementById('edited').textContent") == "PageChanged")
+        }
+
+        @Test func liveTranslationBudgetAndTeardownWork() {
+            let translator = PageTranslation.FakeTranslator(target: Locale.Language(identifier: "en"))
+            let live = LiveTranslation(run: UUID(), translator: translator)
+            let t0 = Date(timeIntervalSinceReferenceDate: 1000)
+            #expect(live.availableBudget(now: t0) == LiveTranslation.maxBlocksPerMinute)
+            live.consumeBudget(150, now: t0)
+            #expect(live.availableBudget(now: t0.addingTimeInterval(30)) == 50)
+            live.consumeBudget(60, now: t0.addingTimeInterval(30))
+            #expect(live.availableBudget(now: t0.addingTimeInterval(31)) == 0)
+            // After 60 seconds, the first 150 expire while the later 60 remain.
+            #expect(live.availableBudget(now: t0.addingTimeInterval(61)) == 140)
+
+            let browser = Scratch.browser()
+            let tab = browser.newTab(URL(string: "https://example.test/"))
+            let state = PageTranslation.State(from: Locale.Language(identifier: "fr"), to: Locale.Language(identifier: "en"))
+            tab.translation = state
+            tab.liveTranslation = live
+            #expect(!live.isStopped)
+            // Clearing tab.translation is the single teardown point.
+            tab.translation = nil
+            #expect(live.isStopped)
+            #expect(tab.liveTranslation == nil)
+        }
+
+        @Test func dynamicDOMTranslationObservesMutationsGuardsLoopsDefersWhenHiddenAndHealsStaleRuns() async throws {
+            let browser = Scratch.browser()
+            let tab = browser.newTab(nil)
+            let webView = try #require(tab.webView)
+            let html = """
+                <!doctype html><html lang="fr"><head><title>Bonjour</title></head><body>
+                <p id="intro">Bonjour le monde</p>
+                <p id="clock">Une minute</p>
+                <p id="stubborn">Rester en français</p>
+                <div id="feed"></div>
+                <script>
+                document.body.dataset.pageSeesHandler = String(!!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.hopTranslate));
+                document.addEventListener('test-add-late', function (e) {
+                  var p = document.createElement('p');
+                  p.id = document.body.dataset.nextId;
+                  p.innerHTML = document.body.dataset.nextHtml;
+                  document.getElementById('feed').appendChild(p);
+                });
+                document.addEventListener('test-update-clock', function () {
+                  document.getElementById('clock').firstChild.nodeValue = document.body.dataset.nextClock;
+                });
+                var stubborn = document.getElementById('stubborn');
+                new MutationObserver(function () {
+                  if (stubborn.firstChild && stubborn.firstChild.nodeValue !== 'Rester en français') {
+                    stubborn.firstChild.nodeValue = 'Rester en français';
+                  }
+                }).observe(stubborn, { characterData: true, childList: true, subtree: true });
+                </script>
+                </body></html>
+                """
+            let waiter = LoadWaiter()
+            let previousDelegate = webView.navigationDelegate
+            webView.navigationDelegate = waiter
+            await withCheckedContinuation { continuation in
+                waiter.continuation = continuation
+                waiter.expected = webView.loadHTMLString(html, baseURL: URL(string: "https://example.test/"))
+            }
+            webView.navigationDelegate = previousDelegate
+
+            func eval(_ expr: String) async throws -> String {
+                let value = try await webView.callAsyncJavaScript("return String(\(expr))", contentWorld: .defaultClient)
+                return value as? String ?? ""
+            }
+            func addLate(id: String, html: String) async throws {
+                _ = try await webView.callAsyncJavaScript(
+                    "document.body.dataset.nextId = id; document.body.dataset.nextHtml = html; document.dispatchEvent(new Event('test-add-late'));",
+                    arguments: ["id": id, "html": html],
+                    contentWorld: .defaultClient
+                )
+            }
+            func updateClock(_ text: String) async throws {
+                _ = try await webView.callAsyncJavaScript(
+                    "document.body.dataset.nextClock = text; document.dispatchEvent(new Event('test-update-clock'));",
+                    arguments: ["text": text],
+                    contentWorld: .defaultClient
+                )
+            }
+            func waitUntil(_ timeout: Duration = .seconds(3), _ check: () async throws -> Bool) async throws -> Bool {
+                let deadline = ContinuousClock.now + timeout
+                while ContinuousClock.now < deadline {
+                    if try await check() { return true }
+                    try await Task.sleep(for: .milliseconds(50))
+                }
+                return try await check()
+            }
+
+            // Handler is registered in .defaultClient only; the page world cannot see it.
+            #expect(try await eval("document.body.dataset.pageSeesHandler") == "false")
+
+            let state = PageTranslation.State(from: Locale.Language(identifier: "fr"), to: Locale.Language(identifier: "en"))
+            tab.translation = state
+            browser.startLiveTranslation(for: tab, in: webView, run: state.id,
+                                         translator: PageTranslation.FakeTranslator(target: state.to), session: nil)
+            #expect(try await waitUntil { tab.translation?.finished == true })
+            #expect(try await eval("document.getElementById('intro').textContent") == "EN:BONJOUR LE MONDE")
+
+            // Dynamic childList insertion with inline link + characterData update.
+            try await addLate(id: "late", html: "Nouveau <a id=\"late-link\" href=\"#n\">lien</a> ici")
+            try await updateClock("Deux minutes")
+            #expect(try await waitUntil { try await eval("document.getElementById('late').textContent") == "EN:NOUVEAU LIEN ICI" })
+            #expect(try await eval("document.getElementById('late-link').textContent") == "LIEN")
+            #expect(try await eval("document.getElementById('clock').textContent") == "EN:DEUX MINUTES")
+
+            // Stubborn node hits the 3-in-10s loop guard and stays French without looping.
+            try await Task.sleep(for: .milliseconds(1400))
+            #expect(try await eval("document.getElementById('stubborn').textContent") == "Rester en français")
+
+            // Hidden tab defers dynamic translation until selected again.
+            let other = browser.newTab(URL(string: "about:blank"))
+            #expect(browser.selectedTab === other)
+            try await addLate(id: "hidden-late", html: "Texte caché")
+            try await Task.sleep(for: .milliseconds(550))
+            #expect(tab.liveTranslation?.hasPendingChanges == true)
+            #expect(try await eval("document.getElementById('hidden-late').textContent") == "Texte caché")
+            browser.select(tab)
+            #expect(try await waitUntil { try await eval("document.getElementById('hidden-late').textContent") == "EN:TEXTE CACHÉ" })
+
+            // Stale run notification (as on bfcache restore) self-heals by restoring the page.
+            tab.translation = nil
+            browser.translationObservedChanges(run: state.id.uuidString, in: webView)
+            #expect(try await waitUntil { try await eval("document.getElementById('intro').textContent") == "Bonjour le monde" })
+            #expect(try await eval("document.getElementById('late').textContent") == "Nouveau lien ici")
+            #expect(try await eval("document.getElementById('clock').textContent") == "Deux minutes")
+
+            // After restore, further DOM additions stay untranslated.
+            try await addLate(id: "after-restore", html: "Reste français")
+            try await Task.sleep(for: .milliseconds(450))
+            #expect(try await eval("document.getElementById('after-restore').textContent") == "Reste français")
         }
     }
 }

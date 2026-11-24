@@ -6,8 +6,10 @@ enum WebFactory {
     /// included, so the blocker can be on for one and off for another.
     static func makeContentController(browser: Browser) -> WKUserContentController {
         let controller = WKUserContentController()
-        // Sign-in forms (see Forms), heard only in Hop's own world.
+        // Sign-in forms (see Forms) and dynamic translation observer (see PageTranslation),
+        // heard only in Hop's own world.
         controller.add(FormsHandler(browser: browser), contentWorld: .defaultClient, name: Forms.handlerName)
+        controller.add(TranslationHandler(browser: browser), contentWorld: .defaultClient, name: PageTranslation.handlerName)
         standardScripts.forEach(controller.addUserScript)
         // Passkeys' handler, when Hop is signed for them (see Passkeys); their scripts are standard.
         Passkeys.install(in: controller)

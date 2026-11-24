@@ -1,7 +1,9 @@
 # Translate Page: the page's language told from its text, whole sentences
 # translated across inline links (keeping href, listeners, inline code and
-# translate="no" intact), and Show Original putting it all back. Scripts use
-# a stand-in translator: macOS's languages may not be on this Mac.
+# translate="no" intact), text added or updated later translated automatically
+# (with loop guards against self-resetting nodes), and Show Original putting it
+# all back. Scripts use a stand-in translator: macOS's languages may not be on
+# this Mac.
 activate
 call faketranslation
 call open "{web}/translate.html"
@@ -29,7 +31,15 @@ expectjs "document.getElementById('keep').textContent" "Hop"
 expectjs "document.getElementById('field').value" "ne pas traduire"
 waitfor selected "EN:BONJOUR" 3
 
-# Show Original, from the same menu.
+# Dynamic content inserted later, characterData updates, and the loop guard on #stubborn.
+expectjs "document.body.dataset.pageSeesHandler" "false"
+js "document.dispatchEvent(new Event('test-add-late')); document.dispatchEvent(new Event('test-update-clock'));"
+wait 1.8
+expectjs "document.getElementById('late').textContent" "EN:UN NOUVEAU PARAGRAPHE"
+expectjs "document.getElementById('clock').textContent" "EN:DEUX MINUTES"
+expectjs "document.getElementById('stubborn').textContent" "Rester en français"
+
+# Show Original puts everything back (including late content) and stops observing.
 rightclickjs "#blank"
 expect-has menu "Print… | Show Original | View Page Source"
 menupick "Show Original"
@@ -37,7 +47,12 @@ waitfor translation none 3
 expectjs "document.querySelector('h1').textContent" "Bonjour le monde"
 expectjs "document.getElementById('link').textContent" "un lien"
 expectjs "document.getElementById('mixed').textContent" "Exécutez npm test pour continuer."
+expectjs "document.getElementById('late').textContent" "Un nouveau paragraphe"
+expectjs "document.getElementById('clock').textContent" "Deux minutes"
 waitfor selected "Bonjour" 3
+js "document.dispatchEvent(new Event('test-add-late'))"
+wait 0.7
+expectjs "document.getElementById('late-2').textContent" "Un nouveau paragraphe"
 
 # The command bar does it too, and loading another page ends it.
 key cmd+t

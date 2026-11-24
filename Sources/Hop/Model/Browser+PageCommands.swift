@@ -448,9 +448,19 @@ extension Browser {
             tab.translation = state
             #if DEBUG
             if DebugDriver.fakeTranslation {
-                return await translate(tab, in: webView, run: state.id, with: PageTranslation.FakeTranslator(target: to))
+                startLiveTranslation(for: tab, in: webView, run: state.id,
+                                     translator: PageTranslation.FakeTranslator(target: to), session: nil)
+                return
             }
             #endif
+            if await LanguageAvailability().status(from: from, to: to) == .installed {
+                guard tab.webView === webView, tab.translation?.id == state.id else { return }
+                let owned = TranslationSession(installedSource: from, target: to)
+                startLiveTranslation(for: tab, in: webView, run: state.id,
+                                     translator: PageTranslation.SystemTranslator(session: owned), session: owned)
+                return
+            }
+            guard tab.webView === webView, tab.translation?.id == state.id else { return }
             translatingTabID = tab.id
             // A request like the last one runs again only once invalidated.
             if translationRequest?.source == from, translationRequest?.target == to {
@@ -461,10 +471,13 @@ extension Browser {
         }
     }
 
-    /// The session macOS hands over for the last request: it asks to
-    /// download the languages first if they aren't on this Mac yet.
+    /// SwiftUI's `.translationTask` session is used only for download consent
+    /// (`prepareTranslation`); once the pair is installed, Hop owns an independent
+    /// `TranslationSession(installedSource:target:)` so dynamic updates outlive the view task.
     func runTranslation(_ session: TranslationSession) async {
-        guard let id = translatingTabID, let tab = readerTab(id), let webView = tab.webView, let run = tab.translation?.id else { return }
+        guard let id = translatingTabID, let tab = readerTab(id), let webView = tab.webView,
+              let state = tab.translation else { return }
+        let run = state.id
         translatingTabID = nil
         do {
             try await session.prepareTranslation()
@@ -473,25 +486,120 @@ extension Browser {
             tab.translation = nil
             return await tell("Hop couldn’t translate this page.", detail: error.localizedDescription, over: webView)
         }
-        await translate(tab, in: webView, run: run, with: PageTranslation.SystemTranslator(session: session))
+        guard tab.webView === webView, tab.translation?.id == run else { return }
+        let source = session.sourceLanguage ?? state.from
+        let target = session.targetLanguage ?? state.to
+        let owned = TranslationSession(installedSource: source, target: target)
+        startLiveTranslation(for: tab, in: webView, run: run,
+                             translator: PageTranslation.SystemTranslator(session: owned), session: owned)
     }
 
-    /// Translates the page for one run: not one started since, after Show
-    /// Original and Translate again, with another session.
-    private func translate(_ tab: BrowserTab, in webView: WKWebView, run: UUID,
-                           with translator: any PageTranslator) async {
-        let address = tab.url
-        guard tab.translation?.id == run, tab.webView === webView else { return }
-        do {
-            try await PageTranslation.run(in: webView, run: run, stillWanted: { [weak tab] in
-                tab?.webView === webView && tab?.url == address && tab?.translation?.id == run
-            }, translator: translator)
-            if tab.webView === webView, tab.translation?.id == run { tab.translation?.finished = true }
-        } catch {
-            guard tab.translation?.id == run else { return }
-            tab.translation = nil
-            await PageTranslation.restore(webView)
-            await tell("Hop couldn’t translate this page.", detail: error.localizedDescription, over: webView)
+    /// Starts the initial page pass and keeps `live` attached to `tab` so the
+    /// client-world `MutationObserver` can translate dynamically inserted text.
+    func startLiveTranslation(for tab: BrowserTab, in webView: WKWebView, run: UUID,
+                              translator: any PageTranslator, session: TranslationSession?) {
+        guard tab.translation?.id == run, tab.webView === webView else {
+            session?.cancel()
+            return
+        }
+        let live = LiveTranslation(run: run, translator: translator, session: session)
+        tab.liveTranslation = live
+        live.initialTask = Task { [weak self, weak tab, weak webView, weak live] in
+            guard let self, let tab, let webView, let live else { return }
+            do {
+                try await PageTranslation.run(in: webView, run: run, stillWanted: { [weak tab, weak webView] in
+                    !Task.isCancelled && tab?.webView === webView && tab?.translation?.id == run
+                }, translator: translator)
+                guard !live.isStopped, tab.webView === webView, tab.translation?.id == run else { return }
+                tab.translation?.finished = true
+                live.initialDone = true
+                live.initialTask = nil
+                if live.hasPendingChanges, self.isTranslationVisible(tab) {
+                    self.drainPendingTranslations(for: tab, in: webView, live: live)
+                }
+            } catch {
+                guard !live.isStopped, tab.translation?.id == run else { return }
+                if error is CancellationError { return }
+                if case TranslationError.alreadyCancelled = error { return }
+                tab.translation = nil
+                await PageTranslation.restore(webView)
+                await self.tell("Hop couldn’t translate this page.", detail: error.localizedDescription, over: webView)
+            }
+        }
+    }
+
+    /// Called by `TranslationHandler` when a page's client-world `MutationObserver`
+    /// has debounced DOM changes. A stale run (e.g. a translated page returning from
+    /// WebKit's back/forward cache) self-heals by restoring the page.
+    func translationObservedChanges(run: String, in webView: WKWebView) {
+        guard let tab = allPages.first(where: { $0.webView === webView }),
+              let live = tab.liveTranslation,
+              tab.translation?.id == live.run,
+              live.run.uuidString == run else {
+            Task { await PageTranslation.restore(webView) }
+            return
+        }
+        guard isTranslationVisible(tab) else {
+            live.hasPendingChanges = true
+            return
+        }
+        guard live.initialDone, live.drainTask == nil else {
+            live.hasPendingChanges = true
+            return
+        }
+        drainPendingTranslations(for: tab, in: webView, live: live)
+    }
+
+    /// Flushes any dynamic-DOM translations that arrived while these tabs were off-screen.
+    func flushPendingTranslations(for tabIDs: Set<UUID>) {
+        for id in tabIDs {
+            guard let tab = readerTab(id),
+                  let webView = tab.webView,
+                  let live = tab.liveTranslation,
+                  live.hasPendingChanges,
+                  live.initialDone,
+                  live.drainTask == nil,
+                  tab.translation?.id == live.run,
+                  isTranslationVisible(tab) else { continue }
+            drainPendingTranslations(for: tab, in: webView, live: live)
+        }
+    }
+
+    private func isTranslationVisible(_ tab: BrowserTab) -> Bool {
+        if isShowing(tab) || peek === tab { return true }
+        return littleTabs.values.contains(where: { $0 === tab && ($0.webView?.window?.isVisible ?? true) })
+    }
+
+    private func drainPendingTranslations(for tab: BrowserTab, in webView: WKWebView, live: LiveTranslation) {
+        let run = live.run
+        live.drainTask = Task { [weak self, weak tab, weak webView, weak live] in
+            defer { live?.drainTask = nil }
+            while let self, let tab, let webView, let live,
+                  !Task.isCancelled, !live.isStopped,
+                  tab.webView === webView, tab.translation?.id == run {
+                live.hasPendingChanges = false
+                guard self.isTranslationVisible(tab) else {
+                    live.hasPendingChanges = true
+                    return
+                }
+                let budget = live.availableBudget()
+                guard budget > 0 else { return }
+                do {
+                    let blocks = try await PageTranslation.pendingBlocks(in: webView, run: run)
+                    guard !blocks.isEmpty else {
+                        if live.hasPendingChanges { continue }
+                        return
+                    }
+                    let capped = Array(blocks.prefix(budget))
+                    live.consumeBudget(capped.count)
+                    try await PageTranslation.translateAndApply(capped, in: webView, run: run, stillWanted: { [weak tab, weak webView] in
+                        !Task.isCancelled && tab?.webView === webView && tab?.translation?.id == run
+                    }, translator: live.translator)
+                } catch {
+                    return
+                }
+                if !live.hasPendingChanges { return }
+            }
         }
     }
 

@@ -475,6 +475,7 @@ final class Browser {
             screenChanged(from: before, to: after, focusedLeaving: focusedBefore)
             findVisible = false
         }
+        flushPendingTranslations(for: after)
         scheduleSave()
     }
 
@@ -879,7 +880,9 @@ final class Browser {
                 }
             }
         }
-        screenChanged(from: before, to: shownTabs(in: space), focusedLeaving: focusedBefore)
+        let shown = shownTabs(in: space)
+        screenChanged(from: before, to: shown, focusedLeaving: focusedBefore)
+        flushPendingTranslations(for: shown)
         scheduleSave()
     }
 

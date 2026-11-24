@@ -29,6 +29,68 @@ protocol PageTranslator {
     func translate(_ blocks: [PageTranslation.Block]) async throws -> [[String]]
 }
 
+/// Owns the active translation session, tasks and rate budget for one translated tab.
+/// Stopped automatically whenever `BrowserTab.translation` is cleared or replaced.
+final class LiveTranslation {
+    /// Per-tab ceiling for dynamically mutated blocks in any rolling 60-second window.
+    static let maxBlocksPerMinute = 200
+
+    let run: UUID
+    let translator: any PageTranslator
+    private let session: TranslationSession?
+    var initialTask: Task<Void, Never>?
+    var drainTask: Task<Void, Never>?
+    var initialDone = false
+    /// Set when DOM changes arrive while the initial pass is running, a drain is active, or the tab is off-screen.
+    var hasPendingChanges = false
+    private var recentBlockTimes: [Date] = []
+    private(set) var isStopped = false
+
+    init(run: UUID, translator: any PageTranslator, session: TranslationSession? = nil) {
+        self.run = run
+        self.translator = translator
+        self.session = session
+    }
+
+    /// How many more dynamic blocks this tab may translate right now.
+    func availableBudget(now: Date = .now) -> Int {
+        let cutoff = now.addingTimeInterval(-60)
+        recentBlockTimes.removeAll { $0 < cutoff }
+        return max(0, Self.maxBlocksPerMinute - recentBlockTimes.count)
+    }
+
+    func consumeBudget(_ count: Int, now: Date = .now) {
+        guard count > 0 else { return }
+        recentBlockTimes.append(contentsOf: repeatElement(now, count: count))
+    }
+
+    func stop() {
+        guard !isStopped else { return }
+        isStopped = true
+        initialTask?.cancel()
+        initialTask = nil
+        drainTask?.cancel()
+        drainTask = nil
+        session?.cancel()
+    }
+}
+
+/// Receives dynamic-DOM mutation notifications from `PageTranslation`'s client-world
+/// `MutationObserver`. Registered only in `.defaultClient` so pages never see it.
+final class TranslationHandler: NSObject, WKScriptMessageHandler {
+    weak var browser: Browser?
+
+    init(browser: Browser) { self.browser = browser }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame,
+              let webView = message.webView,
+              let body = message.body as? [String: Any],
+              let run = body["run"] as? String else { return }
+        browser?.translationObservedChanges(run: run, in: webView)
+    }
+}
+
 /// Translate Page, with macOS's own translation, as in Safari: on this Mac,
 /// nothing sent anywhere.
 ///
@@ -37,11 +99,15 @@ protocol PageTranslator {
 /// sentences across inline links and styling (macOS 26.4+ attributed-string
 /// translation) so word context is preserved while DOM elements, attributes,
 /// links and event listeners stay untouched. Inline code and `translate="no"`
-/// spans provide sentence context while coming back verbatim. Show Original
-/// puts back what was there without clobbering text the page changed since.
+/// spans provide sentence context while coming back verbatim. A client-world
+/// `MutationObserver` keeps translating text the page adds or updates later
+/// (with loop guards and per-tab rate limits). Show Original puts back what
+/// was there without clobbering text the page changed since.
 ///
-/// The scripts run in Hop's own world: the page never sees them.
+/// The scripts and handler run in Hop's own world: the page never sees them.
 enum PageTranslation {
+    static let handlerName = "hopTranslate"
+
     /// A tab's translation: from, to, and whether the initial pass has gone through.
     struct State: Equatable {
         var from: Locale.Language
@@ -73,7 +139,8 @@ enum PageTranslation {
     static let batchBlocks = 25
     static let batchSegments = 60
 
-    /// Shared client-world helper definitions for collecting blocks from a subtree.
+    /// Shared client-world helper definitions for collecting blocks, observing DOM
+    /// changes and restoring originals.
     static let sharedJS = """
         var HARD_SKIP = /^(SCRIPT|STYLE|NOSCRIPT|TEXTAREA|PRE|TEMPLATE|IFRAME|OBJECT|CANVAS|SVG|MATH|SELECT|OPTION)$/i;
         var INLINE_SKIP = /^(CODE|KBD|SAMP|VAR)$/i;
@@ -105,21 +172,47 @@ enum PageTranslation {
           }
           return false;
         }
-        function collectFrom(roots, state, useOriginals) {
+        function inAnySkip(el) {
+          for (var e = el; e && e !== document.documentElement; e = e.parentElement) {
+            if (isHardSkip(e) || isSkipZone(e)) return true;
+          }
+          return false;
+        }
+        function isFrozenNode(node, state) {
+          if (!state.frozen) return false;
+          if (state.frozen.has(node)) return true;
+          for (var e = node.parentElement; e && e !== document.documentElement; e = e.parentElement) {
+            if (state.frozen.has(e)) return true;
+          }
+          return false;
+        }
+        function pruneDeadBlocks(state) {
+          if (state.blocks.size <= 500) return;
+          state.blocks.forEach(function (block, id) {
+            var el = block.el && block.el.deref();
+            if (!el || !el.isConnected) state.blocks.delete(id);
+          });
+        }
+        function collectFrom(roots, state, useOriginals, onlyUntranslated) {
           var collected = [];
           function emit(container, buf) {
             if (!buf.length) return;
             var hasTranslatable = false;
+            var needsWork = !onlyUntranslated;
             for (var i = 0; i < buf.length; i++) {
-              if (!buf[i].skip) { hasTranslatable = true; break; }
+              if (!buf[i].skip) {
+                hasTranslatable = true;
+                if (onlyUntranslated && buf[i].needsWork) needsWork = true;
+              }
             }
-            if (!hasTranslatable) return;
+            if (!hasTranslatable || !needsWork) return;
+            pruneDeadBlocks(state);
             var id = state.nextBlockId++;
             var nodes = [], segments = [];
             for (var j = 0; j < buf.length; j++) {
               var s = buf[j];
               nodes.push(new WeakRef(s.node));
-              if (!state.originals.has(s.node)) state.originals.set(s.node, s.raw);
+              if (!state.originals.has(s.node) || s.refreshOriginal) state.originals.set(s.node, s.raw);
               segments.push({ text: s.text, skip: s.skip, spaceBefore: s.spaceBefore });
             }
             state.blocks.set(id, { el: new WeakRef(container), nodes: nodes });
@@ -128,6 +221,7 @@ enum PageTranslation {
           function walkContainer(container) {
             if (!container || !container.isConnected || isHardSkip(container)) return;
             if (!isInline(container) && isSkipZone(container)) return;
+            if (state.frozen && state.frozen.has(container)) return;
             var buf = [];
             var hadSpace = false;
             function flush() {
@@ -136,17 +230,35 @@ enum PageTranslation {
             }
             function visit(node, inSkip) {
               if (node.nodeType === 3) {
-                var val = useOriginals && state.originals.has(node) ? state.originals.get(node) : node.nodeValue;
-                if (!val) return;
+                var currentVal = node.nodeValue;
+                if (!currentVal) return;
+                var appliedVal = state.applied.get(node);
+                var stillApplied = appliedVal !== undefined && currentVal === appliedVal;
+                var val = currentVal;
+                var refreshOriginal = false;
+                if (useOriginals && stillApplied && state.originals.has(node)) {
+                  val = state.originals.get(node);
+                } else if (appliedVal !== undefined && !stillApplied) {
+                  // Page changed this node since our last apply: adopt the page's new text as original.
+                  state.applied.delete(node);
+                  refreshOriginal = true;
+                }
                 if (!/\\S/.test(val)) {
                   if (buf.length) hadSpace = true;
                   return;
                 }
+                var frozen = isFrozenNode(node, state);
                 var lead = val.match(/^\\s*/)[0];
                 var trail = val.match(/\\s*$/)[0];
                 var trimmed = val.slice(lead.length, val.length - trail.length);
                 var spaceBefore = buf.length > 0 && (hadSpace || lead.length > 0 || buf[buf.length - 1].trail.length > 0);
-                buf.push({ node: node, raw: val, text: trimmed, lead: lead, trail: trail, skip: inSkip, spaceBefore: spaceBefore });
+                var skip = inSkip || frozen;
+                buf.push({
+                  node: node, raw: val, text: trimmed, lead: lead, trail: trail,
+                  skip: skip, spaceBefore: spaceBefore,
+                  needsWork: !skip && !stillApplied,
+                  refreshOriginal: refreshOriginal
+                });
                 hadSpace = false;
                 return;
               }
@@ -154,7 +266,7 @@ enum PageTranslation {
               if (isHardSkip(node)) { flush(); return; }
               if (node.tagName === 'BR' || node.tagName === 'HR') { flush(); return; }
               var inline = isInline(node);
-              var skipHere = inSkip || isSkipZone(node);
+              var skipHere = inSkip || isSkipZone(node) || (state.frozen && state.frozen.has(node));
               if (!inline) {
                 flush();
                 if (!skipHere) walkContainer(node);
@@ -205,7 +317,8 @@ enum PageTranslation {
         """
 
     /// Collects the page's translatable text grouped into block-level sentences,
-    /// viewport-first. Any prior translation is restored first so originals always go.
+    /// viewport-first, and installs the client-world `MutationObserver` to watch
+    /// text added or changed later.
     static let collect = sharedJS + """
         if (window.hopTranslation) {
           restoreState(window.hopTranslation);
@@ -217,16 +330,116 @@ enum PageTranslation {
           blocks: new Map(),
           originals: new WeakMap(),
           applied: new WeakMap(),
+          dirty: new Set(),
+          retranslateTimes: new WeakMap(),
+          frozen: new WeakSet(),
           title: document.title,
           appliedTitle: null,
           observer: null,
           debounceTimer: null,
           maxTimer: null
         };
+        function bumpRetranslate(target, now) {
+          var times = (state.retranslateTimes.get(target) || []).filter(function (t) { return now - t < 10000; });
+          times.push(now);
+          state.retranslateTimes.set(target, times);
+          if (times.length > 3) {
+            state.frozen.add(target);
+            return false;
+          }
+          return true;
+        }
+        function notifyNow() {
+          if (state.debounceTimer) { clearTimeout(state.debounceTimer); state.debounceTimer = null; }
+          if (state.maxTimer) { clearTimeout(state.maxTimer); state.maxTimer = null; }
+          if (window.hopTranslation !== state || state.dirty.size === 0) return;
+          try { window.webkit.messageHandlers.hopTranslate.postMessage({ run: state.run }); } catch (e) {}
+        }
+        function scheduleNotify() {
+          if (window.hopTranslation !== state) return;
+          if (state.debounceTimer) clearTimeout(state.debounceTimer);
+          state.debounceTimer = setTimeout(notifyNow, 300);
+          if (!state.maxTimer) state.maxTimer = setTimeout(notifyNow, 1500);
+        }
         var root = document.body || document.documentElement;
-        var blocks = root ? collectFrom([root], state, false) : [];
+        var blocks = root ? collectFrom([root], state, false, false) : [];
+        if (root && typeof MutationObserver !== 'undefined') {
+          var observer = new MutationObserver(function (records) {
+            if (window.hopTranslation !== state) return;
+            var changed = false;
+            var now = Date.now();
+            function markNode(n) {
+              if (!n || !n.isConnected || isFrozenNode(n, state)) return;
+              if (n.nodeType === 3) {
+                if (!/\\S/.test(n.nodeValue)) return;
+                var applied = state.applied.get(n);
+                if (applied !== undefined && n.nodeValue === applied) return;
+                if (applied !== undefined) {
+                  state.applied.delete(n);
+                  state.originals.set(n, n.nodeValue);
+                  if (!bumpRetranslate(n, now)) return;
+                }
+                var p = n.parentElement;
+                if (!p || inAnySkip(p)) return;
+                state.dirty.add(nearestBlock(p));
+                changed = true;
+                return;
+              }
+              if (n.nodeType === 1) {
+                if (inHardOrBlockSkip(n)) return;
+                if (isInline(n)) {
+                  if (inAnySkip(n)) return;
+                  state.dirty.add(nearestBlock(n));
+                } else {
+                  state.dirty.add(n);
+                }
+                changed = true;
+              }
+            }
+            for (var i = 0; i < records.length; i++) {
+              var rec = records[i];
+              if (rec.type === 'characterData') {
+                markNode(rec.target);
+              } else if (rec.type === 'childList') {
+                if (!rec.addedNodes.length) continue;
+                var replacedTranslated = false;
+                for (var r = 0; r < rec.removedNodes.length; r++) {
+                  var rem = rec.removedNodes[r];
+                  if (rem.nodeType === 3 && state.applied.has(rem)) { replacedTranslated = true; break; }
+                }
+                if (replacedTranslated && rec.target && rec.target.nodeType === 1) {
+                  if (!bumpRetranslate(rec.target, now)) continue;
+                }
+                for (var j = 0; j < rec.addedNodes.length; j++) markNode(rec.addedNodes[j]);
+              }
+            }
+            if (changed) scheduleNotify();
+          });
+          observer.observe(root, { childList: true, subtree: true, characterData: true });
+          state.observer = observer;
+        }
         window.hopTranslation = state;
         return { title: document.title, blocks: blocks };
+        """
+
+    /// Drains dirty containers recorded by the `MutationObserver`, collecting whole
+    /// blocks from their originals whenever at least one translatable node in the
+    /// block is new or changed by the page.
+    static let collectPending = sharedJS + """
+        var state = window.hopTranslation;
+        if (!state || state.run !== run) return null;
+        if (!state.dirty || state.dirty.size === 0) return [];
+        var rawRoots = Array.from(state.dirty).filter(function (el) { return el && el.isConnected; });
+        state.dirty.clear();
+        if (!rawRoots.length) return [];
+        var rootSet = new Set(rawRoots);
+        var roots = rawRoots.filter(function (el) {
+          for (var p = el.parentElement; p; p = p.parentElement) {
+            if (rootSet.has(p)) return false;
+          }
+          return true;
+        });
+        return collectFrom(roots, state, true, true);
         """
 
     /// Puts translated block segments in place, preserving each text node's
@@ -248,6 +461,7 @@ enum PageTranslation {
               var ref = block.nodes[offset + k];
               var node = ref && ref.deref();
               if (!node || !node.isConnected) continue;
+              if (state.frozen && state.frozen.has(node)) continue;
               var original = state.originals.get(node);
               if (typeof original !== 'string') continue;
               // If the page modified this node while translation was in flight, keep the page's text.
@@ -469,6 +683,13 @@ enum PageTranslation {
                                                       contentWorld: .defaultClient)
         }
         try await translateAndApply(blocks, in: webView, run: run, stillWanted: stillWanted, translator: translator)
+    }
+
+    /// Pulls any dirty blocks queued by the `MutationObserver` for `run`.
+    static func pendingBlocks(in webView: WKWebView, run: UUID) async throws -> [Block] {
+        let raw = try await webView.callAsyncJavaScript(collectPending, arguments: ["run": run.uuidString],
+                                                        contentWorld: .defaultClient)
+        return split(parseBlocks(raw))
     }
 
     /// Translates a list of blocks in streaming batches and applies each batch to `webView`.

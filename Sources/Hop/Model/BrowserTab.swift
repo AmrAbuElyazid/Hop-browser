@@ -18,7 +18,17 @@ final class BrowserTab: Identifiable {
     /// The page looks like an article Reader can show.
     var readerAvailable = false
     /// The page is translated, or being translated (see PageTranslation).
-    var translation: PageTranslation.State?
+    /// Clearing or replacing it is the single teardown point for `liveTranslation`.
+    var translation: PageTranslation.State? {
+        didSet {
+            if translation == nil || translation?.id != oldValue?.id {
+                liveTranslation?.stop()
+                liveTranslation = nil
+            }
+        }
+    }
+    /// Active session, tasks and dynamic-DOM budget for the current translation run.
+    @ObservationIgnored var liveTranslation: LiveTranslation?
     /// The page is a PDF, shown by WebKit's viewer: its file name.
     var pdfName: String?
     /// All of the PDF has arrived (until then WebKit has only part of it).
