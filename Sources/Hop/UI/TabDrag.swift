@@ -39,6 +39,15 @@ final class TabDragSession {
             case .folder, .split: nil
             }
         }
+
+        /// What moves if dropped onto another space's dot.
+        var spaceMoveItem: SpaceMoveItem {
+            switch self {
+            case .tab(let id), .favorite(let id), .pane(let id): .tab(id)
+            case .folder(let id): .folder(id)
+            case .split(let id): .split(id)
+            }
+        }
     }
 
     /// What letting go would do, drawn over the content.
@@ -65,9 +74,11 @@ final class TabDragSession {
     var preview: Preview?
     /// Over the content, where a split target is (or isn't) found.
     var target: SplitDropTarget?
+    /// Over another space's dot in the bottom bar.
+    var spaceTarget: UUID?
     var ghost: Ghost = .none
-    /// The drag would land somewhere (a slot in the sidebar, a split): the
-    /// ghost shows at full strength.
+    /// The drag would land somewhere (a slot in the sidebar, a split, a space):
+    /// the ghost shows at full strength.
     var willLand = true
     /// Carried out of a peeking sidebar: it slides away but stays, so the
     /// drag that started in it goes on.
@@ -79,6 +90,11 @@ final class TabDragSession {
     @ObservationIgnored var contentFrame: CGRect = .zero
     @ObservationIgnored var panes: [PaneFrame] = []
     @ObservationIgnored var sidebarFrame: CGRect = .zero
+    @ObservationIgnored var spaceDots: [UUID: CGRect] = [:]
+
+    #if DEBUG
+    nonisolated(unsafe) static weak var debugCurrent: TabDragSession?
+    #endif
 
     var isActive: Bool { source != nil }
 
@@ -87,8 +103,28 @@ final class TabDragSession {
         location = point
         preview = nil
         target = nil
+        spaceTarget = nil
         willLand = true
         peekSlidOut = false
+        #if DEBUG
+        Self.debugCurrent = self
+        #endif
+    }
+
+    /// Checks whether the pointer is over another space's dot (with a generous
+    /// 6pt hit halo) and updates `spaceTarget`.
+    @discardableResult
+    func aimAtSpaces(excluding currentSpaceID: UUID, allowed: Bool = true) -> UUID? {
+        guard allowed, !peekSlidOut else {
+            if spaceTarget != nil { spaceTarget = nil }
+            return nil
+        }
+        let hit = spaceDots
+            .filter { $0.key != currentSpaceID && $0.value.insetBy(dx: -6, dy: -6).contains(location) }
+            .min { abs($0.value.midX - location.x) < abs($1.value.midX - location.x) }?
+            .key
+        if spaceTarget != hit { spaceTarget = hit }
+        return hit
     }
 
     /// Over the pages, where a carried tab would land, shown as a preview.
@@ -133,6 +169,7 @@ final class TabDragSession {
         source = nil
         preview = nil
         target = nil
+        spaceTarget = nil
         ghost = .none
         willLand = true
     }
@@ -335,39 +372,70 @@ struct DragGhostLayer: View {
     var body: some View {
         GeometryReader { geometry in
             let origin = geometry.frame(in: .global).origin
-            if let source = session.source {
-                ghost(for: source, origin: origin)
+            ZStack(alignment: .topLeading) {
+                if let source = session.source {
+                    ghost(for: source, origin: origin)
+                }
+                if let targetID = session.spaceTarget,
+                   let targetSpace = browser.space(targetID),
+                   let dot = session.spaceDots[targetID] {
+                    spacePill(for: targetSpace, above: dot, origin: origin, width: geometry.size.width)
+                }
             }
         }
         .allowsHitTesting(false)
     }
 
+    private func spacePill(for space: Space, above dot: CGRect, origin: CGPoint, width: CGFloat) -> some View {
+        let x = min(max(dot.midX - origin.x, 70), max(70, width - 70))
+        let y = max(24, dot.minY - origin.y - 22)
+        return HStack(spacing: 6) {
+            Circle().fill(space.tint.color).frame(width: 7, height: 7)
+            Text("Move to \(space.name)")
+                .font(.system(size: 11.5, weight: .semibold))
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 26)
+        .fixedSize()
+        .glassEffect(.regular.tint(space.tint.color.opacity(0.25)), in: .capsule)
+        .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
+        .position(x: x, y: y)
+        .transition(.opacity)
+        .testLabel("space-drop-pill")
+    }
+
     @ViewBuilder
     private func ghost(for source: TabDragSession.Source, origin: CGPoint) -> some View {
         let point = CGPoint(x: session.location.x - origin.x, y: session.location.y - origin.y)
+        let targetSpace = session.spaceTarget.flatMap { browser.space($0) }
         switch source {
         case .pane(let id):
-            // Over the pages the pane lifts itself; over the sidebar it's let go there.
-            if session.isOverSidebar, let tab = browser.tabs[id] {
+            // Over a space dot it moves there; over the sidebar it separates.
+            if let targetSpace, let tab = browser.tabs[id] {
+                DragChip(tab: tab, detail: "Move to \(targetSpace.name)")
+                    .position(x: point.x + chipOffset, y: point.y)
+                    .transition(.opacity)
+            } else if session.isOverSidebar, let tab = browser.tabs[id] {
                 DragChip(tab: tab, detail: "Separate")
                     .position(x: point.x + chipOffset, y: point.y)
                     .transition(.opacity)
             }
         case .tab, .favorite, .folder, .split:
-            let chip = source.tabID != nil && session.isOverContent
-            morphing(source, chip: chip, point: point, origin: origin)
+            let chip = (source.tabID != nil && session.isOverContent) || (source.tabID != nil && targetSpace != nil)
+            morphing(source, chip: chip, detail: targetSpace.map { "Move to \($0.name)" }, point: point, origin: origin)
         }
     }
 
     private let chipOffset: CGFloat = 70
 
-    /// The row or tile, turning into a chip (and back) as it crosses into the pages.
+    /// The row or tile, turning into a chip (and back) as it crosses into the pages or a space dot.
     @ViewBuilder
-    private func morphing(_ source: TabDragSession.Source, chip: Bool, point: CGPoint, origin: CGPoint) -> some View {
+    private func morphing(_ source: TabDragSession.Source, chip: Bool, detail: String?, point: CGPoint, origin: CGPoint) -> some View {
         let frame = shape(chip: chip, point: point, origin: origin)
         ZStack(alignment: .leading) {
             if chip, let tab = source.tabID.flatMap({ browser.tabs[$0] }) {
-                DragChip(tab: tab, detail: nil)
+                DragChip(tab: tab, detail: detail)
                     .transition(.opacity)
             } else {
                 content(source)

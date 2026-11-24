@@ -223,13 +223,14 @@ struct PaneStage: View {
             ignorePointer(true)
         }
         session.location = value.location
+        let spaceHit = session.aimAtSpaces(excluding: browser.currentSpaceID, allowed: !browser.isPrivate)
         // A gentle give without reordering views: past a neighbor's middle it moves there on drop.
         let offset = 24 * tanh(value.translation.width / 120)
         let x = value.location.x - stageFrame.minX
         let right = frames.indices.filter { $0 > index && x > frames[$0].midX }.max()
         let left = frames.indices.filter { $0 < index && x < frames[$0].midX }.min()
-        let separating = session.isOverSidebar
-        let slot = separating ? nil : right ?? left
+        let separating = spaceHit == nil && session.isOverSidebar
+        let slot = (spaceHit != nil || separating) ? nil : right ?? left
         lift?.offset = offset
         lift?.slot = slot
         lift?.separating = separating
@@ -245,8 +246,11 @@ struct PaneStage: View {
             return
         }
         guard let done = lift, done.id == tab.id else { return }
+        let spaceTarget = session.spaceTarget
         endLift()
-        if done.separating {
+        if let destID = spaceTarget, let dest = browser.space(destID) {
+            browser.moveToSpace(.tab(tab.id), to: dest)
+        } else if done.separating {
             browser.separatePane(tab)
         } else if let slot = done.slot {
             browser.movePane(tab, to: slot)

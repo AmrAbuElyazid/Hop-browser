@@ -428,6 +428,14 @@ struct SidebarList: View {
         }
         session.location = current.location
         session.followPeek(in: browser)
+        if session.aimAtSpaces(excluding: browser.currentSpaceID, allowed: !browser.isPrivate) != nil {
+            session.target = nil
+            if session.preview != nil { session.preview = nil }
+            drag?.placement = nil
+            springLoad?.cancel()
+            showGhost()
+            return
+        }
         let carriesTab = !current.isFolder && current.splitID == nil
         session.aimAtContent(dragging: carriesTab ? current.id : nil)
         let layout = layout(hiding: current.id)
@@ -460,7 +468,7 @@ struct SidebarList: View {
         let ghost = TabDragSession.Ghost.row(leading: visibleFrame.minX + depth * SidebarLayout.indent,
                                              width: width - depth * SidebarLayout.indent, grab: drag.grab)
         if session.ghost != ghost { withAnimation(.snappy(duration: 0.18)) { session.ghost = ghost } }
-        let lands = drag.placement != nil || session.target != nil
+        let lands = drag.placement != nil || session.target != nil || session.spaceTarget != nil
         if session.willLand != lands { session.willLand = lands }
     }
 
@@ -478,7 +486,7 @@ struct SidebarList: View {
     }
 
     private func updateAutoScroll() {
-        guard let drag, !isOutsideList(drag.location) else {
+        guard let drag, session.spaceTarget == nil, !isOutsideList(drag.location) else {
             autoScrollSpeed = 0
             autoScroll?.cancel()
             autoScroll = nil
@@ -508,11 +516,16 @@ struct SidebarList: View {
     private func finish() {
         let done = drag
         let target = session.target
+        let spaceTarget = session.spaceTarget
         stopTasks()
         guard let done else { return }
         endSession()
         withAnimation(.snappy(duration: 0.25)) {
-            if let target, done.splitID == nil, !done.isFolder, let tab = browser.tabs[done.id] {
+            if let destID = spaceTarget, let dest = browser.space(destID) {
+                let item: SpaceMoveItem = if let splitID = done.splitID { .split(splitID) }
+                    else if done.isFolder { .folder(done.id) } else { .tab(done.id) }
+                browser.moveToSpace(item, to: dest)
+            } else if let target, done.splitID == nil, !done.isFolder, let tab = browser.tabs[done.id] {
                 browser.dropInSplit(tab, at: target)
             } else if let placement = done.placement {
                 if let splitID = done.splitID {
@@ -660,19 +673,33 @@ struct SidebarBottomBar: View {
 
 struct SpaceDot: View {
     @Environment(Browser.self) private var browser
+    @Environment(TabDragSession.self) private var session
     let space: Space
 
     var body: some View {
         let current = browser.currentSpaceID == space.id
+        let targeted = session.spaceTarget == space.id
         Button { browser.switchToSpace(space) } label: {
-            Circle()
-                .fill(space.tint.color.opacity(current ? 1 : 0.45))
-                .frame(width: current ? 10 : 8, height: current ? 10 : 8)
-                .frame(width: 18, height: 24)
-                .contentShape(Rectangle())
+            ZStack {
+                if targeted {
+                    Circle()
+                        .strokeBorder(space.tint.color, lineWidth: 1.5)
+                        .frame(width: 18, height: 18)
+                }
+                Circle()
+                    .fill(space.tint.color.opacity(current || targeted ? 1 : 0.45))
+                    .frame(width: current ? 10 : 8, height: current ? 10 : 8)
+                    .scaleEffect(targeted ? 1.5 : 1)
+            }
+            .frame(width: 18, height: 24)
+            .contentShape(Rectangle())
+            .animation(.snappy(duration: 0.16), value: targeted)
         }
         .buttonStyle(.plain)
         .help(space.name)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { session.spaceDots[space.id] = $0 }
+        .onDisappear { session.spaceDots[space.id] = nil }
+        .testLabel("spacedot:" + space.name)
         .contextMenu {
             Button("Edit Space…") { browser.editingSpaceID = space.id }
             if browser.spaces.count > 1 {

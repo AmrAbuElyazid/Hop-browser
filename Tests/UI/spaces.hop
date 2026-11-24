@@ -1,0 +1,52 @@
+# Move tabs, folders and splits between spaces: dragging onto a space dot,
+# the command bar, and syncing pinned tabs across windows.
+activate
+call newspace Work
+call space Personal
+call open "{web}/welcome.html"
+waitfor loading false 5
+call open "{web}/links.html"
+waitfor loading false 5
+
+# Drag a Today tab onto Work's dot: lights up the target mid-drag, then moves it.
+press "tab:Links fixture"
+moveto "spacedot:Work"
+expect spaceTarget Work
+release
+expect spaceTarget none
+expect-not today "Links fixture"
+call space Work
+expect-has today "Links fixture"
+
+# Move back via Command Bar ("move to personal").
+key cmd+t
+type "move to personal"
+waitfor fieldText "move to personal"
+key return
+wait 0.4
+expect-not today "Links fixture"
+call space Personal
+expect-has today "Links fixture"
+
+# Drag a split row onto Work's dot: moves the whole split paired.
+call split "Links fixture" "Welcome fixture"
+expect-has split "Links fixture | Welcome fixture"
+dragonto "split:Links fixture|Welcome fixture" "spacedot:Work"
+expect split none
+call space Work
+expect-has split "Links fixture | Welcome fixture"
+call separate
+
+# Drag a pinned folder onto Personal's dot and verify a second window sees it.
+call newFolder
+key return
+wait 0.3
+dragonto "tab:Welcome fixture" "folder:New Folder"
+key cmd+n
+waitfor windows 2 4
+dragonto "folder:New Folder" "spacedot:Personal"
+wait 0.5
+call space Personal
+expect-has frontPinned "[New Folder]"
+call closewindow
+waitfor windows 1 3

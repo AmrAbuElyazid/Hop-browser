@@ -191,5 +191,28 @@ extension AllTests {
             #expect(main.invariantViolations().isEmpty)
             #expect(window.invariantViolations().isEmpty)
         }
+
+        @Test func dragSessionAimsAtSpaceDotsWithHaloAndTieBreaker() {
+            let session = TabDragSession()
+            let personal = UUID(), work = UUID(), play = UUID()
+            session.spaceDots = [
+                personal: CGRect(x: 100, y: 780, width: 18, height: 24),
+                work: CGRect(x: 122, y: 780, width: 18, height: 24),
+                play: CGRect(x: 144, y: 780, width: 18, height: 24),
+            ]
+            session.begin(.tab(UUID()), at: CGPoint(x: 109, y: 790))
+            // Current space's own dot is ignored.
+            #expect(session.aimAtSpaces(excluding: personal) == nil)
+            // Inside the 6pt halo of work's dot hits work.
+            session.location = CGPoint(x: 118, y: 790)
+            #expect(session.aimAtSpaces(excluding: personal) == work)
+            #expect(session.spaceTarget == work)
+            // Tie-breaker between work (midX=131) and play (midX=153) picks the closer center.
+            session.location = CGPoint(x: 143, y: 790)
+            #expect(session.aimAtSpaces(excluding: personal) == play)
+            // Disallowed (private window) or slid-out peeking sidebar clears target.
+            #expect(session.aimAtSpaces(excluding: personal, allowed: false) == nil)
+            #expect(session.spaceTarget == nil)
+        }
     }
 }

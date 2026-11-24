@@ -578,6 +578,14 @@ enum DebugDriver {
         case "space":
             guard let name = args.first, let space = browser.spaces.first(where: { $0.name == name }) else { throw Failure("no space \(args)") }
             browser.switchToSpace(space)
+        case "newspace":
+            let name = args.first ?? "Work"
+            browser.createSpace(name: name, tint: .green, profileID: browser.currentSpace.profileID)
+        case "movetospace":
+            // movetospace TAB SPACE
+            guard args.count == 2, let tab = browser.debugTab(args[0]),
+                  let dest = browser.spaces.first(where: { $0.name == args[1] }) else { throw Failure("movetospace TAB SPACE") }
+            browser.moveToSpace(.tab(tab.id), to: dest)
         case "blockads":
             browser.settings.blockAds = args.first != "off"
             if args.count < 2 { browser.reload() }
@@ -791,6 +799,7 @@ enum DebugDriver {
         // Whether any of the window shows: WebKit stops drawing (and drops a PDF's bar) when none does.
         out["windowVisible"] = "\(window?.occlusionState.contains(.visible) ?? false)"
         out["dragging"] = "\(browser.sidebarDragging)"
+        out["spaceTarget"] = TabDragSession.debugCurrent?.spaceTarget.flatMap { browser.space($0)?.name } ?? "none"
         let prints = printed.compactMap { PDFDocument(url: $0) }
         out["printed"] = "\(prints.count)"
         out["printedPages"] = prints.last.map { "\($0.pageCount)" } ?? "0"
