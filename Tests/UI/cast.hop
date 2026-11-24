@@ -1,0 +1,31 @@
+# Cast… / AirPlay: picks the best castable <video> for WebKit's AirPlay picker
+# (ignoring x-webkit-airplay="deny" and MediaStream videos), or shows the
+# Screen Mirroring sheet pointing to Control Center and Displays Settings.
+activate
+call castdryrun
+call open "{web}/cast.html"
+waitfor loading false 5
+wait 0.3
+
+# Page context menu offers Cast… after Print… and picks the largest allowed video.
+rightclickjs "#blank"
+expect-has menu "Print… | Cast… | Translate to English | View Page Source"
+menupick "Cast…"
+waitfor cast "would-pick:big" 3
+expect sheetOpen false
+
+# Command bar runs Cast too.
+key cmd+t
+type "cast"
+waitfor fieldText "cast"
+key return
+waitfor cast "would-pick:big" 3
+
+# MediaStream video (srcObject) cannot be AirPlayed: shows Screen Mirroring sheet.
+call open "{web}/video.html"
+waitfor loading false 5
+wait 0.5
+call cast
+waitfor sheetOpen true 3
+expect cast none
+call cancelsheet

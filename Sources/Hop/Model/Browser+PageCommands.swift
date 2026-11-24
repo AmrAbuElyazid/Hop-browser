@@ -616,4 +616,37 @@ extension Browser {
     var translationTitle: String {
         pageTab?.translation != nil ? "Show Original" : "Translate to \(PageTranslation.name(of: PageTranslation.target))"
     }
+
+    // MARK: - Cast / AirPlay
+
+    /// Opens WebKit's native AirPlay picker for a castable `<video>` on the page,
+    /// or explains Screen Mirroring in Control Center with a button to open Displays Settings.
+    func cast(_ tab: BrowserTab? = nil) {
+        guard let tab = tab ?? pageTab, let webView = tab.webView else { return }
+        Task {
+            let outcome = tab.pdfName != nil ? "none" : await PageCast.run(in: webView)
+            #if DEBUG
+            DebugDriver.lastCast = outcome
+            #endif
+            if outcome == "picker" || outcome.hasPrefix("would-pick:") { return }
+            await showCastSheet(blocked: outcome == "blocked", over: webView)
+        }
+    }
+
+    private func showCastSheet(blocked: Bool, over webView: WKWebView) async {
+        guard let window = webView.window, window.attachedSheet == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = "Cast this tab"
+        let prefix = blocked ? "This page doesn’t allow AirPlay for its video.\n\n" : ""
+        alert.informativeText = prefix
+            + "To cast this tab, open Control Center in the menu bar, choose Screen Mirroring, and pick your Apple TV or AirPlay display.\n\n"
+            + "Tip: choose Use as Separate Display and move this window there."
+        alert.addButton(withTitle: "Open Displays Settings")
+        let ok = alert.addButton(withTitle: "OK")
+        ok.keyEquivalent = "\u{1b}"
+        if await alert.beginSheetModal(for: window) == .alertFirstButtonReturn,
+           let url = URL(string: "x-apple.systempreferences:com.apple.Displays-Settings.extension") {
+            NSWorkspace.shared.open(url)
+        }
+    }
 }

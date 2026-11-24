@@ -10,7 +10,7 @@ call open "{web}/translate.html"
 waitfor loading false 5
 wait 0.5
 rightclickjs "#blank"
-expect-has menu "Print… | Translate to English | View Page Source"
+expect-has menu "Print… | Cast… | Translate to English | View Page Source"
 menupick "Translate to English"
 waitfor translation "fr → en" 5
 expectjs "document.querySelector('h1').textContent" "EN:BONJOUR LE MONDE"
@@ -41,7 +41,7 @@ expectjs "document.getElementById('stubborn').textContent" "Rester en français"
 
 # Show Original puts everything back (including late content) and stops observing.
 rightclickjs "#blank"
-expect-has menu "Print… | Show Original | View Page Source"
+expect-has menu "Print… | Cast… | Show Original | View Page Source"
 menupick "Show Original"
 waitfor translation none 3
 expectjs "document.querySelector('h1').textContent" "Bonjour le monde"

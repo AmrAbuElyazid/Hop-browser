@@ -119,12 +119,13 @@ final class PageView: WKWebView {
     /// The page's own commands, offered after Reload when the menu is for the
     /// page itself (not a link, picture or selection), as in Arc.
     enum PageCommand: String, CaseIterable {
-        case savePage, print, translate, viewSource
+        case savePage, print, cast, translate, viewSource
 
         func title(translated: Bool) -> String {
             switch self {
             case .savePage: "Save Page As…"
             case .print: "Print…"
+            case .cast: "Cast…"
             case .translate: translated ? "Show Original" : "Translate to \(PageTranslation.name(of: PageTranslation.target))"
             case .viewSource: "View Page Source"
             }

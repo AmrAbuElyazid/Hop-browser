@@ -88,6 +88,8 @@ struct HopCommands: Commands {
                 .disabled(browser.pageTab?.webView == nil || browser.pageTab?.pdfName != nil)
             Button("Float Video") { browser.toggleFloatingVideo() }
                 .keyboardShortcut("p", modifiers: [.command, .shift])
+            Button("Cast…") { browser.cast() }
+                .disabled(browser.pageTab?.webView == nil)
             Button("Actual Size") { browser.zoom(to: 1) }
                 .keyboardShortcut("0")
             Button("Zoom In") { browser.zoom(by: 0.1) }

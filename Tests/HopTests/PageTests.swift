@@ -72,7 +72,7 @@ extension AllTests {
                 menu.addItem(item)
             }
             PageView.addPageCommands(to: menu, target: nil)
-            #expect(menu.items.map(\.title) == ["Back", "Reload", "", "Save Page As…", "Print…", "Translate to \(PageTranslation.name(of: PageTranslation.target))", "View Page Source", "", "Inspect Element"])
+            #expect(menu.items.map(\.title) == ["Back", "Reload", "", "Save Page As…", "Print…", "Cast…", "Translate to \(PageTranslation.name(of: PageTranslation.target))", "View Page Source", "", "Inspect Element"])
             // A link's menu is the link's: nothing added.
             let link = webKitMenu()
             let before = link.items.map(\.title)
@@ -197,6 +197,56 @@ extension AllTests {
             // Test runs leave macOS's record of downloads alone.
             let quarantine = try first.resourceValues(forKeys: [.quarantinePropertiesKey]).quarantineProperties
             #expect(quarantine == nil)
+        }
+
+        private final class CastLoadWaiter: NSObject, WKNavigationDelegate {
+            var expected: WKNavigation?
+            var continuation: CheckedContinuation<Void, Never>?
+            func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+                guard expected == nil || navigation === expected else { return }
+                continuation?.resume()
+                continuation = nil
+            }
+        }
+
+        @Test func pageCastSelectsLargestAllowedVideoAndDetectsBlockedOrNone() async {
+            let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 1000, height: 800))
+            let waiter = CastLoadWaiter()
+            webView.navigationDelegate = waiter
+            func load(_ html: String) async {
+                await withCheckedContinuation { continuation in
+                    waiter.continuation = continuation
+                    waiter.expected = webView.loadHTMLString(html, baseURL: URL(string: "https://example.test/"))
+                }
+            }
+
+            PageCast.dryRun = true
+            defer { PageCast.dryRun = false }
+
+            // Picks largest allowed video, skipping x-webkit-airplay="deny" and disableRemotePlayback.
+            await load("""
+                <!doctype html><html><body>
+                <video id="small" width="160" height="90" src="clip.mp4"></video>
+                <video id="big" width="640" height="360" src="clip.mp4"></video>
+                <video id="denied" width="800" height="450" src="clip.mp4" x-webkit-airplay="deny"></video>
+                <video id="disabled" width="900" height="500" src="clip.mp4" disableRemotePlayback></video>
+                </body></html>
+                """)
+            #expect(await PageCast.run(in: webView) == "would-pick:big")
+
+            // When every sourced video disallows AirPlay, reports "blocked".
+            await load("""
+                <!doctype html><html><body>
+                <video id="denied" width="640" height="360" src="clip.mp4" x-webkit-airplay="deny"></video>
+                </body></html>
+                """)
+            #expect(await PageCast.run(in: webView) == "blocked")
+
+            // No video (or unsourced video) reports "none".
+            await load("<!doctype html><html><body><p>Just text</p><video id=\"empty\" width=\"640\" height=\"360\"></video></body></html>")
+            #expect(await PageCast.run(in: webView) == "none")
+
+            webView.navigationDelegate = nil
         }
     }
 }

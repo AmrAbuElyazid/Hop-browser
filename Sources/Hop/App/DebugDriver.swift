@@ -77,6 +77,8 @@ enum DebugDriver {
     /// Set by `call faketranslation`: Translate Page uses `PageTranslation.FakeTranslator`
     /// instead of macOS's translation, whose languages may not be on this Mac.
     static var fakeTranslation = false
+    /// Outcome of the most recent `Browser.cast` call.
+    static var lastCast = "none"
 
     /// While a script runs, printing makes a PDF in its data folder instead
     /// of showing the print sheet (see Browser.printPage).
@@ -619,6 +621,10 @@ enum DebugDriver {
             guard args.count >= 2, let pdf = browser.pageTab?.pdfViewer else { throw Failure("pdffill FIELD VALUE") }
             let value = args.dropFirst().joined(separator: " ")
             guard pdf.fillField(args[0], value: value) else { throw Failure("no PDF field \(args[0])") }
+        case "castdryrun":
+            PageCast.dryRun = args.first != "off"
+        case "cast":
+            browser.cast()
         default: throw Failure("unknown action \(action)")
         }
     }
@@ -792,6 +798,7 @@ enum DebugDriver {
         out["translation"] = browser.pageTab?.translation.map { t in
             "\(t.from.languageCode?.identifier ?? "?") → \(t.to.languageCode?.identifier ?? "?")" + (t.finished ? "" : " …")
         } ?? "none"
+        out["cast"] = lastCast
         out["windowBrowsers"] = "\(browser.library.browsers.count)"
         out["archive"] = browser.archive.map(\.title).joined(separator: " | ")
         if let front = Browser.front {

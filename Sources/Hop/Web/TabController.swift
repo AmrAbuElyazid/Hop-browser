@@ -237,6 +237,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         switch command {
         case .savePage: browser.savePage(tab)
         case .print: browser.printPage(webView, title: tab.displayTitle)
+        case .cast: browser.cast(tab)
         case .translate: browser.toggleTranslation(for: tab)
         case .viewSource: browser.toggleSource(for: tab)
         }

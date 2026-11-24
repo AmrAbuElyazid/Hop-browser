@@ -3,7 +3,7 @@ import SwiftUI
 /// Things the command bar can do, found by typing what they're called.
 enum CommandAction: String, CaseIterable {
     case newPrivateWindow, newSpace, newFolder, archiveTab, pinTab, addToFavorites, copyURL
-    case toggleSidebar, reader, savePage, printPage, translate, viewSource, floatVideo
+    case toggleSidebar, reader, savePage, printPage, cast, translate, viewSource, floatVideo
     case openSplit, separateSplit, swapPanes, reopenClosed, clearToday, moveOver, library, settings
 
     var title: String {
@@ -19,6 +19,7 @@ enum CommandAction: String, CaseIterable {
         case .reader: "Reader"
         case .savePage: "Save Page As"
         case .printPage: "Print"
+        case .cast: "Cast"
         case .translate: "Translate Page"
         case .viewSource: "View Page Source"
         case .floatVideo: "Float Video"
@@ -43,6 +44,7 @@ enum CommandAction: String, CaseIterable {
         case .reader: "read article"
         case .savePage: "download web archive pdf"
         case .printPage: "paper pdf"
+        case .cast: "airplay tv mirror screen chromecast"
         case .translate: "language english show original"
         case .viewSource: "html code"
         case .floatVideo: "picture in picture pip"
@@ -70,6 +72,7 @@ enum CommandAction: String, CaseIterable {
         case .reader: "doc.plaintext"
         case .savePage: "square.and.arrow.down"
         case .printPage: "printer"
+        case .cast: "airplayvideo"
         case .translate: "translate"
         case .viewSource: "chevron.left.forwardslash.chevron.right"
         case .floatVideo: "pip"
@@ -118,7 +121,7 @@ enum CommandAction: String, CaseIterable {
         case .pinTab: return tab?.url != nil
         case .addToFavorites: return !browser.isPrivate && tab.map { !browser.isFavorite($0) && $0.url != nil } ?? false
         case .copyURL: return browser.pageTab?.url != nil
-        case .savePage: return browser.pageTab?.webView != nil
+        case .savePage, .cast: return browser.pageTab?.webView != nil
         case .printPage: return browser.frontWebView != nil
         // A PDF has no page to translate or source to show.
         case .translate, .viewSource: return browser.pageTab.map { $0.webView != nil && $0.pdfName == nil } ?? false
