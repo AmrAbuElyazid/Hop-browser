@@ -437,7 +437,7 @@ extension Browser {
         DispatchQueue.main.async { [weak tab] in
             guard let webView = tab?.webView, let window = webView.window,
                   !(window.firstResponder is NSTextView) else { return }
-            window.makeFirstResponder(webView)
+            window.makeFirstResponder(webView.keyTarget)
         }
     }
 

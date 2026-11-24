@@ -57,7 +57,7 @@ struct HopCommands: Commands {
                 .disabled(browser.pageTab?.webView == nil)
             Button("Print…") { browser.printPage() }
                 .keyboardShortcut("p")
-                .disabled(browser.frontWebView == nil)
+                .disabled(browser.frontWebView == nil || (browser.reader == nil && browser.source == nil && browser.pageTab?.pdfViewer?.canPrint == false))
         }
 
         CommandGroup(after: .pasteboard) {

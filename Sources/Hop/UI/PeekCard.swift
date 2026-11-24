@@ -77,7 +77,7 @@ struct PeekWeb: NSViewRepresentable {
         container.addSubview(webView)
         DispatchQueue.main.async { [weak webView] in
             guard let webView, let window = webView.window, !(window.firstResponder is NSTextView) else { return }
-            window.makeFirstResponder(webView)
+            window.makeFirstResponder(webView.keyTarget)
         }
     }
 

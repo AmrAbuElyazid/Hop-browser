@@ -23,6 +23,12 @@ final class BrowserTab: Identifiable {
     var pdfName: String?
     /// All of the PDF has arrived (until then WebKit has only part of it).
     @ObservationIgnored var pdfLoaded = false
+    /// Active native PDFKit viewer model for this tab, when showing a PDF in Hop's viewer.
+    var pdfViewer: PDFViewerModel?
+    /// Remembered page/zoom/sidebar for PDFs visited in this tab, keyed by URL without fragment.
+    @ObservationIgnored var pdfPositions: [URL: PDFViewerPosition] = [:]
+    /// Monotonic token to drop stale async PDF data loads after navigation.
+    @ObservationIgnored var pdfLoadGeneration = 0
     /// The page has the camera or microphone on right now.
     var usingCamera = false
     var usingMicrophone = false

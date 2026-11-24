@@ -82,7 +82,9 @@ final class Browser {
 
     // On screen right now; never saved.
     var commandBar: CommandBarMode?
-    var findVisible = false
+    var findVisible = false {
+        didSet { if !findVisible { pageTab?.pdfViewer?.clearFind() } }
+    }
     var findQuery = ""
     var findMissed = false
     var sidebarVisible = true
@@ -428,10 +430,13 @@ final class Browser {
         tab.controller?.detach()
         tab.controller = nil
         if let webView = tab.webView {
+            (webView as? PageView)?.pdfViewer = nil
             NotificationCenter.default.post(name: WebHost.pageClosed, object: webView)
         }
         tab.webView?.removeFromSuperview()
         tab.webView = nil
+        tab.pdfViewer = nil
+        tab.pdfLoadGeneration += 1
         tab.isLoading = false
         tab.progress = 0
         tab.usingCamera = false
@@ -1255,10 +1260,14 @@ final class Browser {
     }
 
     /// Zoom is remembered per site, as in Safari. A PDF's zoom is its own:
-    /// WebKit draws its pages again at the new size, about the middle of
-    /// what's showing, and it isn't the site's.
+    /// Hop's PDF viewer (or WebKit's) zooms it directly and never saves it
+    /// as the site's zoom.
     func zoom(to scale: CGFloat) {
         guard let tab = pageTab, let webView = tab.webView else { return }
+        if let pdf = tab.pdfViewer, reader?.tabID != tab.id, source?.tabID != tab.id {
+            pdf.zoom(to: scale)
+            return
+        }
         let scale = min(3, max(0.5, (scale * 100).rounded() / 100))
         webView.pageZoom = scale
         if tab.pdfName == nil, let key = Self.siteKey(tab.url) {
@@ -1267,6 +1276,10 @@ final class Browser {
     }
 
     func zoom(by step: CGFloat) {
+        if let tab = pageTab, let pdf = tab.pdfViewer, reader?.tabID != tab.id, source?.tabID != tab.id {
+            pdf.zoom(byFactor: step > 0 ? 1.25 : 0.8)
+            return
+        }
         guard let webView = pageTab?.webView else { return }
         zoom(to: webView.pageZoom + step)
     }
@@ -1307,6 +1320,17 @@ final class Browser {
     }
 
     func find(backwards: Bool) {
+        if let tab = pageTab, let pdf = tab.pdfViewer,
+           reader?.tabID != tab.id, source?.tabID != tab.id {
+            guard !findQuery.isEmpty else {
+                findMissed = false
+                pdf.clearFind()
+                showFind()
+                return
+            }
+            findMissed = !pdf.find(findQuery, backwards: backwards)
+            return
+        }
         guard let webView = frontWebView else { return }
         guard !findQuery.isEmpty else {
             findMissed = false

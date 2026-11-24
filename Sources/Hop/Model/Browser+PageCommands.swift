@@ -1,4 +1,5 @@
 import AppKit
+import PDFKit
 import SwiftUI
 import Translation
 import UniformTypeIdentifiers
@@ -7,13 +8,34 @@ import WebKit
 /// Commands on the page itself, from the menu bar, the command bar and the
 /// page's right-click menu: Print, View Page Source, Save As and Translate.
 extension Browser {
-    /// ⌘P: prints what's showing (the article while Reader is up) through
-    /// macOS's print sheet. A page's own Print button comes here too, for
-    /// the frame that asked; `done` is called once printing is over.
+    /// ⌘P: prints what's showing (the article while Reader is up, or Hop's
+    /// PDF viewer) through macOS's print sheet. A page's own Print button comes
+    /// here too, for the frame that asked; `done` is called once printing is over.
     func printPage(_ webView: WKWebView? = nil, title: String? = nil, frame: AnyObject? = nil, done: @escaping () -> Void = {}) {
         // One sheet at a time: a page calling print() again waits its turn.
         guard let webView = webView ?? frontWebView, let window = webView.window, window.attachedSheet == nil else { return done() }
         let title = title ?? pageTab?.displayTitle
+        if frame == nil, let tab = pageTab, let pdf = tab.pdfViewer, webView === tab.webView,
+           reader?.tabID != tab.id, source?.tabID != tab.id {
+            guard pdf.canPrint else { return done() }
+            #if DEBUG
+            if let file = DebugDriver.nextPrintFile() {
+                let info = NSPrintInfo.shared.copy() as! NSPrintInfo
+                info.jobDisposition = .save
+                info.dictionary()[NSPrintInfo.AttributeKey.jobSavingURL] = file
+                if let op = pdf.printOperation(title: title ?? pdf.fileName, info: info) {
+                    op.showsPrintPanel = false
+                    op.showsProgressPanel = false
+                    PagePrinter.run(op, over: window, then: { _ in done() })
+                    return
+                }
+                return done()
+            }
+            #endif
+            guard let op = pdf.printOperation(title: title ?? pdf.fileName) else { return done() }
+            PagePrinter.run(op, over: window, then: { _ in done() })
+            return
+        }
         #if DEBUG
         // UI scripts print to a file: the print sheet looks for printers,
         // which macOS asks you about first.
@@ -27,6 +49,119 @@ extension Browser {
         #endif
         let operation = PagePrinter.operation(for: webView, title: title, frame: frame)
         PagePrinter.run(operation, over: window, then: { _ in done() })
+    }
+
+    // MARK: - Native PDFKit viewer
+
+    /// Attaches Hop's PDFKit viewer once WebKit has finished receiving a PDF's
+    /// bytes, keeping cookies, auth, POST responses and back/forward history
+    /// intact. Falls back silently to WebKit's viewer for locked, unreadable,
+    /// oversized or opted-out PDFs.
+    func attachPDFViewerIfNeeded(to tab: BrowserTab, in webView: WKWebView) {
+        guard settings.pdfViewer, let pageView = webView as? PageView, let name = tab.pdfName else { return }
+        let generation = tab.pdfLoadGeneration
+        let fullURL = webView.url ?? tab.url
+        let baseURL = fullURL.map(PDFViewerModel.urlWithoutFragment)
+        let fragmentPage = PDFViewerModel.fragmentPage(in: fullURL)
+        Task { [weak self, weak tab, weak pageView] in
+            guard let data = await PDFPages.originalData(of: webView),
+                  data.count <= PDFViewerModel.maxFileBytes else { return }
+            guard let self, let tab, let pageView,
+                  self.settings.pdfViewer,
+                  tab.webView === pageView,
+                  tab.pdfLoadGeneration == generation,
+                  tab.pdfName != nil,
+                  let document = PDFDocument(data: data),
+                  !document.isLocked,
+                  document.pageCount > 0 else { return }
+
+            let model = PDFViewerModel(document: document, originalData: data, fileName: name, sourceURL: fullURL)
+            model.onPositionChanged = { [weak tab] pos in
+                if let baseURL { tab?.pdfPositions[baseURL] = pos }
+            }
+            model.onOpenLink = { [weak self, weak tab, weak pageView] url, event in
+                guard let self, let tab, let pageView else { return }
+                self.openPDFLink(url, from: tab, in: pageView, event: event)
+            }
+            model.onFindRequested = { [weak self] in self?.showFind() }
+            model.onPrintRequested = { [weak self] in self?.printPage() }
+
+            let container = PDFViewerContainer(model: model, host: pageView)
+            pageView.pdfViewer = container
+            tab.pdfViewer = model
+
+            // Apply remembered position or #page=N fragment once laid out.
+            if let saved = baseURL.flatMap({ tab.pdfPositions[$0] }) {
+                model.applyPosition(saved)
+            } else if let fragmentPage {
+                model.go(toPage: fragmentPage)
+            }
+            if tab === self.pageTab, let window = pageView.window,
+               !(window.firstResponder is NSTextView) {
+                window.makeFirstResponder(pageView.keyTarget)
+            }
+        }
+    }
+
+    /// Routes an external link clicked inside Hop's PDF viewer through the same
+    /// modifier/button policy as links on web pages.
+    func openPDFLink(_ url: URL, from tab: BrowserTab, in webView: WKWebView, event: NSEvent? = nil) {
+        let scheme = url.scheme?.lowercased() ?? ""
+        guard scheme == "http" || scheme == "https" else {
+            ExternalLinks.offer(url, from: webView, clicked: true)
+            return
+        }
+        let flags = event?.modifierFlags ?? NSEvent.modifierFlags
+        let buttons = event?.type == .otherMouseDown || event?.type == .otherMouseUp ? 4 : 1
+        let click = LinkClick(buttons: buttons, flags: flags)
+        switch click {
+        case .backgroundTab, .foregroundTab:
+            openInNewTab(url, from: tab, background: click == .backgroundTab)
+        case .split:
+            if littleTabs[tab.id] != nil {
+                openInNewTab(url, from: tab, background: false)
+            } else if peek === tab {
+                closePeek()
+                openNewTabInSplit(url)
+            } else {
+                openNewTabInSplit(url, beside: tab)
+            }
+        case .peek:
+            if peek !== tab, littleTabs[tab.id] == nil {
+                peek(url, from: tab)
+            } else {
+                load(url, in: tab)
+            }
+        case .plain:
+            if peek !== tab, littleTabs[tab.id] == nil, peeksFromPin(url, in: tab, on: webView.url) {
+                peek(url, from: tab)
+            } else {
+                load(url, in: tab)
+            }
+        }
+    }
+
+    func downloadPDF(_ tab: BrowserTab) {
+        guard let pdf = tab.pdfViewer else { return }
+        downloads.save(pdf.currentData(), named: pdf.fileName, from: isPrivate ? nil : tab.url)
+    }
+
+    func openPDFInPreview(_ tab: BrowserTab) {
+        guard let pdf = tab.pdfViewer else { return }
+        PDFPreviewFiles.open(pdf.currentData(), named: pdf.fileName)
+    }
+
+    func retunePDFViewers() {
+        for tab in allPages where tab.pdfName != nil && tab.pdfLoaded {
+            guard let webView = tab.webView else { continue }
+            if settings.pdfViewer {
+                if tab.pdfViewer == nil { attachPDFViewerIfNeeded(to: tab, in: webView) }
+            } else {
+                tab.pdfLoadGeneration += 1
+                (webView as? PageView)?.pdfViewer = nil
+                tab.pdfViewer = nil
+            }
+        }
     }
 }
 
@@ -120,7 +255,7 @@ extension Browser {
         DispatchQueue.main.async { [weak self] in
             guard let page = self?.pageTab?.webView, let window = page.window,
                   window.firstResponder === window || (window.firstResponder as? NSView)?.window == nil else { return }
-            window.makeFirstResponder(page)
+            window.makeFirstResponder(page.keyTarget)
         }
     }
 
@@ -200,6 +335,10 @@ extension Browser {
             guard !fetched.live else { throw SaveFailure.notRefetched }
             try fetched.data.write(to: url, options: .atomic)
         case .pdf:
+            if let pdf = tab.pdfViewer {
+                try pdf.currentData().write(to: url, options: .atomic)
+                return
+            }
             if tab.pdfName != nil {
                 // Until it's all here, WebKit has only part of it.
                 let address = tab.url

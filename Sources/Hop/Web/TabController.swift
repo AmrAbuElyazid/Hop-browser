@@ -180,6 +180,9 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         let wasPDF = tab?.pdfName != nil
         tab?.pdfName = pdf
         tab?.pdfLoaded = false
+        tab?.pdfLoadGeneration += 1
+        (webView as? PageView)?.pdfViewer = nil
+        tab?.pdfViewer = nil
         // Its title is its name, until a page after it has its own.
         if pdf != nil || wasPDF { titleChanged(webView.title ?? "") }
         // A PDF zooms itself (see Browser.zoom); a site's zoom is for its pages.
@@ -192,7 +195,10 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        if let tab, tab.pdfName != nil { tab.pdfLoaded = true }
+        if let tab, tab.pdfName != nil {
+            tab.pdfLoaded = true
+            browser?.attachPDFViewerIfNeeded(to: tab, in: webView)
+        }
         if let tab { browser?.didFinishLoading(tab, in: webView) }
     }
 

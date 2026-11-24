@@ -21,6 +21,7 @@ final class Library {
     var settings: AppSettings {
         didSet {
             if settings.blockAds != oldValue.blockAds { browsers.forEach { $0.retuneBlocker() } }
+            if settings.pdfViewer != oldValue.pdfViewer { browsers.forEach { $0.retunePDFViewers() } }
             scheduleSave()
         }
     }
@@ -193,5 +194,6 @@ final class Library {
         for browser in browsers { browser.selectedTab?.lastActive = .now }
         saveNow()
         for history in histories.values { history.saveNow() }
+        PDFPreviewFiles.cleanUp()
     }
 }

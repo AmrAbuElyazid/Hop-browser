@@ -221,6 +221,8 @@ nonisolated struct AppSettings: Codable, Equatable, Sendable {
     var readerFontSize = 19
     /// Links from other apps open in a small window (Little Hop), as in Arc.
     var littleHop = true
+    /// Open PDFs in Hop's native PDFKit viewer (false falls back to WebKit's viewer).
+    var pdfViewer = true
 
     static let narrowestSidebar: Double = 220
     static let widestSidebar: Double = 420
@@ -229,7 +231,7 @@ nonisolated struct AppSettings: Codable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case searchEngine, archiveAfter, sleepAfter, searchSuggestions, completeAddresses,
-             blockAds, sidebarWidth, floatVideos, peekFromPins, readerFontSize, littleHop
+             blockAds, sidebarWidth, floatVideos, peekFromPins, readerFontSize, littleHop, pdfViewer
     }
 
     /// Key used before the internal rename from Ark to Hop, still read from older state.json files.
@@ -253,6 +255,7 @@ nonisolated struct AppSettings: Codable, Equatable, Sendable {
         littleHop = (try? c.decode(Bool.self, forKey: .littleHop))
             ?? (try? legacy.decode(Bool.self, forKey: .littleArk))
             ?? true
+        pdfViewer = (try? c.decode(Bool.self, forKey: .pdfViewer)) ?? true
         sidebarWidth = min(AppSettings.widestSidebar, max(AppSettings.narrowestSidebar,
                            (try? c.decode(Double.self, forKey: .sidebarWidth)) ?? 256))
     }

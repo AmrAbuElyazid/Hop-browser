@@ -47,6 +47,10 @@ struct GeneralSettings: View {
                 Text("Open pinned tabs’ links to other sites in Peek")
                 Text("The pinned tab stays on its page. ⇧-click any link to peek at it.")
             }
+            Toggle(isOn: $browser.settings.pdfViewer) {
+                Text("Open PDFs in Hop’s viewer")
+                Text("Shows a persistent bar with page numbers, thumbnails, table of contents and fit to width. Turn off to use Safari’s PDF viewer.")
+            }
             Picker("Archive unpinned tabs after", selection: $browser.settings.archiveAfter) {
                 ForEach(ArchiveAfter.allCases) { Text($0.label).tag($0) }
             }

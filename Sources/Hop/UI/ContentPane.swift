@@ -194,7 +194,7 @@ final class WebHost: NSView {
             if let responder = window.firstResponder as? NSView, responder === webView || responder.isDescendant(of: webView) {
                 return
             }
-            window.makeFirstResponder(webView)
+            window.makeFirstResponder(webView.keyTarget)
         }
     }
 }

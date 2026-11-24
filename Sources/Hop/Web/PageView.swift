@@ -14,6 +14,18 @@ final class PageView: WKWebView {
     /// Its tab is in a private window, which offers no "Private Window" of its own.
     var isPrivate = false
 
+    /// Native PDFKit overlay view mounted directly inside this page view.
+    var pdfViewer: PDFViewerContainer? {
+        didSet {
+            guard oldValue !== pdfViewer else { return }
+            oldValue?.detach()
+            if let pdfViewer {
+                pdfViewer.frame = bounds
+                addSubview(pdfViewer, positioned: .above, relativeTo: nil)
+            }
+        }
+    }
+
     /// It's showing a PDF, in WebKit's viewer: the pointer moving over it
     /// brings up WebKit's bar (see PDFPages.showBar).
     var showsPDF = false {
@@ -40,14 +52,14 @@ final class PageView: WKWebView {
         required init?(coder: NSCoder) { fatalError("made in code") }
 
         override func mouseMoved(with event: NSEvent) {
-            // Only where the PDF is what's under the pointer, not a card over it.
-            guard let page, let content = page.window?.contentView,
+            // Only where WebKit's PDF viewer is what's under the pointer, not Hop's viewer or a card over it.
+            guard let page, page.pdfViewer == nil, let content = page.window?.contentView,
                   content.hitTest(content.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow)?
                     .isDescendant(of: page) == true else { return }
             // After WebKit's own tracking area has had the move, whichever
             // AppKit asks first: away from the bar, WebKit hides it.
             DispatchQueue.main.async { [weak page] in
-                if let page, page.showsPDF { PDFPages.showBar(on: page) }
+                if let page, page.showsPDF, page.pdfViewer == nil { PDFPages.showBar(on: page) }
             }
         }
     }
