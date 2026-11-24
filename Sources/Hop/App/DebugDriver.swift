@@ -72,6 +72,8 @@ enum DebugDriver {
     private static var printed: [URL] = []
     /// The last file `saveas` wrote.
     private static var saved: URL?
+    /// The last PDF written for "Open in Preview" during a UI script.
+    private static var previewedPDF: URL?
     /// Set by `call faketranslation`: Translate Page uses this instead of
     /// macOS's translation, whose languages may not be on this Mac.
     static var fakeTranslation: (([String], Locale.Language) -> [String])?
@@ -99,6 +101,7 @@ enum DebugDriver {
             log("can't read \(path)")
             return
         }
+        PDFPreviewFiles.debugOpenHook = { url in previewedPDF = url }
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(1.5))
             await run(script)
@@ -606,6 +609,16 @@ enum DebugDriver {
             window.setContentSize(NSSize(width: w, height: h))
         case "suggestions":
             browser.settings.searchSuggestions = args.first != "off"
+        case "pdfviewer":
+            browser.settings.pdfViewer = args.first != "webkit"
+        case "pdflink":
+            guard let text = args.first.map(expand), let url = URL(string: text),
+                  let tab = browser.pageTab, let webView = tab.webView else { throw Failure("pdflink URL") }
+            browser.openPDFLink(url, from: tab, in: webView)
+        case "pdffill":
+            guard args.count >= 2, let pdf = browser.pageTab?.pdfViewer else { throw Failure("pdffill FIELD VALUE") }
+            let value = args.dropFirst().joined(separator: " ")
+            guard pdf.fillField(args[0], value: value) else { throw Failure("no PDF field \(args[0])") }
         default: throw Failure("unknown action \(action)")
         }
     }
@@ -679,6 +692,8 @@ enum DebugDriver {
             out["responder"] = "field:" + (field?.identifier?.rawValue ?? "?")
             out["fieldText"] = editor.string
             out["fieldSelection"] = (editor.string as NSString).substring(with: editor.selectedRange())
+        case is HopPDFView:
+            out["responder"] = "HopPDFView"
         case is WKWebView:
             // A page, whichever kind of view Hop makes for it.
             out["responder"] = "WKWebView"
@@ -796,6 +811,15 @@ enum DebugDriver {
         out["pageZoom"] = browser.selectedTab?.webView.map { String(format: "%.1f", $0.pageZoom) } ?? "none"
         out["pdfName"] = browser.pageTab?.pdfName ?? "none"
         out["pdfBar"] = browser.pageTab?.webView.map(PDFPages.barState) ?? "none"
+        let activePDF = browser.pageTab?.pdfViewer
+        out["pdfViewer"] = activePDF != nil ? "hop" : (browser.pageTab?.pdfName != nil ? "webkit" : "none")
+        out["pdfPage"] = activePDF.map { "\($0.pageIndex + 1) of \($0.pageCount)" } ?? "none"
+        out["pdfScale"] = activePDF.map { $0.autoScales ? "fit" : String(format: "%.2f", $0.scale) } ?? "none"
+        out["pdfRotation"] = activePDF.map { "\($0.rotationDelta)" } ?? "none"
+        out["pdfSidebar"] = activePDF?.sidebar.rawValue ?? "none"
+        out["pdfOutline"] = activePDF?.outline.map(\.title).joined(separator: " | ") ?? "none"
+        out["pdfEdited"] = activePDF.map { "\($0.isEdited)" } ?? "none"
+        out["openedInPreview"] = previewedPDF?.lastPathComponent ?? "none"
         // Whether any of the window shows: WebKit stops drawing (and drops a PDF's bar) when none does.
         out["windowVisible"] = "\(window?.occlusionState.contains(.visible) ?? false)"
         out["dragging"] = "\(browser.sidebarDragging)"
@@ -806,6 +830,12 @@ enum DebugDriver {
         out["printedText"] = prints.last?.string?.replacingOccurrences(of: "\n", with: " ") ?? ""
         out["saved"] = saved?.lastPathComponent ?? "none"
         out["savedText"] = saved.map(savedText) ?? ""
+        if let saved, saved.pathExtension.lowercased() == "pdf", let doc = PDFDocument(url: saved) {
+            let value = (0..<doc.pageCount)
+                .compactMap { doc.page(at: $0)?.annotations.first(where: { $0.type == "Widget" })?.widgetStringValue }
+                .first ?? ""
+            out["savedFieldValue"] = value
+        }
         // Page Source saves the bytes the server sent: the fixture's own.
         // A PDF saves as the file itself.
         if let saved, ["html", "pdf"].contains(saved.pathExtension), let page = browser.pageTab?.url,

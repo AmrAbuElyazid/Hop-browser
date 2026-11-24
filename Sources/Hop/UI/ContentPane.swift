@@ -43,7 +43,8 @@ struct ContentPane: View {
                 }
                 if browser.findVisible, browser.activeLittleID == nil, browser.pageTab?.webView != nil {
                     FindBar()
-                        .padding(10)
+                        .padding(.top, peek.pdfViewer != nil ? PDFViewerModel.barHeight + 10 : 10)
+                        .padding(.horizontal, 10)
                         .frame(maxWidth: .infinity, alignment: .trailing)
                 }
             }

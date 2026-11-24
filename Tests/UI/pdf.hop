@@ -1,73 +1,117 @@
-# background
-# PDFs, in WebKit's own viewer: named for their file, its bar shown when
-# the pointer moves over them, its download button, zoom that redraws the
-# pages and isn't the site's, Save As writing the PDF itself, find and print.
-# Runs behind the app in front: Hop's window is put on top without the keys.
-raise
+# PDFs in Hop's native PDFKit viewer: persistent toolbar, page navigation,
+# zoom and fit width, rotate, thumbnails and table of contents sidebar, find,
+# download, Save As (untouched bytes + edited form), print, Open in Preview,
+# links and back navigation, locked PDF fallback and opt-out toggle.
+activate
 call open "{web}/links.html"
 waitfor loading false 5
 
-# A PDF opened behind the page has its name in the sidebar.
+# Opened behind the page, named for its file; selecting it attaches Hop's viewer.
 call openbehind "{web}/document.pdf"
 wait 1.5
 expect-has today "document.pdf | Links fixture |"
 expect selected "Links fixture"
-# WebKit shows its bar as the PDF comes up, then lets it fade; moving the
-# pointer anywhere over the PDF brings it back.
 call select "document.pdf"
-waitfor pdfName "document.pdf" 3
-waitfor pdfBar "shown" 3
-pdfbar hide
-waitfor pdfBar "hidden" 2
-hover content 0.3 0.3
-expect pdfBar "shown"
-hover content 0.4 0.35
-expect pdfBar "shown"
-wait 4
-expect pdfBar "hidden"
-# Also while something else has the keys (the find bar, the other side of
-# a split): WebKit hears the pointer through a tracking area, not the page.
-call find "page"
-wait 0.5
-pdfbar hide
-waitfor pdfBar "hidden" 2
-hover content 0.3 0.3
-expect pdfBar "shown"
+waitfor pdfViewer hop 4
+expect pdfName "document.pdf"
+expect pdfPage "1 of 3"
+expect responder HopPDFView
 
-# Its download button saves the PDF into Downloads, listed like any download.
-hover content 0.3 0.3
-pdfbar download
-waitfor downloads "document.pdf finished" 3
+# Page controls: next, previous, and typing into the page jump field.
+click pdf-next
+waitfor pdfPage "2 of 3" 2
+click pdf-prev
+waitfor pdfPage "1 of 3" 2
+click pdf-page-field
+key cmd+a
+type "3"
+key return
+waitfor pdfPage "3 of 3" 2
+click pdf-prev
+waitfor pdfPage "2 of 3" 2
 
-# Zoom on a PDF is the PDF's, about the middle of the view; the site's stays.
+# Zoom, fit width, ⌘0 actual size (never stored as site zoom).
 zoomto 2
-expect pageZoom "2.0"
+expect pdfScale "2.00"
 expect siteZoom "none"
-zoomto 1
-expect pageZoom "1.0"
-magnify 1.5
-expect pageZoom "1.5"
-expect siteZoom "none"
-zoomto 1
+click pdf-fit-width
+expect pdfScale "fit"
+key cmd+0
+waitfor pdfScale "1.00" 2
 
-# Save As writes the file that arrived; find and print go through the PDF.
+# Rotate 4 times returns to 0 (unedited).
+click pdf-rotate
+expect pdfRotation "90"
+expect pdfEdited true
+click pdf-rotate
+click pdf-rotate
+click pdf-rotate
+expect pdfRotation "0"
+expect pdfEdited false
+
+# Sidebar thumbnails: jump to page 1.
+click pdf-sidebar-toggle
+waitfor pdfSidebar pages 2
+click "pdf-thumb:1"
+waitfor pdfPage "1 of 3" 2
+
+# Find wraps and updates page; misses report findMissed.
+call find "page 2"
+waitfor findMissed false 2
+expect pdfPage "2 of 3"
+call find "nowhere in this PDF"
+waitfor findMissed true 2
+
+# Download, Save As (exact original bytes), Print, and Open in Preview.
+click pdf-download
+waitfor downloads "document.pdf finished" 3
 call saveas pdf
 waitfor saved "document.pdf" 5
 expect savedSameAsServed true
-call find "page 2"
-waitfor findMissed false 2
-call find "nowhere in this PDF"
-waitfor findMissed true 2
 call printpage
 waitfor printed 1 5
 expect printedPages 3
 expect-has printedText "page 3"
+click pdf-preview
+waitfor openedInPreview "document.pdf" 3
 
-# A page after it in the same tab is a page again, named by its title.
-js "location.href = '/welcome.html'"
+# Links navigate the tab and ⌘[ returns to the PDF at the remembered page.
+call pdflink "{web}/welcome.html"
 waitfor selected "Welcome fixture" 5
-expect pdfName "none"
-# Back to it, it's the PDF again, with its name.
-js "history.back()"
-waitfor pdfName "document.pdf" 5
-expect selected "document.pdf"
+expect pdfViewer none
+key cmd+[
+waitfor pdfViewer hop 5
+expect pdfPage "2 of 3"
+
+# Table of contents sidebar on an outlined PDF.
+call open "{web}/outline.pdf"
+waitfor pdfViewer hop 4
+expect pdfOutline "Part One | Part Two | Part Three"
+click pdf-sidebar-toggle
+click pdf-tab-contents
+waitfor pdfSidebar contents 2
+click "pdf-outline:Part Three"
+waitfor pdfPage "3 of 3" 2
+
+# Form field edit serializes into Save As.
+call open "{web}/form.pdf"
+waitfor pdfViewer hop 4
+call pdffill signer "Ada Lovelace"
+expect pdfEdited true
+call saveas pdf
+waitfor saved "form.pdf" 5
+expect savedFieldValue "Ada Lovelace"
+
+# Locked PDF falls back cleanly to WebKit's viewer.
+call open "{web}/locked.pdf"
+waitfor pdfName "locked.pdf" 4
+wait 0.6
+expect pdfViewer webkit
+
+# Turning off Hop's PDF viewer switches an open PDF back to WebKit.
+call select "document.pdf"
+waitfor pdfViewer hop 4
+call pdfviewer webkit
+waitfor pdfViewer webkit 3
+call pdfviewer hop
+waitfor pdfViewer hop 3

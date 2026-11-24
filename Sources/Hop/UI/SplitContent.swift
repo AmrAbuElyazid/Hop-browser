@@ -292,6 +292,10 @@ struct PaneView: View {
                 if tab.isLoading {
                     ProgressLine(progress: tab.progress, tint: browser.currentSpace.tint.color)
                 }
+                if let pdf = tab.pdfViewer, !covered {
+                    PDFChrome(tab: tab, pdf: pdf)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
                 if let page = browser.reader, overlays.reader == tab.id {
                     ReaderCard(page: page)
                 }
@@ -303,7 +307,8 @@ struct PaneView: View {
                 }
                 if overlays.find == tab.id {
                     FindBar()
-                        .padding(10)
+                        .padding(.top, tab.pdfViewer != nil && !covered ? PDFViewerModel.barHeight + 10 : 10)
+                        .padding(.horizontal, 10)
                         .frame(maxWidth: .infinity, alignment: .trailing)
                 }
             }

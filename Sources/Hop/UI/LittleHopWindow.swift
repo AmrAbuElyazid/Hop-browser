@@ -39,13 +39,17 @@ struct LittleHopWindow: View {
                     Color(nsColor: .textBackgroundColor)
                     if let webView = tab.webView { PeekWeb(webView: webView) }
                     if tab.isLoading { ProgressLine(progress: tab.progress, tint: browser.currentSpace.tint.color) }
+                    if let pdf = tab.pdfViewer { PDFChrome(tab: tab, pdf: pdf) }
                     // While this window is in front, its page's reader, source, password bar and find bar show here.
                     if browser.activeLittleID == id {
                         if let page = browser.reader, page.tabID == id { ReaderCard(page: page) }
                         if let page = browser.source, page.tabID == id { SourceCard(page: page) }
                         if let offer = browser.passwordOffer { PasswordBar(offer: offer) }
                         if browser.findVisible {
-                            FindBar().padding(10).frame(maxWidth: .infinity, alignment: .trailing)
+                            FindBar()
+                                .padding(.top, tab.pdfViewer != nil ? PDFViewerModel.barHeight + 10 : 10)
+                                .padding(.horizontal, 10)
+                                .frame(maxWidth: .infinity, alignment: .trailing)
                         }
                     }
                 }

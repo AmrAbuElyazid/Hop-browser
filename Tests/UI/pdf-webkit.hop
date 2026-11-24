@@ -1,0 +1,64 @@
+# background
+# WebKit PDF fallback viewer (when "Open PDFs in Hop's viewer" is off):
+# named for its file, WebKit's bar on hover, download button, zoom, Save As,
+# find, print and back/forward history.
+raise
+call pdfviewer webkit
+call open "{web}/links.html"
+waitfor loading false 5
+
+call openbehind "{web}/document.pdf"
+wait 1.5
+expect-has today "document.pdf | Links fixture |"
+expect selected "Links fixture"
+call select "document.pdf"
+waitfor pdfName "document.pdf" 3
+expect pdfViewer webkit
+waitfor pdfBar "shown" 3
+pdfbar hide
+waitfor pdfBar "hidden" 2
+hover content 0.3 0.3
+expect pdfBar "shown"
+hover content 0.4 0.35
+expect pdfBar "shown"
+wait 4
+expect pdfBar "hidden"
+call find "page"
+wait 0.5
+pdfbar hide
+waitfor pdfBar "hidden" 2
+hover content 0.3 0.3
+expect pdfBar "shown"
+
+hover content 0.3 0.3
+pdfbar download
+waitfor downloads "document.pdf finished" 3
+
+zoomto 2
+expect pageZoom "2.0"
+expect siteZoom "none"
+zoomto 1
+expect pageZoom "1.0"
+magnify 1.5
+expect pageZoom "1.5"
+expect siteZoom "none"
+zoomto 1
+
+call saveas pdf
+waitfor saved "document.pdf" 5
+expect savedSameAsServed true
+call find "page 2"
+waitfor findMissed false 2
+call find "nowhere in this PDF"
+waitfor findMissed true 2
+call printpage
+waitfor printed 1 5
+expect printedPages 3
+expect-has printedText "page 3"
+
+js "location.href = '/welcome.html'"
+waitfor selected "Welcome fixture" 5
+expect pdfName "none"
+js "history.back()"
+waitfor pdfName "document.pdf" 5
+expect selected "document.pdf"

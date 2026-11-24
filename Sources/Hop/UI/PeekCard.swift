@@ -50,6 +50,9 @@ struct PeekCard: View {
                     if tab.isLoading {
                         ProgressLine(progress: tab.progress, tint: browser.currentSpace.tint.color)
                     }
+                    if let pdf = tab.pdfViewer {
+                        PDFChrome(tab: tab, pdf: pdf)
+                    }
                 }
             }
             .background(.regularMaterial)
