@@ -194,6 +194,57 @@ extension AllTests {
             await settle()
             #expect(window.currentSpace.splits.isEmpty)
             #expect(window.selectedTab?.id == p1.id)
+            #expect(main.invariantViolations().isEmpty)
+            #expect(window.invariantViolations().isEmpty)
+        }
+
+        @Test func batchedSpaceSyncPreservesLiveTabSameProfileAndSleepsCrossProfile() async throws {
+            let main = Scratch.browser()
+            let sameProfileSpace = main.createSpace(name: "Same", tint: .green, profileID: main.profiles[0].id)
+            let workProfile = main.createProfile(named: "Work")
+            let otherProfileSpace = main.createSpace(name: "Work", tint: .orange, profileID: workProfile.id)
+            let home = main.spaces[0]
+            main.switchToSpace(home)
+
+            let p1 = main.newTab(URL(string: "about:blank#same"))
+            let p2 = main.newTab(URL(string: "about:blank#cross"))
+            main.togglePin(p1)
+            main.togglePin(p2)
+
+            let window = try #require(Browser.makeWindow(id: UUID(), library: main.library))
+            defer { window.closeWindow() }
+            let w1 = try #require(window.tabs[p1.id])
+            let w2 = try #require(window.tabs[p2.id])
+            window.wake(w1)
+            window.wake(w2)
+            let w1WebView = try #require(w1.webView)
+            #expect(w2.isAwake)
+
+            // Re-home p1 from home → sameProfileSpace (same profile) in one batch.
+            home.forget(p1.id)
+            sameProfileSpace.pinned.append(.tab(p1.id))
+            p1.spaceID = sameProfileSpace.id
+            await settle()
+
+            // Window 2 keeps the exact same live BrowserTab and WKWebView instance.
+            #expect(window.tabs[p1.id] === w1)
+            #expect(window.tabs[p1.id]?.webView === w1WebView)
+            #expect(window.tabs[p1.id]?.spaceID == sameProfileSpace.id)
+            #expect(window.invariantViolations().isEmpty)
+
+            // Re-home p2 from home → otherProfileSpace (different profile) in one batch.
+            main.sleep(p2)
+            home.forget(p2.id)
+            otherProfileSpace.pinned.append(.tab(p2.id))
+            p2.spaceID = otherProfileSpace.id
+            await settle()
+
+            // Window 2 sleeps its copy so it rebinds to Work's WKWebsiteDataStore on wake.
+            #expect(window.tabs[p2.id] === w2)
+            #expect(!w2.isAwake)
+            #expect(window.tabs[p2.id]?.spaceID == otherProfileSpace.id)
+            #expect(window.invariantViolations().isEmpty)
+            #expect(main.invariantViolations().isEmpty)
         }
     }
 }

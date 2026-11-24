@@ -131,8 +131,9 @@ final class Library {
     }
 
     /// Passes on what's waiting now: before work that reads every space
-    /// (moving over), so it never starts from a copy another window has
-    /// just changed.
+    /// (moving over, moving tabs between spaces), so it never starts from a
+    /// copy another window has just changed. All spaces changed in one source
+    /// window arrive at each receiving window as a single batch.
     func passOnNow() {
         guard !passingOn else { return }
         passingOn = true
@@ -143,8 +144,21 @@ final class Library {
         }
         let changed = changedSpaces
         changedSpaces = [:]
+        var batches: [(source: Browser, spaceIDs: Set<UUID>)] = []
+        var indexBySource: [ObjectIdentifier: Int] = [:]
         for (id, source) in changed {
-            for browser in browsers where browser !== source { browser.receive(spaceID: id, from: source) }
+            let key = ObjectIdentifier(source)
+            if let index = indexBySource[key] {
+                batches[index].spaceIDs.insert(id)
+            } else {
+                indexBySource[key] = batches.count
+                batches.append((source, [id]))
+            }
+        }
+        for batch in batches {
+            for browser in browsers where browser !== batch.source {
+                browser.receive(spaceIDs: batch.spaceIDs, from: batch.source)
+            }
         }
     }
 
