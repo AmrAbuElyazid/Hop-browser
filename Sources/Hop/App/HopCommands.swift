@@ -124,6 +124,20 @@ struct HopCommands: Commands {
         CommandMenu("Tabs") {
             Button("Pin or Unpin Tab") { browser.togglePinSelected() }
                 .keyboardShortcut("d")
+            Menu("Move to Space") {
+                ForEach(browser.spaces.filter { $0.id != browser.currentSpaceID }) { space in
+                    Button {
+                        if let split = browser.visibleSplit {
+                            browser.moveToSpace(.split(split.id), to: space)
+                        } else if let tab = browser.selectedTab {
+                            browser.moveToSpace(.tab(tab.id), to: space)
+                        }
+                    } label: {
+                        Label { Text(space.name) } icon: { Image(nsImage: space.tint.menuDotImage) }
+                    }
+                }
+            }
+            .disabled(browser.isPrivate || browser.activeLittleID != nil || browser.spaces.count < 2 || browser.selectedTab == nil)
             Button("Next Tab") { browser.selectAdjacent(1) }
                 .keyboardShortcut("]", modifiers: [.command, .shift])
             Button("Previous Tab") { browser.selectAdjacent(-1) }

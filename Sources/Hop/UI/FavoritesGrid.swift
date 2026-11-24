@@ -193,6 +193,7 @@ struct FavoriteTile: View {
             }
             Divider()
             Button("Move to Pinned") { browser.moveFavoriteToPinned(tab) }
+            MoveToSpaceMenu(item: .tab(tab.id), excluding: tab.spaceID)
             if tab.isAwake { Button("Unload") { browser.close(tab) } }
             Button("Remove from Favorites", role: .destructive) { browser.remove(tab) }
         }

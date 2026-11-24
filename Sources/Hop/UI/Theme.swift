@@ -17,6 +17,19 @@ extension SpaceTint {
     }
 
     var name: String { rawValue.capitalized }
+
+    /// A non-template colored dot for menus and command rows (AppKit menus
+    /// render template images in monochrome).
+    var menuDotImage: NSImage {
+        let size = NSSize(width: 10, height: 10)
+        let image = NSImage(size: size, flipped: false) { rect in
+            NSColor(self.color).setFill()
+            NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1)).fill()
+            return true
+        }
+        image.isTemplate = false
+        return image
+    }
 }
 
 /// The desktop showing through, as in a Mac sidebar.

@@ -4,6 +4,7 @@ struct CommandItem: Identifiable {
     enum Kind {
         case go(URL), search(URL), suggestion(URL), history(URL)
         case command(CommandAction)
+        case moveToSpace(UUID)
         case tab(BrowserTab)
         case archived(ArchivedTab)
     }
@@ -120,17 +121,21 @@ enum CommandSearch {
         // only partly typed ("new") comes after the search, so Return still searches.
         // Commands are omitted in .split mode since you're picking a page to split with.
         let commands = (!isSplit && goURL == nil) ? CommandAction.matching(text, in: browser) : []
+        let spaceMoves = (!isSplit && goURL == nil) ? matchingSpaceMoves(text, in: browser) : []
         func item(_ action: CommandAction) -> CommandItem {
             CommandItem(id: "c-" + action.rawValue, kind: .command(action), title: action.title,
                         subtitle: action.shortcut, symbol: action.symbol)
         }
         let named = commands.filter { $0.isNamed(by: text) }
+        let namedMoves = spaceMoves.filter(\.named).map(\.item)
         items += named.map(item)
+        items += namedMoves
         if let url = engine.url(for: text) {
             items.append(CommandItem(id: "search", kind: .search(url), title: text,
                                      subtitle: "Search \(engine.name)", symbol: "magnifyingglass"))
         }
         items += commands.filter { !named.contains($0) }.map(item)
+        items += spaceMoves.filter { !$0.named }.map(\.item)
 
         // Last answer's suggestions stay up while the next load, if they still fit.
         let lower = text.lowercased()
@@ -183,6 +188,32 @@ enum CommandSearch {
                            subtitle: elsewhere + (tab.url.map { URLInput.display($0) } ?? ""),
                            symbol: "square.on.square", icon: tab.favicon)
     }
+
+    private static func matchingSpaceMoves(_ text: String, in browser: Browser) -> [(item: CommandItem, named: Bool)] {
+        guard !browser.isPrivate, browser.activeLittleID == nil, browser.selectedTab != nil, text.count >= 4 else { return [] }
+        let targets = browser.spaces.filter { $0.id != browser.currentSpaceID }
+        guard !targets.isEmpty else { return [] }
+        let typed = text.lowercased().trimmingCharacters(in: .whitespaces)
+        guard typed.contains("move") else { return [] }
+        let isSplit = browser.visibleSplit != nil
+        let noun = isSplit ? "Split View" : "Tab"
+        return targets.compactMap { space -> (CommandItem, Double, Bool)? in
+            let name = space.name
+            let title = "Move \(noun) to “\(name)”"
+            let phrases = ["move \(noun.lowercased()) to \(name)", "move to \(name)", "move to space \(name)"]
+            let score = phrases.map { Fuzzy.score(text, $0) }.max() ?? 0
+            guard score >= 12 else { return nil }
+            let named = phrases.contains { phrase in
+                phrase.lowercased().hasPrefix(typed) && Double(typed.count) >= Double(phrase.count) * 0.6
+            } || (typed.hasPrefix("move") && typed.contains(name.lowercased()))
+            let item = CommandItem(id: "m-" + space.id.uuidString, kind: .moveToSpace(space.id), title: title,
+                                   subtitle: "Space", symbol: "arrow.right.circle", icon: space.tint.menuDotImage)
+            return (item, score, named)
+        }
+        .sorted { $0.1 > $1.1 }
+        .prefix(3)
+        .map { ($0.0, $0.2) }
+    }
 }
 
 struct CommandBar: View {
@@ -208,7 +239,7 @@ struct CommandBar: View {
         guard opensInSplit else { return false }
         let replacing: UUID? = if case .split(let id) = mode { id } else { nil }
         switch item.kind {
-        case .command:
+        case .command, .moveToSpace:
             return false
         case .tab(let tab):
             guard tab.spaceID == browser.currentSpaceID else { return false }
@@ -336,7 +367,7 @@ struct CommandBar: View {
         let opensInMain: Bool = switch item.kind {
         case .tab, .archived: true
         case .go, .search, .suggestion, .history: mode != .editCurrent
-        case .command: false
+        case .command, .moveToSpace: false
         }
         if browser.activeLittleID != nil, opensInMain { openWindow(id: "main") }
         let replacing: UUID? = if case .split(let id) = mode { id } else { nil }
@@ -368,6 +399,14 @@ struct CommandBar: View {
         case .command(let action):
             browser.commandBar = nil
             perform(action)
+        case .moveToSpace(let spaceID):
+            browser.commandBar = nil
+            guard let target = browser.space(spaceID) else { return }
+            if let split = browser.visibleSplit {
+                browser.moveToSpace(.split(split.id), to: target)
+            } else if let tab = browser.selectedTab {
+                browser.moveToSpace(.tab(tab.id), to: target)
+            }
         }
     }
 
@@ -440,12 +479,14 @@ struct CommandRow: View {
         if splitHint {
             switch item.kind {
             case .command: return "Run"
+            case .moveToSpace: return "Move"
             default: return "Split"
             }
         }
         switch item.kind {
         case .tab: return "Switch to Tab"
         case .command: return "Run"
+        case .moveToSpace: return "Move"
         case .archived: return "Reopen"
         case .suggestion: return "Search"
         default: return "↩"

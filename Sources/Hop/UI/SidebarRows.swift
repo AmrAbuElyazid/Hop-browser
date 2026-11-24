@@ -71,6 +71,7 @@ struct TabMenu: View {
             Button("New Folder…") { browser.newFolder(containing: tab) }
         }
         .disabled(tab.url == nil)
+        MoveToSpaceMenu(item: .tab(tab.id), excluding: tab.spaceID)
         Button("Copy Link") {
             guard let url = tab.url else { return }
             NSPasteboard.general.clearContents()
@@ -270,6 +271,7 @@ struct SplitRowMenu: View {
         let canPinIntoFolder = !movable.isEmpty && movable.allSatisfy { $0.pinnedURL != nil || $0.url != nil }
 
         Button("Separate “\(title)”") { browser.separatePane(tab) }
+        MoveToSpaceMenu(title: "Move “\(title)” to Space", item: .tab(tab.id), excluding: space.id)
         if !allPinned {
             Button(tab.isPinned ? "Unload “\(title)”" : "Close “\(title)”") {
                 withAnimation(.snappy(duration: 0.22)) { browser.close(tab) }
@@ -299,6 +301,7 @@ struct SplitRowMenu: View {
             }
         }
         .disabled(!canPinIntoFolder)
+        MoveToSpaceMenu(title: "Move Split View to Space", item: .split(split.id), excluding: space.id)
         Button("Copy Links") {
             let links = members.compactMap { $0.url?.absoluteString }
             guard !links.isEmpty else { return }
@@ -378,6 +381,7 @@ struct FolderRow: View {
         .contextMenu {
             Button("Rename") { browser.renamingFolderID = folder.id }
             Button("New Folder Inside") { browser.newFolder(parent: folder.id) }
+            MoveToSpaceMenu(title: "Move Folder to Space", item: .folder(folder.id), excluding: browser.currentSpaceID)
             Divider()
             Button("Delete Folder", role: .destructive) { browser.deleteFolder(folder.id) }
         }
@@ -417,5 +421,27 @@ struct Favicon: View {
         }
         .frame(width: 16, height: 16)
         .opacity(tab.isAwake ? 1 : 0.7)
+    }
+}
+
+/// Submenu listing every other space, with a colored dot beside each name.
+struct MoveToSpaceMenu: View {
+    @Environment(Browser.self) private var browser
+    var title = "Move to Space"
+    let item: SpaceMoveItem
+    let excluding: UUID
+
+    var body: some View {
+        if !browser.isPrivate {
+            let targets = browser.spaces.filter { $0.id != excluding }
+            Menu(title) {
+                ForEach(targets) { space in
+                    Button { browser.moveToSpace(item, to: space) } label: {
+                        Label { Text(space.name) } icon: { Image(nsImage: space.tint.menuDotImage) }
+                    }
+                }
+            }
+            .disabled(targets.isEmpty)
+        }
     }
 }
