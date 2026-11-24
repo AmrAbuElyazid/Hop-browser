@@ -65,6 +65,7 @@ final class Library {
         self.pendingRemovals = Set(snapshot.pendingRemovals ?? [])
         self.windowsToRestore = isPrivate ? [] : snapshot.windows ?? []
         guard !isPrivate else { return }
+        PDFPreviewFiles.cleanUpStale()
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification,
                                                object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.willTerminate() }

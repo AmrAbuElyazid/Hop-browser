@@ -400,9 +400,9 @@ struct DragGhostLayer: View {
         .fixedSize()
         .glassEffect(.regular.tint(space.tint.color.opacity(0.25)), in: .capsule)
         .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
+        .testLabel("space-drop-pill")
         .position(x: x, y: y)
         .transition(.opacity)
-        .testLabel("space-drop-pill")
     }
 
     @ViewBuilder

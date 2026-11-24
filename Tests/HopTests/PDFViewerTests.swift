@@ -136,5 +136,45 @@ extension AllTests {
             let decoded = try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8))
             #expect(decoded.pdfViewer)
         }
+
+        @Test func fixturesOnDiskHaveRealOutlineFormAndLockAndDeferredPositionSuppressesEarlySave() throws {
+            let fixtures = URL(fileURLWithPath: #filePath)
+                .deletingLastPathComponent()
+                .deletingLastPathComponent()
+                .appendingPathComponent("Fixtures", isDirectory: true)
+
+            let outlineData = try Data(contentsOf: fixtures.appendingPathComponent("outline.pdf"))
+            let preparedOutline = try #require(PDFViewerModel.prepare(data: outlineData))
+            #expect(preparedOutline.document.pageCount == 3)
+            #expect(preparedOutline.outline.map(\.title) == ["Part One", "Part Two", "Part Three"])
+            #expect(preparedOutline.outline.compactMap(\.pageIndex) == [0, 1, 2])
+            #expect(preparedOutline.widgetPages.isEmpty)
+
+            let formData = try Data(contentsOf: fixtures.appendingPathComponent("form.pdf"))
+            let preparedForm = try #require(PDFViewerModel.prepare(data: formData))
+            #expect(preparedForm.widgetPages == [0])
+
+            let lockedData = try Data(contentsOf: fixtures.appendingPathComponent("locked.pdf"))
+            // Locked PDFs return nil from prepare so Hop falls back to WebKit's password UI.
+            #expect(PDFViewerModel.prepare(data: lockedData) == nil)
+            let rawLocked = try #require(PDFDocument(data: lockedData))
+            #expect(rawLocked.isLocked)
+
+            // Deferred initial position does not overwrite saved position until layout applies it.
+            let model = PDFViewerModel(prepared: preparedOutline, originalData: outlineData, fileName: "outline.pdf", sourceURL: nil)
+            var savedPositions: [PDFViewerPosition] = []
+            model.onPositionChanged = { savedPositions.append($0) }
+            model.deferInitialPosition(PDFViewerPosition(pageIndex: 2, scale: 1.5, autoScales: false, sidebar: .contents))
+            #expect(model.hasPendingInitialNavigation)
+            #expect(model.pageIndex == 2)
+            #expect(model.sidebar == .contents)
+            #expect(savedPositions.isEmpty)
+            model.syncFromView()
+            #expect(savedPositions.isEmpty)
+            model.applyPendingInitialNavigationIfReady()
+            #expect(!model.hasPendingInitialNavigation)
+            model.go(toPage: 1)
+            #expect(savedPositions.last?.pageIndex == 1)
+        }
     }
 }

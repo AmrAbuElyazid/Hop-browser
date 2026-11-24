@@ -15,6 +15,8 @@ struct FocusField: NSViewRepresentable {
     var weight: NSFont.Weight = .regular
     /// A click anywhere else finishes the edit, as renaming in Finder does.
     var endsOnClickElsewhere = false
+    /// Whether the field takes keyboard focus automatically when added to a window.
+    var autoFocus = true
     /// Offered as the user types: a longer text that starts with what was
     /// typed. Shown with the added part selected, as browsers complete addresses.
     var complete: ((String) -> String?)?
@@ -31,6 +33,7 @@ struct FocusField: NSViewRepresentable {
     func makeNSView(context: Context) -> FocusTextField {
         let field = FocusTextField()
         field.endsOnClickElsewhere = endsOnClickElsewhere
+        field.autoFocus = autoFocus
         field.identifier = NSUserInterfaceItemIdentifier(name)
         field.stringValue = text
         field.placeholderString = placeholder
@@ -163,6 +166,7 @@ extension NSTextView {
 
 final class FocusTextField: NSTextField {
     var endsOnClickElsewhere = false
+    var autoFocus = true
     /// The last edit typed into the field: what it replaced, and with what.
     var lastEdit: (range: NSRange, text: String)?
 
@@ -188,9 +192,11 @@ final class FocusTextField: NSTextField {
             self.clickWatch = nil
         }
         guard window != nil else { return }
-        takeKeyboard()
-        // SwiftUI may still be settling the view in; ask again once it has.
-        DispatchQueue.main.async { [weak self] in self?.takeKeyboard() }
+        if autoFocus {
+            takeKeyboard()
+            // SwiftUI may still be settling the view in; ask again once it has.
+            DispatchQueue.main.async { [weak self] in self?.takeKeyboard() }
+        }
         watchClicks()
     }
 

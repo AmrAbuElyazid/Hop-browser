@@ -188,10 +188,12 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         // A PDF zooms itself (see Browser.zoom); a site's zoom is for its pages.
         if pdf == nil { browser?.applySiteZoom(webView, url: webView.url) }
         // Whatever the address, a new page means its article in Reader, its
-        // source and its translation are gone.
+        // source and its translation are gone. Restore any page brought back
+        // from WebKit's back/forward cache (a no-op on fresh pages).
         guard let tab, let browser else { return }
         browser.closePageViews(of: tab)
         tab.translation = nil
+        Task { await PageTranslation.restore(webView) }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

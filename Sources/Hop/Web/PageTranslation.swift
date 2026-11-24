@@ -4,7 +4,8 @@ import Translation
 import WebKit
 
 /// Tracks which DOM text-node segment each run of a translated AttributedString belongs to.
-enum HopSegmentAttribute: AttributedStringKey {
+/// Conforms to `CodableAttributedStringKey` so it survives out-of-process XPC serialization.
+enum HopSegmentAttribute: CodableAttributedStringKey {
     typealias Value = Int
     static let name = "HopTranslationSegment"
 }
@@ -29,7 +30,7 @@ protocol PageTranslator {
     func translate(_ blocks: [PageTranslation.Block]) async throws -> [[String]]
 }
 
-/// Owns the active translation session, tasks and rate budget for one translated tab.
+/// Owns the active translation session, tasks, overflow queue and rate budget for one translated tab.
 /// Stopped automatically whenever `BrowserTab.translation` is cleared or replaced.
 final class LiveTranslation {
     /// Per-tab ceiling for dynamically mutated blocks in any rolling 60-second window.
@@ -40,9 +41,13 @@ final class LiveTranslation {
     private let session: TranslationSession?
     var initialTask: Task<Void, Never>?
     var drainTask: Task<Void, Never>?
+    var retryTask: Task<Void, Never>?
     var initialDone = false
-    /// Set when DOM changes arrive while the initial pass is running, a drain is active, or the tab is off-screen.
+    /// Set when DOM changes arrive while the initial pass is running, a drain is active,
+    /// the budget is temporarily exhausted, or the tab is off-screen.
     var hasPendingChanges = false
+    /// Blocks already drained from the page that are waiting for rate-limit budget.
+    var overflowBlocks: [PageTranslation.Block] = []
     private var recentBlockTimes: [Date] = []
     private(set) var isStopped = false
 
@@ -64,6 +69,15 @@ final class LiveTranslation {
         recentBlockTimes.append(contentsOf: repeatElement(now, count: count))
     }
 
+    /// How long until at least one slot opens in the rolling 60-second window.
+    func nextBudgetDelay(now: Date = .now) -> TimeInterval {
+        let cutoff = now.addingTimeInterval(-60)
+        recentBlockTimes.removeAll { $0 < cutoff }
+        if recentBlockTimes.count < Self.maxBlocksPerMinute { return 0 }
+        guard let oldest = recentBlockTimes.first else { return 0 }
+        return max(0.25, oldest.addingTimeInterval(60).timeIntervalSince(now))
+    }
+
     func stop() {
         guard !isStopped else { return }
         isStopped = true
@@ -71,6 +85,9 @@ final class LiveTranslation {
         initialTask = nil
         drainTask?.cancel()
         drainTask = nil
+        retryTask?.cancel()
+        retryTask = nil
+        overflowBlocks = []
         session?.cancel()
     }
 }
@@ -178,11 +195,13 @@ enum PageTranslation {
           }
           return false;
         }
-        function isFrozenNode(node, state) {
-          if (!state.frozen) return false;
-          if (state.frozen.has(node)) return true;
+        function isFrozenNode(node, state, now) {
+          if (!state.frozenUntil) return false;
+          var until = state.frozenUntil.get(node);
+          if (until && now < until) return true;
           for (var e = node.parentElement; e && e !== document.documentElement; e = e.parentElement) {
-            if (state.frozen.has(e)) return true;
+            var eUntil = state.frozenUntil.get(e);
+            if (eUntil && now < eUntil) return true;
           }
           return false;
         }
@@ -195,7 +214,8 @@ enum PageTranslation {
         }
         function collectFrom(roots, state, useOriginals, onlyUntranslated) {
           var collected = [];
-          function emit(container, buf) {
+          var now = Date.now();
+          function emit(container, buf, newIDs) {
             if (!buf.length) return;
             var hasTranslatable = false;
             var needsWork = !onlyUntranslated;
@@ -216,16 +236,17 @@ enum PageTranslation {
               segments.push({ text: s.text, skip: s.skip, spaceBefore: s.spaceBefore });
             }
             state.blocks.set(id, { el: new WeakRef(container), nodes: nodes });
+            newIDs.push(id);
             collected.push({ id: id, el: container, segments: segments });
           }
           function walkContainer(container) {
-            if (!container || !container.isConnected || isHardSkip(container)) return;
-            if (!isInline(container) && isSkipZone(container)) return;
-            if (state.frozen && state.frozen.has(container)) return;
+            if (!container || !container.isConnected || inAnySkip(container)) return;
+            if (state.frozenUntil && state.frozenUntil.get(container) > now) return;
+            var newIDs = [];
             var buf = [];
             var hadSpace = false;
             function flush() {
-              if (buf.length) { emit(container, buf); buf = []; }
+              if (buf.length) { emit(container, buf, newIDs); buf = []; }
               hadSpace = false;
             }
             function visit(node, inSkip) {
@@ -247,7 +268,7 @@ enum PageTranslation {
                   if (buf.length) hadSpace = true;
                   return;
                 }
-                var frozen = isFrozenNode(node, state);
+                var frozen = isFrozenNode(node, state, now);
                 var lead = val.match(/^\\s*/)[0];
                 var trail = val.match(/\\s*$/)[0];
                 var trimmed = val.slice(lead.length, val.length - trail.length);
@@ -266,7 +287,7 @@ enum PageTranslation {
               if (isHardSkip(node)) { flush(); return; }
               if (node.tagName === 'BR' || node.tagName === 'HR') { flush(); return; }
               var inline = isInline(node);
-              var skipHere = inSkip || isSkipZone(node) || (state.frozen && state.frozen.has(node));
+              var skipHere = inSkip || isSkipZone(node) || (state.frozenUntil && state.frozenUntil.get(node) > now);
               if (!inline) {
                 flush();
                 if (!skipHere) walkContainer(node);
@@ -276,6 +297,13 @@ enum PageTranslation {
             }
             for (var c = container.firstChild; c; c = c.nextSibling) visit(c, isSkipZone(container));
             flush();
+            if (newIDs.length && state.containerBlocks) {
+              var prevIDs = state.containerBlocks.get(container);
+              if (prevIDs) {
+                for (var p = 0; p < prevIDs.length; p++) state.blocks.delete(prevIDs[p]);
+              }
+              state.containerBlocks.set(container, newIDs);
+            }
           }
           for (var r = 0; r < roots.length; r++) walkContainer(roots[r]);
           var vh = window.innerHeight || 800;
@@ -295,6 +323,10 @@ enum PageTranslation {
           if (state.observer) {
             try { state.observer.disconnect(); } catch (e) {}
             state.observer = null;
+          }
+          if (state.onPageShow) {
+            try { window.removeEventListener('pageshow', state.onPageShow); } catch (e) {}
+            state.onPageShow = null;
           }
           if (state.debounceTimer) { clearTimeout(state.debounceTimer); state.debounceTimer = null; }
           if (state.maxTimer) { clearTimeout(state.maxTimer); state.maxTimer = null; }
@@ -317,8 +349,8 @@ enum PageTranslation {
         """
 
     /// Collects the page's translatable text grouped into block-level sentences,
-    /// viewport-first, and installs the client-world `MutationObserver` to watch
-    /// text added or changed later.
+    /// viewport-first, and installs the client-world `MutationObserver` and
+    /// bfcache `pageshow` self-healer.
     static let collect = sharedJS + """
         if (window.hopTranslation) {
           restoreState(window.hopTranslation);
@@ -328,14 +360,16 @@ enum PageTranslation {
           run: run,
           nextBlockId: 1,
           blocks: new Map(),
+          containerBlocks: new WeakMap(),
           originals: new WeakMap(),
           applied: new WeakMap(),
           dirty: new Set(),
           retranslateTimes: new WeakMap(),
-          frozen: new WeakSet(),
+          frozenUntil: new WeakMap(),
           title: document.title,
           appliedTitle: null,
           observer: null,
+          onPageShow: null,
           debounceTimer: null,
           maxTimer: null
         };
@@ -344,23 +378,40 @@ enum PageTranslation {
           times.push(now);
           state.retranslateTimes.set(target, times);
           if (times.length > 3) {
-            state.frozen.add(target);
+            // Cooldown for 60s: stops stubborn fight loops without freezing a ticker forever.
+            state.frozenUntil.set(target, now + 60000);
             return false;
           }
           return true;
+        }
+        function pruneDirty() {
+          if (state.dirty.size <= 100) return;
+          state.dirty.forEach(function (el) {
+            if (!el || !el.isConnected) state.dirty.delete(el);
+          });
         }
         function notifyNow() {
           if (state.debounceTimer) { clearTimeout(state.debounceTimer); state.debounceTimer = null; }
           if (state.maxTimer) { clearTimeout(state.maxTimer); state.maxTimer = null; }
           if (window.hopTranslation !== state || state.dirty.size === 0) return;
+          pruneDirty();
+          if (state.dirty.size === 0) return;
           try { window.webkit.messageHandlers.hopTranslate.postMessage({ run: state.run }); } catch (e) {}
         }
         function scheduleNotify() {
           if (window.hopTranslation !== state) return;
+          pruneDirty();
           if (state.debounceTimer) clearTimeout(state.debounceTimer);
           state.debounceTimer = setTimeout(notifyNow, 300);
           if (!state.maxTimer) state.maxTimer = setTimeout(notifyNow, 1500);
         }
+        state.onPageShow = function (e) {
+          if (e.persisted && window.hopTranslation === state) {
+            restoreState(state);
+            window.hopTranslation = null;
+          }
+        };
+        window.addEventListener('pageshow', state.onPageShow);
         var root = document.body || document.documentElement;
         var blocks = root ? collectFrom([root], state, false, false) : [];
         if (root && typeof MutationObserver !== 'undefined') {
@@ -369,7 +420,7 @@ enum PageTranslation {
             var changed = false;
             var now = Date.now();
             function markNode(n) {
-              if (!n || !n.isConnected || isFrozenNode(n, state)) return;
+              if (!n || !n.isConnected || isFrozenNode(n, state, now)) return;
               if (n.nodeType === 3) {
                 if (!/\\S/.test(n.nodeValue)) return;
                 var applied = state.applied.get(n);
@@ -386,9 +437,8 @@ enum PageTranslation {
                 return;
               }
               if (n.nodeType === 1) {
-                if (inHardOrBlockSkip(n)) return;
+                if (inAnySkip(n)) return;
                 if (isInline(n)) {
-                  if (inAnySkip(n)) return;
                   state.dirty.add(nearestBlock(n));
                 } else {
                   state.dirty.add(n);
@@ -429,7 +479,7 @@ enum PageTranslation {
         var state = window.hopTranslation;
         if (!state || state.run !== run) return null;
         if (!state.dirty || state.dirty.size === 0) return [];
-        var rawRoots = Array.from(state.dirty).filter(function (el) { return el && el.isConnected; });
+        var rawRoots = Array.from(state.dirty).filter(function (el) { return el && el.isConnected && !inAnySkip(el); });
         state.dirty.clear();
         if (!rawRoots.length) return [];
         var rootSet = new Set(rawRoots);
@@ -448,6 +498,7 @@ enum PageTranslation {
     static let apply = """
         var state = window.hopTranslation;
         if (!state || state.run !== run) return false;
+        var now = Date.now();
         if (Array.isArray(updates)) {
           for (var u = 0; u < updates.length; u++) {
             var item = updates[u];
@@ -461,7 +512,7 @@ enum PageTranslation {
               var ref = block.nodes[offset + k];
               var node = ref && ref.deref();
               if (!node || !node.isConnected) continue;
-              if (state.frozen && state.frozen.has(node)) continue;
+              if (state.frozenUntil && state.frozenUntil.get(node) > now) continue;
               var original = state.originals.get(node);
               if (typeof original !== 'string') continue;
               // If the page modified this node while translation was in flight, keep the page's text.
@@ -486,6 +537,7 @@ enum PageTranslation {
     static let restore = sharedJS + """
         var state = window.hopTranslation;
         if (!state) return false;
+        if (typeof onlyRun === 'string' && state.run !== onlyRun) return false;
         restoreState(state);
         window.hopTranslation = null;
         return true;
@@ -598,9 +650,14 @@ enum PageTranslation {
     /// splits one node across another) or when a non-skip segment that originally
     /// had text comes back empty (a link would vanish), signaling the caller to
     /// fall back to per-segment translation for this block.
+    ///
+    /// When translating from a non-spaced language (Chinese, Japanese, Thai) where
+    /// the original DOM had no whitespace at a segment boundary (`!spaceBefore`),
+    /// preserves a single space inserted by the translator so words aren't glued.
     static func distribute(_ target: AttributedString, originals: [Segment]) -> [String]? {
         guard !originals.isEmpty else { return [] }
         var buckets = Array(repeating: "", count: originals.count)
+        var boundarySpace = Array(repeating: false, count: originals.count)
         var highestSegment = -1
         var lastSegment: Int?
         var lastNonSkipSegment: Int?
@@ -613,6 +670,12 @@ enum PageTranslation {
                 guard originals.indices.contains(id) else { return nil }
                 if id < highestSegment { return nil }
                 highestSegment = id
+                if id != lastSegment, let prev = lastSegment, !originals[id].spaceBefore {
+                    let translatorHadSpace = !pendingSpace.isEmpty
+                        || piece.first?.isWhitespace == true
+                        || buckets[prev].last?.isWhitespace == true
+                    if translatorHadSpace { boundarySpace[id] = true }
+                }
                 if originals[id].skip {
                     pendingSpace = ""
                     lastSegment = id
@@ -660,6 +723,18 @@ enum PageTranslation {
             let trimmed = buckets[i].trimmingCharacters(in: .whitespacesAndNewlines)
             if !originals[i].text.isEmpty, trimmed.isEmpty { return nil }
             result[i] = trimmed
+        }
+
+        // Preserve a single translator-inserted space across boundaries that had no
+        // DOM whitespace in non-spaced source languages (preferring the trailing edge
+        // of the preceding non-skip segment so links don't underline a leading space).
+        for i in 1..<originals.count where boundarySpace[i] {
+            guard let firstChar = result[i].first, !firstChar.isPunctuation else { continue }
+            if !originals[i - 1].skip, !result[i - 1].isEmpty, result[i - 1].last?.isWhitespace != true {
+                result[i - 1].append(" ")
+            } else if !originals[i].skip, result[i].first?.isWhitespace != true {
+                result[i].insert(" ", at: result[i].startIndex)
+            }
         }
         return result
     }
@@ -731,8 +806,11 @@ enum PageTranslation {
         }
     }
 
-    static func restore(_ webView: WKWebView) async {
-        _ = try? await webView.callAsyncJavaScript(restore, contentWorld: .defaultClient)
+    /// Restores the page's original text. If `onlyRun` is supplied, restores only
+    /// when the page's active translation matches that stale run ID.
+    static func restore(_ webView: WKWebView, onlyRun: String? = nil) async {
+        let args: [String: Any] = ["onlyRun": onlyRun ?? NSNull()]
+        _ = try? await webView.callAsyncJavaScript(restore, arguments: args, contentWorld: .defaultClient)
     }
 
     /// A batch through macOS's translation, in order; a piece it couldn't do stays as it was.

@@ -26,6 +26,14 @@ final class PageView: WKWebView {
         }
     }
 
+    override func didAddSubview(_ subview: NSView) {
+        super.didAddSubview(subview)
+        // Keep Hop's PDF viewer above WebKit's own PDF HUD if WebKit re-inserts it.
+        if let viewer = pdfViewer, subview !== viewer, subviews.last !== viewer {
+            addSubview(viewer, positioned: .above, relativeTo: nil)
+        }
+    }
+
     /// It's showing a PDF, in WebKit's viewer: the pointer moving over it
     /// brings up WebKit's bar (see PDFPages.showBar).
     var showsPDF = false {

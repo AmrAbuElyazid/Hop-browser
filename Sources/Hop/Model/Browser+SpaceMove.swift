@@ -174,15 +174,27 @@ extension Browser {
         validateSplits(in: dest)
 
         if follow {
-            switchToSpace(dest)
-            if let target = preferredFocused { select(target) }
+            closePeek()
+            if let target = preferredFocused {
+                dest.selectedTabID = target.id
+                dest.visited(target.id)
+            }
+            currentSpaceID = dest.id
+            findVisible = false
+            for id in shownTabs(in: dest) {
+                if let tab = tabs[id] {
+                    wake(tab)
+                    tab.lastActive = now
+                }
+            }
         }
 
         let after = shownTabs(in: currentSpace)
-        closePageViews(keeping: after)
+        closePageViews(keeping: visiblePageIDs)
         if before != after {
             screenChanged(from: before, to: after, focusedLeaving: focusedBefore)
         }
+        flushPendingTranslations(for: after)
         scheduleSave()
     }
 

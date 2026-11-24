@@ -70,6 +70,7 @@ extension Browser {
         closePageViews(of: tab)
         withAnimation(.snappy(duration: 0.22)) { peek = nil }
         sleep(tab, keepingState: false)
+        flushPendingTranslations(for: shownTabs(in: currentSpace))
     }
 
     /// The pages on screen under a peek ignore the pointer while it's open:

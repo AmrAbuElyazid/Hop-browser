@@ -157,7 +157,7 @@ extension Browser {
         for id in shownAfter {
             if let tab = tabs[id], !tab.isAwake { wake(tab) }
         }
-        closePageViews(keeping: shownAfter)
+        closePageViews(keeping: visiblePageIDs)
         if shownBefore != shownAfter {
             screenChanged(from: shownBefore, to: shownAfter, focusedLeaving: focusedBefore)
         }

@@ -83,7 +83,7 @@ final class Browser {
     // On screen right now; never saved.
     var commandBar: CommandBarMode?
     var findVisible = false {
-        didSet { if !findVisible { pageTab?.pdfViewer?.clearFind() } }
+        didSet { if !findVisible { allPages.forEach { $0.pdfViewer?.clearFind() } } }
     }
     var findQuery = ""
     var findMissed = false
@@ -106,7 +106,11 @@ final class Browser {
     /// Little Hop windows' tabs, by window id (see Browser+Little).
     var littleTabs: [UUID: BrowserTab] = [:]
     /// The Little Hop window in front, whose page the page commands act on.
-    var activeLittleID: UUID?
+    var activeLittleID: UUID? {
+        didSet {
+            if let activeLittleID { flushPendingTranslations(for: [activeLittleID]) }
+        }
+    }
     /// ⌃Tab held: the recent tabs and the one chosen (see Browser+Switcher).
     var switcher: Switcher?
     /// The article in front, in Reader.
@@ -384,6 +388,14 @@ final class Browser {
     /// Every page with a tab: the window's tabs, a peek, Little Hop windows'.
     var allPages: [BrowserTab] { Array(tabs.values) + [peek].compactMap { $0 } + Array(littleTabs.values) }
 
+    /// Every tab currently shown in the main window, a peek, or an open Little Hop window.
+    var visiblePageIDs: Set<UUID> {
+        var ids = shownTabs(in: currentSpace)
+        if let peekID = peek?.id { ids.insert(peekID) }
+        ids.formUnion(littleTabs.keys)
+        return ids
+    }
+
     /// Every main window's pages: a site's choices apply in all of them.
     var everyWindowsPages: [BrowserTab] { library.browsers.flatMap(\.allPages) }
 
@@ -470,7 +482,7 @@ final class Browser {
         let after = shownTabs(in: space)
         for id in before.subtracting(after) { tabs[id]?.lastActive = now }
         for id in after { tabs[id]?.lastActive = now }
-        closePageViews(keeping: after)
+        closePageViews(keeping: visiblePageIDs)
         if previous !== tab {
             screenChanged(from: before, to: after, focusedLeaving: focusedBefore)
             findVisible = false

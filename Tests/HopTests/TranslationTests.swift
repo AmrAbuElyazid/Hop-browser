@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import Translation
 import WebKit
 @testable import Hop
 
@@ -324,6 +325,78 @@ extension AllTests {
             try await addLate(id: "after-restore", html: "Reste français")
             try await Task.sleep(for: .milliseconds(450))
             #expect(try await eval("document.getElementById('after-restore').textContent") == "Reste français")
+        }
+
+        @Test func distributePreservesTranslatorSpaceForNonSpacedLanguages() {
+            // Chinese/Japanese/Thai: no whitespace in DOM between segments (spaceBefore == false),
+            // but English output inserts a space between "I like" and "cats".
+            let cjkOriginals: [PageTranslation.Segment] = [
+                .init(text: "我喜欢", skip: false, spaceBefore: false),
+                .init(text: "猫", skip: false, spaceBefore: false),
+            ]
+            let cjkTarget = makeAttributed([
+                ("I like", 0), (" ", nil), ("cats", 1),
+            ])
+            #expect(PageTranslation.distribute(cjkTarget, originals: cjkOriginals) == ["I like ", "cats"])
+
+            // Preceding segment is a skip segment: attach the needed space to the following non-skip segment.
+            let skipPrefixOriginals: [PageTranslation.Segment] = [
+                .init(text: "cat", skip: true, spaceBefore: false),
+                .init(text: "很好", skip: false, spaceBefore: false),
+            ]
+            let skipPrefixTarget = makeAttributed([
+                ("cat", 0), (" ", nil), ("is good", 1),
+            ])
+            #expect(PageTranslation.distribute(skipPrefixTarget, originals: skipPrefixOriginals) == ["cat", " is good"])
+        }
+
+        @Test func staleRunRestoreDoesNotClobberActiveRunAndSkipAncestorsStayUntranslated() async throws {
+            let html = """
+                <!doctype html><html lang="fr"><head><title>Bonjour</title></head><body>
+                <p id="p">Bonjour</p>
+                <span id="no" translate="no"></span>
+                </body></html>
+                """
+            let webView = await loadHTML(html)
+            let staleRun = UUID()
+            let activeRun = UUID()
+            let translator = PageTranslation.FakeTranslator(target: Locale.Language(identifier: "en"))
+            try await PageTranslation.run(in: webView, run: activeRun, stillWanted: { true }, translator: translator)
+
+            // A late restore for an earlier run ID must leave the active run translated.
+            await PageTranslation.restore(webView, onlyRun: staleRun.uuidString)
+            let pText = try await webView.callAsyncJavaScript("return document.getElementById('p').textContent",
+                                                              contentWorld: .defaultClient) as? String
+            #expect(pText == "EN:BONJOUR")
+
+            // A block element dynamically inserted inside <span translate="no"> must not be collected.
+            _ = try await webView.callAsyncJavaScript(
+                "var d = document.createElement('div'); d.id = 'nested'; d.textContent = 'Ne pas traduire'; document.getElementById('no').appendChild(d);",
+                contentWorld: .defaultClient
+            )
+            try await Task.sleep(for: .milliseconds(50))
+            let pending = try await PageTranslation.pendingBlocks(in: webView, run: activeRun)
+            #expect(pending.isEmpty)
+        }
+
+        @Test func realSystemAttributedTranslationKeepsCodableSegmentAttributesIfInstalled() async throws {
+            let fr = Locale.Language(identifier: "fr")
+            let en = Locale.Language(identifier: "en")
+            guard await LanguageAvailability().status(from: fr, to: en) == .installed else { return }
+            guard #available(macOS 26.4, *) else { return }
+            let session = TranslationSession(installedSource: fr, target: en)
+            defer { session.cancel() }
+            let segments: [PageTranslation.Segment] = [
+                .init(text: "Ceci est", skip: false, spaceBefore: false),
+                .init(text: "un lien", skip: false, spaceBefore: true),
+                .init(text: "ici.", skip: false, spaceBefore: true),
+            ]
+            let source = PageTranslation.attributedSource(for: segments)
+            let response = try await session.translate(source)
+            let target = try #require(response.attributedTargetText)
+            let distributed = PageTranslation.distribute(target, originals: segments)
+            #expect(distributed != nil)
+            #expect(distributed?.count == 3)
         }
     }
 }

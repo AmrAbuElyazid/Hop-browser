@@ -66,16 +66,16 @@ extension Browser {
         Task { [weak self, weak tab, weak pageView] in
             guard let data = await PDFPages.originalData(of: webView),
                   data.count <= PDFViewerModel.maxFileBytes else { return }
-            guard let self, let tab, let pageView,
+            let prepared = await Task.detached(priority: .userInitiated) {
+                PDFViewerModel.prepare(data: data)
+            }.value
+            guard let self, let tab, let pageView, let prepared,
                   self.settings.pdfViewer,
                   tab.webView === pageView,
                   tab.pdfLoadGeneration == generation,
-                  tab.pdfName != nil,
-                  let document = PDFDocument(data: data),
-                  !document.isLocked,
-                  document.pageCount > 0 else { return }
+                  tab.pdfName != nil else { return }
 
-            let model = PDFViewerModel(document: document, originalData: data, fileName: name, sourceURL: fullURL)
+            let model = PDFViewerModel(prepared: prepared, originalData: data, fileName: name, sourceURL: fullURL)
             model.onPositionChanged = { [weak tab] pos in
                 if let baseURL { tab?.pdfPositions[baseURL] = pos }
             }
@@ -86,16 +86,17 @@ extension Browser {
             model.onFindRequested = { [weak self] in self?.showFind() }
             model.onPrintRequested = { [weak self] in self?.printPage() }
 
+            // Defer initial position / #page=N until PDFViewerContainer finishes its first laid-out pass.
+            if let saved = baseURL.flatMap({ tab.pdfPositions[$0] }) {
+                model.deferInitialPosition(saved)
+            } else if let fragmentPage {
+                model.deferInitialPage(fragmentPage)
+            }
+
             let container = PDFViewerContainer(model: model, host: pageView)
             pageView.pdfViewer = container
             tab.pdfViewer = model
 
-            // Apply remembered position or #page=N fragment once laid out.
-            if let saved = baseURL.flatMap({ tab.pdfPositions[$0] }) {
-                model.applyPosition(saved)
-            } else if let fragmentPage {
-                model.go(toPage: fragmentPage)
-            }
             if tab === self.pageTab, let window = pageView.window,
                !(window.firstResponder is NSTextView) {
                 window.makeFirstResponder(pageView.keyTarget)
@@ -105,7 +106,14 @@ extension Browser {
 
     /// Routes an external link clicked inside Hop's PDF viewer through the same
     /// modifier/button policy as links on web pages.
-    func openPDFLink(_ url: URL, from tab: BrowserTab, in webView: WKWebView, event: NSEvent? = nil) {
+    func openPDFLink(_ rawURL: URL, from tab: BrowserTab, in webView: WKWebView, event: NSEvent? = nil) {
+        let url: URL
+        if rawURL.scheme == nil, let base = tab.pdfViewer?.sourceURL ?? webView.url,
+           let resolved = URL(string: rawURL.relativeString, relativeTo: base)?.absoluteURL {
+            url = resolved
+        } else {
+            url = rawURL
+        }
         let scheme = url.scheme?.lowercased() ?? ""
         guard scheme == "http" || scheme == "https" else {
             ExternalLinks.offer(url, from: webView, clicked: true)
@@ -536,7 +544,9 @@ extension Browser {
               let live = tab.liveTranslation,
               tab.translation?.id == live.run,
               live.run.uuidString == run else {
-            Task { await PageTranslation.restore(webView) }
+            // Only restore if the page's active run matches this stale message so a
+            // newly started translation run is never clobbered.
+            Task { await PageTranslation.restore(webView, onlyRun: run) }
             return
         }
         guard isTranslationVisible(tab) else {
@@ -556,7 +566,7 @@ extension Browser {
             guard let tab = readerTab(id),
                   let webView = tab.webView,
                   let live = tab.liveTranslation,
-                  live.hasPendingChanges,
+                  (live.hasPendingChanges || !live.overflowBlocks.isEmpty),
                   live.initialDone,
                   live.drainTask == nil,
                   tab.translation?.id == live.run,
@@ -572,6 +582,8 @@ extension Browser {
 
     private func drainPendingTranslations(for tab: BrowserTab, in webView: WKWebView, live: LiveTranslation) {
         let run = live.run
+        live.retryTask?.cancel()
+        live.retryTask = nil
         live.drainTask = Task { [weak self, weak tab, weak webView, weak live] in
             defer { live?.drainTask = nil }
             while let self, let tab, let webView, let live,
@@ -583,14 +595,28 @@ extension Browser {
                     return
                 }
                 let budget = live.availableBudget()
-                guard budget > 0 else { return }
+                guard budget > 0 else {
+                    live.hasPendingChanges = true
+                    self.scheduleBudgetRetry(for: tab, in: webView, live: live)
+                    return
+                }
                 do {
-                    let blocks = try await PageTranslation.pendingBlocks(in: webView, run: run)
+                    var blocks: [PageTranslation.Block]
+                    if !live.overflowBlocks.isEmpty {
+                        blocks = live.overflowBlocks
+                        live.overflowBlocks = []
+                    } else {
+                        blocks = try await PageTranslation.pendingBlocks(in: webView, run: run)
+                    }
                     guard !blocks.isEmpty else {
                         if live.hasPendingChanges { continue }
                         return
                     }
                     let capped = Array(blocks.prefix(budget))
+                    if blocks.count > budget {
+                        live.overflowBlocks = Array(blocks.dropFirst(budget))
+                        live.hasPendingChanges = true
+                    }
                     live.consumeBudget(capped.count)
                     try await PageTranslation.translateAndApply(capped, in: webView, run: run, stillWanted: { [weak tab, weak webView] in
                         !Task.isCancelled && tab?.webView === webView && tab?.translation?.id == run
@@ -598,7 +624,29 @@ extension Browser {
                 } catch {
                     return
                 }
-                if !live.hasPendingChanges { return }
+                if !live.overflowBlocks.isEmpty, live.availableBudget() == 0 {
+                    self.scheduleBudgetRetry(for: tab, in: webView, live: live)
+                    return
+                }
+                if !live.hasPendingChanges && live.overflowBlocks.isEmpty { return }
+            }
+        }
+    }
+
+    private func scheduleBudgetRetry(for tab: BrowserTab, in webView: WKWebView, live: LiveTranslation) {
+        guard live.retryTask == nil, !live.isStopped else { return }
+        let delay = live.nextBudgetDelay()
+        live.retryTask = Task { [weak self, weak tab, weak webView, weak live] in
+            defer { live?.retryTask = nil }
+            try? await Task.sleep(for: .seconds(delay))
+            guard let self, let tab, let webView, let live,
+                  !Task.isCancelled, !live.isStopped,
+                  tab.webView === webView, tab.translation?.id == live.run,
+                  live.drainTask == nil else { return }
+            if self.isTranslationVisible(tab) {
+                self.drainPendingTranslations(for: tab, in: webView, live: live)
+            } else {
+                live.hasPendingChanges = true
             }
         }
     }
@@ -623,6 +671,9 @@ extension Browser {
     /// or explains Screen Mirroring in Control Center with a button to open Displays Settings.
     func cast(_ tab: BrowserTab? = nil) {
         guard let tab = tab ?? pageTab, let webView = tab.webView else { return }
+        #if DEBUG
+        DebugDriver.lastCast = "pending"
+        #endif
         Task {
             let outcome = tab.pdfName != nil ? "none" : await PageCast.run(in: webView)
             #if DEBUG
@@ -641,10 +692,9 @@ extension Browser {
         alert.informativeText = prefix
             + "To cast this tab, open Control Center in the menu bar, choose Screen Mirroring, and pick your Apple TV or AirPlay display.\n\n"
             + "Tip: choose Use as Separate Display and move this window there."
+        alert.addButton(withTitle: "OK")
         alert.addButton(withTitle: "Open Displays Settings")
-        let ok = alert.addButton(withTitle: "OK")
-        ok.keyEquivalent = "\u{1b}"
-        if await alert.beginSheetModal(for: window) == .alertFirstButtonReturn,
+        if await alert.beginSheetModal(for: window) == .alertSecondButtonReturn,
            let url = URL(string: "x-apple.systempreferences:com.apple.Displays-Settings.extension") {
             NSWorkspace.shared.open(url)
         }

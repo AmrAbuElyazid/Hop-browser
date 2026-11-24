@@ -14,13 +14,13 @@ struct PDFChrome: View {
             PDFToolbar(tab: tab, pdf: pdf)
                 .frame(height: PDFViewerModel.barHeight)
                 .background(Color(nsColor: .textBackgroundColor))
-            Divider()
+                .overlay(alignment: .bottom) { Divider() }
             HStack(spacing: 0) {
                 if pdf.sidebar != .hidden {
                     PDFSidebarView(pdf: pdf, tint: browser.currentSpace.tint.color)
                         .frame(width: PDFViewerModel.sidebarWidth)
                         .background(Color(nsColor: .controlBackgroundColor))
-                    Divider()
+                        .overlay(alignment: .trailing) { Divider() }
                 }
                 Color.clear.allowsHitTesting(false)
             }
@@ -40,7 +40,7 @@ private struct PDFToolbar: View {
     var body: some View {
         HStack(spacing: 6) {
             sidebarAndPages
-            Spacer(minLength: 12)
+            Spacer(minLength: 8)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 6) {
                     zoomControls
@@ -49,8 +49,9 @@ private struct PDFToolbar: View {
                 }
                 HStack(spacing: 4) {
                     compactZoomControls
-                    overflowMenu
+                    overflowMenu(includeZoom: false)
                 }
+                overflowMenu(includeZoom: true)
             }
         }
         .padding(.horizontal, 10)
@@ -81,14 +82,14 @@ private struct PDFToolbar: View {
                        placeholder: "",
                        fontSize: 12,
                        endsOnClickElsewhere: true,
+                       autoFocus: false,
                        onChange: { typed, _ in pageDraft = typed },
                        onCommand: { selector in
                            switch selector {
                            case #selector(NSResponder.insertNewline(_:)):
                                commitPage()
                            case #selector(NSResponder.cancelOperation(_:)):
-                               pageDraft = "\(pdf.pageIndex + 1)"
-                               browser.focusPage()
+                               revertPageAndFocusPDF()
                            case #selector(NSResponder.moveUp(_:)):
                                pdf.previousPage()
                            case #selector(NSResponder.moveDown(_:)):
@@ -99,7 +100,6 @@ private struct PDFToolbar: View {
                            return true
                        },
                        onEnd: { commitPage() })
-                .id(pdf.pageIndex)
                 .frame(width: 34, height: 22)
                 .padding(.horizontal, 4)
                 .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.primary.opacity(0.06)))
@@ -171,8 +171,13 @@ private struct PDFToolbar: View {
         }
     }
 
-    private var overflowMenu: some View {
+    private func overflowMenu(includeZoom: Bool) -> some View {
         Menu {
+            if includeZoom {
+                Button("Zoom In") { pdf.zoom(byFactor: 1.25) }
+                Button("Zoom Out") { pdf.zoom(byFactor: 0.8) }
+                Button("Actual Size") { pdf.zoom(to: 1) }
+            }
             Button("Fit Width") { pdf.fitWidth() }
             Button("Rotate Clockwise") { pdf.rotateAll() }
             Divider()
@@ -198,7 +203,22 @@ private struct PDFToolbar: View {
             pdf.go(toPage: n - 1)
         }
         pageDraft = "\(pdf.pageIndex + 1)"
-        browser.focusPage()
+        focusPDF()
+    }
+
+    private func revertPageAndFocusPDF() {
+        let current = "\(pdf.pageIndex + 1)"
+        pageDraft = current
+        if let editor = pdf.pdfView?.window?.firstResponder as? NSTextView, editor.isFieldEditor {
+            editor.string = current
+        }
+        focusPDF()
+    }
+
+    private func focusPDF() {
+        if let view = pdf.pdfView, let window = view.window {
+            window.makeFirstResponder(view)
+        }
     }
 }
 

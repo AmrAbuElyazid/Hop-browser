@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Observation
 import PDFKit
 import WebKit
@@ -17,7 +18,7 @@ struct PDFViewerPosition: Equatable {
 }
 
 /// One node in a PDF's table of contents, adapted for SwiftUI OutlineGroup.
-struct PDFOutlineItem: Identifiable {
+struct PDFOutlineItem: Identifiable, @unchecked Sendable {
     let id: ObjectIdentifier
     let outline: PDFOutline
     let title: String
@@ -25,7 +26,7 @@ struct PDFOutlineItem: Identifiable {
     let pageIndex: Int?
     let children: [PDFOutlineItem]?
 
-    static func build(from root: PDFOutline?, in document: PDFDocument, depth: Int = 0) -> [PDFOutlineItem] {
+    nonisolated static func build(from root: PDFOutline?, in document: PDFDocument, depth: Int = 0) -> [PDFOutlineItem] {
         guard let root, depth < 12 else { return [] }
         var items: [PDFOutlineItem] = []
         for i in 0..<root.numberOfChildren {
@@ -42,6 +43,14 @@ struct PDFOutlineItem: Identifiable {
         }
         return items
     }
+}
+
+/// Result of parsing a PDF and scanning its outline/widgets off the main thread.
+struct PreparedPDF: @unchecked Sendable {
+    let document: PDFDocument
+    let outline: [PDFOutlineItem]
+    let widgetPages: [Int]
+    let initialWidgetValues: [String: String]
 }
 
 /// State and commands for Hop's native PDFKit viewer on one tab.
@@ -72,38 +81,56 @@ final class PDFViewerModel {
     @ObservationIgnored var onPrintRequested: (() -> Void)?
 
     @ObservationIgnored private let initialPageCount: Int
-    @ObservationIgnored private let initialAnnotationCounts: [Int]
+    @ObservationIgnored private let widgetPages: [Int]
     @ObservationIgnored private let initialWidgetValues: [String: String]
     @ObservationIgnored private var lastFindQuery = ""
     @ObservationIgnored private var currentFindSelection: PDFSelection?
+    @ObservationIgnored private var pendingInitialPosition: PDFViewerPosition?
+    @ObservationIgnored private var pendingInitialPage: Int?
+    @ObservationIgnored private var suppressPositionSave = false
 
-    init(document: PDFDocument, originalData: Data, fileName: String, sourceURL: URL?) {
-        self.document = document
+    /// Parses a PDF and builds its outline + form-widget snapshot off the main thread.
+    nonisolated static func prepare(data: Data) -> PreparedPDF? {
+        guard let document = PDFDocument(data: data), !document.isLocked, document.pageCount > 0 else { return nil }
+        let outline = PDFOutlineItem.build(from: document.outlineRoot, in: document)
+        let (pages, values) = scanWidgets(of: document)
+        return PreparedPDF(document: document, outline: outline, widgetPages: pages, initialWidgetValues: values)
+    }
+
+    init(prepared: PreparedPDF, originalData: Data, fileName: String, sourceURL: URL?) {
+        self.document = prepared.document
         self.originalData = originalData
         self.fileName = fileName
         self.sourceURL = sourceURL
-        self.pageCount = document.pageCount
-        self.outline = PDFOutlineItem.build(from: document.outlineRoot, in: document)
-        self.initialPageCount = document.pageCount
-        self.initialAnnotationCounts = (0..<document.pageCount).map { document.page(at: $0)?.annotations.count ?? 0 }
-        self.initialWidgetValues = Self.widgetSnapshot(of: document)
+        self.pageCount = prepared.document.pageCount
+        self.outline = prepared.outline
+        self.initialPageCount = prepared.document.pageCount
+        self.widgetPages = prepared.widgetPages
+        self.initialWidgetValues = prepared.initialWidgetValues
+    }
+
+    convenience init(document: PDFDocument, originalData: Data, fileName: String, sourceURL: URL?) {
+        let outline = PDFOutlineItem.build(from: document.outlineRoot, in: document)
+        let (pages, values) = Self.scanWidgets(of: document)
+        self.init(prepared: PreparedPDF(document: document, outline: outline, widgetPages: pages, initialWidgetValues: values),
+                  originalData: originalData, fileName: fileName, sourceURL: sourceURL)
     }
 
     var canPrint: Bool { document.allowsPrinting }
     var hasOutline: Bool { !outline.isEmpty }
+    var hasPendingInitialNavigation: Bool { pendingInitialPosition != nil || pendingInitialPage != nil }
 
     var currentPosition: PDFViewerPosition {
         PDFViewerPosition(pageIndex: pageIndex, scale: scale, autoScales: autoScales, sidebar: sidebar)
     }
 
-    /// True if rotation, page count, annotation count or any form widget changed since load.
+    /// True if rotation, page count, or any form widget changed since load.
+    /// O(1) for PDFs with no form widgets.
     var isEdited: Bool {
         if rotationDelta % 360 != 0 { return true }
         if document.pageCount != initialPageCount { return true }
-        for i in 0..<document.pageCount {
-            if (document.page(at: i)?.annotations.count ?? 0) != initialAnnotationCounts[i] { return true }
-        }
-        return Self.widgetSnapshot(of: document) != initialWidgetValues
+        guard !widgetPages.isEmpty else { return false }
+        return Self.widgetSnapshot(of: document, pages: widgetPages) != initialWidgetValues
     }
 
     /// The exact original bytes if untouched, else PDFKit's serialized document
@@ -113,7 +140,66 @@ final class PDFViewerModel {
         return document.dataRepresentation() ?? originalData
     }
 
+    /// Defers restoring a remembered position until `PDFViewerContainer` has been
+    /// laid out in a window so PDFKit actually scrolls to the target page.
+    func deferInitialPosition(_ position: PDFViewerPosition) {
+        let clampedPage = pageCount > 0 ? min(max(position.pageIndex, 0), pageCount - 1) : 0
+        var resolved = position
+        resolved.pageIndex = clampedPage
+        if resolved.sidebar == .contents, !hasOutline { resolved.sidebar = .pages }
+        suppressPositionSave = true
+        pendingInitialPosition = resolved
+        pendingInitialPage = nil
+        sidebar = resolved.sidebar
+        autoScales = resolved.autoScales
+        scale = resolved.scale
+        pageIndex = clampedPage
+    }
+
+    /// Defers jumping to a `#page=N` fragment until after first layout.
+    func deferInitialPage(_ index: Int) {
+        guard pageCount > 0 else { return }
+        let clamped = min(max(index, 0), pageCount - 1)
+        suppressPositionSave = true
+        pendingInitialPage = clamped
+        pendingInitialPosition = nil
+        pageIndex = clamped
+    }
+
+    /// Applies the deferred initial position or fragment page once `PDFView` has a
+    /// real laid-out frame in a window, then re-enables position saving.
+    func applyPendingInitialNavigationIfReady() {
+        let pos = pendingInitialPosition
+        let page = pendingInitialPage
+        pendingInitialPosition = nil
+        pendingInitialPage = nil
+        if let pos {
+            setSidebar(pos.sidebar)
+            if pos.autoScales {
+                pdfView?.autoScales = true
+                autoScales = true
+                if let actual = pdfView?.scaleFactor, actual > 0 { scale = actual }
+            } else {
+                pdfView?.autoScales = false
+                pdfView?.scaleFactor = min(6.0, max(0.25, pos.scale))
+                autoScales = false
+                scale = min(6.0, max(0.25, pos.scale))
+            }
+            if let targetPage = document.page(at: pos.pageIndex) {
+                pageIndex = pos.pageIndex
+                pdfView?.go(to: targetPage)
+            }
+        } else if let page, let targetPage = document.page(at: page) {
+            pageIndex = page
+            pdfView?.go(to: targetPage)
+        }
+        suppressPositionSave = false
+    }
+
     func applyPosition(_ position: PDFViewerPosition) {
+        pendingInitialPosition = nil
+        pendingInitialPage = nil
+        suppressPositionSave = false
         setSidebar(position.sidebar)
         if position.autoScales {
             fitWidth()
@@ -125,6 +211,9 @@ final class PDFViewerModel {
 
     func go(toPage index: Int) {
         guard pageCount > 0 else { return }
+        pendingInitialPosition = nil
+        pendingInitialPage = nil
+        suppressPositionSave = false
         let clamped = min(max(index, 0), pageCount - 1)
         pageIndex = clamped
         if let page = document.page(at: clamped) {
@@ -137,6 +226,9 @@ final class PDFViewerModel {
     func previousPage() { go(toPage: pageIndex - 1) }
 
     func go(to item: PDFOutlineItem) {
+        pendingInitialPosition = nil
+        pendingInitialPage = nil
+        suppressPositionSave = false
         if let destination = item.outline.destination {
             pdfView?.go(to: destination)
             if let page = destination.page {
@@ -157,6 +249,8 @@ final class PDFViewerModel {
     }
 
     func zoom(to target: CGFloat) {
+        pendingInitialPosition = nil
+        suppressPositionSave = false
         let clamped = min(6.0, max(0.25, target))
         autoScales = false
         scale = clamped
@@ -171,6 +265,8 @@ final class PDFViewerModel {
     }
 
     func fitWidth() {
+        pendingInitialPosition = nil
+        suppressPositionSave = false
         autoScales = true
         pdfView?.autoScales = true
         if let actual = pdfView?.scaleFactor, actual > 0 { scale = actual }
@@ -247,7 +343,7 @@ final class PDFViewerModel {
     }
 
     func syncFromView() {
-        guard let pdfView else { return }
+        guard !suppressPositionSave, let pdfView else { return }
         if let page = pdfView.currentPage {
             let idx = document.index(for: page)
             if idx != NSNotFound, idx != pageIndex { pageIndex = idx }
@@ -262,6 +358,7 @@ final class PDFViewerModel {
     }
 
     private func notifyPosition() {
+        guard !suppressPositionSave else { return }
         onPositionChanged?(currentPosition)
     }
 
@@ -283,9 +380,26 @@ final class PDFViewerModel {
         return components?.url ?? url
     }
 
-    private static func widgetSnapshot(of document: PDFDocument) -> [String: String] {
+    private nonisolated static func scanWidgets(of document: PDFDocument) -> ([Int], [String: String]) {
+        var pages: [Int] = []
         var snapshot: [String: String] = [:]
         for p in 0..<document.pageCount {
+            guard let page = document.page(at: p) else { continue }
+            var found = false
+            for (a, annotation) in page.annotations.enumerated() where annotation.type == "Widget" {
+                found = true
+                let text = annotation.widgetStringValue ?? ""
+                let state = annotation.buttonWidgetState.rawValue
+                snapshot["\(p):\(a)"] = "\(text)\u{0}\(state)"
+            }
+            if found { pages.append(p) }
+        }
+        return (pages, snapshot)
+    }
+
+    private nonisolated static func widgetSnapshot(of document: PDFDocument, pages: [Int]) -> [String: String] {
+        var snapshot: [String: String] = [:]
+        for p in pages {
             guard let page = document.page(at: p) else { continue }
             for (a, annotation) in page.annotations.enumerated() where annotation.type == "Widget" {
                 let text = annotation.widgetStringValue ?? ""
@@ -299,7 +413,7 @@ final class PDFViewerModel {
     #if DEBUG
     @discardableResult
     func fillField(_ name: String, value: String) -> Bool {
-        for p in 0..<document.pageCount {
+        for p in widgetPages {
             guard let page = document.page(at: p) else { continue }
             for annotation in page.annotations where annotation.type == "Widget" && annotation.fieldName == name {
                 annotation.widgetStringValue = value
@@ -342,6 +456,7 @@ final class PDFViewerContainer: NSView, PDFViewDelegate {
     let model: PDFViewerModel
     let pdfView: HopPDFView
     private var observers: [NSObjectProtocol] = []
+    private var pendingApplyScheduled = false
 
     init(model: PDFViewerModel, host: PageView) {
         self.model = model
@@ -388,11 +503,29 @@ final class PDFViewerContainer: NSView, PDFViewDelegate {
         removeFromSuperview()
     }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        schedulePendingInitialNavigationIfNeeded()
+    }
+
     override func layout() {
         super.layout()
         let top = PDFViewerModel.barHeight
         let leading: CGFloat = model.sidebar == .hidden ? 0 : PDFViewerModel.sidebarWidth
         pdfView.frame = CGRect(x: leading, y: 0, width: max(0, bounds.width - leading), height: max(0, bounds.height - top))
+        schedulePendingInitialNavigationIfNeeded()
+    }
+
+    private func schedulePendingInitialNavigationIfNeeded() {
+        guard model.hasPendingInitialNavigation, !pendingApplyScheduled,
+              window != nil, pdfView.bounds.width > 1, pdfView.bounds.height > 1 else { return }
+        pendingApplyScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.pendingApplyScheduled = false
+            guard self.window != nil, self.pdfView.bounds.width > 1, self.pdfView.bounds.height > 1 else { return }
+            self.model.applyPendingInitialNavigationIfReady()
+        }
     }
 
     // MARK: - PDFViewDelegate
@@ -411,15 +544,17 @@ final class PDFViewerContainer: NSView, PDFViewDelegate {
 }
 
 /// Manages temporary PDF files handed off to Apple's Preview app and cleans
-/// them up when Hop quits.
+/// them up on quit (plus stale folders from earlier crashed processes at launch).
 enum PDFPreviewFiles {
     #if DEBUG
     /// Set by UI tests to record the written file without launching Preview.
     nonisolated(unsafe) static var debugOpenHook: ((URL) -> Void)?
     #endif
 
+    private static let prefix = "Hop-PDF-"
+
     static let folder: URL = FileManager.default.temporaryDirectory
-        .appendingPathComponent("Hop-PDF-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
+        .appendingPathComponent(prefix + "\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
 
     @discardableResult
     static func open(_ data: Data, named fileName: String) -> URL? {
@@ -449,6 +584,20 @@ enum PDFPreviewFiles {
 
     static func cleanUp() {
         try? FileManager.default.removeItem(at: folder)
+    }
+
+    /// Removes `Hop-PDF-<pid>` folders left behind by earlier crashed Hop processes.
+    static func cleanUpStale() {
+        let tmp = FileManager.default.temporaryDirectory
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        guard let entries = try? FileManager.default.contentsOfDirectory(at: tmp, includingPropertiesForKeys: nil) else { return }
+        for entry in entries {
+            let name = entry.lastPathComponent
+            guard name.hasPrefix(prefix), let pid = pid_t(name.dropFirst(prefix.count)), pid != ownPID else { continue }
+            if kill(pid, 0) != 0 && errno == ESRCH {
+                try? FileManager.default.removeItem(at: entry)
+            }
+        }
     }
 }
 
