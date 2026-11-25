@@ -17,14 +17,44 @@ enum Favicons {
     private static let folder: URL = {
         let folder = Store.caches.appendingPathComponent("favicons", isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        recheckOnce(folder)
         return folder
     }()
 
-    /// Run in Hop's own script world, never the page's.
-    private static let finder = """
-        const links = [...document.querySelectorAll('link[rel~="icon"], link[rel="apple-touch-icon"], link[rel="shortcut icon"]')];
-        const best = links.find(l => /apple-touch-icon/.test(l.rel)) || links.find(l => /svg/.test(l.type || '')) || links[0];
-        return best ? best.href : new URL('/favicon.ico', location.href).href;
+    /// Icons brought over before Hop 0.2.6 could be another site's (see
+    /// ImportIcons.read): every icon kept then is asked for again, once,
+    /// the next time its site's page shows. Each still shows meanwhile.
+    private static func recheckOnce(_ folder: URL) {
+        let marker = folder.appendingPathComponent(".rechecked-1")
+        guard !FileManager.default.fileExists(atPath: marker.path) else { return }
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        for file in files where !file.lastPathComponent.hasPrefix(".") { markStale(file) }
+        Store.write(Data(), to: marker)
+    }
+
+    /// An icon kept, or a miss noted, to be fresh for one more day.
+    private static func retryLater(_ host: String) {
+        let path = file(for: host).path
+        guard FileManager.default.fileExists(atPath: path) else { return }
+        try? FileManager.default.setAttributes([.modificationDate: Date.now.addingTimeInterval(-6 * 24 * 3600)], ofItemAtPath: path)
+    }
+
+    /// Kept, but no longer fresh: the site's own page is asked for its icon.
+    private static func markStale(_ file: URL) {
+        try? FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceReferenceDate: 0)], ofItemAtPath: file.path)
+    }
+
+    /// Run in Hop's own script world, never the page's. The icons the page
+    /// names, best first (Apple's touch icon, a drawing, then the largest),
+    /// and the host it's on: the page may have moved on since Hop asked.
+    static let finder = """
+        const rank = l => /apple-touch-icon/.test(l.rel) ? 1000 : /svg/.test(l.type || '') || /\\.svg(\\?|$)/.test(l.href) ? 600
+            : Math.min(512, parseInt(((l.sizes && l.sizes.value) || '').split(/x/i)[0], 10) || 16);
+        const links = [...document.querySelectorAll('link[rel~="icon"], link[rel~="apple-touch-icon"], link[rel~="apple-touch-icon-precomposed"]')]
+            .filter(l => l.href && !/mask/.test(l.rel)).sort((a, b) => rank(b) - rank(a));
+        const hrefs = links.map(l => l.href).slice(0, 3);
+        hrefs.push(new URL('/favicon.ico', location.href).href);
+        return { host: location.hostname, hrefs: [...new Set(hrefs)] };
         """
 
     static func cached(host: String) -> NSImage? {
@@ -41,6 +71,8 @@ enum Favicons {
         guard cached(host: host) == nil, let image = NSImage(data: data), image.isValid else { return }
         memory[host] = image
         Store.write(data, to: file(for: host))
+        // Shown at once, but the site's own page has the last word.
+        markStale(file(for: host))
     }
 
     static func refresh(for tab: BrowserTab, webView: WKWebView) {
@@ -52,13 +84,22 @@ enum Favicons {
         // Holds the page only while asking it; a closed tab or deleted profile
         // isn't kept alive by an icon on its way.
         Task { [weak webView, weak tab] in
-            guard let found = try? await webView?.callAsyncJavaScript(finder, contentWorld: .defaultClient),
-                  let href = found as? String, let url = URL(string: href), url.scheme == "https",
-                  let (data, _) = await fetch(url, limit: maxBytes), let image = NSImage(data: data), image.isValid
-            else { return }
-            memory[host] = image
-            Store.write(data, to: file(for: host))
-            if let tab, tab.url?.host() == host { tab.favicon = image }
+            // Only a page still on this host speaks for it.
+            guard let found = try? await webView?.callAsyncJavaScript(finder, contentWorld: .defaultClient) as? [String: Any],
+                  (found["host"] as? String)?.lowercased() == host.lowercased(),
+                  let hrefs = found["hrefs"] as? [String] else { return }
+            for href in hrefs {
+                guard let url = URL(string: href), url.scheme == "https",
+                      let (data, _) = await fetch(url, limit: maxBytes), let image = NSImage(data: data), image.isValid
+                else { continue }
+                memory[host] = image
+                Store.write(data, to: file(for: host))
+                if let tab, tab.url?.host() == host { tab.favicon = image }
+                return
+            }
+            // None to be had (behind a sign-in, say): the icon Hop has stays,
+            // and the site is asked again in a day, not on every page.
+            retryLater(host)
         }
     }
 
@@ -131,7 +172,7 @@ enum Favicons {
         return (data, response.url ?? url)
     }
 
-    private static func isFresh(_ host: String) -> Bool {
+    static func isFresh(_ host: String) -> Bool {
         guard let values = try? file(for: host).resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]),
               let date = values.contentModificationDate,
               // An empty file is a miss from before Hop read home pages: worth another look.
