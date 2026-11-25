@@ -768,6 +768,10 @@ enum DebugDriver {
         out["littleTabs"] = browser.littleTabs.values.map { $0.url?.absoluteString ?? "?" }.sorted().joined(separator: " | ")
         out["favorites"] = browser.currentFavorites.map(\.displayTitle).joined(separator: " | ")
         out["awake"] = browser.tabs.values.filter(\.isAwake).map(\.displayTitle).sorted().joined(separator: " | ")
+        let floating = browser.allPages.filter(\.videoFloating).map(\.displayTitle).sorted()
+        out["floating"] = floating.isEmpty ? "none" : floating.joined(separator: " | ")
+        // Pages in the window, on screen or kept out of sight.
+        out["inWindow"] = browser.tabs.values.filter { $0.webView?.window != nil }.map(\.displayTitle).sorted().joined(separator: " | ")
         // The pages actually drawn in the window, not just chosen.
         out["onScreen"] = browser.tabs.values.filter { tab in
             tab.webView.map { $0.window != nil && !$0.isHiddenOrHasHiddenAncestor && $0.bounds.width > 20 && $0.bounds.height > 20 } ?? false

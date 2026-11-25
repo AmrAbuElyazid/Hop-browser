@@ -7,14 +7,32 @@ expectjs "document.getElementById('v').paused" 0
 key cmd+shift+p
 wait 1.5
 expectjs "document.getElementById('v').webkitPresentationMode" picture-in-picture
+expect floating "Video fixture"
 key cmd+shift+p
 wait 1.5
 expectjs "document.getElementById('v').webkitPresentationMode" inline
+expect floating none
 
-# Leaving the tab floats it; coming back puts it back in the page.
+# A muted video (a preview, an ad, a background loop) stays put when you leave.
+call select "Wikipedia"
+wait 1.5
+expectjsin "Video fixture" "document.getElementById('v').webkitPresentationMode" inline
+expect floating none
+call select "Video fixture"
+wait 1
+
+# With sound, leaving floats it; its page stays in the window, out of sight,
+# so the floating window's buttons and the way back work.
+js "document.getElementById('v').muted = false"
 call select "Wikipedia"
 wait 1.5
 expectjsin "Video fixture" "document.getElementById('v').webkitPresentationMode" picture-in-picture
+expect floating "Video fixture"
+expect-has inWindow "Video fixture"
+expect onScreen Wikipedia
+# Coming back puts it back in the page.
 call select "Video fixture"
 wait 1.5
 expectjs "document.getElementById('v').webkitPresentationMode" inline
+expect floating none
+expect onScreen "Video fixture"

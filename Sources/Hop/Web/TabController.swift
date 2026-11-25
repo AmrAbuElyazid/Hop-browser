@@ -173,6 +173,23 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         browser?.downloads.track(download)
     }
 
+    /// WebKit's word on picture in picture: the page's video went in or
+    /// came out, however it happened (Hop, the page's own button, or the
+    /// floating window's).
+    @objc(_webView:hasVideoInPictureInPictureDidChange:)
+    func pictureInPictureChanged(_ webView: WKWebView, hasVideo: Bool) {
+        guard let tab, tab.webView === webView else { return }
+        browser?.setFloating(tab, hasVideo)
+    }
+
+    /// The floating window's "back to the tab" button: WebKit puts the
+    /// video back into its page once the page is on screen.
+    @objc(_webViewFullscreenMayReturnToInline:)
+    func fullscreenMayReturnToInline(_ webView: WKWebView) {
+        guard let tab, tab.webView === webView else { return }
+        browser?.revealForReturningVideo(tab)
+    }
+
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         let suggested = webView.url.map(Self.withoutFragment).flatMap { responseNames[$0] }
         let pdf = PDFPages.isShowingPDF(webView) ? PDFPages.fileName(suggested, url: webView.url) : nil

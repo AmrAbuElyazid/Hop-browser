@@ -167,10 +167,14 @@ struct PaneStage: View {
 
     /// The pages to keep in the window: those on screen, and any with their
     /// Web Inspector open, kept out of sight with it (an inspector taken out
-    /// of the window doesn't come back). Kept in a stable order (see PaneRow).
+    /// of the window doesn't come back), or whose video floats, or may be
+    /// about to (WebKit floats a video, and brings it back, only from a page
+    /// in a window). Kept in a stable order (see PaneRow).
     private var mountedTabs: [BrowserTab] {
         let shownIDs = Set(shown.map(\.id))
-        let parked = browser.tabs.values.filter { !shownIDs.contains($0.id) && Self.hasVisibleInspector($0) }
+        let parked = browser.tabs.values.filter { tab in
+            !shownIDs.contains(tab.id) && tab.webView != nil && (tab.keepsPage || Self.hasVisibleInspector(tab))
+        }
         return (shown + parked).sorted { $0.id.uuidString < $1.id.uuidString }
     }
 
@@ -271,7 +275,8 @@ struct PaneView: View {
     @Environment(\.appearsActive) private var appearsActive
     @Environment(\.colorScheme) private var scheme
     let tab: BrowserTab
-    /// On screen; otherwise kept mounted out of sight (its inspector is open).
+    /// On screen; otherwise kept mounted out of sight (its inspector is
+    /// open, or its video floats).
     let visible: Bool
     let inSplit: Bool
     let lifted: Bool

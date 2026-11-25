@@ -39,6 +39,16 @@ final class BrowserTab: Identifiable {
     @ObservationIgnored var pdfPositions: [URL: PDFViewerPosition] = [:]
     /// Monotonic token to drop stale async PDF data loads after navigation.
     @ObservationIgnored var pdfLoadGeneration = 0
+    /// Its page's video is in picture in picture (see FloatingVideo).
+    var videoFloating = false
+    /// It just left the screen and its video may float: its page stays in
+    /// the window until that's settled.
+    var floatPending = false
+    /// Counts the tab's comings and goings, so a float decided on the way
+    /// out is called back if the tab has come back meanwhile.
+    @ObservationIgnored var floatGeneration = 0
+    /// WebKit is putting its floating video back itself ("back to the tab").
+    @ObservationIgnored var videoReturning = false
     /// The page has the camera or microphone on right now.
     var usingCamera = false
     var usingMicrophone = false
@@ -74,6 +84,9 @@ final class BrowserTab: Identifiable {
 
     var isPinned: Bool { pinnedURL != nil }
     var isAwake: Bool { webView != nil }
+    /// Its page stays in the window out of sight, and awake: its video floats,
+    /// or may be about to (see FloatingVideo).
+    var keepsPage: Bool { videoFloating || floatPending }
 
     /// Another window's copy of this pinned tab or favorite: the same tab,
     /// at its pinned page, without this window's history.

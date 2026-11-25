@@ -37,7 +37,7 @@ struct GeneralSettings: View {
             }
             Toggle(isOn: $browser.settings.floatVideos) {
                 Text("Float videos when you switch tabs")
-                Text("A playing video moves to picture in picture as you leave its tab, and back when you return. ⇧⌘P floats one by hand.")
+                Text("A video playing with sound moves to picture in picture as you leave its tab, and back when you return; double-click the floating video to go back to it. ⇧⌘P floats one by hand.")
             }
             Toggle(isOn: $browser.settings.littleHop) {
                 Text("Open links from other apps in Little Hop")
