@@ -360,6 +360,7 @@ final class Browser {
     private func start() {
         Blocker.shared.compile()
         ReservedShortcuts.install()
+        QuitGuard.install()
         // ⌃Tab goes to the browser of the window in front.
         SwitcherKeys.install()
         if let tab = selectedTab {

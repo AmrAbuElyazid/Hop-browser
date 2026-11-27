@@ -427,7 +427,7 @@ nonisolated struct FixedShortcut: Sendable {
         ("Go to Space 1–9", "⌃1 – ⌃9"),
         ("Focus Split Pane 1–\(SplitRecord.maxPanes)", "⌃⇧1 – ⌃⇧\(SplitRecord.maxPanes)"),
         ("Switch to a Recent Tab", "⌃⇥"),
-        ("Quit Hop", "⌘Q"),
+        ("Quit Hop (hold, or press twice)", "⌘Q"),
         ("Settings", "⌘,"),
     ]
 }

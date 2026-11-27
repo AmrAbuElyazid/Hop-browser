@@ -1,0 +1,36 @@
+# ⌘Q quits only when held, or pressed twice: one press on its own shows how
+# (QuitGuard). Quitting is only counted here (call fakequit).
+activate
+call fakequit
+key cmd+q
+expect quitHUD released
+expect quitRequests 0
+waitfor quitHUD none 3
+expect quitRequests 0
+
+# Pressed twice: quits.
+key cmd+q
+key cmd+q
+expect quitRequests 1
+expect quitHUD none
+
+# Held: quits once the bar has filled, not before.
+keydown cmd+q
+expect quitHUD holding
+wait 0.4
+expect quitRequests 1
+wait 0.7
+expect quitRequests 2
+keyup cmd+q
+expect quitHUD none
+
+# Let go early: nothing, until it's pressed again.
+keydown cmd+q
+wait 0.3
+keyup cmd+q
+expect quitHUD released
+wait 0.8
+expect quitRequests 2
+key cmd+q
+expect quitRequests 3
+

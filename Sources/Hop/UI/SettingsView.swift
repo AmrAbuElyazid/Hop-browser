@@ -97,6 +97,10 @@ struct GeneralSettings: View {
         @Bindable var browser = browser
         Form {
             Section {
+                Toggle(isOn: $browser.settings.holdToQuit) {
+                    Text("Hold ⌘Q to quit")
+                    Text("Or press it twice. One press on its own only shows a reminder, so Hop doesn’t close by accident.")
+                }
                 Toggle(isOn: $browser.settings.littleHop) {
                     Text("Open links from other apps in Little Hop")
                     Text("A small window of their own. ⌘O moves the page into the main window.")

@@ -223,6 +223,8 @@ nonisolated struct AppSettings: Codable, Equatable, Sendable {
     var littleHop = true
     /// Open PDFs in Hop's native PDFKit viewer (false falls back to WebKit's viewer).
     var pdfViewer = true
+    /// ⌘Q quits only when held or pressed twice (see QuitGuard).
+    var holdToQuit = true
     /// Shortcuts set in place of the defaults, as ShortcutMap keeps them.
     var shortcuts: [String: String] = [:]
 
@@ -234,7 +236,7 @@ nonisolated struct AppSettings: Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case searchEngine, archiveAfter, sleepAfter, searchSuggestions, completeAddresses,
              blockAds, sidebarWidth, floatVideos, peekFromPins, readerFontSize, littleHop, pdfViewer,
-             shortcuts
+             holdToQuit, shortcuts
     }
 
     /// Key used before the internal rename from Ark to Hop, still read from older state.json files.
@@ -259,6 +261,7 @@ nonisolated struct AppSettings: Codable, Equatable, Sendable {
             ?? (try? legacy.decode(Bool.self, forKey: .littleArk))
             ?? true
         pdfViewer = (try? c.decode(Bool.self, forKey: .pdfViewer)) ?? true
+        holdToQuit = (try? c.decode(Bool.self, forKey: .holdToQuit)) ?? true
         shortcuts = (try? c.decode([String: String].self, forKey: .shortcuts)) ?? [:]
         sidebarWidth = min(AppSettings.widestSidebar, max(AppSettings.narrowestSidebar,
                            (try? c.decode(Double.self, forKey: .sidebarWidth)) ?? 256))

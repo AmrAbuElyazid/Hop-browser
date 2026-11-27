@@ -152,7 +152,7 @@ enum DebugDriver {
 
         // Input goes to the window in front, as a person's would. If something
         // else came forward (you clicked another app), Hop comes back first.
-        if ["key", "type", "typefast", "click", "drag", "dragonto", "dragby", "press", "middleclick", "move"].contains(command) {
+        if ["key", "keydown", "keyup", "type", "typefast", "click", "drag", "dragonto", "dragby", "press", "middleclick", "move"].contains(command) {
             await ensureKey()
         }
 
@@ -167,6 +167,9 @@ enum DebugDriver {
             if window?.isKeyWindow != true { await ensureKey() }
         case "key":
             try await key(arg(0))
+        case "keydown", "keyup":
+            // Half a press: the key held down, or let go (⌘Q held to quit).
+            try await key(arg(0), phases: [command == "keydown"])
         case "type":
             for character in try arg(0) {
                 try await key(String(character), literal: true)
@@ -297,7 +300,7 @@ enum DebugDriver {
             await DebugSnapshot.capture(to: URL(fileURLWithPath: try arg(0)))
         case "screenshot":
             // The window as the screen shows it (the window must be on screen; see `raise`).
-            do { try await DebugSnapshot.captureScreen(to: URL(fileURLWithPath: try arg(0))) }
+            do { try await DebugSnapshot.captureScreen(to: URL(fileURLWithPath: try arg(0)), panel: args.count > 1 && args[1] == "panel") }
             catch { throw Failure("screenshot: \(error)") }
         case "dump":
             for (name, value) in state().sorted(by: { $0.key < $1.key }) { log("  \(name) = \(value)") }
@@ -660,6 +663,12 @@ enum DebugDriver {
             var map = ShortcutMap(changes: browser.settings.shortcuts)
             map.set(shortcut, for: action)
             browser.settings.shortcuts = map.changes
+        case "holdtoquit":
+            browser.settings.holdToQuit = args.first != "off"
+        case "fakequit":
+            // Quitting only counts (quitRequests), so the script goes on.
+            quitRequests = 0
+            QuitGuard.quit = { quitRequests += 1 }
         case "settingspane":
             guard let pane = args.first.flatMap(SettingsPane.init(rawValue:)) else { throw Failure("settingspane NAME") }
             SettingsNavigation.shared.pane = pane
@@ -728,6 +737,9 @@ enum DebugDriver {
         let web = "http://localhost:" + (ProcessInfo.processInfo.environment["HOP_TEST_PORT"] ?? "0")
         return text.replacingOccurrences(of: "{data}", with: data).replacingOccurrences(of: "{web}", with: web)
     }
+
+    /// How many times Hop would have quit since `call fakequit`.
+    private static var quitRequests = 0
 
     private static var window: NSWindow? {
         func ours(_ window: NSWindow) -> Bool {
@@ -814,6 +826,8 @@ enum DebugDriver {
         // Whether the front browser knows its window, and it's the key one.
         out["frontKnowsWindow"] = Browser.front.map { $0.window == nil ? "unknown" : ($0.window === NSApp.keyWindow ? "key" : "not key") } ?? "no browser"
         out["update"] = Updates.shared.state
+        out["quitHUD"] = QuitGuard.debugPhase
+        out["quitRequests"] = "\(quitRequests)"
         out["shortcuts"] = browser.settings.shortcuts.isEmpty ? "default"
             : browser.settings.shortcuts.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value.isEmpty ? "none" : $0.value)" }.joined(separator: " ")
         out["recording"] = ShortcutRecorder.shared.action?.rawValue ?? "none"
@@ -980,7 +994,7 @@ enum DebugDriver {
         window.sendEvent(event)
     }
 
-    private static func key(_ combo: String, literal: Bool = false, pause: Bool = true) async throws {
+    private static func key(_ combo: String, literal: Bool = false, pause: Bool = true, phases: [Bool] = [true, false]) async throws {
         guard let window else { throw Failure("no window") }
         var flags: NSEvent.ModifierFlags = []
         var name = combo
@@ -1000,12 +1014,20 @@ enum DebugDriver {
         guard let (code, characters, special) = keyInfo(literal ? name : name.lowercased(), literal: literal) else {
             throw Failure("unknown key \(name)")
         }
+        // The Apple menu is in Hop's menu bar too: these would log you out
+        // of the Mac running the test, or lock its screen.
+        let session: [(String, NSEvent.ModifierFlags)] = [
+            ("q", [.command, .shift]), ("q", [.command, .shift, .option]), ("q", [.command, .control]),
+        ]
+        if session.contains(where: { $0.0 == name.lowercased() && flags.intersection([.command, .shift, .option, .control]) == $0.1 }) {
+            throw Failure("refusing \(combo): it's macOS's, for the whole session")
+        }
         if special { flags.formUnion([.function, .numericPad]) }
         // A shortcut is made from the key itself, as the keyboard makes it, so
         // macOS works out its characters (and which menu item it means) the
         // way it does for a real press.
         if !literal, !flags.intersection([.command, .control, .option, .shift]).isEmpty {
-            for down in [true, false] {
+            for down in phases {
                 guard let cg = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) else { continue }
                 var cgFlags: CGEventFlags = []
                 if flags.contains(.command) { cgFlags.insert(.maskCommand) }

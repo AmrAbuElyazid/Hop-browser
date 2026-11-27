@@ -143,6 +143,7 @@ Middle-click a tab to close it. Links open as in other browsers: middle-click or
 - **Moving over**: File › Move Over from Dia or Arc rebuilds your sidebar: Dia's spaces (the folders of its bookmarks bar, nested as they were) with their pinned tabs as favorites (asked from Dia itself, which macOS checks with you), Arc's spaces, pinned tabs, folders and favorites, plus history, archived tabs, passwords and sign-ins (cookies). Moving over again only adds what's new. With more than one Hop profile, the sheet asks which one the browser's main profile goes into, and remembers. Your other browser is left as it was.
 - **Favorites**: the icons above the pinned tabs, each space's own (as in Dia). Right-click a tab › Add to Favorites; drag icons to reorder.
 - **Going back**: closing a tab goes back to the one you were on before, and ⌃Tab walks back through the tabs you've used. Neither ever opens a tab you haven't: an imported bookmark stays asleep until you click it.
+- **Quitting**: hold `⌘Q`, or press it twice. One press on its own only shows a reminder, so a slip doesn't close every tab. Hop › Quit and the Dock quit at once. Off in Settings › General.
 - **Little Hop**: a link from another app opens in a small window; "Open in Hop" (`⌘O`) moves it into the main window. Off in Settings › General.
 - **Command bar**: besides addresses and searches, it runs commands: type "archive", "split", "reader", "library", "private"…
 - **Library** (`⌘Y`): archived tabs and history, by day. Double-click to reopen; clear history for the last hour, today or all.

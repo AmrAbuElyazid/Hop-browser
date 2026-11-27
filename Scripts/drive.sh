@@ -8,6 +8,7 @@
 # Script commands (one per line, # for comments):
 #   activate                       bring Hop forward (needed for real key routing)
 #   key cmd+t | down | escape      press a key or shortcut
+#   keydown cmd+q | keyup cmd+q    only press it, or only let it go (held keys)
 #   type "text"                    type characters
 #   click LABEL [fx fy [count]]    click a labeled view (fx/fy: where inside it, 0–1)
 #   drag FROM TO [fy [dx [hold]]]  drag one labeled view to another (fy: how far down TO)
@@ -19,7 +20,8 @@
 #   snapshot OUT.png | dump | show NAME | labels | wait SECONDS | log TEXT | quit (as ⌘Q, saving)
 #   scrollend                      scroll the window in front to its end (Settings' last section)
 #   raise                          put Hop's window on top without taking the keys (for "# background")
-#   screenshot OUT.png             the window as the screen shows it, pixel for pixel (must be on screen)
+#   screenshot OUT.png [panel]     the window as the screen shows it, pixel for pixel (must be on
+#                                  screen); panel: the panel in front instead (⌘Q's)
 #   hover LABEL [fx fy]            the pointer moving over the page there, without the keys
 #   zoomto SCALE | magnify SCALE   View › Zoom to a scale | where a pinch ends
 #   pdfbar zoomin|zoomout|download|hide   a button on WebKit's PDF bar
@@ -30,7 +32,7 @@
 #   fullscreen on|off | minimize | restore | hideapp | unhideapp
 set -uo pipefail
 cd "$(dirname "$0")/.."
-[[ $# -ge 1 ]] || { sed -n '2,31p' "$0"; exit 2; }
+[[ $# -ge 1 ]] || { sed -n '2,33p' "$0"; exit 2; }
 
 # The stand-in monitor scripts plug in and out (display add|remove).
 if [[ ! -x build/vdisplay || Tests/Tools/vdisplay.m -nt build/vdisplay ]]; then

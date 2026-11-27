@@ -102,11 +102,14 @@ extension AllTests {
         @Test func oldSettingsFilesStillRead() throws {
             let old = #"{"searchEngine":"google","pdfViewer":true}"#
             let settings = try JSONDecoder().decode(AppSettings.self, from: Data(old.utf8))
+            #expect(settings.holdToQuit)
             #expect(settings.shortcuts.isEmpty)
             var changed = settings
             changed.shortcuts = ["toggleSidebar": "ctrl+cmd+e"]
+            changed.holdToQuit = false
             let again = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(changed))
             #expect(again.shortcuts == ["toggleSidebar": "ctrl+cmd+e"])
+            #expect(!again.holdToQuit)
         }
     }
 }

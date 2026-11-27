@@ -73,10 +73,13 @@ enum DebugSnapshot {
     /// server shows, pages and WebKit's own controls included, at the
     /// screen's resolution. An app may picture its own windows without
     /// Screen Recording permission. The window must be on screen.
-    static func captureScreen(to url: URL) async throws {
+    /// panel: the panel in front instead (⌘Q's), on its own.
+    static func captureScreen(to url: URL, panel: Bool = false) async throws {
         func shown(_ window: NSWindow) -> Bool { window.isVisible && window.contentView != nil && [.normal, .floating].contains(window.level) }
-        guard let window = NSApp.keyWindow.flatMap({ shown($0) ? $0 : nil }) ?? NSApp.windows.first(where: shown) else {
-            throw CaptureFailure("no window")
+        let found = panel ? NSApp.windows.first { $0 is NSPanel && $0.isVisible && $0.alphaValue > 0 }
+            : NSApp.keyWindow.flatMap({ shown($0) ? $0 : nil }) ?? NSApp.windows.first(where: shown)
+        guard let window = found else {
+            throw CaptureFailure(panel ? "no panel" : "no window")
         }
         let content = try await SCShareableContent.currentProcess
         guard let mine = content.windows.first(where: { $0.windowID == CGWindowID(window.windowNumber) }) else {

@@ -195,6 +195,7 @@ final class Library {
     /// library has them (a private window's copy doesn't count).
     private func applyAppWide() {
         Shortcuts.shared.load(settings.shortcuts)
+        QuitGuard.isOn = settings.holdToQuit
     }
 
     private func willTerminate() {
