@@ -315,29 +315,34 @@ struct DropPreviewOverlay: View {
     @Environment(Browser.self) private var browser
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let preview: TabDragSession.Preview?
-    /// The overlay's own place in the window.
-    let origin: CGPoint
-    let size: CGSize
 
+    /// As big as it's given, and measured here, as it's laid out. Never sized
+    /// from a measurement kept from before: the pages around it could then
+    /// never get smaller than they once were, and a window macOS shrinks
+    /// (a monitor unplugged) showed its pages and sidebar cut off.
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            if let preview {
-                let rect = preview.rect.offsetBy(dx: -origin.x, dy: -origin.y).insetBy(dx: 6, dy: 6)
-                Path { path in
-                    path.addRect(CGRect(origin: .zero, size: size))
-                    path.addRoundedRect(in: rect, cornerSize: CGSize(width: 10, height: 10), style: .continuous)
-                }
-                .fill(Color.black.opacity(0.06), style: FillStyle(eoFill: true))
-                .transition(.opacity)
-                card(preview)
-                    .frame(width: max(0, rect.width), height: max(0, rect.height))
-                    .glassEffect(.regular.tint(browser.currentSpace.tint.color.opacity(0.25)),
-                                 in: .rect(cornerRadius: 10))
-                    .offset(x: rect.minX, y: rect.minY)
+        GeometryReader { geometry in
+            let origin = geometry.frame(in: .global).origin
+            let size = geometry.size
+            ZStack(alignment: .topLeading) {
+                if let preview {
+                    let rect = preview.rect.offsetBy(dx: -origin.x, dy: -origin.y).insetBy(dx: 6, dy: 6)
+                    Path { path in
+                        path.addRect(CGRect(origin: .zero, size: size))
+                        path.addRoundedRect(in: rect, cornerSize: CGSize(width: 10, height: 10), style: .continuous)
+                    }
+                    .fill(Color.black.opacity(0.06), style: FillStyle(eoFill: true))
                     .transition(.opacity)
+                    card(preview)
+                        .frame(width: max(0, rect.width), height: max(0, rect.height))
+                        .glassEffect(.regular.tint(browser.currentSpace.tint.color.opacity(0.25)),
+                                     in: .rect(cornerRadius: 10))
+                        .offset(x: rect.minX, y: rect.minY)
+                        .transition(.opacity)
+                }
             }
+            .frame(width: size.width, height: size.height, alignment: .topLeading)
         }
-        .frame(width: size.width, height: size.height, alignment: .topLeading)
         .allowsHitTesting(false)
         .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: preview)
     }

@@ -8,7 +8,6 @@ import WebKit
 struct ContentPane: View {
     @Environment(Browser.self) private var browser
     @Environment(TabDragSession.self) private var session
-    @State private var frame: CGRect = .zero
 
     var body: some View {
         let tab = browser.selectedTab
@@ -28,7 +27,7 @@ struct ContentPane: View {
                 EmptyTabView()
             }
             Color.clear.allowsHitTesting(false).testLabel("content")
-            DropPreviewOverlay(preview: session.preview, origin: frame.origin, size: frame.size)
+            DropPreviewOverlay(preview: session.preview)
             if let peek = browser.peek {
                 PeekCard(tab: peek)
                 // Over a peek, these belong to it.
@@ -49,7 +48,6 @@ struct ContentPane: View {
                 }
             }
         }
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
     }
 
     /// Which pane each card goes over. A Little Hop window shows these

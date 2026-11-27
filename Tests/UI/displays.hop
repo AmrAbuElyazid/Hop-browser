@@ -1,0 +1,79 @@
+# Monitors coming and going (a stand-in monitor, plugged in and out): the
+# window's sidebar and pages always fit the window, whatever it lands on.
+activate
+call open "{web}/article.html"
+waitfor loading false 5
+expect fits true
+
+# Made bigger, then smaller: everything follows, both ways.
+call resize 1500 940
+expect fits true
+call resize 900 560
+expect fits true
+call resize 1280 820
+
+# Filling a big monitor, then unplugged: back on the laptop's screen.
+display add big 2560 1440
+movetodisplay big fill
+expect screen big
+expect fits true
+display remove big
+expect screen main
+show fits
+expect fits true
+
+# The same with a Retina monitor.
+display add retina 2560 1440 2
+movetodisplay retina fill
+expect fits true
+display remove retina
+show fits
+expect fits true
+
+# An ordinary-sized window on it.
+display add big 2560 1440
+movetodisplay big center
+display remove big
+show fits
+expect fits true
+
+# Full screen on it.
+display add big 2560 1440
+movetodisplay big fill
+fullscreen on
+expect fits true
+display remove big
+show fits
+expect fits true
+fullscreen off
+show fits
+expect fits true
+
+# Unplugged while Hop is hidden.
+display add big 2560 1440
+movetodisplay big fill
+hideapp
+display remove big
+unhideapp
+show fits
+expect fits true
+
+# Unplugged while the window is in the Dock.
+display add big 2560 1440
+movetodisplay big fill
+minimize
+display remove big
+restore
+show fits
+expect fits true
+
+# Plugged back in, and out again.
+display add big 2560 1440
+movetodisplay big fill
+display remove big
+display add big 2560 1440
+show fits
+expect fits true
+display remove big
+show fits
+expect fits true
