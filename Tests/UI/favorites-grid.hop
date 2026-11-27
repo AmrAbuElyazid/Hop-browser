@@ -1,0 +1,29 @@
+# Favorites in a narrow sidebar: more, narrower columns instead of a
+# scrolling grid; it scrolls only past three rows of the narrowest tiles.
+activate
+call sidebarwidth 220
+call favoriteurl "{web}/article.html"
+call favoriteurl "{web}/links.html"
+call favoriteurl "{web}/welcome.html"
+call favoriteurl "{web}/print.html"
+call favoriteurl "{web}/source.html"
+call favoriteurl "{web}/translate.html"
+call favoriteurl "{web}/video.html"
+call favoriteurl "{web}/login.html"
+call favoriteurl "{web}/popup.html"
+wait 1
+expect favoritesGrid "3 columns, 3 rows"
+call favoriteurl "{web}/popup2.html"
+call favoriteurl "{web}/child.html"
+call favoriteurl "{web}/ads.html"
+wait 1
+expect favoritesGrid "4 columns, 3 rows"
+call favoriteurl "{web}/cast.html"
+call favoriteurl "{web}/notes.txt"
+call favoriteurl "{web}/article.html?2"
+wait 1
+expect favoritesGrid "5 columns, 3 rows"
+# Wider: roomier tiles again.
+call sidebarwidth 400
+wait 0.6
+expect favoritesGrid "7 columns, 3 rows"

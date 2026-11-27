@@ -8,6 +8,8 @@ struct FavoritesGrid: View {
     @Environment(Browser.self) private var browser
     @Environment(TabDragSession.self) private var session
     @State private var height: CGFloat = 42
+    /// The width the tiles have to share.
+    @State private var width: CGFloat = 0
     /// Each tile's place in the window, to see which one a drag is over.
     @State private var tileFrames: [UUID: CGRect] = [:]
     @State private var dragging: UUID?
@@ -16,16 +18,17 @@ struct FavoritesGrid: View {
     /// A drag called off: ignored until the mouse comes up.
     @State private var ignoring = false
     @GestureState private var pressing = false
-    /// Three rows show; more scroll, so the sidebar fits a small window.
-    private let tallest: CGFloat = 3 * 42 + 2 * 6
 
     var body: some View {
         let favorites = browser.currentFavorites
         if !favorites.isEmpty {
-            ScrollView(.vertical) { grid(favorites) }
+            let layout = Self.layout(count: favorites.count, width: width)
+            ScrollView(.vertical) { grid(favorites, layout) }
                 .scrollIndicators(.automatic)
                 .scrollBounceBehavior(.basedOnSize)
-                .frame(height: min(height, tallest))
+                .frame(height: min(height, layout.tallest))
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+                .testLabel("favorites")
                 .onChange(of: pressing) { if !pressing { pressEnded() } }
                 .onChange(of: session.cancels) { cancelled() }
                 .onChange(of: browser.currentSpaceID) { if dragging != nil { cancelled() } }
@@ -33,17 +36,46 @@ struct FavoritesGrid: View {
         }
     }
 
-    private func grid(_ favorites: [BrowserTab]) -> some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 48, maximum: 80), spacing: 6)], spacing: 6) {
+    private func grid(_ favorites: [BrowserTab], _ layout: Layout) -> some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Self.spacing), count: layout.columns), spacing: Self.spacing) {
             ForEach(favorites) { tab in
-                FavoriteTile(tab: tab, hole: dragging == tab.id)
+                FavoriteTile(tab: tab, height: layout.tileHeight, hole: dragging == tab.id)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { tileFrames[tab.id] = $0 }
                     .simultaneousGesture(drag(tab))
             }
         }
-        .padding(.horizontal, 2)
+        .padding(.horizontal, Self.inset)
         .animation(.snappy(duration: 0.22), value: favorites.map(\.id))
+        .animation(.snappy(duration: 0.22), value: layout.columns)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+    }
+
+    // MARK: Layout
+
+    struct Layout: Equatable {
+        let columns: Int
+        let tileHeight: CGFloat
+        /// As tall as the grid gets: three rows; more scroll, so the sidebar fits a small window.
+        var tallest: CGFloat { 3 * tileHeight + 2 * FavoritesGrid.spacing }
+    }
+
+    static let spacing: CGFloat = 6
+    static let inset: CGFloat = 2
+    /// A tile's width, as wide as the sidebar allows, and as narrow as it goes
+    /// to keep every favorite in sight.
+    static let roomyTile: CGFloat = 48
+    static let narrowestTile: CGFloat = 34
+
+    /// As many columns as tiles of roomyTile fit, or more, down to tiles of
+    /// narrowestTile, when that shows every favorite in three rows instead of
+    /// scrolling. Narrow tiles are as tall as they're wide.
+    static func layout(count: Int, width: CGFloat) -> Layout {
+        let room = max(0, width - 2 * inset)
+        func fitting(_ tile: CGFloat) -> Int { max(1, Int((room + spacing) / (tile + spacing))) }
+        let inThreeRows = Int((Double(count) / 3).rounded(.up))
+        let columns = max(fitting(roomyTile), min(inThreeRows, fitting(narrowestTile)))
+        let tile = (room - spacing * CGFloat(columns - 1)) / CGFloat(columns)
+        return Layout(columns: columns, tileHeight: min(42, max(narrowestTile, tile.rounded(.down))))
     }
 
     // MARK: Dragging
@@ -141,7 +173,8 @@ struct FavoriteTile: View {
     @Environment(Browser.self) private var browser
     @Environment(\.colorScheme) private var scheme
     let tab: BrowserTab
-    /// The copy that follows the pointer during a drag.
+    var height: CGFloat = 42
+    /// The copy that follows the pointer during a drag (as big as the tile it left).
     var lifted = false
     /// The place it left while it's carried.
     var hole = false
@@ -179,7 +212,7 @@ struct FavoriteTile: View {
                     .help("In Split View")
             }
         }
-        .frame(height: 42)
+        .frame(height: lifted ? nil : height)
         .opacity(hole ? 0.35 : 1)
         .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .onTapGesture { browser.select(tab) }

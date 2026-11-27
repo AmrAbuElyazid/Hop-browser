@@ -575,6 +575,13 @@ enum DebugDriver {
         case "favorite":
             guard let title = args.first, let tab = browser.debugTab(title) else { throw Failure("no tab \(args)") }
             browser.addToFavorites(tab)
+        case "favoriteurl":
+            // A new tab for the URL, made a favorite.
+            guard let url = args.first.map(expand).flatMap(URL.init(string:)) else { throw Failure("favoriteurl URL") }
+            browser.addToFavorites(browser.newTab(url))
+        case "sidebarwidth":
+            guard let width = args.first.flatMap(Double.init) else { throw Failure("sidebarwidth POINTS") }
+            browser.settings.sidebarWidth = min(AppSettings.widestSidebar, max(AppSettings.narrowestSidebar, width))
         case "unfavorite":
             guard let title = args.first, let tab = browser.debugTab(title) else { throw Failure("no tab \(args)") }
             browser.moveFavoriteToPinned(tab)
@@ -823,6 +830,13 @@ enum DebugDriver {
         out["parked"] = "\(all.filter { $0 is WKWebView && $0.isHidden && !String(describing: type(of: $0)).hasPrefix("WKInspector") }.count)"
         out["inspectorShown"] = "\(all.contains { String(describing: type(of: $0)).hasPrefix("WKInspector") && !$0.isHiddenOrHasHiddenAncestor })"
         out["sidebarWidth"] = "\(Int(browser.settings.sidebarWidth))"
+        // The favorites grid: columns and the rows it shows without scrolling.
+        if let grid = DebugLabels.frames["favorites"] {
+            let count = browser.currentFavorites.count
+            let layout = FavoritesGrid.layout(count: count, width: grid.width)
+            let rows = (count + layout.columns - 1) / layout.columns
+            out["favoritesGrid"] = "\(layout.columns) columns, \(rows) rows" + (rows > 3 ? ", scrolls" : "")
+        }
         // Whether the front browser knows its window, and it's the key one.
         out["frontKnowsWindow"] = Browser.front.map { $0.window == nil ? "unknown" : ($0.window === NSApp.keyWindow ? "key" : "not key") } ?? "no browser"
         out["update"] = Updates.shared.state
