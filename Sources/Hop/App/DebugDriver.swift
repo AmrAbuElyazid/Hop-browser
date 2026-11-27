@@ -133,6 +133,7 @@ enum DebugDriver {
             }
         }
         log(failures == 0 ? "PASS" : "\(failures) FAILED")
+        DebugDisplays.removeAll()
         exit(failures == 0 ? 0 : 1)
     }
 
@@ -456,7 +457,58 @@ enum DebugDriver {
         case "quit":
             // Quits as ⌘Q does (saving), to check what a relaunch brings back.
             log("quitting")
+            DebugDisplays.removeAll()
             NSApp.terminate(nil)
+        case "display":
+            // display add NAME W H [SCALE] | display remove NAME: a monitor
+            // plugged in (W×H points, SCALE 2 for Retina) or unplugged.
+            switch try arg(0) {
+            case "add":
+                guard let w = Int(try arg(2)), let h = Int(try arg(3)) else { throw Failure("display add NAME W H [SCALE]") }
+                try await DebugDisplays.add(try arg(1), width: w, height: h, scale: Int(number(4, 1)))
+            case "remove":
+                try await DebugDisplays.remove(try arg(1))
+            default:
+                throw Failure("display add|remove")
+            }
+        case "movetodisplay":
+            // movetodisplay NAME|main [fill|center|W H]: the window onto that
+            // monitor, filling it (as the green button or tiling's Fill), at
+            // the default size in its middle, or at a size.
+            guard let window, let screen = DebugDisplays.screen(named: try arg(0)) else { throw Failure("no window or no such display") }
+            let area = screen.visibleFrame
+            var frame: NSRect
+            switch args.count > 1 ? args[1] : "center" {
+            case "fill":
+                frame = area
+            case "center":
+                let size = window.frameRect(forContentRect: NSRect(origin: .zero, size: HopApp.mainWindowSize)).size
+                frame = NSRect(x: area.midX - size.width / 2, y: area.midY - size.height / 2, width: size.width, height: size.height)
+            default:
+                let size = NSSize(width: number(1, 1280), height: number(2, 820))
+                frame = NSRect(x: area.midX - size.width / 2, y: area.midY - size.height / 2, width: size.width, height: size.height)
+            }
+            window.setFrame(frame, display: true)
+            try await Task.sleep(for: .milliseconds(500))
+        case "fullscreen":
+            // fullscreen on|off: macOS's full screen, as the green button does.
+            guard let window else { throw Failure("no window") }
+            let on = try arg(0) == "on"
+            if window.styleMask.contains(.fullScreen) != on { window.toggleFullScreen(nil) }
+            try await Task.sleep(for: .seconds(1.5))
+        case "minimize":
+            window?.miniaturize(nil)
+            try await Task.sleep(for: .seconds(0.8))
+        case "restore":
+            NSApp.windows.first { $0.isMiniaturized }?.deminiaturize(nil)
+            try await Task.sleep(for: .seconds(0.8))
+        case "hideapp":
+            NSApp.hide(nil)
+            try await Task.sleep(for: .milliseconds(500))
+        case "unhideapp":
+            NSApp.unhide(nil)
+            NSApp.activate()
+            try await Task.sleep(for: .milliseconds(500))
         default:
             throw Failure("unknown command \(command)")
         }
@@ -727,6 +779,10 @@ enum DebugDriver {
             out["commandSelection"] = "\(model.selection(in: items))"
         }
         out["zoomed"] = "\(window?.isZoomed ?? false)"
+        // Which monitor the window is on, and whether its views fit it (see DebugDisplays).
+        out["screen"] = DebugDisplays.name(of: window?.screen)
+        out["fits"] = DebugDisplays.fit(of: window, browser: browser, sidebar: DebugLabels.frames["sidebar"] ?? .zero,
+                                        content: DebugLabels.frames["content"])
         out["inspector"] = browser.inspector().map { Browser.isVisible($0) ? "visible" : "hidden" } ?? "none"
         if let editor = window?.firstResponder as? NSTextView, editor.isFieldEditor {
             out["fieldAids"] = editor.isAutomaticSpellingCorrectionEnabled || editor.isAutomaticTextCompletionEnabled

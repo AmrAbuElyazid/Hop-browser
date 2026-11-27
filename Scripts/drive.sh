@@ -23,9 +23,20 @@
 #   hover LABEL [fx fy]            the pointer moving over the page there, without the keys
 #   zoomto SCALE | magnify SCALE   View › Zoom to a scale | where a pinch ends
 #   pdfbar zoomin|zoomout|download|hide   a button on WebKit's PDF bar
+#   display add NAME W H [SCALE] | display remove NAME
+#                                  a stand-in monitor plugged in (W×H points, SCALE 2
+#                                  for Retina) or unplugged (Tests/Tools/vdisplay)
+#   movetodisplay NAME|main [fill|center|W H]   the window onto a monitor
+#   fullscreen on|off | minimize | restore | hideapp | unhideapp
 set -uo pipefail
 cd "$(dirname "$0")/.."
-[[ $# -ge 1 ]] || { sed -n '2,26p' "$0"; exit 2; }
+[[ $# -ge 1 ]] || { sed -n '2,31p' "$0"; exit 2; }
+
+# The stand-in monitor scripts plug in and out (display add|remove).
+if [[ ! -x build/vdisplay || Tests/Tools/vdisplay.m -nt build/vdisplay ]]; then
+  mkdir -p build
+  xcrun clang -fobjc-arc -O2 -framework Foundation -framework CoreGraphics Tests/Tools/vdisplay.m -o build/vdisplay || exit 1
+fi
 
 status=0
 for script in "$@"; do
@@ -56,6 +67,7 @@ json.dump(state, open(path, "w"), indent=1)
   # as Sparkle reopens Hop after an update.
   behind=(); [[ "$(head -1 "$script")" == "# background"* ]] && behind=(-g)
   open -n -W ${behind[@]+"${behind[@]}"} --env HOP_DATA_DIR="$data" --env HOP_SCRIPT="$script" --env HOP_TEST_PORT="$port" \
+    --env HOP_VDISPLAY="$PWD/build/vdisplay" \
     --stdout "$data/log.txt" --stderr "$data/log.txt" build/Hop.app &
   opener=$!
   for _ in $(seq 1 720); do kill -0 "$opener" 2>/dev/null || break; sleep 0.25; done
