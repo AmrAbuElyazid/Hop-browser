@@ -12,8 +12,10 @@ expect-not readerHTML "Related"
 expect-not readerHTML "Tweet"
 expect-not readerHTML "Copyright footer"
 expect-not readerHTML "document.title"
+# With the reader's page taking the keys, WebKit offers it ⌘⇧R first and
+# hands it to Hop's menu a moment later.
 key cmd+shift+r
-expect reader none
+waitfor reader none 2
 # A page that isn't an article offers no reader.
 call select "Example Domain"
 wait 2
