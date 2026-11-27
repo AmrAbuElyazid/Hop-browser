@@ -22,7 +22,7 @@ struct SourceCard: View {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(page.text, forType: .string)
                 }
-                RowButton(symbol: "xmark", help: "Back to the Page (⌥⌘U)") { browser.toggleSource() }
+                RowButton(symbol: "xmark", help: Shortcuts.shared.help("Back to the Page", .viewSource)) { browser.toggleSource() }
                     .testLabel("source-close")
             }
             .padding(.horizontal, 12)

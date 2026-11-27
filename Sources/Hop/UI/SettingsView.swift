@@ -1,13 +1,92 @@
 import SwiftUI
 
-struct SettingsView: View {
-    var body: some View {
-        TabView {
-            SwiftUI.Tab("General", systemImage: "gearshape") { GeneralSettings() }
-            SwiftUI.Tab("Passwords", systemImage: "key") { PasswordsSettings() }
-            SwiftUI.Tab("Profiles", systemImage: "person.2") { ProfilesSettings() }
+/// The panes of Settings, down its sidebar.
+enum SettingsPane: String, CaseIterable, Identifiable {
+    case general, browsing, tabs, shortcuts, passwords, profiles
+
+    // Itself, so the sidebar's selection is a pane.
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .general: "General"
+        case .browsing: "Browsing"
+        case .tabs: "Tabs"
+        case .shortcuts: "Shortcuts"
+        case .passwords: "Passwords"
+        case .profiles: "Profiles"
         }
-        .frame(width: 500)
+    }
+
+    var symbol: String {
+        switch self {
+        case .general: "gearshape.fill"
+        case .browsing: "globe"
+        case .tabs: "square.on.square.fill"
+        case .shortcuts: "command"
+        case .passwords: "key.fill"
+        case .profiles: "person.2.fill"
+        }
+    }
+
+    var tint: Color {
+        switch self {
+        case .general: .gray
+        case .browsing: .blue
+        case .tabs: .orange
+        case .shortcuts: .indigo
+        case .passwords: .yellow
+        case .profiles: .teal
+        }
+    }
+}
+
+/// Which pane Settings shows; kept while Hop runs, so it opens where it was.
+@Observable
+final class SettingsNavigation {
+    static let shared = SettingsNavigation()
+    var pane: SettingsPane = .general
+}
+
+struct SettingsView: View {
+    private let navigation = SettingsNavigation.shared
+
+    var body: some View {
+        NavigationSplitView {
+            List(SettingsPane.allCases, selection: Binding<SettingsPane?>(
+                get: { navigation.pane }, set: { if let pane = $0 { navigation.pane = pane } })) { pane in
+                Label { Text(pane.title) } icon: { PaneIcon(pane: pane) }
+                    .testLabel("pane-\(pane.rawValue)")
+            }
+            .navigationSplitViewColumnWidth(190)
+            .toolbar(removing: .sidebarToggle)
+        } detail: {
+            Group {
+                switch navigation.pane {
+                case .general: GeneralSettings()
+                case .browsing: BrowsingSettings()
+                case .tabs: TabsSettings()
+                case .shortcuts: ShortcutsSettings()
+                case .passwords: PasswordsSettings()
+                case .profiles: ProfilesSettings()
+                }
+            }
+            .navigationTitle(navigation.pane.title)
+        }
+        .frame(width: 760, height: 560)
+    }
+}
+
+/// A pane's icon: its symbol on a tile of its colour, as in System Settings.
+struct PaneIcon: View {
+    let pane: SettingsPane
+
+    var body: some View {
+        Image(systemName: pane.symbol)
+            .font(.system(size: 11.5, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 22, height: 22)
+            .background(pane.tint.gradient, in: .rect(cornerRadius: 6, style: .continuous))
     }
 }
 
@@ -17,47 +96,84 @@ struct GeneralSettings: View {
     var body: some View {
         @Bindable var browser = browser
         Form {
-            Picker("Search engine", selection: $browser.settings.searchEngine) {
-                ForEach(SearchEngine.allCases) { Text($0.name).tag($0) }
-            }
-            Toggle(isOn: $browser.settings.completeAddresses) {
-                Text("Complete addresses as you type")
-                Text("Typing “g” fills in a site you visit often, like google.com, with the added part selected: keep typing to replace it, or press Return to go there.")
-            }
-            Toggle(isOn: $browser.settings.searchSuggestions) {
-                Text("Search suggestions")
-                Text(browser.settings.searchEngine.suggestionURL(for: "a") == nil
-                     ? "\(browser.settings.searchEngine.name) doesn’t offer them."
-                     : "What you type in the command bar is sent to \(browser.settings.searchEngine.name) as you type, without cookies.")
-            }
-            Toggle(isOn: $browser.settings.blockAds) {
-                Text("Block ads and trackers")
-                Text(Blocker.shared.trouble.map { "Not blocking: \($0)" }
-                     ?? "A short list of ad and tracking networks, built in; nothing is downloaded. Turn it off for one site from the lock in the address bar.")
-            }
-            Toggle(isOn: $browser.settings.floatVideos) {
-                Text("Float videos when you switch tabs")
-                Text("A video playing with sound moves to picture in picture as you leave its tab, and back when you return; double-click the floating video to go back to it. ⇧⌘P floats one by hand.")
-            }
-            Toggle(isOn: $browser.settings.littleHop) {
-                Text("Open links from other apps in Little Hop")
-                Text("A small window of their own; “Open in Hop” moves one into the main window.")
-            }
-            Toggle(isOn: $browser.settings.peekFromPins) {
-                Text("Open pinned tabs’ links to other sites in Peek")
-                Text("The pinned tab stays on its page. ⇧-click any link to peek at it.")
-            }
-            Toggle(isOn: $browser.settings.pdfViewer) {
-                Text("Open PDFs in Hop’s viewer")
-                Text("Shows a persistent bar with page numbers, thumbnails, table of contents and fit to width. Turn off to use Safari’s PDF viewer.")
-            }
-            Picker("Archive unpinned tabs after", selection: $browser.settings.archiveAfter) {
-                ForEach(ArchiveAfter.allCases) { Text($0.label).tag($0) }
-            }
-            Picker("Put background tabs to sleep after", selection: $browser.settings.sleepAfter) {
-                ForEach(SleepAfter.allCases) { Text($0.label).tag($0) }
+            Section {
+                Toggle(isOn: $browser.settings.littleHop) {
+                    Text("Open links from other apps in Little Hop")
+                    Text("A small window of their own. ⌘O moves the page into the main window.")
+                }
             }
             UpdatesSettings()
+        }
+        .formStyle(.grouped)
+    }
+}
+
+struct BrowsingSettings: View {
+    @Environment(Browser.self) private var browser
+
+    var body: some View {
+        @Bindable var browser = browser
+        let engine = browser.settings.searchEngine
+        Form {
+            Section("Search") {
+                Picker("Search engine", selection: $browser.settings.searchEngine) {
+                    ForEach(SearchEngine.allCases) { Text($0.name).tag($0) }
+                }
+                Toggle(isOn: $browser.settings.completeAddresses) {
+                    Text("Complete addresses as you type")
+                    Text("Typing “g” fills in a site you visit often, like google.com. Keep typing to replace it, or press Return to go there.")
+                }
+                Toggle(isOn: $browser.settings.searchSuggestions) {
+                    Text("Search suggestions")
+                    Text(engine.suggestionURL(for: "a") == nil
+                         ? "\(engine.name) doesn’t offer them."
+                         : "What you type in the command bar is sent to \(engine.name) as you type, without cookies.")
+                }
+            }
+            Section("Websites") {
+                Toggle(isOn: $browser.settings.blockAds) {
+                    Text("Block ads and trackers")
+                    Text(Blocker.shared.trouble.map { "Not blocking: \($0)" }
+                         ?? "A short list built into Hop; nothing is downloaded. Turn it off for one site from the lock in the address bar.")
+                }
+                Toggle(isOn: $browser.settings.pdfViewer) {
+                    Text("Open PDFs in Hop’s viewer")
+                    Text("Page numbers, thumbnails, contents and fit to width. Off, PDFs open in Safari’s viewer.")
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+struct TabsSettings: View {
+    @Environment(Browser.self) private var browser
+
+    var body: some View {
+        @Bindable var browser = browser
+        Form {
+            Section {
+                Picker("Archive unpinned tabs after", selection: $browser.settings.archiveAfter) {
+                    ForEach(ArchiveAfter.allCases) { Text($0.label).tag($0) }
+                }
+                Picker("Put background tabs to sleep after", selection: $browser.settings.sleepAfter) {
+                    ForEach(SleepAfter.allCases) { Text($0.label).tag($0) }
+                }
+            } footer: {
+                Text("Archived tabs are kept in the Library (\(Shortcuts.shared.glyphs(for: .library))). A sleeping tab frees its memory and loads again when you go back to it.")
+                    .foregroundStyle(.secondary)
+            }
+            Section {
+                Toggle(isOn: $browser.settings.floatVideos) {
+                    Text("Float videos when you switch tabs")
+                    Text("A video playing with sound moves to picture in picture as you leave its tab. Double-click it to go back to the tab."
+                         + (Shortcuts.shared.glyphs(for: .floatVideo).isEmpty ? "" : " \(Shortcuts.shared.glyphs(for: .floatVideo)) floats one by hand."))
+                }
+                Toggle(isOn: $browser.settings.peekFromPins) {
+                    Text("Open pinned tabs’ links to other sites in Peek")
+                    Text("The pinned tab stays on its page. ⇧-click any link to peek at it.")
+                }
+            }
         }
         .formStyle(.grouped)
     }

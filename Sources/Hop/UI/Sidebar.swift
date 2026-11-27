@@ -47,17 +47,17 @@ struct SidebarTopBar: View {
         HStack(spacing: 2) {
             Spacer()
             SidebarIconButton(symbol: "sidebar.left",
-                              help: browser.sidebarVisible ? "Hide Sidebar (⌘S)" : "Keep Sidebar Open (⌘S)") {
+                              help: Shortcuts.shared.help(browser.sidebarVisible ? "Hide Sidebar" : "Keep Sidebar Open", .toggleSidebar)) {
                 browser.toggleSidebar()
             }
             .testLabel("sidebar-toggle")
-            SidebarIconButton(symbol: "arrow.left", help: "Back (⌘[)", disabled: !(tab?.canGoBack ?? false)) {
+            SidebarIconButton(symbol: "arrow.left", help: Shortcuts.shared.help("Back", .back), disabled: !(tab?.canGoBack ?? false)) {
                 browser.goBack()
             }
-            SidebarIconButton(symbol: "arrow.right", help: "Forward (⌘])", disabled: !(tab?.canGoForward ?? false)) {
+            SidebarIconButton(symbol: "arrow.right", help: Shortcuts.shared.help("Forward", .forward), disabled: !(tab?.canGoForward ?? false)) {
                 browser.goForward()
             }
-            SidebarIconButton(symbol: loading ? "xmark" : "arrow.clockwise", help: loading ? "Stop" : "Reload (⌘R)",
+            SidebarIconButton(symbol: loading ? "xmark" : "arrow.clockwise", help: loading ? "Stop" : Shortcuts.shared.help("Reload", .reload),
                               disabled: tab == nil) {
                 if loading { browser.stopLoading() } else { browser.reload() }
             }
@@ -133,7 +133,7 @@ struct AddressPill: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .help("Reader (⇧⌘R)")
+                        .help(Shortcuts.shared.help("Reader", .reader))
                         .testLabel("reader-button")
                     }
                 }
@@ -141,7 +141,7 @@ struct AddressPill: View {
             }
         }
         .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 10))
-        .help("Open Location (⌘L)")
+        .help(Shortcuts.shared.help("Open Location", .openLocation))
         .testLabel("address")
         .contextMenu {
             Button("Copy URL") { browser.copySelectedURL() }
@@ -173,7 +173,7 @@ struct SplitIndicator: View {
             .animation(.snappy(duration: 0.18), value: split.focusedIndex)
         }
         .buttonStyle(.plain)
-        .help("Next Pane (⌃⇧])")
+        .help(Shortcuts.shared.help("Next Pane", .focusNextPane))
         .accessibilityLabel("Pane \(split.focusedIndex + 1) of \(count)")
         .testLabel("split-indicator")
     }
@@ -583,7 +583,7 @@ struct SpaceHeader: View {
                 .foregroundStyle(.secondary)
             Spacer()
             HStack(spacing: 0) {
-                RowButton(symbol: "folder.badge.plus", help: "New Folder (⌥⌘N)") { browser.newFolder() }
+                RowButton(symbol: "folder.badge.plus", help: Shortcuts.shared.help("New Folder", .newFolder)) { browser.newFolder() }
                     .testLabel("new-folder")
                 Menu {
                     Button("New Folder") { browser.newFolder() }

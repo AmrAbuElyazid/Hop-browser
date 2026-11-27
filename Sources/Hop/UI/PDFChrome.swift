@@ -166,7 +166,7 @@ private struct PDFToolbar: View {
                 .testLabel("pdf-download")
             PDFBarButton(symbol: "arrow.up.forward.app", help: "Open in Preview") { browser.openPDFInPreview(tab) }
                 .testLabel("pdf-preview")
-            PDFBarButton(symbol: "printer", help: "Print (⌘P)", disabled: !pdf.canPrint) { browser.printPage() }
+            PDFBarButton(symbol: "printer", help: Shortcuts.shared.help("Print", .print), disabled: !pdf.canPrint) { browser.printPage() }
                 .testLabel("pdf-print")
         }
     }

@@ -21,7 +21,7 @@ struct ReaderCard: View {
                 RowButton(symbol: "textformat.size.larger", help: "Larger Text") {
                     browser.settings.readerFontSize = min(30, browser.settings.readerFontSize + 1)
                 }
-                RowButton(symbol: "xmark", help: "Back to the Page (⇧⌘R)") { browser.toggleReader() }
+                RowButton(symbol: "xmark", help: Shortcuts.shared.help("Back to the Page", .reader)) { browser.toggleReader() }
                     .testLabel("reader-close")
             }
             .padding(.horizontal, 12)

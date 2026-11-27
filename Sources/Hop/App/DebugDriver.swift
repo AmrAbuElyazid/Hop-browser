@@ -277,7 +277,7 @@ enum DebugDriver {
                 (view as? NSScrollView).map { [$0] } ?? view.subviews.flatMap(scrollViews)
             }
             guard let content = window?.contentView,
-                  let scroll = scrollViews(in: content).max(by: { $0.frame.height < $1.frame.height }),
+                  let scroll = scrollViews(in: content).max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }),
                   let document = scroll.documentView else { throw Failure("nothing scrolls") }
             document.scroll(NSPoint(x: 0, y: document.isFlipped ? document.bounds.maxY : 0))
             try await Task.sleep(for: .milliseconds(300))
@@ -646,6 +646,23 @@ enum DebugDriver {
         case "blockads":
             browser.settings.blockAds = args.first != "off"
             if args.count < 2 { browser.reload() }
+        case "shortcut":
+            // shortcut ACTION shift+cmd+e|none|default: as Settings › Shortcuts sets it.
+            guard args.count == 2, let action = ShortcutAction(rawValue: args[0]) else { throw Failure("shortcut ACTION KEYS|none|default") }
+            let shortcut: Shortcut?
+            switch args[1] {
+            case "none": shortcut = nil
+            case "default": shortcut = action.defaultShortcut
+            default:
+                guard let typed = Shortcut(text: args[1]) else { throw Failure("can't read \(args[1])") }
+                shortcut = typed
+            }
+            var map = ShortcutMap(changes: browser.settings.shortcuts)
+            map.set(shortcut, for: action)
+            browser.settings.shortcuts = map.changes
+        case "settingspane":
+            guard let pane = args.first.flatMap(SettingsPane.init(rawValue:)) else { throw Failure("settingspane NAME") }
+            SettingsNavigation.shared.pane = pane
         case "close":
             guard let title = args.first,
                   let tab = browser.debugTab(title) else { throw Failure("no tab \(args)") }
@@ -797,6 +814,11 @@ enum DebugDriver {
         // Whether the front browser knows its window, and it's the key one.
         out["frontKnowsWindow"] = Browser.front.map { $0.window == nil ? "unknown" : ($0.window === NSApp.keyWindow ? "key" : "not key") } ?? "no browser"
         out["update"] = Updates.shared.state
+        out["shortcuts"] = browser.settings.shortcuts.isEmpty ? "default"
+            : browser.settings.shortcuts.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value.isEmpty ? "none" : $0.value)" }.joined(separator: " ")
+        out["recording"] = ShortcutRecorder.shared.action?.rawValue ?? "none"
+        out["recordingProblem"] = ShortcutRecorder.shared.problem ?? "none"
+        out["settingsPane"] = SettingsNavigation.shared.pane.rawValue
         out["updateStatus"] = Updates.shared.statusLine()
         out["windows"] = "\(NSApp.windows.filter { $0.isVisible && [.normal, .floating].contains($0.level) && !($0 is NSPanel) && $0.contentView != nil }.count)"
         out["privateTabs"] = Browser.debugPrivate.map { $0.tabs.values.map(\.displayTitle).sorted().joined(separator: " | ") } ?? "none"

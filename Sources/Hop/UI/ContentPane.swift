@@ -212,7 +212,7 @@ struct EmptyTabView: View {
             }
             .buttonStyle(.glass)
             .testLabel("open-something")
-            Text("⌘T").font(.caption).foregroundStyle(.tertiary)
+            Text(Shortcuts.shared.glyphs(for: .newTab)).font(.caption).foregroundStyle(.tertiary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -262,8 +262,8 @@ struct FindBar: View {
             if browser.findMissed, !browser.findQuery.isEmpty {
                 Text("Not found").font(.caption).foregroundStyle(.secondary)
             }
-            RowButton(symbol: "chevron.up", help: "Previous (⇧⌘G)") { browser.find(backwards: true) }
-            RowButton(symbol: "chevron.down", help: "Next (⌘G)") { browser.find(backwards: false) }
+            RowButton(symbol: "chevron.up", help: Shortcuts.shared.help("Previous", .findPrevious)) { browser.find(backwards: true) }
+            RowButton(symbol: "chevron.down", help: Shortcuts.shared.help("Next", .findNext)) { browser.find(backwards: false) }
             RowButton(symbol: "xmark", help: "Close") { browser.findVisible = false }
         }
         .padding(.horizontal, 12)

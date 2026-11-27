@@ -54,7 +54,7 @@ enum CommandAction: String, CaseIterable {
         case .clearToday: "clear"
         case .moveOver: "import migrate"
         case .library: "archived history"
-        case .settings: "preferences"
+        case .settings: "preferences shortcuts keyboard"
         default: ""
         }
     }
@@ -86,25 +86,33 @@ enum CommandAction: String, CaseIterable {
     }
 
     var shortcut: String {
+        if self == .settings { return "⌘," }
+        return shortcutAction.map { Shortcuts.shared.glyphs(for: $0) } ?? ""
+    }
+
+    /// The same command in the menus, whose shortcut it shows.
+    private var shortcutAction: ShortcutAction? {
         switch self {
-        case .newPrivateWindow: "⇧⌘N"
-        case .newSpace: "⌃⌘N"
-        case .newFolder: "⌥⌘N"
-        case .pinTab: "⌘D"
-        case .copyURL: "⇧⌘C"
-        case .toggleSidebar: "⌘S"
-        case .reader: "⇧⌘R"
-        case .savePage: "⇧⌘S"
-        case .printPage: "⌘P"
-        case .viewSource: "⌥⌘U"
-        case .floatVideo: "⇧⌘P"
-        case .openSplit: "⌃⇧="
-        case .separateSplit: "⌃⇧-"
-        case .swapPanes: "⌃⇧\\"
-        case .reopenClosed: "⇧⌘T"
-        case .library: "⌘Y"
-        case .settings: "⌘,"
-        default: ""
+        case .newPrivateWindow: .newPrivateWindow
+        case .newSpace: .newSpace
+        case .newFolder: .newFolder
+        case .pinTab: .pinTab
+        case .copyURL: .copyURL
+        case .toggleSidebar: .toggleSidebar
+        case .reader: .reader
+        case .savePage: .savePage
+        case .printPage: .print
+        case .cast: .cast
+        case .translate: .translate
+        case .viewSource: .viewSource
+        case .floatVideo: .floatVideo
+        case .openSplit: .openSplit
+        case .separateSplit: .separateSplit
+        case .swapPanes: .swapPanes
+        case .reopenClosed: .reopenClosedTab
+        case .clearToday: .archiveToday
+        case .library: .library
+        case .archiveTab, .addToFavorites, .moveOver, .settings: nil
         }
     }
 

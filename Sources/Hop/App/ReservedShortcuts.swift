@@ -24,24 +24,16 @@ enum ReservedShortcuts {
     }
 
     private static func isReserved(_ event: NSEvent) -> Bool {
-        let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
-        let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
-        switch flags {
-        case [.command]:
-            // New tab, location, close, sidebar, back, forward, tab 1–9.
-            return ["t", "l", "w", "s", "[", "]", "1", "2", "3", "4", "5", "6", "7", "8", "9"].contains(key)
-        case [.command, .shift]:
-            // Reopen tab, previous and next tab, pin.
-            return ["t", "[", "]", "{", "}"].contains(key)
-        case [.control]:
-            // Spaces.
-            return ["1", "2", "3", "4", "5", "6", "7", "8", "9"].contains(key)
-        case [.control, .shift]:
-            // Split view: =, -, [, ], \, 1–3 (matched by hardware keyCode because
-            // Shift turns them into +, _, {, }, |, !, @, #).
-            return [24, 27, 33, 30, 42, 18, 19, 20].contains(event.keyCode)
-        default:
-            return false
+        guard let shortcut = Shortcut(event: event) else { return false }
+        // New tab, location, close, sidebar, back and forward, reopen, the
+        // next and previous tab, split view: wherever they're set.
+        if let action = Shortcuts.shared.map.action(for: shortcut) { return action.isReserved }
+        // Tab 1–9, space 1–9, split pane 1–n.
+        guard shortcut.key.isWholeNumber, shortcut.key != "0" else { return false }
+        switch shortcut.modifiers {
+        case [.command], [.control]: return true
+        case [.control, .shift]: return Int(String(shortcut.key)).map { $0 <= SplitRecord.maxPanes } ?? false
+        default: return false
         }
     }
 

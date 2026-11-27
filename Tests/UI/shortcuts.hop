@@ -1,0 +1,72 @@
+# Shortcuts set in Settings › Shortcuts: recorded there, run from anywhere,
+# and taken from the command that had them.
+activate
+call open "{web}/article.html"
+waitfor loading false 5
+expect sidebar visible
+
+# Recorded in Settings: the sidebar's moves to ⌃⌘E.
+key cmd+,
+wait 1
+click pane-shortcuts
+wait 0.6
+expect settingsPane shortcuts
+click shortcut-toggleSidebar
+expect recording toggleSidebar
+# Refused: keys without ⌘ or ⌃, and macOS's or Hop's fixed ones.
+key opt+e
+expect recordingProblem "Use ⌘ or ⌃ with it"
+key cmd+c
+expect recordingProblem "⌘C is Copy"
+key cmd+1
+expect recordingProblem "⌘1 is Tab 1"
+expect recording toggleSidebar
+key ctrl+cmd+e
+expect recording none
+expect shortcuts "toggleSidebar=ctrl+cmd+e"
+# Found by searching. Esc leaves one as it was; ⌫ removes it.
+click shortcut-search
+type "copy"
+wait 0.3
+click shortcut-copyURL
+key escape
+expect recording none
+expect shortcuts "toggleSidebar=ctrl+cmd+e"
+click shortcut-copyURL
+key delete
+expect shortcuts "copyURL=none toggleSidebar=ctrl+cmd+e"
+# Clicking the field again stops recording.
+click shortcut-copyURL
+expect recording copyURL
+click shortcut-copyURL
+expect recording none
+key cmd+w
+
+# The new keys work, from the page too; the old ones are free.
+click content 0.5 0.9
+expect responder WKWebView
+key ctrl+cmd+e
+expect sidebar hidden
+key ctrl+cmd+e
+expect sidebar visible
+key cmd+s
+expect sidebar visible
+
+# Taken from another command: Copy URL's moves to the sidebar.
+call shortcut copyURL default
+call shortcut toggleSidebar shift+cmd+c
+expect shortcuts "copyURL=none toggleSidebar=shift+cmd+c"
+key cmd+shift+c
+expect sidebar hidden
+key cmd+shift+c
+expect sidebar visible
+
+# Back to the defaults.
+call shortcut toggleSidebar default
+expect shortcuts "copyURL=none"
+call shortcut copyURL default
+expect shortcuts default
+key cmd+s
+expect sidebar hidden
+key cmd+s
+expect sidebar visible

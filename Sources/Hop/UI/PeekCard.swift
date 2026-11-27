@@ -39,7 +39,7 @@ struct PeekCard: View {
                     }
                     .buttonStyle(.glass)
                     .testLabel("peek-keep")
-                    RowButton(symbol: "xmark", help: "Close (⌘W)") { browser.closePeek() }
+                    RowButton(symbol: "xmark", help: Shortcuts.shared.help("Close", .closeTab)) { browser.closePeek() }
                         .testLabel("peek-close")
                 }
                 .padding(.horizontal, 12)

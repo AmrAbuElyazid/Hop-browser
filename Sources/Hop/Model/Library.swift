@@ -22,6 +22,7 @@ final class Library {
         didSet {
             if settings.blockAds != oldValue.blockAds { browsers.forEach { $0.retuneBlocker() } }
             if settings.pdfViewer != oldValue.pdfViewer { browsers.forEach { $0.retunePDFViewers() } }
+            if !isPrivate { applyAppWide() }
             scheduleSave()
         }
     }
@@ -65,6 +66,7 @@ final class Library {
         self.pendingRemovals = Set(snapshot.pendingRemovals ?? [])
         self.windowsToRestore = isPrivate ? [] : snapshot.windows ?? []
         guard !isPrivate else { return }
+        applyAppWide()
         PDFPreviewFiles.cleanUpStale()
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification,
                                                object: nil, queue: .main) { [weak self] _ in
@@ -187,6 +189,12 @@ final class Library {
                                 windows: windows.isEmpty ? nil : windows)
         guard let data = try? JSONEncoder().encode(snapshot) else { return }
         Store.write(data, to: Store.stateURL)
+    }
+
+    /// Settings for the whole app, not one window: the first window's
+    /// library has them (a private window's copy doesn't count).
+    private func applyAppWide() {
+        Shortcuts.shared.load(settings.shortcuts)
     }
 
     private func willTerminate() {

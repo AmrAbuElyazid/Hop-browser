@@ -136,6 +136,8 @@ The UI scripts need an unlocked screen. Each script in `Tests/UI` plays real key
 | `⌃⇧=` add split pane · `⌃⇧-` separate pane | `⌃⇧\` swap panes · `⌃⇧[` `⌃⇧]` `⌃⇧1`–`3` focus pane |
 | `⌘P` print · `⇧⌘S` save the page | `⌥⌘U` view the page's source |
 
+Settings › Shortcuts changes any of these (click one, press the keys you want) and gives others one: Translate, Cast, Edit Space, Archive Today's Tabs, Equalize Panes. A shortcut another command had moves over. The numbered ones, `⌃Tab`, `⌘Q` and macOS's own stay as they are.
+
 Middle-click a tab to close it. Links open as in other browsers: middle-click or ⌘-click opens a tab behind the page (add ⇧ for one in front), ⌥-click opens a link in Split View, and right-click offers a new tab, Split View, a new window, a private window, or Download Linked File. A mouse's side buttons go back and forward (acting on the pane under the pointer in Split View); ⌫ never does. Right-click a page for Inspect Element. Double-click the top of the sidebar (or the window's margin) to zoom the window, or whatever System Settings › Desktop & Dock sets a title bar's double-click to do.
 
 - **Moving over**: File › Move Over from Dia or Arc rebuilds your sidebar: Dia's spaces (the folders of its bookmarks bar, nested as they were) with their pinned tabs as favorites (asked from Dia itself, which macOS checks with you), Arc's spaces, pinned tabs, folders and favorites, plus history, archived tabs, passwords and sign-ins (cookies). Moving over again only adds what's new. With more than one Hop profile, the sheet asks which one the browser's main profile goes into, and remembers. Your other browser is left as it was.
@@ -155,7 +157,7 @@ Middle-click a tab to close it. Links open as in other browsers: middle-click or
 - **Save Page As** (`⇧⌘S`, or right-click the page): a web archive (the page as it is now, with its pictures, as Safari saves it), the page's source as it arrived, or a PDF in pages.
 - **Translate** (View › Translate to English, right-click the page, or "translate" in the command bar): macOS's own translation, on this Mac, as in Safari; macOS offers to download a language the first time. Text is translated as whole sentences across inline links and styling (macOS 26.4+) while keeping DOM elements, links and listeners intact; inline code, form fields and anything marked not to translate stay verbatim. Dynamically added or updated text keeps translating as you browse. Show Original puts it back. Pages go into your first language in System Settings.
 - **Cast / AirPlay** (View › Cast…, right-click the page, or "cast" in the command bar): opens WebKit's native AirPlay picker for the page's video, or guides you to Control Center › Screen Mirroring (with a shortcut to Displays Settings) to cast the whole tab.
-- **PDFs**: opened in Hop's native PDFKit viewer with a persistent toolbar (page jump, zoom, fit width, rotate, download, Open in Preview, print) and collapsible Thumbnails & Table of Contents sidebar, while keeping back/forward history, cookies and private-window isolation. Locked PDFs fall back to WebKit's viewer, and you can switch back to WebKit's viewer anytime in Settings › General.
+- **PDFs**: opened in Hop's native PDFKit viewer with a persistent toolbar (page jump, zoom, fit width, rotate, download, Open in Preview, print) and collapsible Thumbnails & Table of Contents sidebar, while keeping back/forward history, cookies and private-window isolation. Locked PDFs fall back to WebKit's viewer, and you can switch back to WebKit's viewer anytime in Settings › Browsing.
 - **View Page Source** (`⌥⌘U`, or right-click the page): the page's HTML as it arrived, not as its scripts have changed it since, coloured and numbered, on a card over the page. ⌘F searches it. To get it, the page asks for its own address again, the way it would itself (WebKit answers from its cache when it has the page).
 - **Floating video**: a playing video floats in picture in picture when you leave its tab (`⇧⌘P` by hand).
 - **Spaces**: swipe two fingers across the sidebar to move between them. Move any tab, folder, favorite or split view to another space from its right-click menu, Tabs › Move to Space, the command bar ("move to …"), or by dragging it onto a space dot at the bottom of the sidebar.
@@ -165,8 +167,8 @@ Middle-click a tab to close it. Links open as in other browsers: middle-click or
 - **Passkeys and security keys**, once Hop is built with Apple's entitlement (see Build and run): a site's request opens macOS's passkey sheet. Hop checks the request against the page's real origin. Passkeys in sign-in fields' autofill aren't offered.
 - **Passwords**: Hop offers to save a password when you sign in, and to fill it when you focus that site's sign-in form (it fills only when you choose). They live in your login Keychain; Settings › Passwords lists them.
 - **Site settings**: click the lock in the address pill to turn the blocker off for a site, reset its zoom (remembered per site), allow or block its camera, microphone and location, or clear its cookies and data.
-- **Command bar**: typing a site's first letters fills in one you visit often, with the added part selected; keep typing to replace it, or press Return to go. Turn it off in Settings › General.
-- **Unpinned tabs** sit under New Tab and archive after 12 hours unused (adjustable in Settings). Archived tabs come back from the command bar or the Library.
+- **Command bar**: typing a site's first letters fills in one you visit often, with the added part selected; keep typing to replace it, or press Return to go. Turn it off in Settings › Browsing.
+- **Unpinned tabs** sit under New Tab and archive after 12 hours unused (adjustable in Settings › Tabs). Archived tabs come back from the command bar or the Library.
 - **Spaces** each use a profile. Spaces on the same profile share sign-ins, cookies and history; different profiles are fully separate.
 - **Idle tabs sleep** after 30 minutes (adjustable). A sleeping tab keeps its place and back/forward history, and wakes when you click it. Tabs playing audio or using the camera stay awake.
 
@@ -186,7 +188,7 @@ Hop itself makes no connections beyond these. There's no telemetry, no analytics
 
 - **The pages you open**, and whatever those pages load. View Page Source, and Save Page As's Page Source, ask the page you're on for itself again.
 - **Site icons**, fetched over https from the site you're visiting (or have pinned, for pins brought over from another browser), without cookies, at most once a week per site.
-- **Your search engine**, when you search. While you type in the command bar, what you've typed is also sent to it for suggestions, without cookies; addresses with a scheme (`https://…`), local files and `localhost` aren't. Turn suggestions off in Settings › General.
+- **Your search engine**, when you search. While you type in the command bar, what you've typed is also sent to it for suggestions, without cookies; addresses with a scheme (`https://…`), local files and `localhost` aren't. Turn suggestions off in Settings › Browsing.
 - **Apple's fraudulent-website check**, which WebKit provides, as in Safari.
 - **amr.sh, for updates** (released builds): once an hour Hop asks for `https://amr.sh/hop/updates/appcast.xml`, saying only which version it is ("Hop/0.2.0 Sparkle/2.10.1"), and downloads a newer version from there when there is one. Sparkle's system profiling is off. Turn checks off in Settings › General.
 

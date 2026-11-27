@@ -27,25 +27,25 @@ struct HopCommands: Commands {
         CommandGroup(after: .appInfo) { UpdatesMenuItem() }
         CommandGroup(replacing: .newItem) {
             Button("New Tab") { browser.showCommandBar(.newTab) }
-                .keyboardShortcut("t")
+                .shortcut(.newTab)
             Button("New Window") { (browser.isPrivate ? main : browser).openNewWindow() }
-                .keyboardShortcut("n")
+                .shortcut(.newWindow)
             Button("New Private Window") { openWindow(id: "private") }
-                .keyboardShortcut("n", modifiers: [.command, .shift])
+                .shortcut(.newPrivateWindow)
             Button("Open Location…") { browser.showCommandBar(.editCurrent) }
-                .keyboardShortcut("l")
+                .shortcut(.openLocation)
             Button("New Folder") { browser.newFolder() }
-                .keyboardShortcut("n", modifiers: [.command, .option])
+                .shortcut(.newFolder)
             Button("New Space…") { browser.creatingSpace = true }
-                .keyboardShortcut("n", modifiers: [.command, .control])
+                .shortcut(.newSpace)
                 .disabled(browser.isPrivate)
             Button("Move Over from Dia or Arc…") { main.importing = true }
                 .disabled(browser.isPrivate)
             Divider()
             Button("Close Tab") { closeTabOrWindow() }
-                .keyboardShortcut("w")
+                .shortcut(.closeTab)
             Button("Reopen Closed Tab") { browser.reopenClosed() }
-                .keyboardShortcut("t", modifiers: [.command, .shift])
+                .shortcut(.reopenClosedTab)
         }
 
         // Save Page As goes with Print: the File menu's save slot exists only
@@ -53,79 +53,81 @@ struct HopCommands: Commands {
         // its own saving or printing (a document editor) answers it first.
         CommandGroup(replacing: .printItem) {
             Button("Save Page As…") { browser.savePage() }
-                .keyboardShortcut("s", modifiers: [.command, .shift])
+                .shortcut(.savePage)
                 .disabled(browser.pageTab?.webView == nil)
             Button("Print…") { browser.printPage() }
-                .keyboardShortcut("p")
+                .shortcut(.print)
                 .disabled(browser.frontWebView == nil || (browser.reader == nil && browser.source == nil && browser.pageTab?.pdfViewer?.canPrint == false))
         }
 
         CommandGroup(after: .pasteboard) {
             Divider()
             Button("Copy URL") { browser.copySelectedURL() }
-                .keyboardShortcut("c", modifiers: [.command, .shift])
+                .shortcut(.copyURL)
         }
 
         CommandGroup(after: .textEditing) {
             Divider()
             Button("Find…") { browser.showFind() }
-                .keyboardShortcut("f")
+                .shortcut(.find)
             Button("Find Next") { browser.find(backwards: false) }
-                .keyboardShortcut("g")
+                .shortcut(.findNext)
             Button("Find Previous") { browser.find(backwards: true) }
-                .keyboardShortcut("g", modifiers: [.command, .shift])
+                .shortcut(.findPrevious)
         }
 
         CommandGroup(replacing: .sidebar) {
             Button(browser.sidebarVisible ? "Hide Sidebar" : "Show Sidebar") { browser.toggleSidebar() }
-                .keyboardShortcut("s")
+                .shortcut(.toggleSidebar)
             Divider()
             Button("Reload Page") { browser.reload() }
-                .keyboardShortcut("r")
+                .shortcut(.reload)
             Button(browser.reader == nil ? "Show Reader" : "Hide Reader") { browser.toggleReader() }
-                .keyboardShortcut("r", modifiers: [.command, .shift])
+                .shortcut(.reader)
             Button(browser.translationTitle) { browser.toggleTranslation() }
+                .shortcut(.translate)
                 .disabled(browser.pageTab?.webView == nil || browser.pageTab?.pdfName != nil)
             Button("Float Video") { browser.toggleFloatingVideo() }
-                .keyboardShortcut("p", modifiers: [.command, .shift])
+                .shortcut(.floatVideo)
             Button("Cast…") { browser.cast() }
+                .shortcut(.cast)
                 .disabled(browser.pageTab?.webView == nil)
             Button("Actual Size") { browser.zoom(to: 1) }
-                .keyboardShortcut("0")
+                .shortcut(.actualSize)
             Button("Zoom In") { browser.zoom(by: 0.1) }
-                .keyboardShortcut("=")
+                .shortcut(.zoomIn)
             Button("Zoom Out") { browser.zoom(by: -0.1) }
-                .keyboardShortcut("-")
+                .shortcut(.zoomOut)
         }
 
         CommandMenu("Develop") {
             Button("Show Web Inspector") { browser.toggleInspector() }
-                .keyboardShortcut("i", modifiers: [.command, .option])
+                .shortcut(.webInspector)
             Button("Show JavaScript Console") { browser.showConsole() }
-                .keyboardShortcut("j", modifiers: [.command, .option])
+                .shortcut(.javaScriptConsole)
             Button("Inspect Element") { browser.inspectElement() }
-                .keyboardShortcut("c", modifiers: [.command, .option])
+                .shortcut(.inspectElement)
             Button(browser.source == nil ? "View Page Source" : "Hide Page Source") { browser.toggleSource() }
-                .keyboardShortcut("u", modifiers: [.command, .option])
+                .shortcut(.viewSource)
                 .disabled(browser.source == nil && (browser.pageTab?.webView == nil || browser.pageTab?.pdfName != nil))
             Divider()
             Button("Reload Ignoring Cache") { browser.reloadFromOrigin() }
-                .keyboardShortcut("r", modifiers: [.command, .option])
+                .shortcut(.reloadIgnoringCache)
         }
 
         CommandMenu("History") {
             Button("Show Library") { browser.showingLibrary = true }
-                .keyboardShortcut("y")
+                .shortcut(.library)
             Divider()
             Button("Back") { browser.goBack() }
-                .keyboardShortcut("[")
+                .shortcut(.back)
             Button("Forward") { browser.goForward() }
-                .keyboardShortcut("]")
+                .shortcut(.forward)
         }
 
         CommandMenu("Tabs") {
             Button("Pin or Unpin Tab") { browser.togglePinSelected() }
-                .keyboardShortcut("d")
+                .shortcut(.pinTab)
             Menu("Move to Space") {
                 ForEach(browser.spaces.filter { $0.id != browser.currentSpaceID }) { space in
                     Button {
@@ -141,26 +143,26 @@ struct HopCommands: Commands {
             }
             .disabled(browser.isPrivate || browser.activeLittleID != nil || browser.spaces.count < 2 || browser.selectedTab == nil)
             Button("Next Tab") { browser.selectAdjacent(1) }
-                .keyboardShortcut("]", modifiers: [.command, .shift])
+                .shortcut(.nextTab)
             Button("Previous Tab") { browser.selectAdjacent(-1) }
-                .keyboardShortcut("[", modifiers: [.command, .shift])
+                .shortcut(.previousTab)
             Divider()
             Menu("Split View") {
                 Button("Open in Split View…") { browser.showCommandBar(.split()) }
-                    .keyboardShortcut("=", modifiers: [.control, .shift])
+                    .shortcut(.openSplit)
                     .disabled(browser.selectedTab == nil || browser.activeLittleID != nil)
                 Button("Separate Tabs") { browser.separateSplit() }
-                    .keyboardShortcut("-", modifiers: [.control, .shift])
+                    .shortcut(.separateSplit)
                     .disabled(browser.visibleSplit == nil)
                 Button("Swap Panes") { browser.swapPanes() }
-                    .keyboardShortcut("\\", modifiers: [.control, .shift])
+                    .shortcut(.swapPanes)
                     .disabled(browser.visibleSplit == nil)
                 Divider()
                 Button("Focus Previous Pane") { browser.focusAdjacentPane(-1) }
-                    .keyboardShortcut("[", modifiers: [.control, .shift])
+                    .shortcut(.focusPreviousPane)
                     .disabled(browser.visibleSplit == nil)
                 Button("Focus Next Pane") { browser.focusAdjacentPane(1) }
-                    .keyboardShortcut("]", modifiers: [.control, .shift])
+                    .shortcut(.focusNextPane)
                     .disabled(browser.visibleSplit == nil)
                 ForEach(1...SplitRecord.maxPanes, id: \.self) { n in
                     Button("Focus Pane \(n)") { browser.focusPane(number: n) }
@@ -169,6 +171,7 @@ struct HopCommands: Commands {
                 }
                 Divider()
                 Button("Equalize Panes") { browser.equalizeSplit() }
+                    .shortcut(.equalizePanes)
                     .disabled(browser.visibleSplit == nil)
             }
             Divider()
@@ -178,6 +181,7 @@ struct HopCommands: Commands {
             }
             Divider()
             Button("Archive Today’s Tabs") { browser.clearToday() }
+                .shortcut(.archiveToday)
         }
 
         CommandMenu("Spaces") {
@@ -187,6 +191,7 @@ struct HopCommands: Commands {
             }
             Divider()
             Button("Edit Current Space…") { browser.editingSpaceID = browser.currentSpaceID }
+                .shortcut(.editSpace)
         }
     }
 }
