@@ -436,6 +436,7 @@ struct CommandBar: View {
         case .moveOver: browser.importing = true
         case .library: browser.showingLibrary = true
         case .settings: openSettings()
+        case .makeDefaultBrowser: DefaultBrowser.shared.makeDefault()
         }
     }
 }

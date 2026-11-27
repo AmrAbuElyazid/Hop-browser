@@ -30,6 +30,17 @@
       <key>CFBundleURLSchemes</key><array><string>http</string><string>https</string></array>
     </dict>
   </array>
+  <!-- Web pages saved on the Mac, which a default browser opens too. Alternate:
+       Hop takes them only once it's chosen (Settings › General › Make Default). -->
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key><string>Web page</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key><array><string>public.html</string><string>public.xhtml</string></array>
+    </dict>
+  </array>
   <key>NSCameraUsageDescription</key><string>Websites you visit can ask to use your camera.</string>
   <key>NSMicrophoneUsageDescription</key><string>Websites you visit can ask to use your microphone.</string>
   <key>NSLocationUsageDescription</key><string>Websites you visit can ask for your location.</string>

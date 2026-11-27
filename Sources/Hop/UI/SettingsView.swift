@@ -96,6 +96,7 @@ struct GeneralSettings: View {
     var body: some View {
         @Bindable var browser = browser
         Form {
+            Section { DefaultBrowserRow() }
             Section {
                 Toggle(isOn: $browser.settings.holdToQuit) {
                     Text("Hold ⌘Q to quit")
@@ -109,6 +110,42 @@ struct GeneralSettings: View {
             UpdatesSettings()
         }
         .formStyle(.grouped)
+    }
+}
+
+/// Whether Hop is the default browser, and the button to make it so.
+struct DefaultBrowserRow: View {
+    private let defaults = DefaultBrowser.shared
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable()
+                .frame(width: 52, height: 52)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(defaults.isDefault ? "Hop is your default browser" : "Hop isn’t your default browser")
+                    .font(.system(size: 13.5, weight: .semibold))
+                Text(defaults.isDefault
+                     ? "Links you open in other apps, and web pages saved on your Mac, open in Hop."
+                     : "Links you open in other apps go to \(defaults.current ?? "another browser").")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 12)
+            if defaults.isDefault {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 22))
+                    .foregroundStyle(.green)
+                    .accessibilityLabel("Default browser")
+            } else {
+                Button("Make Default") { defaults.makeDefault() }
+                    .buttonStyle(.borderedProminent)
+                    .testLabel("make-default")
+            }
+        }
+        .padding(.vertical, 6)
+        .onAppear { defaults.refresh() }
     }
 }
 

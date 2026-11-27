@@ -4,7 +4,7 @@ import SwiftUI
 enum CommandAction: String, CaseIterable {
     case newPrivateWindow, newSpace, newFolder, archiveTab, pinTab, addToFavorites, copyURL
     case toggleSidebar, reader, savePage, printPage, cast, translate, viewSource, floatVideo
-    case openSplit, separateSplit, swapPanes, reopenClosed, clearToday, moveOver, library, settings
+    case openSplit, separateSplit, swapPanes, reopenClosed, clearToday, moveOver, library, settings, makeDefaultBrowser
 
     var title: String {
         switch self {
@@ -31,6 +31,7 @@ enum CommandAction: String, CaseIterable {
         case .moveOver: "Move Over from Dia or Arc"
         case .library: "Library: Archive and History"
         case .settings: "Settings"
+        case .makeDefaultBrowser: "Make Hop the Default Browser"
         }
     }
 
@@ -55,6 +56,7 @@ enum CommandAction: String, CaseIterable {
         case .moveOver: "import migrate"
         case .library: "archived history"
         case .settings: "preferences shortcuts keyboard"
+        case .makeDefaultBrowser: "default browser links"
         default: ""
         }
     }
@@ -82,6 +84,7 @@ enum CommandAction: String, CaseIterable {
         case .moveOver: "square.and.arrow.down"
         case .library: "clock"
         case .settings: "gearshape"
+        case .makeDefaultBrowser: "checkmark.seal"
         }
     }
 
@@ -112,7 +115,7 @@ enum CommandAction: String, CaseIterable {
         case .reopenClosed: .reopenClosedTab
         case .clearToday: .archiveToday
         case .library: .library
-        case .archiveTab, .addToFavorites, .moveOver, .settings: nil
+        case .archiveTab, .addToFavorites, .moveOver, .settings, .makeDefaultBrowser: nil
         }
     }
 
@@ -125,6 +128,7 @@ enum CommandAction: String, CaseIterable {
         }
         switch self {
         case .newSpace, .moveOver: return !browser.isPrivate
+        case .makeDefaultBrowser: return !DefaultBrowser.shared.isDefault
         case .archiveTab: return tab.map { !$0.isPinned && !browser.isFavorite($0) } ?? false
         case .pinTab: return tab?.url != nil
         case .addToFavorites: return !browser.isPrivate && tab.map { !browser.isFavorite($0) && $0.url != nil } ?? false
