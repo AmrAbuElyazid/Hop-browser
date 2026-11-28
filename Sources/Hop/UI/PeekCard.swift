@@ -84,7 +84,14 @@ struct PeekWeb: NSViewRepresentable {
         }
     }
 
+    /// SwiftUI can update this once more on its way out, after the main
+    /// window took the page (a Little Hop window's page kept): it comes back
+    /// here, and would leave with it, leaving the main window blank. So it
+    /// goes back to the host that wants it.
     static func dismantleNSView(_ container: NSView, coordinator: ()) {
-        container.subviews.forEach { $0.removeFromSuperview() }
+        for view in container.subviews {
+            view.removeFromSuperview()
+            if let page = view as? WKWebView { WebHost.handOver(page) }
+        }
     }
 }

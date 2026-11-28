@@ -138,9 +138,15 @@ final class WebHost: NSView {
         super.viewDidMoveToWindow()
         guard window == nil else { return }
         for case let page as WKWebView in subviews where !Self.isInspector(page) {
-            let others = Self.hosts.allObjects.filter { $0 !== self && $0.wanted === page }
-            if let other = others.first(where: { $0.window != nil }) ?? others.first { other.show(page, isFocused: other.focused) }
+            Self.handOver(page, from: self)
         }
+    }
+
+    /// Gives a page to the host that wants it, if one does: a window's
+    /// host before one out of a window.
+    static func handOver(_ page: WKWebView, from leaving: NSView? = nil) {
+        let others = hosts.allObjects.filter { $0 !== leaving && $0.wanted === page }
+        if let other = others.first(where: { $0.window != nil }) ?? others.first { other.show(page, isFocused: other.focused) }
     }
 
     /// Whether this host's pane is the one you're in.

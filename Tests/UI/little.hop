@@ -14,6 +14,8 @@ wait 1
 expect littleTabs ""
 expect windows 1
 expect-has selectedURL "https://example.com/"
+# Drawn there, not a blank page (the small window used to take it back as it closed).
+waitfor onScreen "Example Domain"
 # Closing the small window lets the page go.
 call openurl "https://example.org/"
 wait 2
