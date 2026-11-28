@@ -40,6 +40,13 @@ if [[ ! -x build/vdisplay || Tests/Tools/vdisplay.m -nt build/vdisplay ]]; then
   xcrun clang -fobjc-arc -O2 -framework Foundation -framework CoreGraphics Tests/Tools/vdisplay.m -o build/vdisplay || exit 1
 fi
 
+# Only ever the debug build: a release build (left in build/ by
+# Scripts/release.sh) ignores HOP_DATA_DIR and would run on your real data.
+bundle_id=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" build/Hop.app/Contents/Info.plist 2>/dev/null)
+if [[ "$bundle_id" != "sh.amr.hop.debug" ]]; then
+  echo "build/Hop.app isn't the debug build (${bundle_id:-none}); run Scripts/build.sh first"; exit 2
+fi
+
 status=0
 for script in "$@"; do
   data=$(mktemp -d /tmp/hop-drive.XXXXXX)

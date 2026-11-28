@@ -14,6 +14,10 @@ DATA="${3:-/tmp/hop-test}"
 mkdir -p "$DATA"
 rm -f "$OUT"
 
+# Only ever the debug build: a release build ignores HOP_DATA_DIR.
+[[ "$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" build/Hop.app/Contents/Info.plist 2>/dev/null)" == "sh.amr.hop.debug" ]] \
+  || { echo "build/Hop.app isn't the debug build; run Scripts/build.sh first"; exit 2; }
+
 HOP_DATA_DIR="$DATA" HOP_SNAPSHOT="$OUT" HOP_SNAPSHOT_SHOW="$SHOW" HOP_SNAPSHOT_DELAY="${HOP_SNAPSHOT_DELAY:-5}" \
   build/Hop.app/Contents/MacOS/Hop >"$DATA/log.txt" 2>&1 &
 PID=$!
