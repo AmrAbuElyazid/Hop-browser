@@ -11,22 +11,14 @@ struct MainView: View {
     var body: some View {
         @Bindable var browser = browser
         ZStack(alignment: .leading) {
-            HStack(spacing: 0) {
-                if browser.sidebarVisible {
-                    Sidebar()
-                        .frame(width: browser.settings.sidebarWidth)
-                        .modifier(ReportsSidebarFrame())
-                        .overlay(alignment: .trailing) { SidebarResizer() }
-                        .transition(.move(edge: .leading).combined(with: .opacity))
-                }
-                ContentPane()
-                    .padding(.vertical, 8)
-                    .padding(.trailing, 8)
-                    .padding(.leading, browser.sidebarVisible ? 0 : 8)
-            }
+            ContentPane()
+                .padding(.vertical, 8)
+                .padding(.trailing, 8)
+                .padding(.leading, browser.sidebarVisible ? browser.settings.sidebarWidth : 8)
             if !browser.sidebarVisible {
                 SidebarPeek()
             }
+            PlacedSidebar()
         }
         .background {
             ZStack {
@@ -115,63 +107,88 @@ struct SidebarResizer: View {
     }
 }
 
-/// The hidden sidebar, sliding out over the page while the pointer is at
-/// the window's left edge, and away again once it leaves.
+/// The one sidebar, wherever it is: kept open beside the pages, peeking
+/// out over them, or away past the window's edge. Always the same sidebar,
+/// moved rather than made again, so nothing in it redraws as it comes and
+/// goes, and a peek kept open settles where it is: its card fades as the
+/// page makes room.
+struct PlacedSidebar: View {
+    @Environment(Browser.self) private var browser
+    @Environment(TabDragSession.self) private var session
+
+    var body: some View {
+        let width = browser.settings.sidebarWidth
+        let kept = browser.sidebarVisible
+        // A tab carried out of a peek onto the pages: it slides away, still
+        // there, so the drag that started in it goes on.
+        let shown = kept || (browser.sidebarPeeking && !session.peekSlidOut)
+        let card = UnevenRoundedRectangle(bottomTrailingRadius: 12, topTrailingRadius: 12, style: .continuous)
+        Sidebar()
+            .frame(width: width)
+            .frame(maxHeight: .infinity)
+            .background {
+                ZStack {
+                    card.fill(.regularMaterial)
+                    card.fill(LinearGradient(colors: [browser.currentSpace.tint.color.opacity(0.22),
+                                                      browser.currentSpace.tint.color.opacity(0.08)],
+                                             startPoint: .topLeading, endPoint: .bottomTrailing))
+                }
+                .compositingGroup()
+                .shadow(color: .black.opacity(0.28), radius: 16, x: 3)
+                .opacity(browser.sidebarFloating ? 1 : 0)
+            }
+            .overlay(alignment: .trailing) {
+                if kept { SidebarResizer() }
+            }
+            .offset(x: shown ? 0 : -(width + 24))
+            // Out of sight, it's out of reach: no clicks, and no frame for
+            // drops to land in.
+            .allowsHitTesting(shown)
+            .accessibilityHidden(!shown)
+            .modifier(ReportsSidebarFrame(shown: shown))
+            // Hidden (⌘S) in the middle of carrying something out of it: the
+            // drag is called off, as Escape would, rather than dropped
+            // where it couldn't be seen.
+            .onChange(of: kept || browser.sidebarPeeking) { _, inView in
+                if !inView, session.source?.isFromSidebar == true { session.cancel() }
+            }
+    }
+}
+
+/// The window's left edge while the sidebar is hidden: the pointer there
+/// slides the sidebar out over the page, and away again once it leaves.
 struct SidebarPeek: View {
     @Environment(Browser.self) private var browser
     @Environment(TabDragSession.self) private var session
     @State private var hide: Task<Void, Never>?
 
     var body: some View {
-        ZStack(alignment: .leading) {
-            Color.clear
-                .frame(width: 10)
-                .frame(maxHeight: .infinity)
-                .testLabel("peek-edge")
-                .background(PointerWatch(moved: { x in
-                    if x <= 10 {
-                        show()
-                    } else if x <= browser.settings.sidebarWidth + 6 {
-                        hide?.cancel()
-                        hide = nil
-                    } else if browser.sidebarPeeking {
-                        scheduleHide()
-                    }
-                }, left: {
-                    if browser.sidebarPeeking { scheduleHide() }
-                }))
-            if browser.sidebarPeeking {
-                Sidebar()
-                    .frame(width: browser.settings.sidebarWidth)
-                    .frame(maxHeight: .infinity)
-                    .modifier(ReportsSidebarFrame())
-                    .background {
-                        ZStack {
-                            Rectangle().fill(.regularMaterial)
-                            LinearGradient(colors: [browser.currentSpace.tint.color.opacity(0.22),
-                                                    browser.currentSpace.tint.color.opacity(0.08)],
-                                           startPoint: .topLeading, endPoint: .bottomTrailing)
-                        }
-                    }
-                    .clipShape(UnevenRoundedRectangle(bottomTrailingRadius: 12, topTrailingRadius: 12, style: .continuous))
-                    .shadow(color: .black.opacity(0.28), radius: 16, x: 3)
-                    // A tab carried out of it onto the pages: it slides away,
-                    // still there, so the drag that started in it goes on.
-                    .offset(x: session.peekSlidOut ? -(browser.settings.sidebarWidth + 24) : 0)
-                    .transition(.move(edge: .leading))
+        Color.clear
+            .frame(width: 10)
+            .frame(maxHeight: .infinity)
+            .testLabel("peek-edge")
+            .background(PointerWatch(moved: { x in
+                if x <= 10 {
+                    show()
+                } else if x <= browser.settings.sidebarWidth + 6 {
+                    hide?.cancel()
+                    hide = nil
+                } else if browser.sidebarPeeking {
+                    scheduleHide()
+                }
+            }, left: {
+                if browser.sidebarPeeking { scheduleHide() }
+            }))
+            .frame(maxHeight: .infinity, alignment: .leading)
+            .onChange(of: browser.sidebarPeeking) {
+                if browser.sidebarPeeking, !session.isActive { session.peekSlidOut = false }
             }
-        }
-        .frame(maxHeight: .infinity, alignment: .leading)
-        .onChange(of: browser.sidebarPeeking) {
-            if browser.sidebarPeeking, !session.isActive { session.peekSlidOut = false }
-        }
     }
 
     private func show() {
         hide?.cancel()
         hide = nil
-        guard !browser.sidebarPeeking else { return }
-        withAnimation(.snappy(duration: 0.22)) { browser.sidebarPeeking = true }
+        browser.peekSidebar()
     }
 
     private func scheduleHide() {

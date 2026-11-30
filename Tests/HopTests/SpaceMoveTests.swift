@@ -200,6 +200,7 @@ extension AllTests {
                 work: CGRect(x: 122, y: 780, width: 18, height: 24),
                 play: CGRect(x: 144, y: 780, width: 18, height: 24),
             ]
+            session.sidebarFrame = CGRect(x: 0, y: 0, width: 280, height: 820)
             session.begin(.tab(UUID()), at: CGPoint(x: 109, y: 790))
             // Current space's own dot is ignored.
             #expect(session.aimAtSpaces(excluding: personal) == nil)
@@ -213,6 +214,9 @@ extension AllTests {
             // Disallowed (private window) or slid-out peeking sidebar clears target.
             #expect(session.aimAtSpaces(excluding: personal, allowed: false) == nil)
             #expect(session.spaceTarget == nil)
+            // A hidden sidebar keeps its dots, out of sight: none is a target.
+            session.sidebarFrame = .zero
+            #expect(session.aimAtSpaces(excluding: personal) == nil)
         }
     }
 }

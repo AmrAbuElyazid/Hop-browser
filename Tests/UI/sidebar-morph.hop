@@ -1,0 +1,45 @@
+# The sidebar is one view, hidden, peeking or kept open: it moves, never
+# made again (its favorites laid out again, animating, each time it showed).
+activate
+expect sidebar visible
+expect sidebarsMade 1
+expect-has dropSidebar "x 0 width"
+
+# Hidden with ⌘S: out of sight and out of reach, but the same sidebar.
+key cmd+s
+wait 0.5
+expect sidebar hidden
+expect dropSidebar none
+expect sidebarsMade 1
+
+# Shown again with ⌘S: the same one comes back.
+key cmd+s
+wait 0.5
+expect sidebar visible
+expect sidebarsMade 1
+expect-has dropSidebar "x 0 width"
+
+# Peeking from the window's edge, then kept open: it stays where it is.
+key cmd+s
+wait 0.5
+move peek-edge 0.2
+expect sidebar peeking
+expect-has dropSidebar "x 0 width"
+expect sidebarsMade 1
+click sidebar-toggle
+wait 0.5
+expect sidebar visible
+expect sidebarsMade 1
+expect-has dropSidebar "x 0 width"
+expect fits true
+
+# A peek that slides away when the pointer leaves: out of reach again.
+key cmd+s
+wait 0.5
+move peek-edge 0.2
+expect sidebar peeking
+move content
+wait 0.8
+expect sidebar hidden
+expect dropSidebar none
+expect sidebarsMade 1

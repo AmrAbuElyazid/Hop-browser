@@ -42,11 +42,17 @@ private struct TestLabel: ViewModifier {
 enum DebugLabels {
     static var frames: [String: CGRect] = [:]
     private static var owners: [String: UUID] = [:]
+    /// Every view that has had each label: a view made again shows here.
+    private static var everyOwner: [String: Set<UUID>] = [:]
 
     static func set(_ label: String, frame: CGRect, owner: UUID) {
         frames[label] = frame
         owners[label] = owner
+        everyOwner[label, default: []].insert(owner)
     }
+
+    /// How many views have had the label.
+    static func made(_ label: String) -> Int { everyOwner[label]?.count ?? 0 }
 
     static func clear(_ label: String, owner: UUID) {
         guard owners[label] == owner else { return }
@@ -533,7 +539,7 @@ enum DebugDriver {
         guard let browser = Browser.debugShared else { throw Failure("no browser") }
         switch action {
         case "toggleSidebar": browser.toggleSidebar()
-        case "peek": browser.sidebarPeeking = true
+        case "peek": browser.peekSidebar()
         case "newFolder": browser.newFolder()
         case "open":
             // {data} is this run's data folder, where the fixtures are;
@@ -962,6 +968,12 @@ enum DebugDriver {
         }
         // A sheet over the main window: the print sheet, a save panel.
         out["sheetOpen"] = "\(window?.attachedSheet != nil)"
+        // The sidebar: made once, however often it hides and shows, and
+        // where drops land in it (nowhere while it's out of sight).
+        out["sidebarsMade"] = "\(DebugLabels.made("sidebar"))"
+        out["dropSidebar"] = TabDragSession.debugCurrent.map { session in
+            session.sidebarFrame.isEmpty ? "none" : "x \(Int(session.sidebarFrame.minX)) width \(Int(session.sidebarFrame.width))"
+        } ?? "no session"
         out["buttons"] = (window?.standardWindowButton(.closeButton)?.isHidden ?? true) ? "hidden" : "shown"
         return out
     }
@@ -981,8 +993,11 @@ enum DebugDriver {
 
     private static func point(for label: String, fx: Double = 0.5, fy: Double = 0.5) throws -> NSPoint {
         guard let window, let content = window.contentView else { throw Failure("no window") }
-        guard let frame = DebugLabels.frames[label] else {
-            throw Failure("nothing labeled “\(label)” on screen; have: " + DebugLabels.frames.keys.sorted().joined(separator: ", "))
+        // Only what's in the window: the hidden sidebar is there, out of sight past its edge.
+        let bounds = CGRect(origin: .zero, size: content.bounds.size)
+        let onScreen = DebugLabels.frames.filter { $0.value.intersects(bounds) }
+        guard let frame = onScreen[label] else {
+            throw Failure("nothing labeled “\(label)” on screen; have: " + onScreen.keys.sorted().joined(separator: ", "))
         }
         let x = frame.minX + frame.width * fx
         let y = frame.minY + frame.height * fy

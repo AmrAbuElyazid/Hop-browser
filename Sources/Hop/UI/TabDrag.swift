@@ -32,6 +32,12 @@ final class TabDragSession {
             }
         }
 
+        /// Picked up from the sidebar: its list or its favorites.
+        var isFromSidebar: Bool {
+            if case .pane = self { return false }
+            return true
+        }
+
         /// The tab it carries, for a source that can open in a split.
         var tabID: UUID? {
             switch self {
@@ -93,7 +99,12 @@ final class TabDragSession {
     @ObservationIgnored var spaceDots: [UUID: CGRect] = [:]
 
     #if DEBUG
+    /// The last session dragged in, else the first window's.
     nonisolated(unsafe) static weak var debugCurrent: TabDragSession?
+
+    init() {
+        if Self.debugCurrent == nil { Self.debugCurrent = self }
+    }
     #endif
 
     var isActive: Bool { source != nil }
@@ -119,8 +130,10 @@ final class TabDragSession {
             if spaceTarget != nil { spaceTarget = nil }
             return nil
         }
+        // Only dots on screen: a hidden sidebar keeps its dots, out of sight.
         let hit = spaceDots
-            .filter { $0.key != currentSpaceID && $0.value.insetBy(dx: -6, dy: -6).contains(location) }
+            .filter { $0.key != currentSpaceID && sidebarFrame.intersects($0.value)
+                && $0.value.insetBy(dx: -6, dy: -6).contains(location) }
             .min { abs($0.value.midX - location.x) < abs($1.value.midX - location.x) }?
             .key
         if spaceTarget != hit { spaceTarget = hit }
@@ -292,9 +305,10 @@ struct SplitDropZones {
     }
 }
 
-/// Keeps the session told where a sidebar is. A sidebar that goes away
-/// takes its frame with it, unless another one has replaced it already.
+/// Keeps the session told where the sidebar is: nowhere while it's out of
+/// sight, so nothing dropped lands in it.
 struct ReportsSidebarFrame: ViewModifier {
+    let shown: Bool
     @Environment(TabDragSession.self) private var session
     @State private var frame: CGRect = .zero
 
@@ -302,8 +316,9 @@ struct ReportsSidebarFrame: ViewModifier {
         content
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
                 frame = $0
-                session.sidebarFrame = $0
+                if shown { session.sidebarFrame = $0 }
             }
+            .onChange(of: shown, initial: true) { session.sidebarFrame = shown ? frame : .zero }
             .onDisappear { if session.sidebarFrame == frame { session.sidebarFrame = .zero } }
     }
 }

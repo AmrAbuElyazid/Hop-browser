@@ -90,6 +90,10 @@ final class Browser {
     var sidebarVisible = true
     /// The sidebar showing over the page while hidden, from hovering the window's edge.
     var sidebarPeeking = false
+    /// The sidebar wears its floating look (a card with a shadow): from
+    /// when it peeks until it's kept open, so a peek slides away as the card
+    /// it was, and a kept-open sidebar slides away as it was.
+    var sidebarFloating = false
     var renamingFolderID: UUID?
     var editingSpaceID: UUID?
     var creatingSpace = false
@@ -1452,11 +1456,29 @@ final class Browser {
         NSPasteboard.general.setString(url.absoluteString, forType: .string)
     }
 
+    /// Keeps the sidebar open, or hides it. A peeking sidebar kept open
+    /// stays where it is: the page slides out from under it, then its card
+    /// fades into the window.
     func toggleSidebar() {
+        // Out of sight: coming in as a kept-open sidebar, not a card.
+        if !sidebarVisible, !sidebarPeeking { sidebarFloating = false }
         withAnimation(.snappy(duration: 0.25)) {
             sidebarVisible.toggle()
             sidebarPeeking = false
         }
+        // Faded at once, the card would show the page through the sidebar
+        // as it slid away.
+        if sidebarVisible, sidebarFloating {
+            withAnimation(.easeInOut(duration: 0.2).delay(0.14)) { sidebarFloating = false }
+        }
+    }
+
+    /// The hidden sidebar slides out over the page.
+    func peekSidebar() {
+        guard !sidebarVisible, !sidebarPeeking else { return }
+        // Still out of sight, so it takes the card's look at once.
+        sidebarFloating = true
+        withAnimation(.snappy(duration: 0.22)) { sidebarPeeking = true }
     }
 
     /// What's showing in the focused pane: source or article while one is up
