@@ -236,7 +236,12 @@ struct PointerWatch: NSViewRepresentable {
 
     static func dismantleNSView(_ view: NSView, coordinator: Coordinator) { coordinator.stop() }
 
-    final class Coordinator: NSObject {
+    /// A responder, as a tracking area's owner must be: AppKit sends it
+    /// `mouseExited:` by that name, sometimes without asking first (in a
+    /// modal alert's loop, such as Check for Updates'). A plain object's
+    /// `mouseExited(with:)` is `mouseExitedWith:` to AppKit, and Hop
+    /// stopped on "unrecognized selector".
+    final class Coordinator: NSResponder {
         weak var view: NSView?
         var moved: (CGFloat) -> Void = { _ in }
         var left: () -> Void = {}
@@ -266,8 +271,8 @@ struct PointerWatch: NSViewRepresentable {
             }
         }
 
-        @objc func mouseExited(with event: NSEvent) { left() }
-        @objc func mouseEntered(with event: NSEvent) {}
+        override func mouseExited(with event: NSEvent) { left() }
+        override func mouseEntered(with event: NSEvent) {}
 
         func stop() {
             if let monitor { NSEvent.removeMonitor(monitor) }
