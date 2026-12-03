@@ -46,7 +46,7 @@ struct PeekCard: View {
                 .frame(height: 40)
                 ZStack(alignment: .top) {
                     Color(nsColor: .textBackgroundColor)
-                    if let webView = tab.webView { PeekWeb(webView: webView) }
+                    if tab.videoFloating { FloatPlaceholder(tab: tab) } else if let webView = tab.webView { PeekWeb(webView: webView) }
                     if tab.isLoading {
                         ProgressLine(progress: tab.progress, tint: browser.currentSpace.tint.color)
                     }
@@ -73,7 +73,8 @@ struct PeekWeb: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView { NSView() }
 
     func updateNSView(_ container: NSView, context: Context) {
-        guard webView.superview !== container else { return }
+        // A page whose video floats is in the floating window until it ends.
+        guard webView.superview !== container, !FloatWindow.shared.holds(webView) else { return }
         container.subviews.forEach { $0.removeFromSuperview() }
         webView.frame = container.bounds
         webView.autoresizingMask = [.width, .height]

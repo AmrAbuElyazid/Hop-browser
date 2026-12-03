@@ -10,6 +10,8 @@ enum WebFactory {
         // heard only in Hop's own world.
         controller.add(FormsHandler(browser: browser), contentWorld: .defaultClient, name: Forms.handlerName)
         controller.add(TranslationHandler(browser: browser), contentWorld: .defaultClient, name: PageTranslation.handlerName)
+        // A page's own picture in picture button, for Hop's floating window (see FloatingVideo).
+        controller.add(FloatHandler(browser: browser), contentWorld: .defaultClient, name: FloatingVideo.handlerName)
         standardScripts.forEach(controller.addUserScript)
         // Passkeys' handler, when Hop is signed for them (see Passkeys); their scripts are standard.
         Passkeys.install(in: controller)
@@ -35,7 +37,7 @@ enum WebFactory {
 
     /// Scripts every page gets, in Hop's own world. The blocker adds its own
     /// on top, and puts these back when it changes a page's set.
-    static let standardScripts: [WKUserScript] = [Forms.script] + Passkeys.scripts
+    static let standardScripts: [WKUserScript] = [Forms.script] + FloatingVideo.scripts + Passkeys.scripts
 
     /// What every page's view gets, popups included (WebKit configures those itself).
     @discardableResult
@@ -45,7 +47,6 @@ enum WebFactory {
         webView.isInspectable = true
         enableInspectElement(webView.configuration.preferences)
         disableBackspaceNavigation(webView.configuration.preferences)
-        FloatingVideo.allow(webView.configuration.preferences)
         return webView
     }
 

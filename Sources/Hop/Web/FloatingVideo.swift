@@ -4,79 +4,136 @@
 import AppKit
 import WebKit
 
-/// A page's video in macOS's own picture in picture: the window Safari
-/// uses, floating over everything. ⇧⌘P by hand, and, as in Arc, by itself
+/// A page's video in Hop's own floating window (FloatWindow): ⇧⌘P by hand,
+/// the page's own picture in picture button, and, as in Arc, by itself
 /// when you leave a tab whose video is playing with sound.
 ///
-/// WebKit wants a user gesture to go into picture in picture; a script Hop
-/// runs in a page counts as one. The scripts run in Hop's own world (the
-/// video element is the same there), never the page's.
+/// macOS's picture in picture window (the one Safari uses) snaps to the
+/// screen's corners and is hard to resize, so Hop doesn't use it: the
+/// page itself goes into Hop's window, showing only its video. Whatever
+/// the video is (protected films included), the page draws it as ever.
 ///
-/// A page whose video floats stays in the window, out of sight (see
-/// PaneStage.mountedTabs), from the moment it might float: WebKit puts the
-/// video back into the page it came from, and the window's buttons (play,
-/// back to the tab, close) work only while that page is in a window. It
-/// isn't put to sleep while its video floats either.
+/// The scripts here run in Hop's own world, never the page's; the video
+/// that floats is kept there (`__hopFloat`), out of the page's reach.
 enum FloatingVideo {
-    /// WebKit lets pages into picture in picture on the Mac only with a
-    /// preference outside its public interface, off by default (Safari turns
-    /// it on). Asked for before use; without it, videos just don't float.
-    static func allow(_ preferences: WKPreferences) {
-        let set = NSSelectorFromString("_setAllowsPictureInPictureMediaPlayback:")
-        guard preferences.responds(to: set) else { return }
-        typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
-        unsafeBitCast(preferences.method(for: set), to: Setter.self)(preferences, set, true)
+    static let handlerName = "hopFloat"
+    private static let channel = "hop-fv-" + UUID().uuidString.lowercased()
+    /// On the video while it floats, so the page's picture in picture
+    /// properties (see `pageScript`) can say so.
+    static let mark = "data-hop-floating"
+
+    /// What the window needs to know of the video, as the page measures it
+    /// (CSS pixels, from the top left of the page's view).
+    struct Picture: Equatable {
+        /// The part of the view the video's picture fills, without the bars
+        /// a video of another shape leaves in its box.
+        var crop: CGRect
+        /// The page's view, in the same units: how CSS pixels map to points.
+        var viewport: CGSize
+        var videoSize: CGSize
+        var paused: Bool
+        var muted: Bool
+        /// A player in a frame of its own (a video embedded from another
+        /// site): the page can't reach its video, only show it.
+        var inFrame = false
+
+        var aspect: CGFloat { crop.height > 0 ? crop.width / crop.height : 16 / 9 }
+
+        /// From a script's answer: a JSON array, or anything else for none.
+        init?(_ answer: String) {
+            guard answer.hasPrefix("["), let data = answer.data(using: .utf8),
+                  let n = try? JSONSerialization.jsonObject(with: data) as? [Double], n.count >= 10,
+                  n[2] > 1, n[3] > 1, n[8] > 0, n[9] > 0 else { return nil }
+            crop = CGRect(x: n[0], y: n[1], width: n[2], height: n[3])
+            videoSize = CGSize(width: n[4], height: n[5])
+            paused = n[6] != 0
+            muted = n[7] != 0
+            viewport = CGSize(width: n[8], height: n[9])
+            inFrame = n.count > 10 && n[10] != 0
+        }
+
+        /// The crop in the view's points, for a view `width` points wide.
+        func crop(inViewOf width: CGFloat) -> CGRect {
+            let scale = width / viewport.width
+            return CGRect(x: crop.minX * scale, y: crop.minY * scale, width: crop.width * scale, height: crop.height * scale)
+        }
     }
 
-    /// Whether a page's video is in picture in picture right now, as WebKit
-    /// knows it; nil if this WebKit can't say.
-    static func isActive(in webView: WKWebView) -> Bool? {
-        let get = NSSelectorFromString("_isPictureInPictureActive")
-        guard webView.responds(to: get) else { return nil }
-        typealias Getter = @convention(c) (AnyObject, Selector) -> Bool
-        return unsafeBitCast(webView.method(for: get), to: Getter.self)(webView, get)
-    }
+    // MARK: - Scripts
 
-    /// WebKit's own picture in picture switch, for the video its media
-    /// controls are for, wherever it is (a frame, a player's shadow root):
-    /// what the scripts can't reach. Answers whether it could.
-    static func toggle(in webView: WKWebView) -> Bool {
-        let can = NSSelectorFromString("_canTogglePictureInPicture")
-        let toggle = NSSelectorFromString("_togglePictureInPicture")
-        guard webView.responds(to: can), webView.responds(to: toggle) else { return false }
-        typealias Getter = @convention(c) (AnyObject, Selector) -> Bool
-        typealias Action = @convention(c) (AnyObject, Selector) -> Void
-        guard unsafeBitCast(webView.method(for: can), to: Getter.self)(webView, can) else { return false }
-        unsafeBitCast(webView.method(for: toggle), to: Action.self)(webView, toggle)
-        return true
-    }
+    /// What every script shares: finding videos (in open shadow roots too),
+    /// measuring one, and making it the one that floats.
+    private static let helpers = """
+        function hopVideos(root, out) {
+          out = out || [];
+          var found = root.querySelectorAll('video');
+          for (var i = 0; i < found.length; i++) out.push(found[i]);
+          var all = root.querySelectorAll('*');
+          for (var j = 0; j < all.length; j++) { if (all[j].shadowRoot) hopVideos(all[j].shadowRoot, out); }
+          return out;
+        }
+        function hopMeasure(v) {
+          var r = v.getBoundingClientRect(), s = getComputedStyle(v);
+          var x = r.left + (parseFloat(s.borderLeftWidth) || 0) + (parseFloat(s.paddingLeft) || 0);
+          var y = r.top + (parseFloat(s.borderTopWidth) || 0) + (parseFloat(s.paddingTop) || 0);
+          var w = r.width - (parseFloat(s.borderLeftWidth) || 0) - (parseFloat(s.borderRightWidth) || 0)
+                - (parseFloat(s.paddingLeft) || 0) - (parseFloat(s.paddingRight) || 0);
+          var h = r.height - (parseFloat(s.borderTopWidth) || 0) - (parseFloat(s.borderBottomWidth) || 0)
+                - (parseFloat(s.paddingTop) || 0) - (parseFloat(s.paddingBottom) || 0);
+          var vw = v.videoWidth, vh = v.videoHeight, fit = s.objectFit;
+          if (vw > 0 && vh > 0 && w > 0 && h > 0 && fit !== 'fill' && fit !== 'cover') {
+            var scale = Math.min(w / vw, h / vh);
+            if (fit === 'scale-down' || fit === 'none') scale = Math.min(scale, 1);
+            var cw = vw * scale, ch = vh * scale;
+            x += (w - cw) / 2; y += (h - ch) / 2; w = cw; h = ch;
+          }
+          var iw = window.innerWidth, ih = window.innerHeight;
+          return { x: x, y: y, w: w, h: h, iw: iw, ih: ih,
+                   shown: Math.max(0, Math.min(x + w, iw) - Math.max(x, 0)) * Math.max(0, Math.min(y + h, ih) - Math.max(y, 0)) };
+        }
+        function hopAnswer(v) {
+          var m = hopMeasure(v), frame = v.tagName === 'IFRAME';
+          var x0 = Math.max(m.x, 0), y0 = Math.max(m.y, 0), x1 = Math.min(m.x + m.w, m.iw), y1 = Math.min(m.y + m.h, m.ih);
+          return JSON.stringify([x0, y0, Math.max(0, x1 - x0), Math.max(0, y1 - y0), v.videoWidth || 0, v.videoHeight || 0,
+                                 !frame && v.paused ? 1 : 0, !frame && v.muted ? 1 : 0, m.iw, m.ih, frame ? 1 : 0]);
+        }
+        // Whole in view, or as much of it as fits: the window shows what the page draws.
+        function hopInView(v) {
+          var m = hopMeasure(v);
+          if (m.w * m.h <= 0 || m.shown >= Math.min(m.w * m.h, m.iw * m.ih) * 0.98) return;
+          if (Date.now() - (window.__hopScrolled || 0) < 1500) return;
+          window.__hopScrolled = Date.now();
+          window.__hopMoved = true;
+          v.scrollIntoView({ block: 'center', inline: 'center' });
+        }
+        function hopBegin(v) {
+          if (window.__hopFloat && window.__hopFloat !== v) window.__hopFloat.removeAttribute('\(mark)');
+          if (!window.__hopScroll) window.__hopScroll = [window.scrollX, window.scrollY];
+          window.__hopFloat = v;
+          v.setAttribute('\(mark)', '');
+          window.__hopScrolled = 0;
+          hopInView(v);
+          return hopAnswer(v);
+        }
+        """
 
-    /// The video to float, and floats it. `byHand` (⇧⌘P): one already
-    /// floating comes back instead, and any video can go, playing ones
-    /// first. By itself, only one you'd miss: playing with sound, of some
-    /// size (scrolled out of view is fine: the comments under a video), not
-    /// a short clip, never a muted preview, ad or background loop. The one
-    /// most on screen wins, then the biggest. Answers "in", "out", "none" or "refused" (or, as
-    /// a dry run for tests, "would-pick:" and the video's id).
-    static func float(byHand: Bool, dryRun: Bool = false) -> String {
+    /// Picks the video to float, and makes it the one. `byHand` (⇧⌘P): any
+    /// video can go, playing ones first. By itself, only one you'd miss:
+    /// playing with sound, of some size (scrolled out of view is fine: the
+    /// comments under a video), not a short clip, never a muted preview, ad
+    /// or background loop. The one most on screen wins, then the biggest.
+    /// With no video of its own, a page's embedded player (a frame from a
+    /// video site, or one let go full screen or picture in picture): by
+    /// hand, or by itself while the page plays sound (`audible`). Answers
+    /// the video's measure (see Picture), or "none" (or, as a dry run for
+    /// tests, "would-pick:" and the video's id).
+    static func pick(byHand: Bool, audible pageAudible: Bool = false, dryRun: Bool = false) -> String {
         """
         (function () {
+          \(helpers)
           var byHand = \(byHand ? "true" : "false"), dryRun = \(dryRun ? "true" : "false");
-          var videos = Array.prototype.slice.call(document.querySelectorAll('video'));
-          for (var i = 0; i < videos.length; i++) {
-            if (videos[i].webkitPresentationMode === 'picture-in-picture') {
-              if (!byHand) return 'in';
-              try { videos[i].webkitSetPresentationMode('inline'); return 'out'; } catch (e) { return 'refused'; }
-            }
-          }
-          var vw = window.innerWidth || document.documentElement.clientWidth;
-          var vh = window.innerHeight || document.documentElement.clientHeight;
-          function shown(v) {
-            var r = v.getBoundingClientRect();
-            var w = Math.max(0, Math.min(r.right, vw) - Math.max(r.left, 0));
-            var h = Math.max(0, Math.min(r.bottom, vh) - Math.max(r.top, 0));
-            return w * h;
-          }
+          var pageAudible = \(pageAudible ? "true" : "false");
+          var videos = hopVideos(document);
           function size(v) { var r = v.getBoundingClientRect(); return r.width * r.height; }
           function audible(v) { return !v.muted && v.volume > 0; }
           function playing(v) { return !v.paused && !v.ended && v.readyState >= 2; }
@@ -88,7 +145,7 @@ enum FloatingVideo {
           for (var j = 0; j < videos.length; j++) {
             var v = videos[j];
             if (v.ended || v.readyState < 1) continue;
-            var area = shown(v);
+            var area = hopMeasure(v).shown;
             if (!byHand) {
               if (!playing(v) || !audible(v) || v.disablePictureInPicture) continue;
               if (size(v) < 200 * 112) continue;
@@ -96,92 +153,180 @@ enum FloatingVideo {
             } else if (area <= 0 && !playing(v)) {
               continue;
             }
+            if (size(v) < 4) continue;
             var score = [playing(v) ? 1 : 0, audible(v) ? 1 : 0, area, size(v)];
             if (!best || better(score, bestScore)) { bestScore = score; best = v; }
           }
-          if (!best) return 'none';
-          if (dryRun) return 'would-pick:' + (best.id || '');
-          if (!best.webkitSupportsPresentationMode || !best.webkitSupportsPresentationMode('picture-in-picture')) return 'refused';
-          try { best.webkitSetPresentationMode('picture-in-picture'); return 'in'; } catch (e) { return 'refused'; }
-        })();
-        """
-    }
-
-    /// Back into the page, whatever is floating from it.
-    static let back = """
-        (function () {
-          var videos = document.querySelectorAll('video'), out = false;
-          for (var i = 0; i < videos.length; i++) {
-            if (videos[i].webkitPresentationMode === 'picture-in-picture') {
-              try { videos[i].webkitSetPresentationMode('inline'); out = true; } catch (e) {}
+          if (!best && (byHand || pageAudible)) {
+            var frames = document.querySelectorAll('iframe'), bestArea = 0;
+            var players = /youtube(-nocookie)?\\.com|vimeo\\.com|dailymotion\\.com|twitch\\.tv|wistia|streamable\\.com|jwplayer|brightcove|vidyard|loom\\.com|bilibili|ted\\.com|facebook\\.com\\/plugins\\/video/i;
+            for (var f = 0; f < frames.length; f++) {
+              var frame = frames[f], m = hopMeasure(frame);
+              if (m.w < 200 || m.h < 112 || (m.shown <= 0 && !byHand)) continue;
+              var allow = frame.getAttribute('allow') || '';
+              if (!/picture-in-picture|fullscreen/.test(allow) && !frame.hasAttribute('allowfullscreen') && !players.test(frame.src || '')) continue;
+              var frameArea = Math.max(m.shown, 1) * 1e6 + m.w * m.h;
+              if (frameArea > bestArea) { bestArea = frameArea; best = frame; }
             }
           }
-          return out ? 'out' : 'none';
+          if (!best) return 'none';
+          if (dryRun) return 'would-pick:' + (best.id || '');
+          return hopBegin(best);
+        })();
+        """
+    }
+
+    /// The video the page asked to float (its picture in picture button),
+    /// made the one: its measure, or "none".
+    static let adopt = """
+        (function () {
+          \(helpers)
+          var v = window.__hopFloat;
+          if (!v || !v.isConnected) return 'none';
+          return hopBegin(v);
         })();
         """
 
-    /// Whether one of the page's videos is in picture in picture.
-    static let isFloating = """
-        Array.prototype.some.call(document.querySelectorAll('video'), function (v) {
-          return v.webkitPresentationMode === 'picture-in-picture';
-        });
+    /// The floating video's measure now, kept in view; "gone" once it's
+    /// out of the page (the page moved on, or replaced it).
+    static let track = """
+        (function () {
+          \(helpers)
+          var v = window.__hopFloat;
+          if (!v || !v.isConnected) return 'gone';
+          hopInView(v);
+          return hopAnswer(v);
+        })();
         """
 
-    static func run(_ script: String, in webView: WKWebView) async -> String {
-        (try? await webView.evaluateJavaScript(script, in: nil, contentWorld: .defaultClient)) as? String ?? "refused"
+    /// The video back in its page as it was: the page scrolled back to
+    /// where it was before the video was brought into view.
+    static let release = """
+        (function () {
+          var v = window.__hopFloat;
+          if (v) v.removeAttribute('\(mark)');
+          var to = window.__hopScroll;
+          if (to && window.__hopMoved) window.scrollTo(to[0], to[1]);
+          window.__hopFloat = null; window.__hopScroll = null; window.__hopScrolled = 0; window.__hopMoved = false;
+          return 'released';
+        })();
+        """
+
+    enum Control: String { case playPause, mute, pause }
+
+    /// The window's buttons, on the floating video.
+    static func control(_ control: Control) -> String {
+        """
+        (function () {
+          var v = window.__hopFloat;
+          if (!v) return 'none';
+          switch ('\(control.rawValue)') {
+            case 'playPause': if (v.paused || v.ended) { var p = v.play(); if (p && p.catch) p.catch(function () {}); } else v.pause(); break;
+            case 'mute': v.muted = !v.muted; break;
+            case 'pause': v.pause(); break;
+          }
+          return v.paused ? 'paused' : 'playing';
+        })();
+        """
     }
 
-    // MARK: - Double-click
+    static func run(_ script: String, in webView: WKWebView) async -> String {
+        (try? await webView.evaluateJavaScript(script, in: nil, contentWorld: .defaultClient)) as? String ?? "none"
+    }
 
-    /// The picture in picture window is drawn by macOS's PIPAgent, not in
-    /// Hop's own windows, so Hop never gets its clicks. While a video floats
-    /// Hop watches for a double-click landing on one, and takes you to the
-    /// tab it came from. Watching the mouse elsewhere needs no permission;
-    /// where PIPAgent's windows are, and nothing in them, is all Hop reads.
-    @MainActor
-    final class DoubleClick {
-        static let shared = DoubleClick()
-        private var monitor: Any?
-        /// What a double-click on a picture in picture window does.
-        var onDoubleClick: (() -> Void)?
+    // MARK: - The page's own button
 
-        /// Watches only while something floats.
-        func watch(_ on: Bool) {
-            if on, monitor == nil {
-                monitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { event in
-                    guard event.clickCount == 2 else { return }
-                    MainActor.assumeIsolated {
-                        let point = DoubleClick.topLeft(NSEvent.mouseLocation)
-                        guard DoubleClick.pictureInPictureWindows().contains(where: { $0.contains(point) }) else { return }
-                        DoubleClick.shared.onDoubleClick?()
-                    }
-                }
-            } else if !on, let monitor {
-                NSEvent.removeMonitor(monitor)
-                self.monitor = nil
+    /// Pages ask for picture in picture themselves (a player's button), the
+    /// standard way or Safari's. Those calls go to Hop's window instead: the
+    /// page's script raises an event on the video, and Hop's world, which
+    /// alone talks to Hop, passes it on, only right after a click or key
+    /// (as WebKit would ask). Pages see no handler of Hop's (see Passkeys).
+    static let scripts: [WKUserScript] = [
+        WKUserScript(source: relay, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient),
+        WKUserScript(source: pageScript, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page),
+    ]
+
+    private static var relay: String {
+        """
+        (() => {
+          document.addEventListener('\(channel)', (event) => {
+            const path = event.composedPath ? event.composedPath() : [];
+            const video = path[0] || event.target;
+            if (!(video instanceof HTMLVideoElement)) return;
+            const kind = String(event.detail);
+            if (kind === 'float') {
+              if (navigator.userActivation && !navigator.userActivation.isActive) return;
+              window.__hopFloat = video;
+            } else if (kind !== 'exit') {
+              return;
             }
-        }
+            window.webkit.messageHandlers.\(handlerName).postMessage(kind);
+          }, true);
+        })();
+        """
+    }
 
-        /// Screen points with the origin at the top left of the main screen,
-        /// as the window list gives bounds.
-        static func topLeft(_ point: NSPoint) -> CGPoint {
-            let height = NSScreen.screens.first?.frame.height ?? 0
-            return CGPoint(x: point.x, y: height - point.y)
-        }
+    private static var pageScript: String {
+        """
+        (() => {
+          const CH = '\(channel)', MARK = '\(mark)';
+          const V = window.HTMLVideoElement && HTMLVideoElement.prototype, D = Document.prototype;
+          if (!V) return;
+          const floating = () => document.querySelector('video[' + MARK + ']');
+          const raise = (video, kind) => video.dispatchEvent(new CustomEvent(CH, { detail: kind, bubbles: true, composed: true }));
+          const pipWindow = new EventTarget();
+          Object.defineProperties(pipWindow, { width: { get: () => 0 }, height: { get: () => 0 }, onresize: { value: null, writable: true } });
+          const define = (target, name, value) => Object.defineProperty(target, name, { value, configurable: true, writable: true });
+          const getter = (target, name, get) => Object.defineProperty(target, name, { get, configurable: true });
+          define(V, 'requestPictureInPicture', function requestPictureInPicture() {
+            if (this.disablePictureInPicture) return Promise.reject(new DOMException('Picture in picture is turned off for this video.', 'InvalidStateError'));
+            if (navigator.userActivation && !navigator.userActivation.isActive) return Promise.reject(new DOMException('A click or key press is needed.', 'NotAllowedError'));
+            raise(this, 'float');
+            return Promise.resolve(pipWindow);
+          });
+          define(D, 'exitPictureInPicture', function exitPictureInPicture() {
+            const video = floating();
+            if (!video) return Promise.reject(new DOMException('No video is in picture in picture.', 'InvalidStateError'));
+            raise(video, 'exit');
+            return Promise.resolve();
+          });
+          getter(D, 'pictureInPictureElement', function () { return this === document ? floating() : null; });
+          getter(D, 'pictureInPictureEnabled', () => true);
+          const mode = Object.getOwnPropertyDescriptor(V, 'webkitPresentationMode');
+          const setMode = V.webkitSetPresentationMode, supports = V.webkitSupportsPresentationMode;
+          define(V, 'webkitSupportsPresentationMode', function webkitSupportsPresentationMode(name) {
+            if (name === 'picture-in-picture') return !this.disablePictureInPicture;
+            return supports ? supports.call(this, name) : name === 'inline';
+          });
+          define(V, 'webkitSetPresentationMode', function webkitSetPresentationMode(name) {
+            if (name === 'picture-in-picture') { if (!this.hasAttribute(MARK)) this.requestPictureInPicture().catch(() => {}); return; }
+            if (this.hasAttribute(MARK)) { raise(this, 'exit'); if (name === 'inline') return; }
+            if (setMode) return setMode.call(this, name);
+          });
+          getter(V, 'webkitPresentationMode', function () {
+            if (this.hasAttribute(MARK)) return 'picture-in-picture';
+            return mode && mode.get ? mode.get.call(this) : 'inline';
+          });
+        })();
+        """
+    }
+}
 
-        /// Where the picture in picture windows are on screen.
-        static func pictureInPictureWindows() -> [CGRect] {
-            let agents = Set(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.PIPAgent").map(\.processIdentifier))
-            guard !agents.isEmpty,
-                  let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
-            else { return [] }
-            return list.compactMap { info in
-                guard let pid = info[kCGWindowOwnerPID as String] as? pid_t, agents.contains(pid),
-                      let bounds = info[kCGWindowBounds as String] as? NSDictionary,
-                      let rect = CGRect(dictionaryRepresentation: bounds), rect.width > 40, rect.height > 40
-                else { return nil }
-                return rect
-            }
+/// The page's own picture in picture button, passed on by Hop's world.
+final class FloatHandler: NSObject, WKScriptMessageHandler {
+    private weak var browser: Browser?
+
+    init(browser: Browser) {
+        self.browser = browser
+    }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, let webView = message.webView,
+              let browser = Browser.owning(webView) ?? browser else { return }
+        switch message.body as? String {
+        case "float": browser.floatRequested(by: webView)
+        case "exit": if FloatWindow.shared.page === webView { FloatWindow.shared.end() }
+        default: break
         }
     }
 }

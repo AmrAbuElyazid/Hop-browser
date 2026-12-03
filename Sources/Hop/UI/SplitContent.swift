@@ -167,13 +167,13 @@ struct PaneStage: View {
 
     /// The pages to keep in the window: those on screen, and any with their
     /// Web Inspector open, kept out of sight with it (an inspector taken out
-    /// of the window doesn't come back), or whose video floats, or may be
-    /// about to (WebKit floats a video, and brings it back, only from a page
-    /// in a window). Kept in a stable order (see PaneRow).
+    /// of the window doesn't come back), or whose video may be about to
+    /// float (it goes straight from here into the floating window). Kept in
+    /// a stable order (see PaneRow).
     private var mountedTabs: [BrowserTab] {
         let shownIDs = Set(shown.map(\.id))
         let parked = browser.tabs.values.filter { tab in
-            !shownIDs.contains(tab.id) && tab.webView != nil && (tab.keepsPage || Self.hasVisibleInspector(tab))
+            !shownIDs.contains(tab.id) && tab.webView != nil && (tab.awaitsFloat || Self.hasVisibleInspector(tab))
         }
         return (shown + parked).sorted { $0.id.uuidString < $1.id.uuidString }
     }
@@ -276,7 +276,7 @@ struct PaneView: View {
     @Environment(\.colorScheme) private var scheme
     let tab: BrowserTab
     /// On screen; otherwise kept mounted out of sight (its inspector is
-    /// open, or its video floats).
+    /// open, or its video may be about to float).
     let visible: Bool
     let inSplit: Bool
     let lifted: Bool
@@ -291,8 +291,13 @@ struct PaneView: View {
                     .fill(Color(nsColor: .textBackgroundColor))
                     .shadow(color: .black.opacity(lifted ? 0.3 : 0.16), radius: lifted ? 18 : 5, y: lifted ? 8 : 1)
             }
-            WebContent(webView: tab.webView, isFocused: visible && focused && !covered, visible: visible)
+            // A page whose video floats is in the floating window, not here.
+            WebContent(webView: tab.videoFloating ? nil : tab.webView, isFocused: visible && focused && !covered, visible: visible)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            if visible, tab.videoFloating {
+                FloatPlaceholder(tab: tab)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
             if visible {
                 if tab.isLoading {
                     ProgressLine(progress: tab.progress, tint: browser.currentSpace.tint.color)

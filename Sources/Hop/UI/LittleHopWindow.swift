@@ -37,7 +37,7 @@ struct LittleHopWindow: View {
                 .background(TitleBarArea())
                 ZStack(alignment: .top) {
                     Color(nsColor: .textBackgroundColor)
-                    if let webView = tab.webView { PeekWeb(webView: webView) }
+                    if tab.videoFloating { FloatPlaceholder(tab: tab) } else if let webView = tab.webView { PeekWeb(webView: webView) }
                     if tab.isLoading { ProgressLine(progress: tab.progress, tint: browser.currentSpace.tint.color) }
                     if let pdf = tab.pdfViewer { PDFChrome(tab: tab, pdf: pdf) }
                     // While this window is in front, its page's reader, source, password bar and find bar show here.

@@ -279,6 +279,7 @@ final class Browser {
             closeWindow()
         } else {
             for tab in Array(tabs.values) + [peek].compactMap({ $0 }) {
+                if FloatWindow.shared.holds(tab.webView) { FloatWindow.shared.end(pausing: true) }
                 tab.webView?.closeAllMediaPresentations {}
                 tab.webView?.pauseAllMediaPlayback {}
             }
@@ -482,12 +483,8 @@ final class Browser {
         tab.controller?.detach()
         tab.controller = nil
         if let webView = tab.webView {
-            // A floating video goes with its page, not left in a window
-            // whose buttons have nothing to work on.
-            if tab.videoFloating {
-                webView.evaluateJavaScript(FloatingVideo.back, in: nil, in: .defaultClient) { _ in }
-                webView.pauseAllMediaPlayback {}
-            }
+            // A floating video goes with its page.
+            if FloatWindow.shared.holds(webView) { FloatWindow.shared.end() }
             (webView as? PageView)?.pdfViewer = nil
             NotificationCenter.default.post(name: WebHost.pageClosed, object: webView)
         }
@@ -510,10 +507,7 @@ final class Browser {
         tab.translation = nil
         tab.floatGeneration += 1
         tab.floatPending = false
-        if tab.videoFloating {
-            tab.videoFloating = false
-            Self.floatingChanged()
-        }
+        tab.videoFloating = false
         closePageViews(of: tab)
     }
 
@@ -703,6 +697,8 @@ final class Browser {
             // The page leaves this window without closing: the new one takes it.
             tab.controller?.detach()
             tab.controller = nil
+            // A floating video comes back first: the page moves with its tab.
+            if FloatWindow.shared.holds(tab.webView) { FloatWindow.shared.end() }
             if let webView = tab.webView {
                 if let window = webView.window, let responder = window.firstResponder as? NSView,
                    responder === webView || responder.isDescendant(of: webView) {
@@ -1162,70 +1158,41 @@ final class Browser {
 
     // MARK: - Floating video
 
-    /// ⇧⌘P: the page's video floats, or comes back. A video the script
-    /// can't reach (in a frame, or a player's shadow root) goes by WebKit's
-    /// own toggle, which works on the video its media controls are for.
+    /// ⇧⌘P: the page's video floats in Hop's window, or comes back.
     func toggleFloatingVideo() {
         guard let tab = pageTab, let webView = tab.webView else { return }
+        if FloatWindow.shared.holds(webView) {
+            FloatWindow.shared.end()
+            return
+        }
         Task { [weak self, weak tab] in
-            let result = await FloatingVideo.run(FloatingVideo.float(byHand: true), in: webView)
-            guard let self, let tab, tab.webView === webView else { return }
-            switch result {
-            case "in": self.setFloating(tab, true)
-            case "out": self.setFloating(tab, false)
-            default:
-                let wasFloating = FloatingVideo.isActive(in: webView) == true
-                if FloatingVideo.toggle(in: webView) { self.setFloating(tab, !wasFloating) }
-            }
+            let answer = await FloatingVideo.run(FloatingVideo.pick(byHand: true), in: webView)
+            guard let self, let tab, tab.webView === webView, let picture = FloatingVideo.Picture(answer) else { return }
+            FloatWindow.shared.float(tab, page: webView, picture: picture, near: self.window)
         }
     }
 
-    /// Keep the page in the window: its video floats, or may be about to.
-    /// Never put to sleep or archived meanwhile.
-    func setFloating(_ tab: BrowserTab, _ floating: Bool) {
-        guard tab.videoFloating != floating else { return }
-        tab.videoFloating = floating
-        Self.floatingChanged()
-    }
-
-    /// Hop watches for a double-click on the picture in picture window only
-    /// while one of its videos floats, from any window, private ones too.
-    static func floatingChanged() {
-        let floating = windowed.allObjects.flatMap { browser in browser.allPages.filter(\.videoFloating).map { (browser, $0) } }
-        FloatingVideo.DoubleClick.shared.onDoubleClick = {
-            let floating = windowed.allObjects.flatMap { browser in browser.allPages.filter(\.videoFloating).map { (browser, $0) } }
-            // Most likely the one you were last on.
-            guard let (browser, tab) = floating.max(by: { $0.1.lastActive < $1.1.lastActive }) else { return }
-            browser.returnFloatingVideo(of: tab)
+    /// The page's own picture in picture button (see FloatingVideo.scripts).
+    func floatRequested(by webView: WKWebView) {
+        guard let tab = allPages.first(where: { $0.webView === webView }) else { return }
+        Task { [weak self, weak tab] in
+            let answer = await FloatingVideo.run(FloatingVideo.adopt, in: webView)
+            guard let self, let tab, tab.webView === webView, let picture = FloatingVideo.Picture(answer) else { return }
+            FloatWindow.shared.float(tab, page: webView, picture: picture, near: self.window)
         }
-        FloatingVideo.DoubleClick.shared.watch(!floating.isEmpty)
     }
 
     /// Back to the tab a floating video came from, and the video back into
-    /// its page: a double-click on the picture in picture window.
+    /// its page: the floating window's button, or a double-click on it.
     func returnFloatingVideo(of tab: BrowserTab) {
         // Arriving brings the video back by itself, with floating on.
-        if reveal(tab), settings.floatVideos { return }
-        guard let webView = tab.webView else { return }
-        Task { [weak self, weak tab] in
-            await self?.bringBack(tab, from: webView)
-        }
-    }
-
-    /// The video back into its page, by script, or by WebKit's own toggle
-    /// for one the script can't reach. Not floating any more only once
-    /// that's so: a video still floating keeps its page in the window.
-    private func bringBack(_ tab: BrowserTab?, from webView: WKWebView) async {
-        let result = await FloatingVideo.run(FloatingVideo.back, in: webView)
-        guard let tab, tab.webView === webView else { return }
-        if result == "none", FloatingVideo.isActive(in: webView) == true { _ = FloatingVideo.toggle(in: webView) }
-        if result == "out" || FloatingVideo.isActive(in: webView) == false { setFloating(tab, false) }
+        reveal(tab)
+        if FloatWindow.shared.holds(tab.webView) { FloatWindow.shared.end() }
     }
 
     /// Brings a tab's page to the front: its window forward (out of the
     /// Dock if need be) and the tab on screen, in whichever space it is.
-    /// What picture in picture's "back to the tab" button asks for. Answers
-    /// whether the tab had to be selected.
+    /// Answers whether the tab had to be selected.
     @discardableResult
     func reveal(_ tab: BrowserTab) -> Bool {
         var selected = false
@@ -1233,7 +1200,9 @@ final class Browser {
             select(tab)
             selected = true
         }
-        if let window = tab.webView?.window ?? window {
+        // The page's own window (a Little Hop one), unless it's floating.
+        let pageWindow = tab.webView?.window.flatMap { $0 is FloatPanel ? nil : $0 }
+        if let window = pageWindow ?? window {
             if window.isMiniaturized { window.deminiaturize(nil) }
             NSApp.activate()
             window.makeKeyAndOrderFront(nil)
@@ -1241,21 +1210,13 @@ final class Browser {
         return selected
     }
 
-    /// WebKit's "back to the tab": the tab comes forward, and WebKit puts
-    /// the video back itself, so Hop's script stays out of its way.
-    func revealForReturningVideo(_ tab: BrowserTab) {
-        tab.videoReturning = true
-        defer { tab.videoReturning = false }
-        reveal(tab)
-    }
-
     /// As in Arc: a video playing in any tab leaving the screen floats (preferring
     /// the focused pane when a whole split leaves), and one floating from any tab
     /// arriving returns to its page. Moving focus inside the same split does nothing.
     ///
     /// Each leaving page stays in the window (floatPending) until it's known
-    /// whether its video floated: WebKit can't float a video, or bring it
-    /// back, from a page that's out of the window.
+    /// whether its video floats, so it goes straight from its pane into the
+    /// floating window.
     func screenChanged(from leavingIDs: Set<UUID>, to arrivingIDs: Set<UUID>, focusedLeaving: UUID? = nil) {
         let left = leavingIDs.subtracting(arrivingIDs)
         let arrived = arrivingIDs.subtracting(leavingIDs)
@@ -1264,10 +1225,8 @@ final class Browser {
             // A float still being decided for it is called off.
             tab.floatGeneration += 1
             tab.floatPending = false
-            guard settings.floatVideos, tab.videoFloating, !tab.videoReturning, let webView = tab.webView else { continue }
-            Task { [weak self, weak tab] in
-                await self?.bringBack(tab, from: webView)
-            }
+            // Back in its page at once, so the tab arrives showing it.
+            if settings.floatVideos, FloatWindow.shared.holds(tab.webView) { FloatWindow.shared.end() }
         }
         guard settings.floatVideos, !left.isEmpty else { return }
         // Try the focused leaving tab first so only one video floats when a split leaves.
@@ -1293,16 +1252,14 @@ final class Browser {
             var floated = false
             for (tab, generation) in zip(candidates, generations) {
                 guard let self, !floated, tab.floatGeneration == generation, let webView = tab.webView else { continue }
-                let result = await FloatingVideo.run(FloatingVideo.float(byHand: false), in: webView)
-                guard result == "in", tab.webView === webView else { continue }
+                let answer = await FloatingVideo.run(FloatingVideo.pick(byHand: false, audible: webView.isPlayingAudio), in: webView)
+                guard let picture = FloatingVideo.Picture(answer), tab.webView === webView else { continue }
                 floated = true
                 if tab.floatGeneration == generation {
-                    self.setFloating(tab, true)
-                } else if !tab.floatPending {
-                    // It came back while its video was on its way out. (If it
-                    // has left again since, that float finds the video
-                    // floating and keeps it.)
-                    _ = await FloatingVideo.run(FloatingVideo.back, in: webView)
+                    FloatWindow.shared.float(tab, page: webView, picture: picture, near: self.window)
+                } else {
+                    // It came back while its video was on its way out.
+                    _ = await FloatingVideo.run(FloatingVideo.release, in: webView)
                 }
             }
             for (tab, generation) in zip(candidates, generations) where tab.floatGeneration == generation {
@@ -1311,18 +1268,10 @@ final class Browser {
         }
     }
 
-    /// Housekeeping's check on what's still floating, should WebKit not have
-    /// said when a video closed from its window's buttons: gone only when
-    /// both WebKit and the page say so.
+    /// Housekeeping's check that a tab marked floating still is.
     func reconcileFloating() {
-        for tab in allPages where tab.videoFloating {
-            guard let webView = tab.webView else { setFloating(tab, false); continue }
-            guard FloatingVideo.isActive(in: webView) == false else { continue }
-            Task { [weak self, weak tab] in
-                let floating = try? await webView.evaluateJavaScript(FloatingVideo.isFloating, in: nil, contentWorld: .defaultClient) as? Bool
-                guard let self, let tab, tab.webView === webView, floating == false else { return }
-                self.setFloating(tab, false)
-            }
+        for tab in allPages where tab.videoFloating && !FloatWindow.shared.holds(tab.webView) {
+            tab.videoFloating = false
         }
     }
 

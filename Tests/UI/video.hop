@@ -1,38 +1,210 @@
-# Floating video: by hand, and by itself when leaving the tab.
+# Floating video, in Hop's own window: by hand, by the page's own button,
+# and by itself when leaving the tab. The fixture's video is a drawn
+# picture with no sound track, so it's silent whatever its volume.
 activate
-call open "file://{data}/video.html"
+call open "file://{data}/float.html"
 waitfor loading false 5
 wait 1.5
 expectjs "document.getElementById('v').paused" 0
+
+# By hand: the page goes into the floating window, showing only its video
+# (its part of the page, at the page's own scale), and its tab says where
+# it went.
 key cmd+shift+p
-wait 1.5
-expectjs "document.getElementById('v').webkitPresentationMode" picture-in-picture
-expect floating "Video fixture"
+waitfor float 420x236 3
+expect floatPage "Float fixture"
+expect floating "Float fixture"
+expect floatCrop "100,150,640,359"
+expect floatScreen builtin
+expect floatOnTop true
+expect onScreen ""
+expectjs "document.getElementById('v').paused" 0
+# The page's own world sees its video in picture in picture.
+wait 0.4
+expectjs "document.body.dataset.mode" picture-in-picture
+expectjs "document.body.dataset.element" true
+# ⇧⌘P again: back in its page.
 key cmd+shift+p
-wait 1.5
-expectjs "document.getElementById('v').webkitPresentationMode" inline
+waitfor float none 3
 expect floating none
+expect onScreen "Float fixture"
+wait 0.4
+expectjs "document.body.dataset.mode" inline
+expectjs "document.body.dataset.element" false
+
+# The tab's Bring Back button.
+key cmd+shift+p
+waitfor float 420x236 3
+click float-bring-back
+waitfor float none 3
+expect onScreen "Float fixture"
+
+# Moving: it goes exactly where it's put, nothing snaps.
+key cmd+shift+p
+waitfor float 420x236 3
+expect floatFrame "1072,20,420,236"
+pip dragby -300 -100
+expect floatFrame "772,120,420,236"
+pip dragby -137 -61
+expect floatFrame "635,181,420,236"
+# Resizing from an edge keeps the video's shape; the far edge stays put.
+pip resize left -100 0
+expect floatFrame "535,153,520,293"
+pip resize right -120 0
+expect floatFrame "535,187,400,225"
+pip resize top 0 -45
+expect floatFrame "495,187,480,270"
+# From a corner, the opposite corner stays.
+pip resize bottomright 80 0
+expect floatFrame "495,142,560,315"
+# Never smaller than a small window.
+pip resize right -900 0
+expect floatFrame "495,243,200,113"
+pip resize topleft -260 -60
+expect floatFrame "235,243,460,259"
+
+# The buttons show while the pointer is over it.
+expect floatControls hidden
+pip hover
+expect floatControls shown
+expect floatPlay pause.fill
+pip click play
+waitfor floatPlay play.fill 2
+expectjsin "Float fixture" "document.getElementById('v').paused" 1
+pip click play
+waitfor floatPlay pause.fill 2
+expectjsin "Float fixture" "document.getElementById('v').paused" 0
+expect floatSound speaker.slash.fill
+pip click sound
+waitfor floatSound speaker.wave.2.fill 2
+expectjsin "Float fixture" "document.getElementById('v').muted" 0
+pip click sound
+waitfor floatSound speaker.slash.fill 2
+# Close: the video pauses and goes back to its page.
+pip click close
+waitfor float none 3
+expect onScreen "Float fixture"
+expectjs "document.getElementById('v').paused" 1
+js "document.getElementById('v').play()"
+wait 0.5
+
+# The next one comes back where the last one was left, at its size.
+key cmd+shift+p
+waitfor float 460x259 3
+expect-has floatFrame ",460,259"
+key cmd+shift+p
+waitfor float none 3
 
 # A muted video (a preview, an ad, a background loop) stays put when you leave.
 call select "Wikipedia"
 wait 1.5
-expectjsin "Video fixture" "document.getElementById('v').webkitPresentationMode" inline
-expect floating none
-call select "Video fixture"
+expect float none
+call select "Float fixture"
 wait 1
 
-# With sound, leaving floats it; its page stays in the window, out of sight,
-# so the floating window's buttons and the way back work.
+# With sound, leaving floats it; coming back puts it back in the page.
 js "document.getElementById('v').muted = false"
 call select "Wikipedia"
-wait 1.5
-expectjsin "Video fixture" "document.getElementById('v').webkitPresentationMode" picture-in-picture
-expect floating "Video fixture"
-expect-has inWindow "Video fixture"
+waitfor float 460x259 3
+expect floatPage "Float fixture"
 expect onScreen Wikipedia
-# Coming back puts it back in the page.
-call select "Video fixture"
-wait 1.5
-expectjs "document.getElementById('v').webkitPresentationMode" inline
+call select "Float fixture"
+waitfor float none 3
+expect onScreen "Float fixture"
 expect floating none
-expect onScreen "Video fixture"
+
+# A double-click on the window: back to its tab, and the video into its page.
+call select "Wikipedia"
+waitfor float 460x259 3
+pip doubleclick
+waitfor float none 3
+expect selected "Float fixture"
+expect onScreen "Float fixture"
+
+# The window's back button does the same.
+call select "Wikipedia"
+waitfor float 460x259 3
+pip click back
+waitfor float none 3
+expect selected "Float fixture"
+
+# The video changing shape reshapes the window (the same width); one only
+# getting sharper (a stream adapting) leaves it be.
+key cmd+shift+p
+waitfor float 460x259 3
+js "document.getElementById('c').width = 480"
+waitfor float 460x345 3
+js "document.getElementById('c').width = 960; document.getElementById('c').height = 720"
+wait 1
+expect float 460x345
+js "document.getElementById('c').width = 640; document.getElementById('c').height = 360"
+waitfor float 460x259 3
+
+key cmd+shift+p
+waitfor float none 3
+
+# The page's own button (a click, so the page may): Hop's window, not macOS's.
+clickjs "#ask"
+waitfor float 460x259 3
+expectjs "document.body.dataset.asked" yes
+# The page leaving picture in picture itself.
+js "document.body.dataset.wantExit = '1'"
+waitfor float none 3
+wait 0.3
+expectjs "document.body.dataset.left" yes
+# Asking without a click is refused, as WebKit would. (This tab's video
+# is muted first: with sound, it would float as the new tab opens.)
+js "document.getElementById('v').muted = true"
+call open "file://{data}/float.html#ask-on-load"
+waitfor loading false 5
+wait 1.5
+expect float none
+expectjs "document.body.dataset.asked" NotAllowedError
+key cmd+w
+
+# A video the page takes away: the window waits a moment for another,
+# then closes.
+key cmd+shift+p
+waitfor float 460x259 3
+js "document.getElementById('v').remove()"
+waitfor float none 5
+expect floating none
+
+# A player embedded in a frame: the frame floats, and its sound (out of
+# the window's reach) has no button.
+call open "file://{data}/embed.html"
+waitfor loading false 5
+wait 1.5
+key cmd+shift+p
+waitfor floatPage "Embed fixture" 3
+expect-has floatCrop "60,80,6"
+expect floatSound hidden
+pip click play
+expect floatPlay play.fill
+pip click play
+expect floatPlay pause.fill
+key cmd+shift+p
+waitfor float none 3
+key cmd+w
+
+# Closing a tab whose video floats closes the window with it.
+call open "file://{data}/float.html"
+waitfor loading false 5
+wait 1.5
+key cmd+shift+p
+waitfor float 460x259 3
+key cmd+w
+waitfor float none 3
+expect floating none
+
+# Hop hidden: the window stays. (Last: Hop may not come back to the front.)
+call open "file://{data}/float.html"
+waitfor loading false 5
+wait 1.5
+key cmd+shift+p
+waitfor float 460x259 3
+hideapp
+wait 0.8
+expect float 460x259
+expect floatOnTop true
+unhideapp

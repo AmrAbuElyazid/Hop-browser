@@ -1,0 +1,46 @@
+<!doctype html>
+<html><head><title>Float fixture</title>
+<style>
+  body { margin: 0; background: #d00; font: 16px -apple-system, sans-serif; height: 3000px; }
+  #v { position: absolute; left: 100px; top: 150px; width: 640px; height: 360px; background: #000; }
+  #ask { position: absolute; left: 100px; top: 90px; font-size: 18px; }
+  #leave { position: absolute; left: 220px; top: 90px; font-size: 18px; }
+  #report { position: absolute; left: 340px; top: 90px; font-size: 18px; }
+</style></head>
+<body>
+<!-- The page's own picture in picture button, as a player's would be. -->
+<button id="ask" onclick="document.getElementById('v').requestPictureInPicture().then(function () { document.body.dataset.asked = 'yes'; }, function (e) { document.body.dataset.asked = e.name; })">Float</button>
+<button id="leave" onclick="document.exitPictureInPicture().then(function () { document.body.dataset.left = 'yes'; }, function (e) { document.body.dataset.left = e.name; })">Back</button>
+<!-- What the page's own world sees. -->
+<button id="report" onclick="var v = document.getElementById('v'); document.body.dataset.mode = v.webkitPresentationMode; document.body.dataset.element = String(document.pictureInPictureElement === v); document.body.dataset.enabled = String(document.pictureInPictureEnabled);">Report</button>
+<canvas id="c" width="640" height="360" style="display: none"></canvas>
+<video id="v" autoplay playsinline muted></video>
+<script>
+  // A picture with a white frame round its edge, so a window showing more
+  // than the video (the red page) or less (the frame cut off) is plain.
+  var c = document.getElementById('c'), x = c.getContext('2d'), n = 0;
+  function draw() {
+    x.fillStyle = '#1b3d8f'; x.fillRect(0, 0, c.width, c.height);
+    x.strokeStyle = '#fff'; x.lineWidth = 8; x.strokeRect(4, 4, c.width - 8, c.height - 8);
+    x.fillStyle = 'hsl(' + (n++ % 360) + ',80%,55%)'; x.fillRect(c.width / 2 - 40, c.height / 2 - 40, 80, 80);
+  }
+  setInterval(draw, 33); draw();
+  var v = document.getElementById('v');
+  v.srcObject = c.captureStream(30);
+  v.play();
+  // What the page's own world sees, for tests to read, and asks the test
+  // can make of it from Hop's world (no click: a page asking by itself).
+  setInterval(function () {
+    var b = document.body.dataset;
+    b.mode = v.webkitPresentationMode;
+    b.element = String(document.pictureInPictureElement === v);
+    b.enabled = String(document.pictureInPictureEnabled);
+    if (b.wantFloat === '1') { b.wantFloat = ''; v.requestPictureInPicture().then(function () { b.asked = 'yes'; }, function (e) { b.asked = e.name; }); }
+    if (b.wantExit === '1') { b.wantExit = ''; document.exitPictureInPicture().then(function () { b.left = 'yes'; }, function (e) { b.left = e.name; }); }
+  }, 100);
+  // A page asking by itself as it opens, with no click.
+  if (location.hash === '#ask-on-load') setTimeout(function () {
+    v.requestPictureInPicture().then(function () { document.body.dataset.asked = 'yes'; }, function (e) { document.body.dataset.asked = e.name; });
+  }, 500);
+</script>
+</body></html>

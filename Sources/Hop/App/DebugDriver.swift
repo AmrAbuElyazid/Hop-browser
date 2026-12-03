@@ -441,6 +441,8 @@ enum DebugDriver {
                 bar.perform(NSSelectorFromString("_performActionForControl:"), with: control)
             }
             try await Task.sleep(for: .milliseconds(600))
+        case "pip":
+            try await pip(args)
         case "raise":
             // On top of every window, without taking the keys from the app in
             // front, and kept there for the rest of the run: a page no longer
@@ -901,11 +903,31 @@ enum DebugDriver {
         out["strayPages"] = PageLife.stray.map { $0.title ?? "?" }.sorted().joined(separator: " | ")
         let floating = browser.allPages.filter(\.videoFloating).map(\.displayTitle).sorted()
         out["floating"] = floating.isEmpty ? "none" : floating.joined(separator: " | ")
-        // Pages in the window, on screen or kept out of sight.
-        out["inWindow"] = browser.tabs.values.filter { $0.webView?.window != nil }.map(\.displayTitle).sorted().joined(separator: " | ")
+        // Hop's floating video window: its size, where it is, what's in it.
+        let float = FloatWindow.shared
+        if let panel = float.window {
+            let frame = panel.frame
+            out["float"] = "\(Int(frame.width))x\(Int(frame.height))"
+            out["floatFrame"] = "\(Int(frame.minX)),\(Int(frame.minY)),\(Int(frame.width)),\(Int(frame.height))"
+            out["floatPage"] = float.tab?.displayTitle ?? "?"
+            out["floatOnTop"] = "\(panel.isVisible && panel.level == .floating && panel.occlusionState.contains(.visible))"
+            out["floatScreen"] = panel.screen.map { $0 == TestScreen.screen ? "builtin" : $0.localizedName } ?? "none"
+            if let panel = panel as? FloatPanel {
+                out["floatControls"] = panel.surface.controls.isShown ? "shown" : "hidden"
+                out["floatPlay"] = panel.surface.controls.playButton.symbol
+                out["floatSound"] = panel.surface.controls.soundButton.isHidden ? "hidden" : panel.surface.controls.soundButton.symbol
+                out["floatCrop"] = { let b = panel.stage.bounds; return "\(Int(b.minX)),\(Int(b.minY)),\(Int(b.width)),\(Int(b.height))" }()
+            }
+        } else {
+            out["float"] = "none"
+        }
+        // Pages in the window, on screen or kept out of sight (not one floating).
+        let home = browser.window
+        out["inWindow"] = browser.tabs.values.filter { $0.webView?.window != nil && $0.webView?.window === home }
+            .map(\.displayTitle).sorted().joined(separator: " | ")
         // The pages actually drawn in the window, not just chosen.
         out["onScreen"] = browser.tabs.values.filter { tab in
-            tab.webView.map { $0.window != nil && !$0.isHiddenOrHasHiddenAncestor && $0.bounds.width > 20 && $0.bounds.height > 20 } ?? false
+            tab.webView.map { $0.window != nil && $0.window === home && !$0.isHiddenOrHasHiddenAncestor && $0.bounds.width > 20 && $0.bounds.height > 20 } ?? false
         }.map(\.displayTitle).sorted().joined(separator: " | ")
         out["selectedHost"] = browser.selectedTab?.webView.map { page in
             var chain: [String] = []
@@ -1021,6 +1043,93 @@ enum DebugDriver {
         let x = frame.minX + frame.width * fx
         let y = frame.minY + frame.height * fy
         return NSPoint(x: x, y: content.bounds.height - y)
+    }
+
+    // MARK: - The floating video window
+
+    /// pip hover | click close|back|play|sound | doubleclick | dragby DX DY |
+    /// resize EDGE DX DY (EDGE: left, right, top, bottom, topleft, …) |
+    /// place X Y W: the floating window, by hand. DY grows downward, as in
+    /// `dragby`. Events go straight to that window (it never takes the keys).
+    private static func pip(_ args: [String]) async throws {
+        guard let panel = FloatWindow.shared.window as? FloatPanel else { throw Failure("nothing floats") }
+        let surface = panel.surface
+        func number(_ i: Int) throws -> Double {
+            guard args.indices.contains(i), let value = Double(args[i]) else { throw Failure("pip \(args.first ?? "") needs a number at \(i + 1)") }
+            return value
+        }
+        /// A point in the window (its own coordinates, y up) as fractions of its size.
+        func spot(_ fx: Double, _ fy: Double) -> NSPoint {
+            NSPoint(x: surface.bounds.width * fx, y: surface.bounds.height * fy)
+        }
+        func send(_ type: NSEvent.EventType, screen point: NSPoint, count: Int = 1) {
+            eventNumber += 1
+            guard let event = NSEvent.mouseEvent(with: type, location: panel.convertPoint(fromScreen: point), modifierFlags: [],
+                                                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
+                                                 context: nil, eventNumber: eventNumber, clickCount: count,
+                                                 pressure: type == .leftMouseUp ? 0 : 1) else { return }
+            panel.sendEvent(event)
+        }
+        func drag(from local: NSPoint, by delta: CGVector) async throws {
+            let start = panel.convertPoint(toScreen: local)
+            send(.leftMouseDown, screen: start)
+            try await Task.sleep(for: .milliseconds(60))
+            for i in 1...20 {
+                let t = Double(i) / 20
+                send(.leftMouseDragged, screen: NSPoint(x: start.x + delta.dx * t, y: start.y + delta.dy * t))
+                try await Task.sleep(for: .milliseconds(16))
+            }
+            send(.leftMouseUp, screen: NSPoint(x: start.x + delta.dx, y: start.y + delta.dy))
+            try await Task.sleep(for: .milliseconds(250))
+        }
+        switch args.first {
+        case "hover":
+            surface.controls.show()
+            try await Task.sleep(for: .milliseconds(300))
+        case "click":
+            let controls = surface.controls
+            let buttons = ["close": controls.closeButton, "back": controls.backButton, "play": controls.playButton, "sound": controls.soundButton]
+            guard args.count > 1, let button = buttons[args[1]] else { throw Failure("pip click close|back|play|sound") }
+            controls.show()
+            try await Task.sleep(for: .milliseconds(300))
+            let center = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+            send(.leftMouseDown, screen: panel.convertPoint(toScreen: center))
+            try await Task.sleep(for: .milliseconds(40))
+            send(.leftMouseUp, screen: panel.convertPoint(toScreen: center))
+            try await Task.sleep(for: .milliseconds(400))
+        case "doubleclick":
+            let point = panel.convertPoint(toScreen: spot(0.3, 0.3))
+            for count in 1...2 {
+                send(.leftMouseDown, screen: point, count: count)
+                try await Task.sleep(for: .milliseconds(30))
+                send(.leftMouseUp, screen: point, count: count)
+                try await Task.sleep(for: .milliseconds(60))
+            }
+            try await Task.sleep(for: .milliseconds(400))
+        case "dragby":
+            try await drag(from: spot(0.3, 0.3), by: CGVector(dx: try number(1), dy: -(try number(2))))
+        case "resize":
+            guard args.count > 1 else { throw Failure("pip resize EDGE DX DY") }
+            let w = surface.bounds.width, h = surface.bounds.height
+            let points: [String: NSPoint] = [
+                "left": NSPoint(x: 2, y: h / 2), "right": NSPoint(x: w - 2, y: h / 2),
+                "top": NSPoint(x: w / 2, y: h - 2), "bottom": NSPoint(x: w / 2, y: 2),
+                "topleft": NSPoint(x: 2, y: h - 2), "topright": NSPoint(x: w - 2, y: h - 2),
+                "bottomleft": NSPoint(x: 2, y: 2), "bottomright": NSPoint(x: w - 2, y: 2),
+            ]
+            guard let start = points[args[1]] else { throw Failure("no edge “\(args[1])”") }
+            try await drag(from: start, by: CGVector(dx: try number(2), dy: -(try number(3))))
+        case "place":
+            // place X Y W: its top left at X, Y from the top left of the screen it's on, W wide.
+            guard let screen = panel.screen ?? NSScreen.main else { throw Failure("no screen") }
+            let width = try number(3), height = width / FloatWindow.shared.aspect
+            let frame = NSRect(x: screen.frame.minX + (try number(1)), y: screen.frame.maxY - (try number(2)) - height,
+                               width: width, height: height)
+            panel.setFrame(frame, display: true)
+            FloatWindow.shared.save()
+        default:
+            throw Failure("pip hover|click|doubleclick|dragby|resize|place")
+        }
     }
 
     // MARK: - Sending events
