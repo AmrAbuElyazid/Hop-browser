@@ -212,9 +212,13 @@ if [[ "$MODE" == "run" || "$MODE" == "install" ]]; then
     sleep 0.2
   done
   if [[ "$MODE" == "install" ]]; then
+    # Never replaced under a running Hop (a dialog can keep it from quitting).
+    if pgrep -qf "Applications/Hop.app/Contents/MacOS/Hop"; then
+      echo "Hop is still running: quit it, then run this again"; exit 1
+    fi
     mkdir -p "$HOME/Applications"
     rm -rf "$HOME/Applications/Hop.app"
-    cp -R "$APP" "$HOME/Applications/Hop.app"
+    ditto "$APP" "$HOME/Applications/Hop.app"
     APP="$HOME/Applications/Hop.app"
     echo "Installed $APP"
   fi

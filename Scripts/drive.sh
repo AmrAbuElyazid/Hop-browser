@@ -47,6 +47,17 @@ if [[ "$bundle_id" != "sh.amr.hop.debug" ]]; then
   echo "build/Hop.app isn't the debug build (${bundle_id:-none}); run Scripts/build.sh first"; exit 2
 fi
 
+# Folders kept from failed runs, after a week.
+find /tmp -maxdepth 1 -name 'hop-drive.*' -type d -mtime +7 -exec rm -rf {} + 2>/dev/null
+# Stopped partway (^C, a kill): its web server goes too.
+server=""; opener=""
+cleanup() {
+  [[ -n "$server" ]] && kill "$server" 2>/dev/null
+  [[ -n "$opener" ]] && kill "$opener" 2>/dev/null
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
 status=0
 for script in "$@"; do
   data=$(mktemp -d /tmp/hop-drive.XXXXXX)
@@ -81,13 +92,14 @@ json.dump(state, open(path, "w"), indent=1)
   opener=$!
   for _ in $(seq 1 720); do kill -0 "$opener" 2>/dev/null || break; sleep 0.25; done
   if kill -0 "$opener" 2>/dev/null; then
-    # Only the copy started here: the debug build, on this run's data folder.
-    pid=$(pgrep -f "$PWD/build/Hop.app/Contents/MacOS/Hop" | head -1)
+    # Only the copy started here: the newest debug build running, on this run's data folder.
+    pid=$(pgrep -n -f "$PWD/build/Hop.app/Contents/MacOS/Hop")
     [[ -n "$pid" ]] && kill "$pid"
     echo "  timed out"; status=1
   fi
   wait "$opener" 2>/dev/null
   kill "$server" 2>/dev/null; wait "$server" 2>/dev/null
+  server=""; opener=""
   grep '\[drive\]' "$data/log.txt" | sed 's/^.*\[drive\] /  /'
   if grep -q '\[drive\] PASS' "$data/log.txt"; then rm -rf "$data"
   elif grep -q '\[drive\] STOPPED' "$data/log.txt"; then rm -rf "$data"; status=3; break
