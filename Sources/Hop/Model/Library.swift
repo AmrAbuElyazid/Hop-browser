@@ -192,7 +192,11 @@ final class Library {
     }
 
     /// Saves now, as Hop quits (and in tests).
-    func saveNow() { save(waiting: true) }
+    func saveNow() {
+        saveTask?.cancel()
+        saveTask = nil
+        save(waiting: true)
+    }
 
     private func save(waiting: Bool) {
         guard !isPrivate, let main else { return }

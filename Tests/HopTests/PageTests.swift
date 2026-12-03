@@ -210,7 +210,7 @@ extension AllTests {
         }
 
         @Test func pageCastSelectsLargestAllowedVideoAndDetectsBlockedOrNone() async {
-            let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 1000, height: 800))
+            let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 1000, height: 800), configuration: .forTests)
             let waiter = CastLoadWaiter()
             webView.navigationDelegate = waiter
             func load(_ html: String) async {

@@ -13,10 +13,12 @@ extension Browser {
     /// here too, for the frame that asked; `done` is called once printing is over.
     func printPage(_ webView: WKWebView? = nil, title: String? = nil, frame: AnyObject? = nil, done: @escaping () -> Void = {}) {
         // One sheet at a time: a page calling print() again waits its turn.
-        guard let webView = webView ?? frontWebView, let window = webView.window, window.attachedSheet == nil else { return done() }
+        guard let webView = webView ?? frontWebView, let window = webView.window, !(window is FloatPanel),
+              window.attachedSheet == nil else { return done() }
         // The tab whose page it is: a split's other pane prints its own PDF.
         let owner = webView === pageTab?.webView ? pageTab : allPages.first { $0.webView === webView }
-        let title = title ?? owner?.displayTitle
+        // Reader's article and the page's source are named for their tab.
+        let title = title ?? owner?.displayTitle ?? pageTab?.displayTitle
         if frame == nil, let tab = owner, let pdf = tab.pdfViewer,
            reader?.tabID != tab.id, source?.tabID != tab.id {
             guard pdf.canPrint else { return done() }
@@ -313,7 +315,7 @@ extension Browser {
     /// it), its source as it arrived, or a PDF in pages.
     func savePage(_ tab: BrowserTab? = nil) {
         guard let tab = tab ?? pageTab, let webView = tab.webView, let window = webView.window,
-              window.attachedSheet == nil else { return }
+              !(window is FloatPanel), window.attachedSheet == nil else { return }
         // A PDF is saved as itself, the file that arrived.
         let chooser = tab.pdfName == nil ? SaveChooser(name: Self.fileName(for: tab), format: Self.lastSaveFormat)
             : SaveChooser(name: Self.fileName(for: tab), format: .pdf, formats: [.pdf])

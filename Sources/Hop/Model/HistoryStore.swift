@@ -230,6 +230,8 @@ final class HistoryStore {
 
     /// Saves now, as Hop quits (and in tests).
     func saveNow() {
+        saveTask?.cancel()
+        saveTask = nil
         guard persistent else { return }
         Store.saveNow(Array(entries.values), to: Store.historyURL(profileID))
     }

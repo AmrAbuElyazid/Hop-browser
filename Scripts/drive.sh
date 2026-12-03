@@ -48,7 +48,7 @@ if [[ "$bundle_id" != "sh.amr.hop.debug" ]]; then
 fi
 
 # Folders kept from failed runs, after a week.
-find /tmp -maxdepth 1 -name 'hop-drive.*' -type d -mtime +7 -exec rm -rf {} + 2>/dev/null
+find /private/tmp -maxdepth 1 -name 'hop-drive.*' -type d -mtime +7 -exec rm -rf {} + 2>/dev/null
 # Stopped partway (^C, a kill): its web server goes too.
 server=""; opener=""
 cleanup() {

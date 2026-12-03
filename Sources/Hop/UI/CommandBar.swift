@@ -448,7 +448,7 @@ struct CommandBar: View {
         case .viewSource: browser.toggleSource()
         case .floatVideo: browser.toggleFloatingVideo()
         case .openSplit: browser.showCommandBar(.split())
-        case .separateSplit: browser.separateSplit()
+        case .separateSplit: browser.separateFocusedPane()
         case .swapPanes: browser.swapPanes()
         case .reopenClosed: browser.reopenClosed()
         case .clearToday: browser.clearToday()

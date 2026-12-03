@@ -22,6 +22,8 @@ extension Browser {
     func keepLittle(_ id: UUID) {
         guard let tab = littleTabs.removeValue(forKey: id) else { return }
         if activeLittleID == id { activeLittleID = nil }
+        // A video floating from it comes back first: its window is going.
+        if FloatWindow.shared.holds(tab.webView) { FloatWindow.shared.end() }
         let space = space(tab.spaceID) ?? currentSpace
         tab.spaceID = space.id
         tabs[tab.id] = tab

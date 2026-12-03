@@ -70,12 +70,25 @@ enum PageLife {
 enum Drafts {
     static let script = WKUserScript(source: """
         (() => {
-          const typed = new Set();
-          const editable = (el) => el && (el.isContentEditable || el.tagName === 'TEXTAREA'
+          const typed = new Set(), seen = new WeakSet();
+          // A search or filter box keeps its query on many sites; that's no draft.
+          const search = (el) => el.getAttribute('type') === 'search' || /^(searchbox|combobox)$/.test(el.getAttribute('role') || '')
+            || (el.closest && el.closest('[role=search]')) || /^(q|query|search|s)$/i.test(el.name || el.id || '');
+          const editable = (el) => el && !search(el) && (el.isContentEditable || el.tagName === 'TEXTAREA'
             || (el.tagName === 'INPUT' && /^(text|email|url|tel|number)?$/i.test(el.getAttribute('type') || '')));
           document.addEventListener('input', (event) => {
             const el = event.composedPath ? event.composedPath()[0] : event.target;
-            if (editable(el)) typed.add(new WeakRef(el));
+            // Typed by you, once per field.
+            if (!event.isTrusted || !editable(el) || seen.has(el)) return;
+            seen.add(el);
+            typed.add(new WeakRef(el));
+          }, true);
+          // Sent: a one-line field's text is done with.
+          const done = (el) => { for (const ref of typed) { const t = ref.deref(); if (!t || t === el || (el.contains && el.contains(t))) { typed.delete(ref); if (t) seen.delete(t); } } };
+          document.addEventListener('submit', (event) => done(event.target), true);
+          document.addEventListener('keydown', (event) => {
+            const el = event.composedPath ? event.composedPath()[0] : event.target;
+            if (event.key === 'Enter' && el && el.tagName === 'INPUT') done(el);
           }, true);
           // Typed into, still on the page, and not emptied (sent, cleared).
           window.__hopHasDraft = () => {

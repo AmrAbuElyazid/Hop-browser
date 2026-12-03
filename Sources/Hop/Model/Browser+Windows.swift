@@ -22,7 +22,11 @@ extension Browser {
             return Space(id: theirs.id, name: theirs.name, tint: theirs.tint, profileID: theirs.profileID, source: theirs.source)
         }
         // A space deleted there goes here too, with its pages, its peek and
-        // its Little Hop windows.
+        // its Little Hop windows. This window's tabs in its Today go to the
+        // Library, as Delete Space says.
+        for space in mine.values {
+            for id in space.today { if let tab = tabs[id] { archiveTab(tab, save: false, reselecting: false) } }
+        }
         let gone = mine.values.flatMap(\.allTabIDs)
         if peek.map({ mine[$0.spaceID] != nil }) == true { closePeek() }
         for (id, tab) in littleTabs where mine[tab.spaceID] != nil { closeLittle(id) }
@@ -33,6 +37,10 @@ extension Browser {
         spaces = next
         if space(currentSpaceID) == nil {
             currentSpaceID = spaces[0].id
+            findVisible = false
+            passwordOffer = nil
+            fillTarget = nil
+            closePageViews()
             if let tab = selectedTab {
                 wake(tab)
                 if let split = split(of: tab) { split.tabIDs.compactMap { tabs[$0] }.forEach(wake) }

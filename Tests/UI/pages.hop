@@ -2,12 +2,17 @@
 activate
 call open "http://127.0.0.1:59999/"
 wait 2
-expect selected "Can’t Reach This Site"
+expectjs "document.querySelector('h1').textContent" "Can’t Reach This Site"
 expect-has selectedURL "127.0.0.1:59999"
 expectjs "document.getElementById('retry').textContent" "Try Again"
 key cmd+r
 wait 1.5
-expect selected "Can’t Reach This Site"
+expectjs "document.querySelector('h1').textContent" "Can’t Reach This Site"
+# The card's own button tries the page again too, keeping its address.
+clickjs "#retry"
+wait 1.5
+expectjs "document.querySelector('h1').textContent" "Can’t Reach This Site"
+expect-has selectedURL "127.0.0.1:59999"
 # Going on to a page that opens: the page, not the card.
 js "location.href = '{web}/welcome.html'"
 waitfor selected "Welcome fixture" 5
@@ -24,6 +29,15 @@ expect sheetOpen true
 call cancelsheet
 wait 0.8
 expect selected "Leave fixture"
+# Staying after Reload: the page as it was, not still loading.
+key cmd+r
+wait 1
+expect sheetOpen true
+call cancelsheet
+wait 0.8
+expect loading false
+expect-has selectedURL "leave.html"
+expectjs "document.getElementById('field').value.toLowerCase()" draft
 key cmd+w
 wait 0.5
 

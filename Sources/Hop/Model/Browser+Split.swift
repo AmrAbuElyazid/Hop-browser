@@ -329,6 +329,17 @@ extension Browser {
 
     /// Pulls a single tab out of its split without closing it. If 2+ panes remain
     /// they stay split; otherwise the split dissolves.
+    /// ⌃⇧-: the pane you're in leaves its split and you stay with the rest,
+    /// on the pane beside it (a split of two ends, on the other tab).
+    func separateFocusedPane() {
+        guard let split = visibleSplit else { return }
+        let tab = split.tabs[split.focusedIndex]
+        let others = split.tabs.filter { $0 !== tab }
+        let neighbor = others[min(split.focusedIndex, others.count - 1)]
+        separatePane(tab)
+        select(neighbor)
+    }
+
     func separatePane(_ tab: BrowserTab) {
         guard let space = space(tab.spaceID),
               let index = space.splits.firstIndex(where: { $0.tabIDs.contains(tab.id) }) else { return }

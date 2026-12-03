@@ -151,7 +151,8 @@ struct HopCommands: Commands {
                 Button("Open in Split View…") { browser.showCommandBar(.split()) }
                     .shortcut(.openSplit)
                     .disabled(browser.selectedTab == nil || browser.activeLittleID != nil)
-                Button("Separate Tabs") { browser.separateSplit() }
+                // The pane you're in comes out (a split of two ends).
+                Button("Separate Tabs") { browser.separateFocusedPane() }
                     .shortcut(.separateSplit)
                     .disabled(browser.visibleSplit == nil)
                 Button("Swap Panes") { browser.swapPanes() }

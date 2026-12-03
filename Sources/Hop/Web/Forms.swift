@@ -49,9 +49,16 @@ enum Forms {
             post({ type: 'submit', username: name ? name.value : '', password: password.value });
           }
           document.addEventListener('submit', function (e) { sent(e.target); }, true);
+          // A click on a button that sends; not one that shows the password,
+          // clears the form or switches something on and off in it.
+          function toggles(button) {
+            if (button.type === 'reset' || button.hasAttribute('aria-pressed') || button.hasAttribute('aria-expanded')) return true;
+            var label = (button.getAttribute('aria-label') || button.getAttribute('title') || button.textContent || '').toLowerCase();
+            return /\\b(show|hide|reveal|view|toggle|clear)\\b/.test(label) && label.length < 40;
+          }
           document.addEventListener('click', function (e) {
             var button = e.target.closest && e.target.closest('button, input[type=submit], [role=button]');
-            if (button) sent(button.form || button.closest('form') || document);
+            if (button && !toggles(button)) sent(button.form || button.closest('form') || document);
           }, true);
           document.addEventListener('keydown', function (e) {
             if (e.key === 'Enter' && signInField(e.target)) sent(e.target.form || document);

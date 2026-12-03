@@ -117,7 +117,7 @@ final class SiteLocation {
     /// macOS said no: once per launch, say where to change that.
     private static var explained = false
     static func explainRefusal() {
-        guard !explained, let window = NSApp.keyWindow else { return }
+        guard !explained, let window = NSApp.keyWindow, window.attachedSheet == nil else { return }
         explained = true
         let alert = NSAlert()
         alert.messageText = "macOS isn’t sharing your location with Hop"

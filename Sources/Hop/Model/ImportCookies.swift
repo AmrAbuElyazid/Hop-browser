@@ -113,11 +113,10 @@ nonisolated enum ImportCookies {
     /// Runs a query on a copy of a profile's Cookies file (the browser keeps its own locked).
     private static func query<T>(_ source: ImportSource, _ profile: String, _ sql: String, _ row: (OpaquePointer) -> T) -> [T] {
         let original = source.folder.appendingPathComponent("\(profile)/Cookies")
-        let copy = FileManager.default.temporaryDirectory.appendingPathComponent("hop-cookies-\(UUID().uuidString).sqlite")
-        guard (try? FileManager.default.copyItem(at: original, to: copy)) != nil else { return [] }
-        defer { try? FileManager.default.removeItem(at: copy) }
+        guard let copy = Import.copyOfDatabase(original, named: "hop-cookies") else { return [] }
+        defer { Import.removeCopy(copy) }
         var db: OpaquePointer?
-        guard sqlite3_open_v2(copy.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { sqlite3_close(db); return [] }
+        guard sqlite3_open_v2(copy.path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK else { sqlite3_close(db); return [] }
         defer { sqlite3_close(db) }
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return [] }

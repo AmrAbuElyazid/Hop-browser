@@ -110,9 +110,16 @@ enum PageError {
               <h1>\(title)</h1>
               <p>\(message)</p>
               <p id="a">\(address)</p>
-              <button id="retry" onclick="location.reload()">Try Again</button>
+              <button id="retry" onclick="location.replace(\(json(url.absoluteString)))">Try Again</button>
             </main></body></html>
             """
+    }
+
+    /// A string for a script, quoted; then made safe inside an attribute.
+    private static func json(_ text: String) -> String {
+        let data = (try? JSONSerialization.data(withJSONObject: [text])) ?? Data("[\"\"]".utf8)
+        let array = String(decoding: data, as: UTF8.self)
+        return escape(String(array.dropFirst().dropLast()))
     }
 
     private static func escape(_ text: String) -> String {

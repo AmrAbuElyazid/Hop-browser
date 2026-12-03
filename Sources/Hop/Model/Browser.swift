@@ -1009,6 +1009,9 @@ final class Browser {
         guard space.id != currentSpaceID else { return }
         closePeek()
         closePageViews()
+        // The password bar was for a page in the space left.
+        passwordOffer = nil
+        fillTarget = nil
         let before = shownTabs(in: currentSpace)
         let focusedBefore = selectedTab?.id
         let now = Date.now
@@ -1073,14 +1076,16 @@ final class Browser {
     /// the Library, as a closed window's do; its pinned tabs, favorites and
     /// folders go with it. `done`: once it's deleted.
     func confirmDelete(_ space: Space, then done: (() -> Void)? = nil) {
+        // Over Edit Space, when it's asked from there; never over another question.
         guard spaces.count > 1, let window else { return }
+        let host = editingSpaceID != nil ? window.attachedSheet ?? window : window
+        guard host.attachedSheet == nil else { return }
         let alert = NSAlert()
         alert.messageText = "Delete “\(space.name)”?"
         alert.informativeText = "Its pinned tabs, favorites and folders are deleted, in every window. Its other tabs move to the Library."
         alert.addButton(withTitle: "Delete").hasDestructiveAction = true
         alert.addButton(withTitle: "Cancel")
-        // Over Edit Space, when it's asked from there.
-        alert.beginSheetModal(for: window.attachedSheet ?? window) { [weak self, weak space] response in
+        alert.beginSheetModal(for: host) { [weak self, weak space] response in
             guard response == .alertFirstButtonReturn, let self, let space, self.spaces.contains(where: { $0 === space }) else { return }
             for id in space.today { if let tab = self.tabs[id] { self.archiveTab(tab, save: false, reselecting: false) } }
             self.delete(space)
@@ -1101,6 +1106,8 @@ final class Browser {
             currentSpaceID = spaces[0].id
             // Everything now on screen, a split's every pane.
             findVisible = false
+            passwordOffer = nil
+            fillTarget = nil
             closePageViews()
             for id in shownTabs(in: currentSpace) { if let tab = tabs[id] { wake(tab) } }
         }
@@ -1132,7 +1139,8 @@ final class Browser {
         }
         profiles.removeAll { $0.id == profile.id }
         library.forget(profile: profile.id)
-        try? FileManager.default.removeItem(at: Store.historyURL(profile.id))
+        // After any save of it still on its way, or that save would bring it back.
+        Store.remove(Store.historyURL(profile.id))
         library.pendingRemovals.insert(profile.id)
         scheduleSave()
         // WebKit removes a store only once no page uses it; its last pages
@@ -1174,7 +1182,7 @@ final class Browser {
     /// ones brought over from another browser; a few sites at a time.
     func prefetchIcons() {
         guard !isPrivate else { return }
-        let hosts = Set(tabs.values.filter { $0.favicon == nil && ($0.isPinned) }.compactMap { ($0.url ?? $0.pinnedURL)?.host() })
+        let hosts = Set(tabs.values.filter { $0.favicon == nil && ($0.isPinned) }.compactMap { ($0.url ?? $0.pinnedURL)?.host()?.lowercased() })
         guard !hosts.isEmpty else { return }
         Task { [weak self] in
             var pending = Array(hosts)
@@ -1185,7 +1193,7 @@ final class Browser {
                     for host in batch { group.addTask { @MainActor in (host, await Favicons.prefetch(host: host)) } }
                     for await (host, image) in group {
                         guard let image, let self else { continue }
-                        for tab in self.tabs.values where tab.favicon == nil && (tab.url ?? tab.pinnedURL)?.host() == host {
+                        for tab in self.tabs.values where tab.favicon == nil && (tab.url ?? tab.pinnedURL)?.host()?.lowercased() == host {
                             tab.favicon = image
                         }
                     }
@@ -1206,7 +1214,7 @@ final class Browser {
         Task { [weak self, weak tab] in
             let answer = await FloatingVideo.run(FloatingVideo.pick(byHand: true), in: webView)
             guard let self, let tab, tab.webView === webView, let picture = FloatingVideo.Picture(answer) else {
-                if answer.hasPrefix("[") { _ = await FloatingVideo.run(FloatingVideo.release, in: webView) }
+                if answer != "none" { _ = await FloatingVideo.run(FloatingVideo.release, in: webView) }
                 return
             }
             FloatWindow.shared.float(tab, page: webView, picture: picture, near: self.window)
@@ -1300,7 +1308,7 @@ final class Browser {
                 let answer = await FloatingVideo.run(FloatingVideo.pick(byHand: false, audible: webView.isPlayingAudio), in: webView)
                 guard let picture = FloatingVideo.Picture(answer), tab.webView === webView else {
                     // Picked, but nothing to show (see FloatingVideo.release).
-                    if answer.hasPrefix("[") { _ = await FloatingVideo.run(FloatingVideo.release, in: webView) }
+                    if answer != "none" { _ = await FloatingVideo.run(FloatingVideo.release, in: webView) }
                     continue
                 }
                 if tab.floatGeneration == generation {
@@ -1357,7 +1365,7 @@ final class Browser {
         for tab in everyWindowsPages where Self.siteKey(tab.url) == key {
             guard let webView = tab.webView else { continue }
             Blocker.shared.tune(webView.configuration.userContentController, on: blocksAds(on: tab.url))
-            webView.reload()
+            Self.reload(webView, of: tab)
         }
     }
 
@@ -1394,7 +1402,7 @@ final class Browser {
         }
         if answers.contains(false) { return .deny }
         if answers.allSatisfy({ $0 == true }) { return .grant }
-        guard isShowing(tab), !askingForCapture, let window = webView.window else { return .deny }
+        guard isShowing(tab), !askingForCapture, let window = TabController.windowToAsk(over: webView) else { return .deny }
         if selectedTab !== tab, tabs[tab.id] === tab { select(tab) }
 
         askingForCapture = true
@@ -1432,7 +1440,7 @@ final class Browser {
         updateSite(key) { $0.location = value }
         guard value == false else { return }
         for tab in everyWindowsPages where Self.siteKey(tab.url) == key {
-            tab.webView?.reload()
+            if let webView = tab.webView { Self.reload(webView, of: tab) }
         }
     }
 
@@ -1441,7 +1449,7 @@ final class Browser {
     func askForLocation(host: String, tab: BrowserTab, in webView: WKWebView) async -> WKPermissionDecision {
         guard let key = Self.siteKey(URL(string: "https://" + host)) else { return .deny }
         if let remembered = sites[key]?.location, !isPrivate { return remembered ? .grant : .deny }
-        guard isShowing(tab), !askingForCapture, let window = webView.window else { return .deny }
+        guard isShowing(tab), !askingForCapture, let window = TabController.windowToAsk(over: webView) else { return .deny }
         if selectedTab !== tab, tabs[tab.id] === tab { select(tab) }
         askingForCapture = true
         defer { askingForCapture = false }
@@ -1471,7 +1479,7 @@ final class Browser {
         }
         await store.removeData(ofTypes: types, for: matching)
         // The page the panel was for: a peek's, while one is open.
-        pageTab?.webView?.reload()
+        if let tab = pageTab, let webView = tab.webView { Self.reload(webView, of: tab) }
     }
 
     // MARK: - The page in front

@@ -15,11 +15,10 @@ nonisolated enum ImportIcons {
         var best: [String: Pick] = [:]
         for profile in source.profiles {
             let original = source.folder.appendingPathComponent("\(profile)/Favicons")
-            let copy = FileManager.default.temporaryDirectory.appendingPathComponent("hop-icons-\(UUID().uuidString).sqlite")
-            guard (try? FileManager.default.copyItem(at: original, to: copy)) != nil else { continue }
-            defer { try? FileManager.default.removeItem(at: copy) }
+            guard let copy = Import.copyOfDatabase(original, named: "hop-icons") else { continue }
+            defer { Import.removeCopy(copy) }
             var db: OpaquePointer?
-            guard sqlite3_open_v2(copy.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let db else { sqlite3_close(db); continue }
+            guard sqlite3_open_v2(copy.path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let db else { sqlite3_close(db); continue }
             defer { sqlite3_close(db) }
             for (host, pick) in picks(in: db, hosts: hosts) where best[host].map({ pick.beats($0) }) ?? true {
                 best[host] = pick

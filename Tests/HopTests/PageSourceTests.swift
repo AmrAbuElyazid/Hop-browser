@@ -29,7 +29,7 @@ extension AllTests {
 
         @MainActor @Test func wrappingChangesInPlace() async throws {
             // The source's view runs no page scripts, but Hop's own still run there.
-            let configuration = WKWebViewConfiguration()
+            let configuration = WKWebViewConfiguration.forTests
             configuration.defaultWebpagePreferences.allowsContentJavaScript = false
             let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 400, height: 300), configuration: configuration)
             let page = SourcePage(tabID: UUID(), url: nil, text: "<p>one</p>", truncated: false, live: false)

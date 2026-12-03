@@ -65,6 +65,9 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     private func titleChanged(_ title: String) {
+        // The card for a page that couldn't open isn't the page's title: the
+        // tab keeps its own, and history its page's.
+        if (webView as? PageView)?.failedURL != nil { return }
         // A PDF has no title of its own: its file name, as in Safari.
         let title = title.isEmpty ? tab?.pdfName ?? "" : title
         guard let tab, tab.title != title else { return }
@@ -131,9 +134,17 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
 
         // A link to another app. Only the page itself may ask, never a frame inside it.
         if action.targetFrame?.isMainFrame ?? true {
-            ExternalLinks.offer(url, from: webView, clicked: clicked)
+            ExternalLinks.offer(url, from: webView, clicked: clicked && Self.madeByYou(action))
         }
         return .cancel
+    }
+
+    /// Whether a link was followed because of something you did, not a
+    /// page's script clicking it. WebKit says so only outside its public
+    /// interface; asked for before use, and taken as no without it.
+    private static func madeByYou(_ action: WKNavigationAction) -> Bool {
+        guard action.responds(to: NSSelectorFromString("_isUserInitiated")) else { return false }
+        return (action.value(forKey: "_isUserInitiated") as? Bool) ?? false
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
@@ -185,9 +196,11 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         dialogsShown = 0
         dialogsStopped = false
-        // The card for a page that couldn't open, or a page again.
+        // The card for a page that couldn't open (its address is the failed
+        // one), or a page again: one that came first takes over.
         if let page = webView as? PageView {
-            if page.showingError { page.showingError = false } else { page.failedURL = nil }
+            if !(page.showingError && page.failedURL != nil && webView.url == page.failedURL) { page.failedURL = nil }
+            page.showingError = false
         }
         let suggested = webView.url.map(Self.withoutFragment).flatMap { responseNames[$0] }
         let pdf = PDFPages.isShowingPDF(webView) ? PDFPages.fileName(suggested, url: webView.url) : nil
@@ -220,6 +233,8 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         // The card for a page that couldn't open isn't a visit.
         if (webView as? PageView)?.failedURL != nil { return }
+        // A page that loads: its process isn't one that keeps crashing.
+        crashes = []
         if let tab, tab.pdfName != nil {
             tab.pdfLoaded = true
             browser?.attachPDFViewerIfNeeded(to: tab, in: webView)
@@ -247,7 +262,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         if crashes.count > 2 {
             PageError.show(.crashed, for: webView.url ?? tab.url, in: webView)
         } else {
-            webView.reload()
+            Browser.reload(webView, of: tab)
         }
     }
 
@@ -269,8 +284,10 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
                           decisionHandler: @escaping (WKPermissionDecision) -> Void) {
         // The page's own site: never a frame from another one.
         let page = webView.url
+        let defaultPort = page?.scheme?.lowercased() == "https" ? 443 : 80
         guard let tab, let browser, origin.host.lowercased() == (page?.host()?.lowercased() ?? ""),
-              origin.protocol.lowercased() == (page?.scheme?.lowercased() ?? "") else {
+              origin.protocol.lowercased() == (page?.scheme?.lowercased() ?? ""),
+              (origin.port == 0 ? defaultPort : origin.port) == (page?.port ?? defaultPort) else {
             return decisionHandler(.deny)
         }
         Task { decisionHandler(await browser.askForLocation(host: origin.host, tab: tab, in: webView)) }
@@ -371,6 +388,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
         field.stringValue = defaultText ?? ""
         alert.accessoryView = field
+        alert.window.initialFirstResponder = field
         alert.addButton(withTitle: "OK")
         alert.addButton(withTitle: "Cancel")
         return await present(alert, over: webView) == .alertFirstButtonReturn ? field.stringValue : nil
@@ -383,7 +401,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         panel.canChooseDirectories = parameters.allowsDirectories
         panel.allowsMultipleSelection = parameters.allowsMultipleSelection
         // Only for a page you're looking at: one in the background can't stop the app.
-        guard let window = webView.window, !(window is FloatPanel), window.attachedSheet == nil else { return nil }
+        guard let window = Self.windowToAsk(over: webView) else { return nil }
         return await panel.beginSheetModal(for: window) == .OK ? panel.urls : nil
     }
 
@@ -395,12 +413,21 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         return alert
     }
 
-    /// A page's dialog, over its window. Never from a page out of sight (a
-    /// tab in the background can't stop the app; it gets no answer, as if
-    /// dismissed), nor once you've stopped its dialogs: from the second one
-    /// in a row, the dialog offers to.
+    /// The window a page may ask something over: only one you can see it in
+    /// (not a tab in the background, nor one kept out of sight in the window
+    /// while its inspector is open or its video may float, nor a minimized
+    /// window), with nothing else asking. Otherwise its question gets no
+    /// answer, as if dismissed, and can't stop the app.
+    static func windowToAsk(over webView: WKWebView) -> NSWindow? {
+        guard let window = webView.window, !(window is FloatPanel), window.isVisible, !window.isMiniaturized,
+              window.attachedSheet == nil, !webView.isHiddenOrHasHiddenAncestor else { return nil }
+        return window
+    }
+
+    /// A page's dialog, over its window (see windowToAsk). None once you've
+    /// stopped its dialogs: from the second one in a row, the dialog offers to.
     private func present(_ alert: NSAlert, over webView: WKWebView) async -> NSApplication.ModalResponse? {
-        guard !dialogsStopped, let window = webView.window, !(window is FloatPanel), window.attachedSheet == nil else { return nil }
+        guard !dialogsStopped, let window = Self.windowToAsk(over: webView) else { return nil }
         if dialogsShown > 0, Date.now.timeIntervalSince(lastDialog) < 10 {
             alert.showsSuppressionButton = true
             alert.suppressionButton?.title = "Don’t let this page show more dialogs"
@@ -419,15 +446,22 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     @objc(_webView:runBeforeUnloadConfirmPanelWithMessage:initiatedByFrame:completionHandler:)
     func askBeforeLeaving(_ webView: WKWebView, message: String, frame: WKFrameInfo,
                           completionHandler: @escaping (Bool) -> Void) {
-        guard !dialogsStopped, let window = webView.window, !(window is FloatPanel), window.attachedSheet == nil else {
-            return completionHandler(true)
-        }
+        guard !dialogsStopped, let window = Self.windowToAsk(over: webView) else { return completionHandler(true) }
         let alert = NSAlert()
         alert.messageText = "Leave this page?"
         alert.informativeText = "Changes you made may not be saved."
         alert.addButton(withTitle: "Leave")
-        alert.addButton(withTitle: "Stay")
-        alert.beginSheetModal(for: window) { completionHandler($0 == .alertFirstButtonReturn) }
+        alert.addButton(withTitle: "Stay").keyEquivalent = "\u{1b}"
+        alert.beginSheetModal(for: window) { [weak webView] response in
+            let leave = response == .alertFirstButtonReturn
+            completionHandler(leave)
+            // Staying: WebKit keeps a load Hop started (an address typed,
+            // Reload, Back) as if still under way, and the tab shows its
+            // address. Saying where the page is puts that right.
+            if !leave {
+                webView?.evaluateJavaScript("history.replaceState(history.state, '', location.href)", in: nil, in: .defaultClient) { _ in }
+            }
+        }
     }
 
     // MARK: - Signing in to a site (HTTP authentication)
@@ -440,8 +474,11 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         let space = challenge.protectionSpace
         let methods = [NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest, NSURLAuthenticationMethodNTLM]
         guard methods.contains(space.authenticationMethod) else { return (.performDefaultHandling, nil) }
-        guard challenge.previousFailureCount < 3, let window = webView.window, !(window is FloatPanel),
-              window.attachedSheet == nil else { return (.cancelAuthenticationChallenge, nil) }
+        // Only for the page's own site: an image or frame from elsewhere
+        // can't ask for a name and password in its name.
+        guard challenge.previousFailureCount < 3, !space.isProxy(),
+              space.host.lowercased() == (webView.url?.host()?.lowercased() ?? tab?.url?.host()?.lowercased() ?? ""),
+              let window = Self.windowToAsk(over: webView) else { return (.cancelAuthenticationChallenge, nil) }
         let alert = NSAlert()
         alert.messageText = "Sign in to \(space.host)"
         alert.informativeText = challenge.previousFailureCount > 0
@@ -493,16 +530,16 @@ enum ExternalLinks {
     /// page's own kinds of address.
     static let refused: Set<String> = ["", "file", "javascript", "data", "blob", "about", "http", "https"]
 
+    /// `clicked`: a click you made (not a page's script clicking for you).
     static func offer(_ url: URL, from webView: WKWebView, clicked: Bool) {
         let scheme = url.scheme?.lowercased() ?? ""
-        guard !refused.contains(scheme) else { return }
+        // Only for a page you're looking at, one question at a time.
+        guard !refused.contains(scheme), let window = TabController.windowToAsk(over: webView) else { return }
         if clicked, scheme == "mailto" || scheme == "tel" {
             NSWorkspace.shared.open(url)
             return
         }
-        // Only for a page you're looking at, one question at a time.
-        guard let window = webView.window, !(window is FloatPanel), window.attachedSheet == nil,
-              let app = NSWorkspace.shared.urlForApplication(toOpen: url) else { return }
+        guard let app = NSWorkspace.shared.urlForApplication(toOpen: url) else { return }
         let name = FileManager.default.displayName(atPath: app.path)
         let alert = NSAlert()
         alert.messageText = "Open \(name)?"

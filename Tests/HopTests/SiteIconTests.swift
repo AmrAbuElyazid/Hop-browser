@@ -18,7 +18,7 @@ extension AllTests {
         }
 
         private func page(_ html: String, base: String) async -> (WKWebView, LoadWaiter) {
-            let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+            let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 600), configuration: .forTests)
             let waiter = LoadWaiter()
             webView.navigationDelegate = waiter
             await withCheckedContinuation { continuation in

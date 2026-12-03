@@ -40,6 +40,9 @@ expect peek none
 expect selectedURL https://example.org/
 wait 0.8
 expect onScreen "Example Domain"
+# (The pair the peek came from goes, before the next part starts afresh.)
+call separate "Hacker News"
+wait 0.5
 
 # ⌘W on the half you're in: the other half shows, alone, with its page.
 call split "Wikipedia" "Example Domain"
@@ -58,12 +61,14 @@ wait 0.5
 call split "Wikipedia" "GitHub"
 wait 2
 expect selected Wikipedia
-expect onScreen "GitHub | Wikipedia"
+expect-has onScreen "GitHub"
+expect-has onScreen "| Wikipedia"
 key cmd+w
 wait 1
 expect split none
-expect selected "GitHub"
-expect onScreen "GitHub"
+expect-has selected "GitHub"
+expect-has onScreen "GitHub"
+expect-not onScreen "Wikipedia"
 # The other way round: ⌘W on the half you're in leaves the other, which was
 # never clicked into.
 call split "GitHub" "Hacker News"

@@ -17,7 +17,7 @@ extension AllTests {
         }
 
         private func page(_ html: String, base: String = "https://example.test/") async -> (WKWebView, LoadWaiter) {
-            let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 1000, height: 800))
+            let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 1000, height: 800), configuration: .forTests)
             let waiter = LoadWaiter()
             webView.navigationDelegate = waiter
             await withCheckedContinuation { continuation in
@@ -151,7 +151,7 @@ extension AllTests {
 
         /// The page's own picture in picture calls, as its world sees them.
         @Test func pagesAskingGetHopsWindow() async throws {
-            let configuration = WKWebViewConfiguration()
+            let configuration = WKWebViewConfiguration.forTests
             FloatingVideo.scripts.forEach(configuration.userContentController.addUserScript)
             let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 600), configuration: configuration)
             let waiter = LoadWaiter()

@@ -90,6 +90,11 @@ enum Store {
         }
     }
 
+    /// Deletes a saved file, after any save of it still on its way.
+    static func remove(_ url: URL) {
+        saving.async { try? FileManager.default.removeItem(at: url) }
+    }
+
     /// Files that couldn't be read or set aside: never written over.
     private static var kept: Set<URL> = []
 

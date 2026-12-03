@@ -384,6 +384,26 @@ nonisolated enum Import {
         return seconds > 1_500_000_000 ? Date(timeIntervalSince1970: seconds) : Date(timeIntervalSinceReferenceDate: seconds)
     }
 
+    // MARK: Databases
+
+    /// A copy of another browser's database to read: that browser keeps its
+    /// own open and locked. Its log goes with it, since while the browser
+    /// runs its latest changes (pages just visited, a password just saved)
+    /// are there and not yet in the file. Opened writable, being Hop's own
+    /// copy, so SQLite can take the log in. `removeCopy` when done.
+    nonisolated static func copyOfDatabase(_ original: URL, named prefix: String) -> URL? {
+        let copy = FileManager.default.temporaryDirectory.appendingPathComponent("\(prefix)-\(UUID().uuidString).sqlite")
+        guard (try? FileManager.default.copyItem(at: original, to: copy)) != nil else { return nil }
+        for suffix in ["-wal", "-shm"] where FileManager.default.fileExists(atPath: original.path + suffix) {
+            try? FileManager.default.copyItem(atPath: original.path + suffix, toPath: copy.path + suffix)
+        }
+        return copy
+    }
+
+    nonisolated static func removeCopy(_ copy: URL) {
+        for suffix in ["", "-wal", "-shm", "-journal"] { try? FileManager.default.removeItem(atPath: copy.path + suffix) }
+    }
+
     // MARK: History
 
     /// A Chromium profile's history: the most recently visited http and
@@ -391,12 +411,11 @@ nonisolated enum Import {
     /// its own open and locked.
     nonisolated static func history(from source: ImportSource, profile: String, limit: Int = 20_000) -> [HistoryEntry] {
         let original = source.folder.appendingPathComponent("\(profile)/History")
-        let copy = FileManager.default.temporaryDirectory.appendingPathComponent("hop-import-\(UUID().uuidString).sqlite")
-        guard (try? FileManager.default.copyItem(at: original, to: copy)) != nil else { return [] }
-        defer { try? FileManager.default.removeItem(at: copy) }
+        guard let copy = copyOfDatabase(original, named: "hop-import") else { return [] }
+        defer { removeCopy(copy) }
 
         var db: OpaquePointer?
-        guard sqlite3_open_v2(copy.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
+        guard sqlite3_open_v2(copy.path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK else {
             sqlite3_close(db)
             return []
         }

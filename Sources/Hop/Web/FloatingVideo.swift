@@ -68,8 +68,12 @@ enum FloatingVideo {
         function hopVideos(root, out) {
           out = out || [];
           var found = root.querySelectorAll('video'), playing = false;
-          for (var i = 0; i < found.length; i++) { out.push(found[i]); playing = playing || !found[i].paused; }
-          // Players' shadow roots too, unless the page already has a video playing.
+          for (var i = 0; i < found.length; i++) {
+            var f = found[i];
+            out.push(f);
+            playing = playing || (!f.paused && !f.ended && !f.muted && f.volume > 0);
+          }
+          // Players' shadow roots too, unless the page already has a video playing with sound.
           if (root === document && playing) return out;
           var all = root.querySelectorAll('*');
           for (var j = 0; j < all.length; j++) { if (all[j].shadowRoot) hopVideos(all[j].shadowRoot, out); }
@@ -262,6 +266,8 @@ enum FloatingVideo {
             const kind = String(event.detail);
             if (kind === 'float') {
               if (navigator.userActivation && !navigator.userActivation.isActive) return;
+              // One floats at a time: the one before isn't marked any more.
+              if (window.__hopFloat && window.__hopFloat !== video) window.__hopFloat.removeAttribute('\(mark)');
               window.__hopFloat = video;
             } else if (kind !== 'exit') {
               return;
