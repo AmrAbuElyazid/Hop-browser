@@ -646,6 +646,35 @@ extension AllTests {
             #expect(browser.selectedTab?.url?.host() == "e.example")
         }
 
+        /// ⌘T finds favorites and pinned tabs, asleep ones too, by their own
+        /// page as well as where they are now, ahead of the engine's suggestions.
+        @Test func commandBarFindsFavoritesAndPinnedTabs() {
+            let browser = Scratch.browser()
+            let favorite = browser.newTab(URL(string: "https://github.com/")!)
+            browser.addToFavorites(favorite)
+            let pinned = browser.newTab(URL(string: "https://linear.app/")!)
+            browser.togglePin(pinned)
+            _ = browser.newTab(URL(string: "https://example.com/")!)
+            browser.sleep(favorite)
+            browser.sleep(pinned)
+            // The pinned tab has wandered to another page since.
+            pinned.url = URL(string: "https://elsewhere.example/issue/1")!
+
+            let model = CommandBarModel(typed: "git")
+            model.suggestions = ["github", "git commands"]
+            model.suggestionsFor = "git"
+            let items = CommandSearch.items(for: model, in: browser)
+            #expect(items.first?.id == "search")
+            let tabAt = items.firstIndex { $0.id == "t-" + favorite.id.uuidString }
+            let suggestionAt = items.firstIndex { if case .suggestion = $0.kind { true } else { false } }
+            #expect(tabAt == 1)
+            #expect(suggestionAt.map { $0 > (tabAt ?? .max) } ?? false)
+            #expect(items[1].subtitle.hasPrefix("Favorite"))
+
+            let linear = CommandSearch.items(for: CommandBarModel(typed: "linear"), in: browser)
+            #expect(linear.contains { $0.id == "t-" + pinned.id.uuidString && $0.subtitle.hasPrefix("Pinned") })
+        }
+
         @Test func commandsNamedInFullComeFirst() {
             let browser = Scratch.browser()
             _ = browser.newTab(URL(string: "https://example.com/")!)

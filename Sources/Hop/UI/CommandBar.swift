@@ -134,6 +134,24 @@ enum CommandSearch {
             items.append(CommandItem(id: "search", kind: .search(url), title: text,
                                      subtitle: "Search \(engine.name)", symbol: "magnifyingglass"))
         }
+        // Your tabs, favorites and pinned tabs that match, asleep or not.
+        // Those with what you typed in their name or address come straight
+        // after the search: what you have beats what the engine suggests.
+        // Looser matches (the letters scattered) come after the suggestions.
+        // A favorite or pinned tab also matches by its own page, wherever it
+        // has wandered since.
+        let matchingTabs = browser.tabs.values.compactMap { tab -> (BrowserTab, Double)? in
+            if isSplit && (onScreen.contains(tab.id) || tab.spaceID != space.id) { return nil }
+            let score = max(Fuzzy.score(text, tab.displayTitle), Fuzzy.score(text, tab.url.map { URLInput.display($0) } ?? ""),
+                            Fuzzy.score(text, tab.pinnedURL.map { URLInput.display($0) } ?? ""))
+            return score > 0 ? (tab, score) : nil
+        }.sorted { a, b in
+            if a.1 != b.1 { return a.1 > b.1 }
+            if a.0.isPinned != b.0.isPinned { return a.0.isPinned }
+            return a.0.lastActive > b.0.lastActive
+        }.prefix(5)
+        items += matchingTabs.filter { $0.1 >= Fuzzy.substring }.map { tabItem($0.0, in: browser) }
+
         items += commands.filter { !named.contains($0) }.map(item)
         items += spaceMoves.filter { !$0.named }.map(\.item)
 
@@ -151,12 +169,8 @@ enum CommandSearch {
             }
         }
 
-        let matchingTabs = browser.tabs.values.compactMap { tab -> (BrowserTab, Double)? in
-            if isSplit && (onScreen.contains(tab.id) || tab.spaceID != space.id) { return nil }
-            let score = max(Fuzzy.score(text, tab.displayTitle), Fuzzy.score(text, tab.url.map { URLInput.display($0) } ?? ""))
-            return score > 0 ? (tab, score) : nil
-        }
-        items += matchingTabs.sorted { $0.1 > $1.1 }.prefix(4).map { tabItem($0.0, in: browser) }
+
+        items += matchingTabs.filter { $0.1 < Fuzzy.substring }.map { tabItem($0.0, in: browser) }
 
         var shown = Set(browser.tabs.values.compactMap { $0.url.flatMap(HistoryStore.key) })
         if let goURL, let key = HistoryStore.key(goURL) { shown.insert(key) }
@@ -184,9 +198,13 @@ enum CommandSearch {
 
     static func tabItem(_ tab: BrowserTab, in browser: Browser) -> CommandItem {
         let elsewhere = tab.spaceID == browser.currentSpaceID ? "" : (browser.space(tab.spaceID)?.name ?? "") + " · "
+        // Which of yours it is: a favorite, a pinned tab, or one of Today's.
+        let kind = browser.isFavorite(tab) ? "Favorite · " : tab.isPinned ? "Pinned · " : ""
+        let url = tab.url ?? tab.pinnedURL
         return CommandItem(id: "t-" + tab.id.uuidString, kind: .tab(tab), title: tab.displayTitle,
-                           subtitle: elsewhere + (tab.url.map { URLInput.display($0) } ?? ""),
-                           symbol: "square.on.square", icon: tab.favicon)
+                           subtitle: kind + elsewhere + (url.map { URLInput.display($0) } ?? ""),
+                           symbol: browser.isFavorite(tab) ? "star" : tab.isPinned ? "pin" : "square.on.square",
+                           icon: tab.favicon)
     }
 
     private static func matchingSpaceMoves(_ text: String, in browser: Browser) -> [(item: CommandItem, named: Bool)] {

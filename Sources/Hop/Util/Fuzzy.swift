@@ -1,6 +1,9 @@
 import Foundation
 
 nonisolated enum Fuzzy {
+    /// The least a match scores when `query` is in `text` as typed, letters together.
+    static let substring = 10.0
+
     /// How well `query` matches `text`: 0 for not at all, higher is better.
     /// A substring beats scattered letters; the start of a word beats the middle.
     static func score(_ query: String, _ text: String) -> Double {
@@ -23,7 +26,7 @@ nonisolated enum Fuzzy {
             }
         }
         if let at = found {
-            var score = 10.0
+            var score = substring
             if at == 0 {
                 score += 6
             } else if !isWordByte(t[at - 1]) {

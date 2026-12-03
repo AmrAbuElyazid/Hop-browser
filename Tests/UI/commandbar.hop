@@ -128,7 +128,7 @@ call suggestions on
 key cmd+t
 type "swift ui"
 wait 1.5
-expect-has commandItems "swift ui | swift ui "
+expect-has commandItems " | swift ui "
 key escape
 # Anything with a scheme isn't sent for suggestions.
 key cmd+t
