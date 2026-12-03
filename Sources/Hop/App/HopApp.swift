@@ -7,6 +7,7 @@ struct HopApp: App {
 
     init() {
         #if DEBUG
+        TestScreen.keepWindowsHere()
         DebugSnapshot.scheduleIfAsked()
         DebugDriver.runIfAsked()
         #endif

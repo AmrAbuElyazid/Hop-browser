@@ -471,6 +471,7 @@ enum DebugDriver {
         case "display":
             // display add NAME W H [SCALE] | display remove NAME: a monitor
             // plugged in (W×H points, SCALE 2 for Retina) or unplugged.
+            TestScreen.holding = false
             switch try arg(0) {
             case "add":
                 guard let w = Int(try arg(2)), let h = Int(try arg(3)) else { throw Failure("display add NAME W H [SCALE]") }
@@ -485,6 +486,7 @@ enum DebugDriver {
             // monitor, filling it (as the green button or tiling's Fill), at
             // the default size in its middle, or at a size.
             guard let window, let screen = DebugDisplays.screen(named: try arg(0)) else { throw Failure("no window or no such display") }
+            TestScreen.holding = false
             let area = screen.visibleFrame
             var frame: NSRect
             switch args.count > 1 ? args[1] : "center" {
