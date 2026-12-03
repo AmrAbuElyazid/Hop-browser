@@ -136,6 +136,24 @@ WebKit's own page menu already has Back, Forward, Reload and Inspect Element. St
 - [x] Drag a tab onto the favorites (the icon grid, which the user calls bookmarks) to add it there; today only right-click › Add to Favorites does
 - [x] ⌘T: what you type also offers favorites and pinned tabs, not only open tabs. They're tabs in Hop's model and the matcher already goes over every tab, so first find what misses: it matches a tab's current address, not its pinned one; only 4 tab matches show; a private window has none of them
 
+### Whole-app review, overnight 2026-12-03 → 04 (Fable 5.2 and Gemini 4 Neon, three rounds)
+- [x] Round 1 (72 findings), round 2 (34), round 3 (both approved): fixes in da46a14, 5083037, 6005289 and the scripts in 6714e15. Pages that fail show a card; dialogs from pages out of sight can't stop the app; leave-page question; HTTP sign-in; crash handling; saves off the main thread and only on change; unreadable files never overwritten; drafts keep tabs awake; Delete Space asks; imports read WAL logs; ⌃⇧- separates one pane; split.hop and window.hop pass whole
+- Follow-ups (minor, deferred from review):
+  - [ ] Ask per site before a download starts with no click, and cap repeats (F3)
+  - [ ] Closing a tab doesn't ask "Leave this page?" (it uses `_close`; `_tryClose` would) (F11); ⌘W can't close a tab whose page has a sheet up (F2)
+  - [ ] A lock file so a debug build opened on the real data and the daily Hop can't both save (F6)
+  - [ ] Unit tests still load real sites (example.com, github.com…) (F7)
+  - [ ] Move Over's reads, Keychain saves and Dia's AppleScript still on the main thread (F16, G38); cookie database copied per query (G36)
+  - [ ] View Source tokenizing, PDF thumbnails and history reindex on the main thread (F28, G35)
+  - [ ] Sidebar rows lack VoiceOver button traits (F30)
+  - [ ] A popup opened from a peek tears its opener down inside WebKit's callback (F31, unconfirmed)
+  - [ ] Little Hop has no translation consent sheet of its own (G27); a second Translate before the first starts strands the first (G60)
+  - [ ] Passkey sheets aren't cancelled when their tab closes (G29; passkeys are off until Apple's entitlement)
+  - [ ] Drafts in iframes aren't noticed (G47); one pane of a background split can sleep while its partner has a draft (G46)
+  - [ ] Translate and Cast sheets can attach to the floating video window (G66, F49); a peek's password bar can stay after the peek closes (G68)
+  - [ ] pdf.hop line 18 fails about half the time (before this work too): selecting a PDF opened behind can leave the window as first responder, so keys don't scroll until a click (F46; WebHost.focus makes one async try)
+  - [ ] Two PageView tests still use a default WKWebViewConfiguration (G69)
+
 ### Later
 - WebKit extensions (`WKWebExtension`), only if a needed extension can't be built in
 
