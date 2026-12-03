@@ -89,6 +89,9 @@ final class TabDragSession {
     /// Carried out of a peeking sidebar: it slides away but stays, so the
     /// drag that started in it goes on.
     var peekSlidOut = false
+    /// A tab from the list over the favorites: the place it would take
+    /// among them, held open there.
+    var favoriteDrop: Int?
     /// Counts drags called off (Escape): whoever is dragging puts it back.
     private(set) var cancels = 0
 
@@ -97,6 +100,11 @@ final class TabDragSession {
     @ObservationIgnored var panes: [PaneFrame] = []
     @ObservationIgnored var sidebarFrame: CGRect = .zero
     @ObservationIgnored var spaceDots: [UUID: CGRect] = [:]
+    /// The favorites' grid while it shows (see FavoritesGrid), else nil.
+    @ObservationIgnored var favoriteSlots: FavoriteSlots?
+    /// The top of the sidebar's list, where the favorites would start if
+    /// there were any.
+    @ObservationIgnored var listTop: CGFloat = 0
 
     #if DEBUG
     /// The last session dragged in, else the first window's.
@@ -112,6 +120,7 @@ final class TabDragSession {
     func begin(_ source: Source, at point: CGPoint) {
         self.source = source
         location = point
+        favoriteDrop = nil
         preview = nil
         target = nil
         spaceTarget = nil
@@ -138,6 +147,23 @@ final class TabDragSession {
             .key
         if spaceTarget != hit { spaceTarget = hit }
         return hit
+    }
+
+    /// A tab from the list over the favorites (or over the top of the
+    /// sidebar, while there are none): the place it would take, which the
+    /// grid holds open.
+    func aimAtFavorites(with tab: BrowserTab?, in browser: Browser) {
+        var drop: Int?
+        if let tab, !peekSlidOut, browser.canBeFavorite(tab) {
+            if let slots = favoriteSlots {
+                if slots.zone.contains(location) { drop = slots.index(at: location) }
+            } else if sidebarFrame.width > 0 {
+                // None yet: the space above the list, the address bar's, opens a place.
+                let zone = CGRect(x: sidebarFrame.minX, y: listTop - 46, width: sidebarFrame.width, height: 50)
+                if zone.contains(location) { drop = 0 }
+            }
+        }
+        if favoriteDrop != drop { withAnimation(.snappy(duration: 0.2)) { favoriteDrop = drop } }
     }
 
     /// Over the pages, where a carried tab would land, shown as a preview.
@@ -180,6 +206,7 @@ final class TabDragSession {
 
     func end() {
         source = nil
+        favoriteDrop = nil
         preview = nil
         target = nil
         spaceTarget = nil
@@ -442,8 +469,10 @@ struct DragGhostLayer: View {
                     .transition(.opacity)
             }
         case .tab, .favorite, .folder, .split:
-            let chip = (source.tabID != nil && session.isOverContent) || (source.tabID != nil && targetSpace != nil)
-            morphing(source, chip: chip, detail: targetSpace.map { "Move to \($0.name)" }, point: point, origin: origin)
+            let favoring = session.favoriteDrop != nil
+            let chip = source.tabID != nil && (session.isOverContent || targetSpace != nil || favoring)
+            morphing(source, chip: chip, detail: favoring ? "Add to Favorites" : targetSpace.map { "Move to \($0.name)" },
+                     point: point, origin: origin)
         }
     }
 
@@ -553,5 +582,36 @@ struct DragChip: View {
         .glassEffect(.regular, in: .capsule)
         .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
         .testLabel("drag-chip")
+    }
+}
+
+/// Where the favorites' tiles sit in the window, to tell which place a
+/// tab carried over them would take.
+struct FavoriteSlots: Equatable {
+    /// The grid's tiles' area, in window coordinates (scrolled with it).
+    var frame: CGRect
+    /// The part of it on screen.
+    var visible: CGRect
+    var columns: Int
+    var tileHeight: CGFloat
+    /// Favorites there are, not counting a place held open.
+    var count: Int
+
+    /// Where a tab counts as over the favorites: the grid, a little around
+    /// it, and, while it holds only a place opened for the first one, the
+    /// address bar above it too (where that place was opened from).
+    var zone: CGRect {
+        var zone = visible.insetBy(dx: -4, dy: -6)
+        if count == 0 { zone = zone.union(zone.offsetBy(dx: 0, dy: -44)) }
+        return zone
+    }
+
+    /// The place under a point: its tile's, counting across then down.
+    func index(at point: CGPoint) -> Int {
+        let spacing = FavoritesGrid.spacing
+        let tileWidth = max(1, (frame.width - spacing * CGFloat(columns - 1)) / CGFloat(columns))
+        let column = min(max(0, Int((point.x - frame.minX + spacing / 2) / (tileWidth + spacing))), columns - 1)
+        let row = max(0, Int((point.y - frame.minY + spacing / 2) / (tileHeight + spacing)))
+        return min(row * columns + column, count)
     }
 }

@@ -1,0 +1,26 @@
+# Tabs dragged from the list onto the favorites become favorites, in the
+# place they're dropped.
+activate
+expect favorites ""
+# None yet: the top of the sidebar (the address bar) opens a place for the first.
+drag "tab:Hacker News" address 0.5
+waitfor favorites "Hacker News" 2
+expect-not today "Hacker News"
+# Onto a favorite: before it.
+drag "tab:Wikipedia" "fav:Hacker News" 0.5
+waitfor favorites "Wikipedia | Hacker News" 2
+# Past the last one: after it.
+drag "tab:Example Domain" "fav:Hacker News" 0.5 60
+waitfor favorites "Wikipedia | Hacker News | Example Domain" 2
+expect today ""
+# A pinned tab too.
+drag "tab:GitHub" "fav:Wikipedia" 0.5
+waitfor favorites "GitHub | Wikipedia | Hacker News | Example Domain" 2
+expect-not pinned "GitHub"
+# Carried over them and on, it lands where it's let go instead.
+press "tab:Swift.org"
+moveto "fav:Wikipedia"
+moveto "tab:WebKit Documentation"
+release
+expect favorites "GitHub | Wikipedia | Hacker News | Example Domain"
+expect-has pinned "Swift.org"

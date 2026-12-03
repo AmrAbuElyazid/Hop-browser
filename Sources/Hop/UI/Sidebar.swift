@@ -249,7 +249,10 @@ struct SidebarList: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { contentFrame = $0 }
         }
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { visibleFrame = $0 }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+            visibleFrame = $0
+            session.listTop = $0.minY
+        }
         .background(WindowEventWatch(kinds: [.otherMouseUp]) { event, window in middleClicked(event, in: window) })
         .scrollPosition($scroll)
         .scrollIndicators(.never)
@@ -428,6 +431,17 @@ struct SidebarList: View {
         }
         session.location = current.location
         session.followPeek(in: browser)
+        let carriesTab = !current.isFolder && current.splitID == nil
+        // Over the favorites, a tab takes a place among them.
+        session.aimAtFavorites(with: carriesTab ? browser.tabs[current.id] : nil, in: browser)
+        if session.favoriteDrop != nil {
+            session.target = nil
+            if session.preview != nil { session.preview = nil }
+            drag?.placement = nil
+            springLoad?.cancel()
+            showGhost()
+            return
+        }
         if session.aimAtSpaces(excluding: browser.currentSpaceID, allowed: !browser.isPrivate) != nil {
             session.target = nil
             if session.preview != nil { session.preview = nil }
@@ -436,7 +450,6 @@ struct SidebarList: View {
             showGhost()
             return
         }
-        let carriesTab = !current.isFolder && current.splitID == nil
         session.aimAtContent(dragging: carriesTab ? current.id : nil)
         let layout = layout(hiding: current.id)
         let local = localPoint(current.location)
@@ -468,7 +481,7 @@ struct SidebarList: View {
         let ghost = TabDragSession.Ghost.row(leading: visibleFrame.minX + depth * SidebarLayout.indent,
                                              width: width - depth * SidebarLayout.indent, grab: drag.grab)
         if session.ghost != ghost { withAnimation(.snappy(duration: 0.18)) { session.ghost = ghost } }
-        let lands = drag.placement != nil || session.target != nil || session.spaceTarget != nil
+        let lands = drag.placement != nil || session.target != nil || session.spaceTarget != nil || session.favoriteDrop != nil
         if session.willLand != lands { session.willLand = lands }
     }
 
@@ -517,11 +530,14 @@ struct SidebarList: View {
         let done = drag
         let target = session.target
         let spaceTarget = session.spaceTarget
+        let favoriteDrop = session.favoriteDrop
         stopTasks()
         guard let done else { return }
         endSession()
         withAnimation(.snappy(duration: 0.25)) {
-            if let destID = spaceTarget, let dest = browser.space(destID) {
+            if let index = favoriteDrop, done.splitID == nil, !done.isFolder, let tab = browser.tabs[done.id] {
+                browser.addToFavorites(tab, at: index)
+            } else if let destID = spaceTarget, let dest = browser.space(destID) {
                 let item: SpaceMoveItem = if let splitID = done.splitID { .split(splitID) }
                     else if done.isFolder { .folder(done.id) } else { .tab(done.id) }
                 browser.moveToSpace(item, to: dest)

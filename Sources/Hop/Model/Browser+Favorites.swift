@@ -14,14 +14,20 @@ extension Browser {
         space(tab.spaceID)?.favorites.contains(tab.id) ?? false
     }
 
-    /// A pinned or Today tab becomes one of its space's favorites.
-    func addToFavorites(_ tab: BrowserTab) {
-        guard !isPrivate, !isFavorite(tab), let space = space(tab.spaceID), let url = tab.url ?? tab.pinnedURL else { return }
+    /// Whether a tab can become a favorite: one with a page, not one already.
+    func canBeFavorite(_ tab: BrowserTab) -> Bool {
+        !isPrivate && !isFavorite(tab) && space(tab.spaceID) != nil && (tab.url ?? tab.pinnedURL) != nil
+    }
+
+    /// A pinned or Today tab becomes one of its space's favorites: at
+    /// `index` among them (where it was dropped), else last.
+    func addToFavorites(_ tab: BrowserTab, at index: Int? = nil) {
+        guard canBeFavorite(tab), let space = space(tab.spaceID), let url = tab.url ?? tab.pinnedURL else { return }
         withAnimation(.snappy(duration: 0.22)) {
             space.pinned.remove(id: tab.id)
             space.today.removeAll { $0 == tab.id }
             if tab.pinnedURL == nil { tab.pinnedURL = url }
-            space.favorites.append(tab.id)
+            space.favorites.insert(tab.id, at: min(index ?? space.favorites.count, space.favorites.count))
         }
         scheduleSave()
     }

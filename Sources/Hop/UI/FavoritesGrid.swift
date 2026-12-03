@@ -19,31 +19,64 @@ struct FavoritesGrid: View {
     @State private var ignoring = false
     @GestureState private var pressing = false
 
+    /// The grid's tiles' area and the part of it on screen, in the window.
+    @State private var gridFrame: CGRect = .zero
+    @State private var visibleFrame: CGRect = .zero
+
     var body: some View {
         let favorites = browser.currentFavorites
-        if !favorites.isEmpty {
-            let layout = Self.layout(count: favorites.count, width: width)
-            ScrollView(.vertical) { grid(favorites, layout) }
-                .scrollIndicators(.automatic)
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(height: min(height, layout.tallest))
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-                .testLabel("favorites")
-                .onChange(of: pressing) { if !pressing { pressEnded() } }
-                .onChange(of: session.cancels) { cancelled() }
-                .onChange(of: browser.currentSpaceID) { if dragging != nil { cancelled() } }
-                .onDisappear { if dragging != nil { cancelled() } }
+        // A tab from the list held over the favorites: its place opens.
+        let incoming = session.favoriteDrop.flatMap { _ in session.source.flatMap { source -> BrowserTab? in
+            guard case .tab(let id) = source else { return nil }
+            return browser.tabs[id]
+        } }
+        var shown = favorites
+        if let incoming, let index = session.favoriteDrop, !shown.contains(where: { $0 === incoming }) {
+            shown.insert(incoming, at: min(index, shown.count))
+        }
+        let layout = Self.layout(count: shown.count, width: width)
+        return Group {
+            if !shown.isEmpty {
+                ScrollView(.vertical) { grid(shown, layout, incoming: incoming?.id) }
+                    .scrollIndicators(.automatic)
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(height: min(height, layout.tallest))
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { visibleFrame = $0 }
+                    .testLabel("favorites")
+                    .onChange(of: pressing) { if !pressing { pressEnded() } }
+                    .onChange(of: session.cancels) { cancelled() }
+                    .onChange(of: browser.currentSpaceID) { if dragging != nil { cancelled() } }
+                    .onChange(of: SlotsKey(grid: gridFrame, visible: visibleFrame, columns: layout.columns,
+                                           tileHeight: layout.tileHeight, count: favorites.count), initial: true) { _, key in
+                        session.favoriteSlots = FavoriteSlots(frame: key.grid, visible: key.visible, columns: key.columns,
+                                                              tileHeight: key.tileHeight, count: key.count)
+                    }
+                    .onDisappear {
+                        session.favoriteSlots = nil
+                        if dragging != nil { cancelled() }
+                    }
+            }
         }
     }
 
-    private func grid(_ favorites: [BrowserTab], _ layout: Layout) -> some View {
+    private struct SlotsKey: Equatable {
+        var grid: CGRect
+        var visible: CGRect
+        var columns: Int
+        var tileHeight: CGFloat
+        var count: Int
+    }
+
+    private func grid(_ favorites: [BrowserTab], _ layout: Layout, incoming: UUID?) -> some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Self.spacing), count: layout.columns), spacing: Self.spacing) {
             ForEach(favorites) { tab in
-                FavoriteTile(tab: tab, height: layout.tileHeight, hole: dragging == tab.id)
+                FavoriteTile(tab: tab, height: layout.tileHeight, hole: dragging == tab.id || incoming == tab.id)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { tileFrames[tab.id] = $0 }
                     .simultaneousGesture(drag(tab))
             }
         }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { gridFrame = $0 }
         .padding(.horizontal, Self.inset)
         .animation(.snappy(duration: 0.22), value: favorites.map(\.id))
         .animation(.snappy(duration: 0.22), value: layout.columns)
