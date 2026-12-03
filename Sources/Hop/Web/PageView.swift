@@ -14,6 +14,20 @@ final class PageView: WKWebView {
     /// Its tab is in a private window, which offers no "Private Window" of its own.
     var isPrivate = false
 
+    /// Every page's view that exists, for finding any that outlived its tab
+    /// (see `PageLife`).
+    nonisolated(unsafe) static let all = NSHashTable<PageView>.weakObjects()
+
+    override init(frame: CGRect, configuration: WKWebViewConfiguration) {
+        super.init(frame: frame, configuration: configuration)
+        Self.all.add(self)
+    }
+
+    required init?(coder: NSCoder) { fatalError("made in code") }
+
+    /// Its page is closed for good (see `closePage`).
+    var isClosed = false
+
     /// Native PDFKit overlay view mounted directly inside this page view.
     var pdfViewer: PDFViewerContainer? {
         didSet {

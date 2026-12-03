@@ -1,0 +1,63 @@
+# Sound stops with its page: a closed tab, a private window's last tab, the
+# window itself, a peek, a Little Hop window, a tab put to sleep. The
+# fixture plays silence, so it's sound to WebKit and nothing to hear.
+activate
+call open "{web}/audio.html"
+waitfor audioPages "Audio fixture" 5
+key cmd+w
+waitfor audioPages "" 3
+waitfor closedPages "" 3
+expect strayPages ""
+
+# A private window's only tab: its page used to stay, playing, with no tab.
+key cmd+shift+n
+wait 1
+call privateopen "file://{data}/audio.html"
+waitfor audioPages "Audio fixture" 5
+key cmd+w
+waitfor audioPages "" 3
+waitfor closedPages "" 3
+expect strayPages ""
+# The window closing takes everything in it.
+call privateopen "file://{data}/audio.html"
+call privateopen "file://{data}/audio.html"
+waitfor audioPages "Audio fixture | Audio fixture" 5
+call closewindow
+expect windows 1
+waitfor audioPages "" 3
+waitfor closedPages "" 3
+expect strayPages ""
+
+# A peek.
+call open "file://{data}/ads.html"
+waitfor loading false 5
+js "var a = document.createElement('a'); a.href = '{web}/audio.html'; a.id = 'far'; a.textContent = 'A link with sound'; a.style.fontSize = '30px'; document.body.prepend(a);"
+clickjs "#far" shift
+waitfor audioPages "Audio fixture" 5
+key cmd+w
+expect peek none
+waitfor audioPages "" 3
+waitfor closedPages "" 3
+
+# A Little Hop window.
+call openurl "{web}/audio.html"
+waitfor audioPages "Audio fixture" 5
+expect windows 2
+call closewindow
+expect windows 1
+waitfor audioPages "" 3
+waitfor closedPages "" 3
+
+# Put to sleep.
+call open "{web}/audio.html"
+waitfor audioPages "Audio fixture" 5
+call sleep "Audio fixture"
+waitfor audioPages "" 3
+waitfor closedPages "" 3
+expect strayPages ""
+
+# The first window closing keeps its tabs for when it opens again, silent.
+call open "{web}/audio.html"
+waitfor audioPages "Audio fixture" 5
+call closewindow
+waitfor audioPages "" 3

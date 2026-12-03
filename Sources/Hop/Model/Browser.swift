@@ -150,6 +150,8 @@ final class Browser {
     }
     /// Every browser in a window, for the keyboard to find the one in front.
     nonisolated(unsafe) static let windowed = NSHashTable<Browser>.weakObjects()
+    /// Every browser there is, private ones included: whatever holds a page.
+    nonisolated(unsafe) static let all = NSHashTable<Browser>.weakObjects()
     /// Links waiting for the private window opened for them, by its id.
     static var privateLinks: [UUID: URL] = [:]
 
@@ -252,6 +254,23 @@ final class Browser {
         library.remove(self)
     }
 
+    /// Its window is closing. A private or another main window's browser
+    /// lets go of everything (SwiftUI says so too, as the window's view goes,
+    /// but isn't counted on). The first window's pages are kept for when it
+    /// opens again, and fall silent.
+    func windowWillClose() {
+        if isPrivate {
+            closeEverything()
+        } else if library.main !== self {
+            closeWindow()
+        } else {
+            for tab in Array(tabs.values) + [peek].compactMap({ $0 }) {
+                tab.webView?.closeAllMediaPresentations {}
+                tab.webView?.pauseAllMediaPlayback {}
+            }
+        }
+    }
+
     /// Another main window closed. Its unpinned tabs go to the archive,
     /// where they can be found again; at quit they stay for next time.
     func closeWindow() {
@@ -349,6 +368,8 @@ final class Browser {
             validateSplits(in: space)
         }
         library.add(self)
+        Browser.all.add(self)
+        PageLife.start()
         start()
         #if DEBUG
         if isPrivate { Browser.debugPrivate = self } else if library.main === self { Browser.debugShared = self }
@@ -456,8 +477,15 @@ final class Browser {
             (webView as? PageView)?.pdfViewer = nil
             NotificationCenter.default.post(name: WebHost.pageClosed, object: webView)
         }
+        if let webView = tab.webView, let window = webView.window, let responder = window.firstResponder as? NSView,
+           responder === webView || responder.isDescendant(of: webView) {
+            window.makeFirstResponder(nil)
+        }
         tab.webView?.removeFromSuperview()
+        // Closed now, not whenever the last hold on its view goes (see PageLife).
+        tab.webView?.closePage()
         tab.webView = nil
+        PageLife.sweepSoon()
         tab.pdfViewer = nil
         tab.pdfLoadGeneration += 1
         tab.isLoading = false

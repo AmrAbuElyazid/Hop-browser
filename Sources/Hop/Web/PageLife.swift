@@ -1,0 +1,89 @@
+import AppKit
+import WebKit
+
+/// When pages end. A page let go by its tab (closed, asleep, archived, its
+/// window closed) is closed for good, so nothing it was playing goes on.
+///
+/// Letting go of a page's view used to be all: WebKit closes a page when its
+/// view goes, but something could keep the view (a private window's last
+/// tab did), and its sound played on with no tab to stop it. So a page is
+/// closed as its tab lets go, and any page no tab holds is closed too: after
+/// a tab or window goes, and every so often.
+enum PageLife {
+    /// The pages some tab holds, in any window, private ones included.
+    static var held: Set<ObjectIdentifier> {
+        Set(Browser.all.allObjects.flatMap(\.allPages).compactMap(\.webView).map(ObjectIdentifier.init))
+    }
+
+    /// Pages still open that no tab holds.
+    static var stray: [PageView] {
+        let held = held
+        return PageView.all.allObjects.filter { !$0.isClosed && !held.contains(ObjectIdentifier($0)) }
+    }
+
+    /// Closes every page no tab holds.
+    static func sweep() {
+        for page in stray {
+            page.removeFromSuperview()
+            page.closePage()
+        }
+    }
+
+    /// A sweep once whatever is under way has settled (a tab's page moving
+    /// to another tab happens all at once, but a window closing takes a
+    /// moment to let its browser go).
+    static func sweepSoon() {
+        sweeping?.cancel()
+        sweeping = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled else { return }
+            sweep()
+        }
+    }
+
+    private static var sweeping: Task<Void, Never>?
+    private static var clock: Timer?
+
+    /// Starts the sweeps: as windows close, and every half minute.
+    static func start() {
+        guard clock == nil else { return }
+        clock = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { _ in
+            MainActor.assumeIsolated { sweep() }
+        }
+        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { note in
+            MainActor.assumeIsolated {
+                guard let window = note.object as? NSWindow else { return }
+                for browser in Browser.all.allObjects where browser.window === window { browser.windowWillClose() }
+                sweepSoon()
+            }
+        }
+    }
+}
+
+extension WKWebView {
+    /// Closes the page for good: what it plays stops (a floating video's
+    /// window and full screen go with it), loading stops, and WebKit lets the
+    /// page go even if something still holds this view. Its tab has let go.
+    func closePage() {
+        if let page = self as? PageView {
+            guard !page.isClosed else { return }
+            page.isClosed = true
+        }
+        closeAllMediaPresentations {}
+        pauseAllMediaPlayback {}
+        setAllMediaPlaybackSuspended(true) {}
+        stopLoading()
+        // WebKit's own way to end a page now, which Safari uses for a tab
+        // closing, rather than when the last hold on its view goes.
+        let close = NSSelectorFromString("_close")
+        if responds(to: close) { perform(close) }
+    }
+
+    /// Whether the page is playing sound (WebKit's own count, which the
+    /// speaker in Safari's tabs shows). Outside WebKit's public interface,
+    /// so asked for before use.
+    var isPlayingAudio: Bool {
+        guard responds(to: NSSelectorFromString("_isPlayingAudio")) else { return false }
+        return (value(forKey: "_isPlayingAudio") as? Bool) ?? false
+    }
+}

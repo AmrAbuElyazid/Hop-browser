@@ -365,7 +365,7 @@ enum DebugDriver {
         case "js":
             // js EXPRESSION: run in the page in front (counts as a click, as Hop's own scripts do).
             guard let webView = Browser.debugShared?.pageTab?.webView else { throw Failure("no page in front") }
-            _ = try? await webView.callAsyncJavaScript(try arg(0), contentWorld: .defaultClient)
+            _ = try? await webView.callAsyncJavaScript(expand(try arg(0)), contentWorld: .defaultClient)
             try await Task.sleep(for: .milliseconds(400))
         case "expectjs", "expectjsin":
             // expectjs EXPRESSION VALUE: run in the page in front (Hop's world), compare.
@@ -691,6 +691,10 @@ enum DebugDriver {
             guard let title = args.first,
                   let tab = browser.debugTab(title) else { throw Failure("no tab \(args)") }
             browser.close(tab)
+        case "sleep":
+            guard let title = args.first,
+                  let tab = browser.debugTab(title) else { throw Failure("no tab \(args)") }
+            browser.sleep(tab)
         case "openbehind":
             // A link opened behind the page, as the middle button opens it.
             guard let url = args.first.flatMap({ URL(string: expand($0)) }), let tab = browser.pageTab else { throw Failure("openbehind URL") }
@@ -882,6 +886,15 @@ enum DebugDriver {
         out["littleTabs"] = browser.littleTabs.values.map { $0.url?.absoluteString ?? "?" }.sorted().joined(separator: " | ")
         out["favorites"] = browser.currentFavorites.map(\.displayTitle).joined(separator: " | ")
         out["awake"] = browser.tabs.values.filter(\.isAwake).map(\.displayTitle).sorted().joined(separator: " | ")
+        // Every page's view still around, in any window: those playing
+        // sound, and those no tab holds any more.
+        let pages = PageView.all.allObjects
+        out["pages"] = "\(pages.count)"
+        out["openPages"] = "\(pages.filter { !$0.isClosed }.count)"
+        // Closed pages whose view something still holds, and where they are.
+        out["closedPages"] = pages.filter(\.isClosed).map { "\(Unmanaged.passUnretained($0).toOpaque())" }.joined(separator: " ")
+        out["audioPages"] = pages.filter(\.isPlayingAudio).map { $0.title ?? "?" }.sorted().joined(separator: " | ")
+        out["strayPages"] = PageLife.stray.map { $0.title ?? "?" }.sorted().joined(separator: " | ")
         let floating = browser.allPages.filter(\.videoFloating).map(\.displayTitle).sorted()
         out["floating"] = floating.isEmpty ? "none" : floating.joined(separator: " | ")
         // Pages in the window, on screen or kept out of sight.
