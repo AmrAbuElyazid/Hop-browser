@@ -221,7 +221,8 @@ final class HistoryStore {
         guard saveTask == nil, persistent else { return }
         saveTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(10))
-            guard let self else { return }
+            // Saved already (saveNow), meanwhile.
+            guard !Task.isCancelled, let self else { return }
             self.saveTask = nil
             guard self.persistent else { return }
             Store.save(Array(self.entries.values), to: Store.historyURL(self.profileID))

@@ -186,6 +186,8 @@ final class Library {
         guard saveTask == nil, !isPrivate else { return }
         saveTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(2))
+            // Saved already (saveNow), meanwhile.
+            guard !Task.isCancelled else { return }
             self?.saveTask = nil
             self?.save(waiting: false)
         }

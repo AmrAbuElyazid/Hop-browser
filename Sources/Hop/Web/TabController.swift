@@ -77,6 +77,8 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     private func urlChanged(_ url: URL?) {
         guard let tab, let url, tab.url != url else { return }
+        // A card for another address than the page before: not that page's title.
+        if (webView as? PageView)?.failedURL != nil { tab.title = "" }
         tab.readerAvailable = false
         browser?.pageNavigated(tab)
         let hostChanged = tab.url?.host() != url.host()
@@ -457,9 +459,10 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
             completionHandler(leave)
             // Staying: WebKit keeps a load Hop started (an address typed,
             // Reload, Back) as if still under way, and the tab shows its
-            // address. Saying where the page is puts that right.
-            if !leave {
-                webView?.evaluateJavaScript("history.replaceState(history.state, '', location.href)", in: nil, in: .defaultClient) { _ in }
+            // address. Saying where the page is puts that right; not when
+            // nothing is stuck (a page's own router would hear it).
+            if !leave, let webView, webView.isLoading {
+                webView.evaluateJavaScript("history.replaceState(history.state, '', location.href)", in: nil, in: .defaultClient) { _ in }
             }
         }
     }

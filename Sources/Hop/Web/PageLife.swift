@@ -94,7 +94,7 @@ enum Drafts {
           window.__hopHasDraft = () => {
             for (const ref of typed) {
               const el = ref.deref();
-              if (!el || !el.isConnected) { typed.delete(ref); continue; }
+              if (!el || !el.isConnected) { typed.delete(ref); if (el) seen.delete(el); continue; }
               const text = el.isContentEditable ? el.textContent : el.value;
               if (text && text.trim()) return true;
             }

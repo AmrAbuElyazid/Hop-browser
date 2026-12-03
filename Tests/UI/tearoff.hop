@@ -22,7 +22,8 @@ activate
 dragby "tab:GitHub" -320 0
 waitfor windowBrowsers 2 3
 waitfor frontWindow other 3
-expect-has frontToday "GitHub"
+# Its page, whose title may still be loading ("github.com" until then).
+expectjsfront "location.hostname" github.com
 expect-has pinned "GitHub"
 call closewindow
 waitfor windowBrowsers 1 3
