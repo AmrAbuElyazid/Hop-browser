@@ -52,15 +52,6 @@ nonisolated struct ArcSidebar: Equatable, Sendable {
         spaces.reduce(0) { $0 + favorites(of: $1).count } + homelessFavorites.values.reduce(0) { $0 + $1.count }
     }
 
-    /// Every page in nodes, folders included.
-    static func pages(_ nodes: [Node]) -> [URL] {
-        nodes.flatMap { node -> [URL] in
-            switch node {
-            case .item(let item): [item.url]
-            case .folder(let folder): pages(folder.items)
-            }
-        }
-    }
 
     static func count(_ nodes: [Node]) -> Int {
         nodes.reduce(0) { total, node in

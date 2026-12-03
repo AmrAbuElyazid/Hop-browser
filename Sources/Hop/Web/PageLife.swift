@@ -63,6 +63,40 @@ enum PageLife {
     }
 }
 
+/// Something typed into a page and not sent yet (a comment, a message, a
+/// form half filled in): a tab with one isn't put to sleep or archived,
+/// which would lose it. Pages keep no record of what's typed into them
+/// across a reload, so Hop notices it, in its own world.
+enum Drafts {
+    static let script = WKUserScript(source: """
+        (() => {
+          const typed = new Set();
+          const editable = (el) => el && (el.isContentEditable || el.tagName === 'TEXTAREA'
+            || (el.tagName === 'INPUT' && /^(text|email|url|tel|number)?$/i.test(el.getAttribute('type') || '')));
+          document.addEventListener('input', (event) => {
+            const el = event.composedPath ? event.composedPath()[0] : event.target;
+            if (editable(el)) typed.add(new WeakRef(el));
+          }, true);
+          // Typed into, still on the page, and not emptied (sent, cleared).
+          window.__hopHasDraft = () => {
+            for (const ref of typed) {
+              const el = ref.deref();
+              if (!el || !el.isConnected) { typed.delete(ref); continue; }
+              const text = el.isContentEditable ? el.textContent : el.value;
+              if (text && text.trim()) return true;
+            }
+            return false;
+          };
+        })();
+        """, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient)
+
+    static func hasDraft(in webView: WKWebView) async -> Bool {
+        let result = try? await webView.evaluateJavaScript("window.__hopHasDraft ? window.__hopHasDraft() : false",
+                                                          in: nil, contentWorld: .defaultClient)
+        return result as? Bool ?? false
+    }
+}
+
 extension Browser {
     /// The browser whose tab holds a page, whichever window it's in now.
     static func owning(_ webView: WKWebView) -> Browser? {

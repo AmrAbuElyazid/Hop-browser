@@ -20,7 +20,7 @@ struct ImportSheet: View {
     @State private var preview: Preview?
 
     /// What's there to bring in, counted when the source is chosen.
-    struct Preview: Equatable {
+    nonisolated struct Preview: Equatable, Sendable {
         var source: ImportSource
         var spaces = 0, pinned = 0, favorites = 0, archived = 0, profiles = 0, passwords = 0, cookies = 0
     }
@@ -107,7 +107,11 @@ struct ImportSheet: View {
         .frame(width: 460)
         .task(id: source) {
             destination = browser.destination(for: source)
-            preview = Self.count(source)
+            // Off the main thread: it reads big files (Arc's sidebar, other
+            // browsers' saved sign-ins and cookies).
+            let source = source
+            let counted = await Task.detached(priority: .userInitiated) { Self.count(source) }.value
+            if counted.source == self.source { preview = counted }
         }
     }
 
@@ -120,7 +124,7 @@ struct ImportSheet: View {
         }
     }
 
-    static func count(_ source: ImportSource) -> Preview {
+    nonisolated static func count(_ source: ImportSource) -> Preview {
         let sidebar = source.sidebar()
         return Preview(source: source, spaces: sidebar?.spaces.count ?? 0, pinned: sidebar?.pinnedCount ?? 0,
                        favorites: sidebar?.favoritesCount ?? 0, archived: Import.archive(from: source).count,

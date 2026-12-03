@@ -58,6 +58,7 @@ enum Favicons {
         """
 
     static func cached(host: String) -> NSImage? {
+        let host = host.lowercased()
         if let image = memory[host] { return image }
         guard let data = try? Data(contentsOf: file(for: host)), !data.isEmpty, let image = NSImage(data: data) else { return nil }
         memory[host] = image
@@ -76,7 +77,7 @@ enum Favicons {
     }
 
     static func refresh(for tab: BrowserTab, webView: WKWebView) {
-        guard let host = webView.url?.host() else { return }
+        guard let host = webView.url?.host()?.lowercased() else { return }
         if let image = cached(host: host) {
             tab.favicon = image
             if isFresh(host) { return }
@@ -94,7 +95,7 @@ enum Favicons {
                 else { continue }
                 memory[host] = image
                 Store.write(data, to: file(for: host))
-                if let tab, tab.url?.host() == host { tab.favicon = image }
+                if let tab, tab.url?.host()?.lowercased() == host { tab.favicon = image }
                 return
             }
             // None to be had (behind a sign-in, say): the icon Hop has stays,
@@ -107,6 +108,7 @@ enum Favicons {
     /// another browser): its usual places and what its home page names,
     /// tried in turn. A miss is noted, so the site isn't asked again for a week.
     static func prefetch(host: String) async -> NSImage? {
+        let host = host.lowercased()
         if let image = cached(host: host) { return image }
         guard !isFresh(host) else { return nil }   // tried lately, nothing there
         var candidates = ["/apple-touch-icon.png", "/favicon.ico"].compactMap { URL(string: "https://\(host)\($0)") }
@@ -181,8 +183,11 @@ enum Favicons {
         return Date.now.timeIntervalSince(date) < 7 * 24 * 3600
     }
 
+    /// Hosts are the same whatever their case; a name of only dots ("..")
+    /// would be a folder, not a file.
     private static func file(for host: String) -> URL {
-        let safe = String(host.map { $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" ? $0 : "_" })
+        var safe = String(host.lowercased().map { $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" ? $0 : "_" })
+        if safe.allSatisfy({ $0 == "." }) { safe = "_" + safe }
         return folder.appendingPathComponent(safe)
     }
 }

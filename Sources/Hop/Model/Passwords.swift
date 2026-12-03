@@ -16,8 +16,10 @@ struct Credential: Identifiable, Hashable {
 enum Passwords {
     /// Marks Hop's items, so listing them never touches another app's.
     /// Test runs keep theirs apart under separate names.
-    private static let kind = testing ? "Hop test password" : "Hop password"
-    private static let prefix = testing ? "hoptest:" : "hop:"
+    /// Asked each time, not once: a test that touches the Keychain before
+    /// saying it's a test must still never reach the real items.
+    private static var kind: String { testing ? "Hop test password" : "Hop password" }
+    private static var prefix: String { testing ? "hoptest:" : "hop:" }
 
     #if DEBUG
     /// Set by unit tests before they touch the Keychain at all.

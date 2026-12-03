@@ -20,6 +20,8 @@ final class FloatWindow: NSObject {
     /// The page whose video floats, and the tab it's from.
     private(set) weak var page: WKWebView?
     private(set) weak var tab: BrowserTab?
+    /// The window the page floated from (a Little Hop window's, say), to go back to.
+    private(set) weak var origin: NSWindow?
     private(set) var picture: FloatingVideo.Picture?
     private var tracker: Timer?
     private var measuring = false
@@ -47,7 +49,6 @@ final class FloatWindow: NSObject {
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
     }
 
-    var isShowing: Bool { page != nil }
     /// The window, for tests.
     var window: NSWindow? { page == nil ? nil : panel }
 
@@ -68,6 +69,7 @@ final class FloatWindow: NSObject {
     func float(_ tab: BrowserTab, page: WKWebView, picture: FloatingVideo.Picture, near window: NSWindow?) {
         if let current = self.page, current !== page { end(pausing: true) }
         let first = self.page == nil
+        if let from = page.window, !(from is FloatPanel) { origin = from } else if first { origin = window }
         // The page lets go of the keys before it leaves (see Browser.teardown).
         if let owner = page.window, let responder = owner.firstResponder as? NSView,
            responder === page || responder.isDescendant(of: page) {
@@ -109,12 +111,13 @@ final class FloatWindow: NSObject {
         stopMeasuring()
         if pausing {
             page.evaluateJavaScript(FloatingVideo.control(.pause), in: nil, in: .defaultClient) { _ in }
-            // A player in a frame too, which the script can't reach.
-            page.pauseAllMediaPlayback {}
         }
-        if suspended {
-            page.setAllMediaPlaybackSuspended(false) {}
+        // A player in a frame paused by the window's button stays paused back
+        // in its page: paused for real, then let go of.
+        if suspended || pausing {
+            let held = suspended
             suspended = false
+            page.pauseAllMediaPlayback { if held { page.setAllMediaPlaybackSuspended(false) {} } }
         }
         page.evaluateJavaScript(FloatingVideo.release, in: nil, in: .defaultClient) { _ in }
         save()
@@ -193,7 +196,9 @@ final class FloatWindow: NSObject {
             if let picture = FloatingVideo.Picture(answer) {
                 self.missing = 0
                 self.show(picture, reshaping: true)
-            } else if answer == "gone" || answer == "none" {
+            } else {
+                // Gone, hidden or out of view: kept in view where it can be, and
+                // otherwise the window closes after a few seconds.
                 self.missing += 1
                 if self.missing >= 12 { self.end() }
             }
@@ -555,7 +560,7 @@ final class FloatButton: NSView {
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
+    override func hitTest(_ point: NSPoint) -> NSView? { !isHidden && frame.contains(point) ? self : nil }
 
     override func mouseDown(with event: NSEvent) { pressed = true }
 

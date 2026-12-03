@@ -17,7 +17,10 @@ enum URLInput {
             }
         }
 
-        let hostAndPort = String(text.split(separator: "/", maxSplits: 1).first ?? "")
+        // The site's part: up to its path, query or fragment.
+        let hostAndPort = String(text[..<(text.firstIndex(where: { "/?#".contains($0) }) ?? text.endIndex)])
+        // An email address (or a name before a site) is something to search for.
+        guard !hostAndPort.contains("@") else { return nil }
         let host = String(hostAndPort.split(separator: ":").first ?? "").lowercased()
         let isLocal = host == "localhost" || host.hasSuffix(".local") || isIPv4(host)
         let looksLikeDomain: Bool = {
@@ -27,10 +30,6 @@ enum URLInput {
         }()
         guard isLocal || looksLikeDomain else { return nil }
         return URL(string: (isLocal ? "http://" : "https://") + text)
-    }
-
-    static func resolve(_ text: String, engine: SearchEngine) -> URL? {
-        directURL(text) ?? engine.url(for: text)
     }
 
     /// An address the way people read it: no scheme, no "www.".

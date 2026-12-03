@@ -659,6 +659,17 @@ enum DebugDriver {
         case "space":
             guard let name = args.first, let space = browser.spaces.first(where: { $0.name == name }) else { throw Failure("no space \(args)") }
             browser.switchToSpace(space)
+        case "housekeeping":
+            // housekeeping HOURS: the tidying up that runs every minute, as if HOURS had passed.
+            browser.runHousekeeping(now: .now.addingTimeInterval((Double(args.first ?? "1") ?? 1) * 3600))
+        case "deletespace":
+            // Delete Space, as its menu asks it (see acceptsheet / cancelsheet).
+            guard let name = args.first, let space = browser.spaces.first(where: { $0.name == name }) else { throw Failure("no space \(args)") }
+            browser.confirmDelete(space)
+        case "acceptsheet":
+            // The sheet over the main window, answered with its first button.
+            guard let window, let sheet = window.attachedSheet else { throw Failure("no sheet") }
+            window.endSheet(sheet, returnCode: .alertFirstButtonReturn)
         case "newspace":
             let name = args.first ?? "Work"
             browser.createSpace(name: name, tint: .green, profileID: browser.currentSpace.profileID)
@@ -845,7 +856,7 @@ enum DebugDriver {
         // Web views kept out of sight in the page area, and whether a docked inspector shows.
         func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
         let all = window?.contentView.map(views) ?? []
-        out["parked"] = "\(all.filter { $0 is WKWebView && $0.isHidden && !String(describing: type(of: $0)).hasPrefix("WKInspector") }.count)"
+        out["parked"] = "\(all.filter { $0 is WKWebView && $0.isHiddenOrHasHiddenAncestor && !String(describing: type(of: $0)).hasPrefix("WKInspector") }.count)"
         out["inspectorShown"] = "\(all.contains { String(describing: type(of: $0)).hasPrefix("WKInspector") && !$0.isHiddenOrHasHiddenAncestor })"
         out["sidebarWidth"] = "\(Int(browser.settings.sidebarWidth))"
         // The favorites grid: columns and the rows it shows without scrolling.

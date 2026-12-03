@@ -1,0 +1,55 @@
+# A page that can't open says why, instead of staying blank; Reload tries again.
+activate
+call open "http://127.0.0.1:59999/"
+wait 2
+expect selected "Can’t Reach This Site"
+expect-has selectedURL "127.0.0.1:59999"
+expectjs "document.getElementById('retry').textContent" "Try Again"
+key cmd+r
+wait 1.5
+expect selected "Can’t Reach This Site"
+# Going on to a page that opens: the page, not the card.
+js "location.href = '{web}/welcome.html'"
+waitfor selected "Welcome fixture" 5
+key cmd+w
+
+# A page you've typed into asks before it's left; Stay keeps it.
+call open "{web}/leave.html"
+waitfor loading false 5
+clickjs "#field"
+type "draft"
+js "location.href = '{web}/welcome.html'"
+wait 1
+expect sheetOpen true
+call cancelsheet
+wait 0.8
+expect selected "Leave fixture"
+key cmd+w
+wait 0.5
+
+# A tab in the background can't show a dialog over the app: it gets no
+# answer, as if dismissed, and goes on.
+call open "{web}/alert.html"
+call select "Wikipedia"
+wait 3
+expect sheetOpen false
+expect-has today "Alerted"
+
+# Something typed into a tab and not sent keeps it awake through the tidying
+# up that puts background tabs to sleep; once it's cleared, the tab can sleep.
+activate
+call open "{web}/leave.html"
+waitfor loading false 5
+clickjs "#field"
+type "half a comment"
+call select "Wikipedia"
+wait 0.5
+call housekeeping 1
+wait 1.5
+expect-has awake "Leave fixture"
+expectjsin "Leave fixture" "document.getElementById('field').value" "half a comment"
+js "void 0"
+expectjsin "Leave fixture" "(document.getElementById('field').value = '', 'cleared')" cleared
+call housekeeping 1
+wait 1.5
+expect-not awake "Leave fixture"

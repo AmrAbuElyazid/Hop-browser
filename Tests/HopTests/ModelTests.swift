@@ -13,6 +13,7 @@ extension AllTests {
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             setenv("HOP_DATA_DIR", folder.path, 1)
             Passwords.forTests = true
+            Library.keepsNoWebsiteData = true
             _ = NSApplication.shared
             return folder
         }()

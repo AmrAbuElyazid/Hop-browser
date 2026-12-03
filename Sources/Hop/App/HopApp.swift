@@ -6,6 +6,9 @@ struct HopApp: App {
     @State private var browser = Browser.load()
 
     init() {
+        // Hop's windows are never macOS's own tabs (System Settings' "Prefer
+        // tabs"): its tabs are in the sidebar.
+        NSWindow.allowsAutomaticWindowTabbing = false
         #if DEBUG
         TestScreen.keepWindowsHere()
         DebugSnapshot.scheduleIfAsked()

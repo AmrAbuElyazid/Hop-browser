@@ -55,7 +55,7 @@ struct ReaderWeb: NSViewRepresentable {
         }
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
-        webView.setValue(false, forKey: "drawsBackground")
+        if webView.responds(to: NSSelectorFromString("_setDrawsBackground:")) { webView.setValue(false, forKey: "drawsBackground") }
         browser.readerWebView = webView
         // The keys (arrows, space, ⌘A) go to the article, not the page under it.
         DispatchQueue.main.async { webView.window?.makeFirstResponder(webView) }
@@ -76,12 +76,20 @@ struct ReaderWeb: NSViewRepresentable {
         var tabID: UUID?
         var shown = ""
 
+        /// A link in the article opens in its tab, as on the page. Only a web
+        /// address: an article from the web can't open a file on this Mac or
+        /// run a script, and a link to another app is asked about first.
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
             guard action.navigationType == .linkActivated, let url = action.request.url else { return .allow }
+            let scheme = url.scheme?.lowercased() ?? ""
             await MainActor.run {
                 guard let browser, let tab = tabID.flatMap(browser.readerTab) else { return }
-                browser.reader = nil
-                browser.load(url, in: tab)
+                if scheme == "http" || scheme == "https" {
+                    browser.reader = nil
+                    browser.load(url, in: tab)
+                } else if let page = tab.webView {
+                    ExternalLinks.offer(url, from: page, clicked: true)
+                }
             }
             return .cancel
         }

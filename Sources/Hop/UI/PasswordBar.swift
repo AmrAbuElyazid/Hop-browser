@@ -130,8 +130,13 @@ struct PasswordsSettings: View {
         Task {
             guard await Passwords.confirmOwner(reason: "copy the password for \(account.host)"),
                   let password = Passwords.password(for: account) else { return }
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(password, forType: .string)
+            // Marked as a secret that won't last, so clipboard managers and
+            // Universal Clipboard leave it alone.
+            let pasteboard = NSPasteboard.general
+            pasteboard.clearContents()
+            pasteboard.setString(password, forType: .string)
+            pasteboard.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
+            pasteboard.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
         }
     }
 }

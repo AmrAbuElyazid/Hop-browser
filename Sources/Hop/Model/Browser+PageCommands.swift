@@ -14,8 +14,10 @@ extension Browser {
     func printPage(_ webView: WKWebView? = nil, title: String? = nil, frame: AnyObject? = nil, done: @escaping () -> Void = {}) {
         // One sheet at a time: a page calling print() again waits its turn.
         guard let webView = webView ?? frontWebView, let window = webView.window, window.attachedSheet == nil else { return done() }
-        let title = title ?? pageTab?.displayTitle
-        if frame == nil, let tab = pageTab, let pdf = tab.pdfViewer, webView === tab.webView,
+        // The tab whose page it is: a split's other pane prints its own PDF.
+        let owner = webView === pageTab?.webView ? pageTab : allPages.first { $0.webView === webView }
+        let title = title ?? owner?.displayTitle
+        if frame == nil, let tab = owner, let pdf = tab.pdfViewer,
            reader?.tabID != tab.id, source?.tabID != tab.id {
             guard pdf.canPrint else { return done() }
             #if DEBUG
@@ -79,12 +81,13 @@ extension Browser {
             model.onPositionChanged = { [weak tab] pos in
                 if let baseURL { tab?.pdfPositions[baseURL] = pos }
             }
+            // To whichever window the page is in now (a tab can be dragged to another).
             model.onOpenLink = { [weak self, weak tab, weak pageView] url, event in
-                guard let self, let tab, let pageView else { return }
-                self.openPDFLink(url, from: tab, in: pageView, event: event)
+                guard let tab, let pageView, let browser = Browser.owning(pageView) ?? self else { return }
+                browser.openPDFLink(url, from: tab, in: pageView, event: event)
             }
-            model.onFindRequested = { [weak self] in self?.showFind() }
-            model.onPrintRequested = { [weak self] in self?.printPage() }
+            model.onFindRequested = { [weak self, weak pageView] in (pageView.flatMap(Browser.owning) ?? self)?.showFind() }
+            model.onPrintRequested = { [weak self, weak pageView] in (pageView.flatMap(Browser.owning) ?? self)?.printPage(pageView) }
 
             // Defer initial position / #page=N until PDFViewerContainer finishes its first laid-out pass.
             if let saved = baseURL.flatMap({ tab.pdfPositions[$0] }) {

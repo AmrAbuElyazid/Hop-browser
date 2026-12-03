@@ -62,7 +62,7 @@ struct SourceWeb: NSViewRepresentable {
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
         configuration.websiteDataStore = .nonPersistent()
         let webView = WKWebView(frame: .zero, configuration: configuration)
-        webView.setValue(false, forKey: "drawsBackground")
+        if webView.responds(to: NSSelectorFromString("_setDrawsBackground:")) { webView.setValue(false, forKey: "drawsBackground") }
         browser.sourceWebView = webView
         // The keys (arrows, space, ⌘A) go to the source, not the page under it.
         DispatchQueue.main.async { webView.window?.makeFirstResponder(webView) }

@@ -57,6 +57,10 @@ extension Browser {
     func signInSent(host: String, username: String, password: String, in webView: WKWebView) {
         // Private windows keep nothing; sites you said never to stay that way.
         guard !isPrivate, !prefs(for: URL(string: "https://" + host)).neverSavePasswords else { return }
+        // Only from a page on screen: a tab in the background doesn't put an
+        // offer over the one you're looking at.
+        let visible = visiblePageIDs
+        guard allPages.contains(where: { $0.webView === webView && visible.contains($0.id) }) else { return }
         let credential = Credential(host: host, username: username)
         let saved = Passwords.password(for: credential)
         guard saved != password else { return }

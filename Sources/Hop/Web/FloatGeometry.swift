@@ -158,7 +158,7 @@ nonisolated enum FloatGeometry {
     }
 }
 
-private extension CGRect {
+nonisolated private extension CGRect {
     /// Whole points. The size comes from the width and the shape each
     /// time, never from a rounded frame, so rounding doesn't drift.
     func integral(keepingSize size: CGSize) -> CGRect {

@@ -145,6 +145,8 @@ final class Browser {
     /// Opens Hop's other windows (Little Hop, private); its window sets it.
     @ObservationIgnored var openWindow: OpenWindowAction?
     /// The window this browser shows in, from when it's shown.
+    /// When housekeeping last saved with nothing changed (see runHousekeeping).
+    @ObservationIgnored private var lastRoutineSave = Date.now
     @ObservationIgnored weak var window: NSWindow? {
         didSet {
             guard let window else { return }
@@ -184,7 +186,7 @@ final class Browser {
 
     private static func readSnapshot() -> Snapshot {
         let url = Store.stateURL
-        if let data = try? Data(contentsOf: url) {
+        if let data = Store.read(url) {
             if let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data) { return snapshot }
             Store.setAside(url)
         }
@@ -707,6 +709,10 @@ final class Browser {
                 webView.removeFromSuperview()
             }
             tabs[tab.id] = nil
+            // Nothing of this window's goes with it: its reader or source, a float being decided.
+            closePageViews(of: tab)
+            tab.floatGeneration += 1
+            tab.floatPending = false
             library.opening[id] = Library.Opening(spaceID: space.id, tab: tab, topLeft: point)
             if wasSelected { reselect(otherHalf ?? previousTab(in: space), in: space) }
             let after = shownTabs(in: currentSpace)
@@ -724,7 +730,17 @@ final class Browser {
         tab.spaceID = space.id
         tabs[tab.id] = tab
         space.today.insert(tab.id, at: 0)
-        if let webView = tab.webView { attach(webView, to: tab) }
+        if let webView = tab.webView {
+            attach(webView, to: tab)
+            // What the page did on its way between windows, which its new
+            // controller hears only as it changes.
+            tab.isLoading = webView.isLoading
+            tab.progress = webView.estimatedProgress
+            tab.canGoBack = webView.canGoBack
+            tab.canGoForward = webView.canGoForward
+            if let title = webView.title, !title.isEmpty { tab.title = title }
+            if let url = webView.url { tab.url = url }
+        }
         select(tab)
         scheduleSave()
     }
@@ -1053,6 +1069,25 @@ final class Browser {
         scheduleSave()
     }
 
+    /// Delete Space asks first: it can't be undone. Its tabs in Today go to
+    /// the Library, as a closed window's do; its pinned tabs, favorites and
+    /// folders go with it. `done`: once it's deleted.
+    func confirmDelete(_ space: Space, then done: (() -> Void)? = nil) {
+        guard spaces.count > 1, let window else { return }
+        let alert = NSAlert()
+        alert.messageText = "Delete “\(space.name)”?"
+        alert.informativeText = "Its pinned tabs, favorites and folders are deleted, in every window. Its other tabs move to the Library."
+        alert.addButton(withTitle: "Delete").hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel")
+        // Over Edit Space, when it's asked from there.
+        alert.beginSheetModal(for: window.attachedSheet ?? window) { [weak self, weak space] response in
+            guard response == .alertFirstButtonReturn, let self, let space, self.spaces.contains(where: { $0 === space }) else { return }
+            for id in space.today { if let tab = self.tabs[id] { self.archiveTab(tab, save: false, reselecting: false) } }
+            self.delete(space)
+            done?()
+        }
+    }
+
     func delete(_ space: Space) {
         guard spaces.count > 1 else { return }
         if peek?.spaceID == space.id { closePeek() }
@@ -1064,7 +1099,10 @@ final class Browser {
         spaces.removeAll { $0.id == space.id }
         if currentSpaceID == space.id {
             currentSpaceID = spaces[0].id
-            if let tab = selectedTab { wake(tab) }
+            // Everything now on screen, a split's every pane.
+            findVisible = false
+            closePageViews()
+            for id in shownTabs(in: currentSpace) { if let tab = tabs[id] { wake(tab) } }
         }
         scheduleSave()
     }
@@ -1167,7 +1205,10 @@ final class Browser {
         }
         Task { [weak self, weak tab] in
             let answer = await FloatingVideo.run(FloatingVideo.pick(byHand: true), in: webView)
-            guard let self, let tab, tab.webView === webView, let picture = FloatingVideo.Picture(answer) else { return }
+            guard let self, let tab, tab.webView === webView, let picture = FloatingVideo.Picture(answer) else {
+                if answer.hasPrefix("[") { _ = await FloatingVideo.run(FloatingVideo.release, in: webView) }
+                return
+            }
             FloatWindow.shared.float(tab, page: webView, picture: picture, near: self.window)
         }
     }
@@ -1177,7 +1218,11 @@ final class Browser {
         guard let tab = allPages.first(where: { $0.webView === webView }) else { return }
         Task { [weak self, weak tab] in
             let answer = await FloatingVideo.run(FloatingVideo.adopt, in: webView)
-            guard let self, let tab, tab.webView === webView, let picture = FloatingVideo.Picture(answer) else { return }
+            guard let self, let tab, tab.webView === webView, let picture = FloatingVideo.Picture(answer) else {
+                // Nothing to show: the page doesn't think it floats.
+                _ = await FloatingVideo.run(FloatingVideo.release, in: webView)
+                return
+            }
             FloatWindow.shared.float(tab, page: webView, picture: picture, near: self.window)
         }
     }
@@ -1200,8 +1245,8 @@ final class Browser {
             select(tab)
             selected = true
         }
-        // The page's own window (a Little Hop one), unless it's floating.
-        let pageWindow = tab.webView?.window.flatMap { $0 is FloatPanel ? nil : $0 }
+        // The page's own window (a Little Hop one), or the one it floated from.
+        let pageWindow = tab.webView?.window.flatMap { $0 is FloatPanel ? FloatWindow.shared.origin : $0 }
         if let window = pageWindow ?? window {
             if window.isMiniaturized { window.deminiaturize(nil) }
             NSApp.activate()
@@ -1253,9 +1298,13 @@ final class Browser {
             for (tab, generation) in zip(candidates, generations) {
                 guard let self, !floated, tab.floatGeneration == generation, let webView = tab.webView else { continue }
                 let answer = await FloatingVideo.run(FloatingVideo.pick(byHand: false, audible: webView.isPlayingAudio), in: webView)
-                guard let picture = FloatingVideo.Picture(answer), tab.webView === webView else { continue }
-                floated = true
+                guard let picture = FloatingVideo.Picture(answer), tab.webView === webView else {
+                    // Picked, but nothing to show (see FloatingVideo.release).
+                    if answer.hasPrefix("[") { _ = await FloatingVideo.run(FloatingVideo.release, in: webView) }
+                    continue
+                }
                 if tab.floatGeneration == generation {
+                    floated = true
                     FloatWindow.shared.float(tab, page: webView, picture: picture, near: self.window)
                 } else {
                     // It came back while its video was on its way out.
@@ -1360,9 +1409,12 @@ final class Browser {
         alert.informativeText = "You can change this later from the lock in the address bar."
         alert.addButton(withTitle: "Allow")
         alert.addButton(withTitle: "Don’t Allow")
-        alert.showsSuppressionButton = true
-        alert.suppressionButton?.title = "Remember for this site"
-        alert.suppressionButton?.state = .on
+        // A private window remembers nothing.
+        if !isPrivate {
+            alert.showsSuppressionButton = true
+            alert.suppressionButton?.title = "Remember for this site"
+            alert.suppressionButton?.state = .on
+        }
         let allowed = await alert.beginSheetModal(for: window) == .alertFirstButtonReturn
         if alert.suppressionButton?.state == .on {
             updateSite(key) { prefs in
@@ -1418,7 +1470,8 @@ final class Browser {
             return name == key || name.hasSuffix("." + key) || key.hasSuffix("." + name)
         }
         await store.removeData(ofTypes: types, for: matching)
-        selectedTab?.webView?.reload()
+        // The page the panel was for: a peek's, while one is open.
+        pageTab?.webView?.reload()
     }
 
     // MARK: - The page in front
@@ -1429,7 +1482,19 @@ final class Browser {
 
     func reload() {
         guard let tab = pageTab else { return }
-        if let webView = tab.webView { webView.reload() } else { wake(tab) }
+        if let webView = tab.webView { Self.reload(webView, of: tab) } else { wake(tab) }
+    }
+
+    /// Reloads a page, or loads it again if there's nothing to reload: one
+    /// whose first load failed has no page in WebKit at all.
+    static func reload(_ webView: WKWebView, of tab: BrowserTab, fromOrigin: Bool = false) {
+        if webView.url == nil, let url = (webView as? PageView)?.failedURL ?? tab.url {
+            WebFactory.load(url, in: webView)
+        } else if fromOrigin {
+            webView.reloadFromOrigin()
+        } else {
+            webView.reload()
+        }
     }
 
     /// The tab an article in Reader came from: a window's tab, a Little Hop
@@ -1469,7 +1534,7 @@ final class Browser {
     /// Reloads without anything from the cache.
     func reloadFromOrigin() {
         guard let tab = pageTab else { return }
-        if let webView = tab.webView { webView.reloadFromOrigin() } else { wake(tab) }
+        if let webView = tab.webView { Self.reload(webView, of: tab, fromOrigin: true) } else { wake(tab) }
     }
 
     /// Zoom is remembered per site, as in Safari. A PDF's zoom is its own:
@@ -1625,6 +1690,7 @@ final class Browser {
 
     func runHousekeeping(now: Date = .now) {
         reconcileFloating()
+        var archived = false
         let visible = shownTabs(in: currentSpace)
         if let limit = settings.sleepAfter.seconds {
             for tab in tabs.values where tab.isAwake && !visible.contains(tab.id) && !tab.keepsPage {
@@ -1632,11 +1698,15 @@ final class Browser {
                       now.timeIntervalSince(effectiveLastActive(of: tab, in: space)) > limit,
                       !splitHasActiveCapture(tab, in: space),
                       let webView = tab.webView else { continue }
-                // Music playing in a background tab keeps it awake.
+                // Music playing in a background tab keeps it awake, and so does
+                // something typed into it and not sent.
                 webView.requestMediaPlaybackState { [weak self, weak tab] state in
-                    guard let self, let tab, state != .playing, !tab.keepsPage,
-                          !self.shownTabs(in: self.currentSpace).contains(tab.id) else { return }
-                    self.sleep(tab)
+                    guard state != .playing else { return }
+                    Task { [weak self, weak tab] in
+                        guard !(await Drafts.hasDraft(in: webView)), let self, let tab, tab.webView === webView, !tab.keepsPage,
+                              !self.shownTabs(in: self.currentSpace).contains(tab.id) else { return }
+                        self.sleep(tab)
+                    }
                 }
             }
         }
@@ -1654,18 +1724,28 @@ final class Browser {
                           !splitHasActiveCapture(tab, in: space) else { continue }
                     guard let webView = tab.webView else {
                         archiveTab(tab, save: false)
+                        archived = true
                         continue
                     }
-                    // Same protection as sleeping: a call or a stream in progress stays.
+                    // Same protection as sleeping: a call or a stream in progress stays, and a draft.
                     webView.requestMediaPlaybackState { [weak self, weak tab] state in
-                        guard let self, let tab, state != .playing, !tab.keepsPage,
-                              let space = self.space(tab.spaceID), !self.shownTabs(in: space).contains(tab.id) else { return }
-                        self.archiveTab(tab)
+                        guard state != .playing else { return }
+                        Task { [weak self, weak tab] in
+                            guard !(await Drafts.hasDraft(in: webView)), let self, let tab, tab.webView === webView,
+                                  !tab.keepsPage, let space = self.space(tab.spaceID),
+                                  !self.shownTabs(in: space).contains(tab.id) else { return }
+                            self.archiveTab(tab)
+                        }
                     }
                 }
             }
         }
-        scheduleSave()
+        // Saved when something changed (what's archived as it happens saves
+        // itself), and every ten minutes anyway, for where pages are scrolled.
+        if archived || now.timeIntervalSince(lastRoutineSave) > 600 {
+            lastRoutineSave = now
+            scheduleSave()
+        }
     }
 
     /// Saves every window, at most every two seconds (see Library).

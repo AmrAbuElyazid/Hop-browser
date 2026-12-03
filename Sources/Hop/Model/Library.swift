@@ -94,9 +94,14 @@ final class Library {
         browsers.removeAll { $0 === browser }
     }
 
+    /// Unit tests' browsers keep no website data on disk: each makes a
+    /// profile of its own, and each profile's store would stay behind.
+    nonisolated(unsafe) static var keepsNoWebsiteData = false
+
     func dataStore(for profileID: UUID) -> WKWebsiteDataStore {
         if let store = dataStores[profileID] { return store }
-        let store = isPrivate ? WKWebsiteDataStore.nonPersistent() : WKWebsiteDataStore(forIdentifier: profileID)
+        let store = isPrivate || Self.keepsNoWebsiteData ? WKWebsiteDataStore.nonPersistent()
+            : WKWebsiteDataStore(forIdentifier: profileID)
         dataStores[profileID] = store
         return store
     }
@@ -182,12 +187,17 @@ final class Library {
         saveTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(2))
             self?.saveTask = nil
-            self?.saveNow()
+            self?.save(waiting: false)
         }
     }
 
-    func saveNow() {
+    /// Saves now, as Hop quits (and in tests).
+    func saveNow() { save(waiting: true) }
+
+    private func save(waiting: Bool) {
         guard !isPrivate, let main else { return }
+        // Whatever another window changed in a shared space, in first.
+        passOnNow()
         let windows = browsers.dropFirst().map(\.windowRecord) + windowsToRestore
         let snapshot = Snapshot(profiles: profiles, spaces: main.spaces.map(\.record), tabs: main.tabs.values.map(\.record),
                                 currentSpaceID: main.currentSpaceID, archive: archive, settings: settings,
@@ -195,8 +205,7 @@ final class Library {
                                 sites: sites.isEmpty ? nil : sites,
                                 importedProfiles: importedProfiles.isEmpty ? nil : importedProfiles,
                                 windows: windows.isEmpty ? nil : windows)
-        guard let data = try? JSONEncoder().encode(snapshot) else { return }
-        Store.write(data, to: Store.stateURL)
+        if waiting { Store.saveNow(snapshot, to: Store.stateURL) } else { Store.save(snapshot, to: Store.stateURL) }
     }
 
     /// Settings for the whole app, not one window: the first window's

@@ -213,6 +213,8 @@ enum PageTranslation {
           });
         }
         function collectFrom(roots, state, useOriginals, onlyUntranslated) {
+          // Once a pass, not once a block: a long page has thousands.
+          pruneDeadBlocks(state);
           var collected = [];
           var now = Date.now();
           function emit(container, buf, newIDs) {
@@ -226,7 +228,6 @@ enum PageTranslation {
               }
             }
             if (!hasTranslatable || !needsWork) return;
-            pruneDeadBlocks(state);
             var id = state.nextBlockId++;
             var nodes = [], segments = [];
             for (var j = 0; j < buf.length; j++) {
@@ -809,6 +810,9 @@ enum PageTranslation {
     /// Restores the page's original text. If `onlyRun` is supplied, restores only
     /// when the page's active translation matches that stale run ID.
     static func restore(_ webView: WKWebView, onlyRun: String? = nil) async {
+        // Most pages were never translated: a one-line look first, not the whole script.
+        let translated = try? await webView.evaluateJavaScript("!!window.hopTranslation", in: nil, contentWorld: .defaultClient) as? Bool
+        guard translated == true else { return }
         let args: [String: Any] = ["onlyRun": onlyRun ?? NSNull()]
         _ = try? await webView.callAsyncJavaScript(restore, arguments: args, contentWorld: .defaultClient)
     }

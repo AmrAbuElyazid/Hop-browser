@@ -51,6 +51,10 @@ enum Store {
     }
 
     static func write(_ data: Data, to url: URL) {
+        guard !Self.kept.contains(url) else {
+            NSLog("Hop: not saving %@, which couldn't be read or set aside", url.lastPathComponent)
+            return
+        }
         do {
             try data.write(to: url, options: .atomic)
         } catch {
@@ -58,10 +62,61 @@ enum Store {
         }
     }
 
+    /// Saves, one after another, off the main thread: what's saved is taken
+    /// on the main thread, and turned into a file here.
+    nonisolated private static let saving = DispatchQueue(label: "sh.amr.hop.saving", qos: .utility)
+
+    /// Saves `value` to `url` in the background, after any save before it.
+    static func save<Value: Encodable & Sendable>(_ value: Value, to url: URL) {
+        let kept = Self.kept.contains(url)
+        saving.async { encodeAndWrite(value, to: url, kept: kept) }
+    }
+
+    /// Saves now, once any save before it is done: as Hop quits.
+    static func saveNow<Value: Encodable & Sendable>(_ value: Value, to url: URL) {
+        let kept = Self.kept.contains(url)
+        saving.sync { encodeAndWrite(value, to: url, kept: kept) }
+    }
+
+    nonisolated private static func encodeAndWrite<Value: Encodable>(_ value: Value, to url: URL, kept: Bool) {
+        guard !kept else {
+            NSLog("Hop: not saving %@, which couldn't be read or set aside", url.lastPathComponent)
+            return
+        }
+        do {
+            try JSONEncoder().encode(value).write(to: url, options: .atomic)
+        } catch {
+            NSLog("Hop: couldn't save %@: %@", url.lastPathComponent, error.localizedDescription)
+        }
+    }
+
+    /// Files that couldn't be read or set aside: never written over.
+    private static var kept: Set<URL> = []
+
+    /// What a saved file holds: nothing yet (a first run), or its data. One
+    /// that's there but can't be read (its permissions, a disk error) is
+    /// set aside, or else kept from being saved over, rather than taken
+    /// for a first run and replaced with nothing.
+    static func read(_ url: URL) -> Data? {
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        do {
+            return try Data(contentsOf: url)
+        } catch {
+            NSLog("Hop: couldn't read %@: %@", url.lastPathComponent, error.localizedDescription)
+            setAside(url)
+            return nil
+        }
+    }
+
     /// A file Hop can no longer read is moved aside, never overwritten.
     static func setAside(_ url: URL) {
         let stamp = ISO8601DateFormatter().string(from: .now).replacingOccurrences(of: ":", with: "-")
         let aside = url.deletingPathExtension().appendingPathExtension("unreadable-\(stamp).json")
-        try? FileManager.default.moveItem(at: url, to: aside)
+        do {
+            try FileManager.default.moveItem(at: url, to: aside)
+        } catch {
+            NSLog("Hop: couldn't set %@ aside: %@", url.lastPathComponent, error.localizedDescription)
+            kept.insert(url)
+        }
     }
 }

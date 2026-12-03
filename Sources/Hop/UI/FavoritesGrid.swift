@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The favorites: site icons in rows above the pinned tabs, the same in
-/// every space of the profile. Drag one among the others to reorder (they
+/// The favorites: site icons in rows above the pinned tabs, each space
+/// its own. Drag one among the others to reorder (they
 /// step aside as it passes), or out onto the pages to open it in a split;
 /// right-click for more.
 struct FavoritesGrid: View {
@@ -49,6 +49,8 @@ struct FavoritesGrid: View {
                     .onChange(of: browser.currentSpaceID) { if dragging != nil { cancelled() } }
                     .onChange(of: SlotsKey(grid: gridFrame, visible: visibleFrame, columns: layout.columns,
                                            tileHeight: layout.tileHeight, count: favorites.count), initial: true) { _, key in
+                        // Not before the grid has been laid out (it has no place yet).
+                        guard key.visible.width > 0 else { return }
                         session.favoriteSlots = FavoriteSlots(frame: key.grid, visible: key.visible, columns: key.columns,
                                                               tileHeight: key.tileHeight, count: key.count)
                     }
@@ -140,6 +142,8 @@ struct FavoritesGrid: View {
         session.location = point
         session.followPeek(in: browser)
         if session.aimAtSpaces(excluding: browser.currentSpaceID, allowed: !browser.isPrivate) != nil {
+            // Back in from outside the window, straight onto a space.
+            session.aimOutside(allowed: false)
             session.target = nil
             if session.preview != nil { session.preview = nil }
             session.willLand = true
@@ -185,6 +189,8 @@ struct FavoritesGrid: View {
             if let savedOrder { browser.restoreFavorites(savedOrder, in: browser.currentSpace) }
             browser.moveToSpace(.tab(id), to: dest)
         } else if let target, let tab = browser.tabs[id] {
+            // Favorites it passed on its way to the page go back where they were.
+            if let savedOrder { browser.restoreFavorites(savedOrder, in: browser.currentSpace) }
             withAnimation(.snappy(duration: 0.25)) { browser.dropInSplit(tab, at: target) }
         }
     }

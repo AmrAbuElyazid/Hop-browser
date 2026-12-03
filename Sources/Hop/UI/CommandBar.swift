@@ -169,10 +169,11 @@ enum CommandSearch {
             }
         }
 
-
         items += matchingTabs.filter { $0.1 < Fuzzy.substring }.map { tabItem($0.0, in: browser) }
 
-        var shown = Set(browser.tabs.values.compactMap { $0.url.flatMap(HistoryStore.key) })
+        // History leaves out only what's offered above as a tab (a tab in
+        // another space, or past the first few, still shows as history).
+        var shown = Set(matchingTabs.compactMap { ($0.0.url ?? $0.0.pinnedURL).flatMap(HistoryStore.key) })
         if let goURL, let key = HistoryStore.key(goURL) { shown.insert(key) }
         items += browser.history(for: space.profileID).search(text, limit: 10)
             .filter { !shown.contains($0.url) }

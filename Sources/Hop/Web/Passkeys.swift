@@ -362,7 +362,9 @@ enum PasskeyRequests {
         let attachment = selection["authenticatorAttachment"] as? String
         let verification = userVerification(selection["userVerification"] as? String)
         let excluded = descriptors(options["excludeCredentials"])
-        let algorithms = (options["algorithms"] as? [NSNumber])?.map(\.intValue) ?? [-7]
+        // None named means the defaults (ES256 and RS256), as WebAuthn says.
+        let named = (options["algorithms"] as? [NSNumber])?.map(\.intValue) ?? []
+        let algorithms = named.isEmpty ? [-7, -257] : named
         var requests: [ASAuthorizationRequest] = []
         // Apple's passkeys are ES256 keys; a site that won't take one gets security keys only.
         if platform, attachment != "cross-platform", algorithms.contains(-7) {

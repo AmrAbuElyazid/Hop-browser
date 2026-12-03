@@ -45,15 +45,6 @@ final class TabDragSession {
             case .folder, .split: nil
             }
         }
-
-        /// What moves if dropped onto another space's dot.
-        var spaceMoveItem: SpaceMoveItem {
-            switch self {
-            case .tab(let id), .favorite(let id), .pane(let id): .tab(id)
-            case .folder(let id): .folder(id)
-            case .split(let id): .split(id)
-            }
-        }
     }
 
     /// What letting go would do, drawn over the content.
@@ -163,8 +154,9 @@ final class TabDragSession {
             if let slots = favoriteSlots {
                 if slots.zone.contains(location) { drop = slots.index(at: location) }
             } else if sidebarFrame.width > 0 {
-                // None yet: the space above the list, the address bar's, opens a place.
-                let zone = CGRect(x: sidebarFrame.minX, y: listTop - 46, width: sidebarFrame.width, height: 50)
+                // None yet: the address bar above the list opens a place. Not
+                // the strip just above the list, which is its top.
+                let zone = CGRect(x: sidebarFrame.minX, y: listTop - 46, width: sidebarFrame.width, height: 34)
                 if zone.contains(location) { drop = 0 }
             }
         }
@@ -679,6 +671,8 @@ struct FavoriteSlots: Equatable {
 
     static func hide() {
         panel?.orderOut(nil)
+        // Lets go of the tab it showed.
+        panel?.contentView = nil
     }
 
     private static func make() -> NSPanel {

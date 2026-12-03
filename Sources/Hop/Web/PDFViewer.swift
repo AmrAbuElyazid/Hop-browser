@@ -196,19 +196,6 @@ final class PDFViewerModel {
         suppressPositionSave = false
     }
 
-    func applyPosition(_ position: PDFViewerPosition) {
-        pendingInitialPosition = nil
-        pendingInitialPage = nil
-        suppressPositionSave = false
-        setSidebar(position.sidebar)
-        if position.autoScales {
-            fitWidth()
-        } else {
-            zoom(to: position.scale)
-        }
-        go(toPage: position.pageIndex)
-    }
-
     func go(toPage index: Int) {
         guard pageCount > 0 else { return }
         pendingInitialPosition = nil

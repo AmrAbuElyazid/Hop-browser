@@ -47,8 +47,7 @@ struct SpaceEditor: View {
             HStack {
                 if let space, browser.spaces.count > 1 {
                     Button("Delete Space", role: .destructive) {
-                        browser.delete(space)
-                        dismiss()
+                        browser.confirmDelete(space) { dismiss() }
                     }
                 }
                 Spacer()

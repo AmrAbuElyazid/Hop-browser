@@ -435,7 +435,10 @@ struct SidebarList: View {
         // Over the favorites, a tab takes a place among them.
         session.aimAtFavorites(with: carriesTab ? browser.tabs[current.id] : nil, in: browser)
         // Out of the window, a tab goes to a window of its own.
-        if session.favoriteDrop != nil || session.aimOutside(allowed: carriesTab && !browser.isPrivate) {
+        // (Out of the window is asked either way, so a pointer back over the
+        // favorites from outside isn't still taken for outside.)
+        let leftWindow = session.aimOutside(allowed: carriesTab && !browser.isPrivate && session.favoriteDrop == nil)
+        if session.favoriteDrop != nil || leftWindow {
             session.target = nil
             if session.preview != nil { session.preview = nil }
             drag?.placement = nil
@@ -724,7 +727,7 @@ struct SpaceDot: View {
         .contextMenu {
             Button("Edit Space…") { browser.editingSpaceID = space.id }
             if browser.spaces.count > 1 {
-                Button("Delete Space", role: .destructive) { browser.delete(space) }
+                Button("Delete Space…", role: .destructive) { browser.confirmDelete(space) }
             }
         }
     }

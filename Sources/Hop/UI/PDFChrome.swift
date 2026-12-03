@@ -166,7 +166,7 @@ private struct PDFToolbar: View {
                 .testLabel("pdf-download")
             PDFBarButton(symbol: "arrow.up.forward.app", help: "Open in Preview") { browser.openPDFInPreview(tab) }
                 .testLabel("pdf-preview")
-            PDFBarButton(symbol: "printer", help: Shortcuts.shared.help("Print", .print), disabled: !pdf.canPrint) { browser.printPage() }
+            PDFBarButton(symbol: "printer", help: Shortcuts.shared.help("Print", .print), disabled: !pdf.canPrint) { browser.printPage(tab.webView) }
                 .testLabel("pdf-print")
         }
     }
@@ -183,7 +183,7 @@ private struct PDFToolbar: View {
             Divider()
             Button("Download PDF") { browser.downloadPDF(tab) }
             Button("Open in Preview") { browser.openPDFInPreview(tab) }
-            Button("Print…") { browser.printPage() }
+            Button("Print…") { browser.printPage(tab.webView) }
                 .disabled(!pdf.canPrint)
         } label: {
             Image(systemName: "ellipsis.circle")

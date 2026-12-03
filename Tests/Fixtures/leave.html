@@ -1,0 +1,11 @@
+<!doctype html>
+<html><head><title>Leave fixture</title></head>
+<body>
+<textarea id="field" rows="4" cols="40"></textarea>
+<script>
+  // A page with something half written asks before it's left.
+  window.addEventListener('beforeunload', function (e) {
+    if (document.getElementById('field').value) { e.preventDefault(); e.returnValue = ''; }
+  });
+</script>
+</body></html>

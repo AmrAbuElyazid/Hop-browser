@@ -28,6 +28,12 @@ final class PageView: WKWebView {
     /// Its page is closed for good (see `closePage`).
     var isClosed = false
 
+    /// It shows the card for a page that couldn't open (see PageError): the
+    /// page's address, which Reload tries again.
+    var failedURL: URL?
+    /// That card is on its way (its load hasn't committed yet).
+    var showingError = false
+
     /// Native PDFKit overlay view mounted directly inside this page view.
     var pdfViewer: PDFViewerContainer? {
         didSet {

@@ -22,7 +22,7 @@ extension SearchEngine {
 }
 
 /// Search suggestions for the command bar. Only what's typed is sent: no
-/// cookies, no sign-in, nothing stored. Off in Settings › General.
+/// cookies, no sign-in, nothing stored. Off in Settings › Browsing.
 enum SearchSuggestions {
     private nonisolated static let maxBytes = 64 * 1024
 

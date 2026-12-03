@@ -65,7 +65,7 @@ final class HistoryStore {
     init(profileID: UUID, persistent: Bool = true) {
         self.profileID = profileID
         self.persistent = persistent
-        guard persistent, let data = try? Data(contentsOf: Store.historyURL(profileID)) else { return }
+        guard persistent, let data = Store.read(Store.historyURL(profileID)) else { return }
         guard let list = try? JSONDecoder().decode([HistoryEntry].self, from: data) else {
             Store.setAside(Store.historyURL(profileID))
             return
@@ -132,7 +132,7 @@ final class HistoryStore {
         entry.title = title
         entries[key] = entry
         reindex(key)
-        scheduleSave()
+        // Titles tick on some sites: a new title alone waits for the next save.
     }
 
     func search(_ query: String, limit: Int) -> [HistoryEntry] {
@@ -221,13 +221,16 @@ final class HistoryStore {
         guard saveTask == nil, persistent else { return }
         saveTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(10))
-            self?.saveTask = nil
-            self?.saveNow()
+            guard let self else { return }
+            self.saveTask = nil
+            guard self.persistent else { return }
+            Store.save(Array(self.entries.values), to: Store.historyURL(self.profileID))
         }
     }
 
+    /// Saves now, as Hop quits (and in tests).
     func saveNow() {
-        guard persistent, let data = try? JSONEncoder().encode(Array(entries.values)) else { return }
-        Store.write(data, to: Store.historyURL(profileID))
+        guard persistent else { return }
+        Store.saveNow(Array(entries.values), to: Store.historyURL(profileID))
     }
 }

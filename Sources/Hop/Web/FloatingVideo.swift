@@ -37,7 +37,8 @@ enum FloatingVideo {
         /// site): the page can't reach its video, only show it.
         var inFrame = false
 
-        var aspect: CGFloat { crop.height > 0 ? crop.width / crop.height : 16 / 9 }
+        /// Width over height, within reason (a page can make a video any shape).
+        var aspect: CGFloat { crop.height > 0 ? min(max(crop.width / crop.height, 0.5), 3.5) : 16 / 9 }
 
         /// From a script's answer: a JSON array, or anything else for none.
         init?(_ answer: String) {
@@ -66,8 +67,10 @@ enum FloatingVideo {
     private static let helpers = """
         function hopVideos(root, out) {
           out = out || [];
-          var found = root.querySelectorAll('video');
-          for (var i = 0; i < found.length; i++) out.push(found[i]);
+          var found = root.querySelectorAll('video'), playing = false;
+          for (var i = 0; i < found.length; i++) { out.push(found[i]); playing = playing || !found[i].paused; }
+          // Players' shadow roots too, unless the page already has a video playing.
+          if (root === document && playing) return out;
           var all = root.querySelectorAll('*');
           for (var j = 0; j < all.length; j++) { if (all[j].shadowRoot) hopVideos(all[j].shadowRoot, out); }
           return out;
@@ -94,6 +97,9 @@ enum FloatingVideo {
         function hopAnswer(v) {
           var m = hopMeasure(v), frame = v.tagName === 'IFRAME';
           var x0 = Math.max(m.x, 0), y0 = Math.max(m.y, 0), x1 = Math.min(m.x + m.w, m.iw), y1 = Math.min(m.y + m.h, m.ih);
+          // Mostly out of view, hidden or of no size: nothing worth showing.
+          var w = x1 - x0, h = y1 - y0;
+          if (w <= 1 || h <= 1 || (w < m.w * 0.5 && w < m.iw * 0.9) || (h < m.h * 0.5 && h < m.ih * 0.9)) return 'hidden';
           return JSON.stringify([x0, y0, Math.max(0, x1 - x0), Math.max(0, y1 - y0), v.videoWidth || 0, v.videoHeight || 0,
                                  !frame && v.paused ? 1 : 0, !frame && v.muted ? 1 : 0, m.iw, m.ih, frame ? 1 : 0]);
         }
@@ -104,7 +110,7 @@ enum FloatingVideo {
           if (Date.now() - (window.__hopScrolled || 0) < 1500) return;
           window.__hopScrolled = Date.now();
           window.__hopMoved = true;
-          v.scrollIntoView({ block: 'center', inline: 'center' });
+          v.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
         }
         function hopBegin(v) {
           if (window.__hopFloat && window.__hopFloat !== v) window.__hopFloat.removeAttribute('\(mark)');
@@ -206,7 +212,7 @@ enum FloatingVideo {
           var v = window.__hopFloat;
           if (v) v.removeAttribute('\(mark)');
           var to = window.__hopScroll;
-          if (to && window.__hopMoved) window.scrollTo(to[0], to[1]);
+          if (to && window.__hopMoved) window.scrollTo({ left: to[0], top: to[1], behavior: 'instant' });
           window.__hopFloat = null; window.__hopScroll = null; window.__hopScrolled = 0; window.__hopMoved = false;
           return 'released';
         })();
@@ -219,7 +225,7 @@ enum FloatingVideo {
         """
         (function () {
           var v = window.__hopFloat;
-          if (!v) return 'none';
+          if (!v || typeof v.pause !== 'function') return 'none';
           switch ('\(control.rawValue)') {
             case 'playPause': if (v.paused || v.ended) { var p = v.play(); if (p && p.catch) p.catch(function () {}); } else v.pause(); break;
             case 'mute': v.muted = !v.muted; break;
@@ -281,6 +287,8 @@ enum FloatingVideo {
           define(V, 'requestPictureInPicture', function requestPictureInPicture() {
             if (this.disablePictureInPicture) return Promise.reject(new DOMException('Picture in picture is turned off for this video.', 'InvalidStateError'));
             if (navigator.userActivation && !navigator.userActivation.isActive) return Promise.reject(new DOMException('A click or key press is needed.', 'NotAllowedError'));
+            // Floating from now, as the page will check; Hop takes the mark off if it can't.
+            this.setAttribute(MARK, '');
             raise(this, 'float');
             return Promise.resolve(pipWindow);
           });

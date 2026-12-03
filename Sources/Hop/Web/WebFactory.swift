@@ -37,7 +37,7 @@ enum WebFactory {
 
     /// Scripts every page gets, in Hop's own world. The blocker adds its own
     /// on top, and puts these back when it changes a page's set.
-    static let standardScripts: [WKUserScript] = [Forms.script] + FloatingVideo.scripts + Passkeys.scripts
+    static let standardScripts: [WKUserScript] = [Forms.script, Drafts.script] + FloatingVideo.scripts + Passkeys.scripts
 
     /// What every page's view gets, popups included (WebKit configures those itself).
     @discardableResult
@@ -47,7 +47,18 @@ enum WebFactory {
         webView.isInspectable = true
         enableInspectElement(webView.configuration.preferences)
         disableBackspaceNavigation(webView.configuration.preferences)
+        disableSystemPictureInPicture(webView.configuration.preferences)
         return webView
+    }
+
+    /// macOS's own picture in picture (its controls' button, a video's
+    /// right-click menu) is off: videos float in Hop's window (FloatingVideo).
+    /// Outside WebKit's public interface, so asked for before use.
+    private static func disableSystemPictureInPicture(_ preferences: WKPreferences) {
+        let set = NSSelectorFromString("_setAllowsPictureInPictureMediaPlayback:")
+        guard preferences.responds(to: set) else { return }
+        typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
+        unsafeBitCast(preferences.method(for: set), to: Setter.self)(preferences, set, false)
     }
 
     /// "Inspect Element" in a page's right-click menu. WebKit keeps this

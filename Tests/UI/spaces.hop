@@ -51,3 +51,23 @@ call space Personal
 expect-has pinned "[New Folder]"
 call closewindow
 waitfor windows 1 3
+
+# Delete Space asks first; Cancel keeps it. Deleting moves its tabs in Today
+# to the Library.
+call deletespace Work
+expect sheetOpen true
+call cancelsheet
+wait 0.5
+expect-has spaces "Work"
+call space Work
+wait 0.5
+call open "{web}/welcome.html"
+waitfor loading false 5
+call space Personal
+wait 0.5
+call deletespace Work
+expect sheetOpen true
+call acceptsheet
+wait 0.8
+expect-not spaces "Work"
+expect-has archive "Welcome fixture"
