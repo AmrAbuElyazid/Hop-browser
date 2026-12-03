@@ -130,11 +130,11 @@ WebKit's own page menu already has Back, Forward, Reload and Inspect Element. St
 - [x] Review leftovers: Settings says whether checking, downloading or installing went wrong (Sparkle's error codes are numbered by stage); "Checked … ago" ticks each minute; Scripts/test-update.sh checks Settings' line in every case and leaves a picture of the Updates section in build/; Hop-0.1.0.zip removed from the site (goes out with the next release's push)
 
 ### To do, reported 2026-12-03 (the user's; start when they say)
-- [ ] Media lifecycle, hardened for every tab: audio and video keep playing after their tabs close, worst in private windows, where closing every private window still leaves sound playing. Closing, sleeping or archiving a tab, and closing any window (private or not), must stop everything it played: peeks, Little Hop, split panes, PiP and pages kept for their inspector included
-- [ ] Picture in Picture: the window snaps as you drag it, so it's hard to place; resizing snaps back to its old size; sometimes it changes size by itself
-- [ ] Drag a tab out of the window to open a new window holding just that tab
-- [ ] Drag a tab onto the favorites (the icon grid, which the user calls bookmarks) to add it there; today only right-click › Add to Favorites does
-- [ ] ⌘T: what you type also offers favorites and pinned tabs, not only open tabs. They're tabs in Hop's model and the matcher already goes over every tab, so first find what misses: it matches a tab's current address, not its pinned one; only 4 tab matches show; a private window has none of them
+- [x] Media lifecycle, hardened for every tab: audio and video keep playing after their tabs close, worst in private windows, where closing every private window still leaves sound playing. Closing, sleeping or archiving a tab, and closing any window (private or not), must stop everything it played: peeks, Little Hop, split panes, PiP and pages kept for their inspector included. Cause: the page that had the keys stayed held after its tab let go, and nothing closed it; now pages give up the keys, are closed for good (PageLife), and strays are swept (Tests/UI/media.hop)
+- [ ] Picture in Picture: the window snaps as you drag it, so it's hard to place; resizing snaps back to its old size; sometimes it changes size by itself. The window is macOS's own (PIPAgent): it snaps to corners by design (⌘-drag places it freely) and has a thin resize border. Waiting on the user: Hop's own floating window (Arc's way), or keep macOS's and fix the resizing. Untested with real PiP so far (they were watching on the external monitor)
+- [x] Drag a tab out of the window to open a new window holding just that tab (a Today tab moves with its page; a favorite or pinned tab stays and the window opens its page)
+- [x] Drag a tab onto the favorites (the icon grid, which the user calls bookmarks) to add it there; today only right-click › Add to Favorites does
+- [x] ⌘T: what you type also offers favorites and pinned tabs, not only open tabs. They're tabs in Hop's model and the matcher already goes over every tab, so first find what misses: it matches a tab's current address, not its pinned one; only 4 tab matches show; a private window has none of them
 
 ### Later
 - WebKit extensions (`WKWebExtension`), only if a needed extension can't be built in
