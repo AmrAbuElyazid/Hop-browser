@@ -92,6 +92,8 @@ final class TabDragSession {
     /// A tab from the list over the favorites: the place it would take
     /// among them, held open there.
     var favoriteDrop: Int?
+    /// A tab carried out of the window: letting go opens a new window with it.
+    var outsideWindow = false
     /// Counts drags called off (Escape): whoever is dragging puts it back.
     private(set) var cancels = 0
 
@@ -105,6 +107,8 @@ final class TabDragSession {
     /// The top of the sidebar's list, where the favorites would start if
     /// there were any.
     @ObservationIgnored var listTop: CGFloat = 0
+    /// The window this session's drags are in.
+    @ObservationIgnored weak var window: NSWindow?
 
     #if DEBUG
     /// The last session dragged in, else the first window's.
@@ -121,6 +125,7 @@ final class TabDragSession {
         self.source = source
         location = point
         favoriteDrop = nil
+        outsideWindow = false
         preview = nil
         target = nil
         spaceTarget = nil
@@ -166,6 +171,25 @@ final class TabDragSession {
         if favoriteDrop != drop { withAnimation(.snappy(duration: 0.2)) { favoriteDrop = drop } }
     }
 
+    /// Whether the pointer is out of the window, where a tab that can go to
+    /// a window of its own would.
+    @discardableResult
+    func aimOutside(allowed: Bool) -> Bool {
+        var outside = false
+        if allowed, let size = window?.contentView?.bounds.size {
+            outside = location.x < -4 || location.y < -4 || location.x > size.width + 4 || location.y > size.height + 4
+        }
+        if outsideWindow != outside { outsideWindow = outside }
+        return outside
+    }
+
+    /// The pointer on screen: where a tab let go outside opens its window.
+    var screenLocation: NSPoint? {
+        guard let window, let content = window.contentView else { return nil }
+        let inWindow = content.convert(NSPoint(x: location.x, y: content.isFlipped ? location.y : content.bounds.height - location.y), to: nil)
+        return window.convertPoint(toScreen: inWindow)
+    }
+
     /// Over the pages, where a carried tab would land, shown as a preview.
     func aimAtContent(dragging id: UUID?) {
         if isOverContent, let id, let found = SplitDropZones(session: self).preview(at: location, dragging: id) {
@@ -207,6 +231,7 @@ final class TabDragSession {
     func end() {
         source = nil
         favoriteDrop = nil
+        outsideWindow = false
         preview = nil
         target = nil
         spaceTarget = nil
@@ -420,7 +445,8 @@ struct DragGhostLayer: View {
         GeometryReader { geometry in
             let origin = geometry.frame(in: .global).origin
             ZStack(alignment: .topLeading) {
-                if let source = session.source {
+                // Out of the window, it follows the pointer in a panel of its own (TearOffPanel).
+                if let source = session.source, !session.outsideWindow {
                     ghost(for: source, origin: origin)
                 }
                 if let targetID = session.spaceTarget,
@@ -431,6 +457,17 @@ struct DragGhostLayer: View {
             }
         }
         .allowsHitTesting(false)
+        .onChange(of: session.outsideWindow) { tearOff() }
+        .onChange(of: session.location) { if session.outsideWindow { TearOffPanel.move(to: session.screenLocation) } }
+        .onDisappear { TearOffPanel.hide() }
+    }
+
+    private func tearOff() {
+        if session.outsideWindow, let tab = session.source?.tabID.flatMap({ browser.tabs[$0] }) {
+            TearOffPanel.show(tab, at: session.screenLocation)
+        } else {
+            TearOffPanel.hide()
+        }
     }
 
     private func spacePill(for space: Space, above dot: CGRect, origin: CGPoint, width: CGFloat) -> some View {
@@ -613,5 +650,46 @@ struct FavoriteSlots: Equatable {
         let column = min(max(0, Int((point.x - frame.minX + spacing / 2) / (tileWidth + spacing))), columns - 1)
         let row = max(0, Int((point.y - frame.minY + spacing / 2) / (tileHeight + spacing)))
         return min(row * columns + column, count)
+    }
+}
+
+/// A tab carried out of its window: its chip follows the pointer over
+/// whatever is there, saying a window opens where it's let go.
+@MainActor enum TearOffPanel {
+    private static var panel: NSPanel?
+    /// Room around the chip for its shadow.
+    private static let margin: CGFloat = 16
+
+    static func show(_ tab: BrowserTab, at point: NSPoint?) {
+        let panel = panel ?? make()
+        self.panel = panel
+        let host = NSHostingView(rootView: DragChip(tab: tab, detail: "New Window").padding(margin))
+        host.frame.size = host.fittingSize
+        panel.contentView = host
+        panel.setContentSize(host.fittingSize)
+        move(to: point)
+        panel.orderFrontRegardless()
+    }
+
+    static func move(to point: NSPoint?) {
+        guard let panel, let point else { return }
+        // Beside the pointer, as the chip sits over the pages.
+        panel.setFrameOrigin(NSPoint(x: point.x + 12 - margin, y: point.y - panel.frame.height / 2))
+    }
+
+    static func hide() {
+        panel?.orderOut(nil)
+    }
+
+    private static func make() -> NSPanel {
+        let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.ignoresMouseEvents = true
+        panel.level = .popUpMenu
+        panel.collectionBehavior = [.canJoinAllSpaces, .transient, .ignoresCycle]
+        panel.isReleasedWhenClosed = false
+        return panel
     }
 }

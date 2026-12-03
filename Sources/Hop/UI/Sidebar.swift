@@ -434,7 +434,8 @@ struct SidebarList: View {
         let carriesTab = !current.isFolder && current.splitID == nil
         // Over the favorites, a tab takes a place among them.
         session.aimAtFavorites(with: carriesTab ? browser.tabs[current.id] : nil, in: browser)
-        if session.favoriteDrop != nil {
+        // Out of the window, a tab goes to a window of its own.
+        if session.favoriteDrop != nil || session.aimOutside(allowed: carriesTab && !browser.isPrivate) {
             session.target = nil
             if session.preview != nil { session.preview = nil }
             drag?.placement = nil
@@ -482,6 +483,7 @@ struct SidebarList: View {
                                              width: width - depth * SidebarLayout.indent, grab: drag.grab)
         if session.ghost != ghost { withAnimation(.snappy(duration: 0.18)) { session.ghost = ghost } }
         let lands = drag.placement != nil || session.target != nil || session.spaceTarget != nil || session.favoriteDrop != nil
+            || session.outsideWindow
         if session.willLand != lands { session.willLand = lands }
     }
 
@@ -531,12 +533,15 @@ struct SidebarList: View {
         let target = session.target
         let spaceTarget = session.spaceTarget
         let favoriteDrop = session.favoriteDrop
+        let outside = session.outsideWindow ? session.screenLocation : nil
         stopTasks()
         guard let done else { return }
         endSession()
         withAnimation(.snappy(duration: 0.25)) {
             if let index = favoriteDrop, done.splitID == nil, !done.isFolder, let tab = browser.tabs[done.id] {
                 browser.addToFavorites(tab, at: index)
+            } else if let outside, done.splitID == nil, !done.isFolder, let tab = browser.tabs[done.id] {
+                browser.moveToNewWindow(tab, at: outside)
             } else if let destID = spaceTarget, let dest = browser.space(destID) {
                 let item: SpaceMoveItem = if let splitID = done.splitID { .split(splitID) }
                     else if done.isFolder { .folder(done.id) } else { .tab(done.id) }

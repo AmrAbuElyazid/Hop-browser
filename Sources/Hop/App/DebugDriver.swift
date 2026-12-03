@@ -40,14 +40,18 @@ private struct TestLabel: ViewModifier {
 
 /// Where each labeled view is, in the window's top-left coordinates.
 enum DebugLabels {
-    static var frames: [String: CGRect] = [:]
-    private static var owners: [String: UUID] = [:]
+    /// Each label's frame: the view that last had it, of those still there.
+    private(set) static var frames: [String: CGRect] = [:]
+    /// The views with each label, the last one set last. Another window's
+    /// view with the same label going away leaves this window's.
+    private static var holders: [String: [(owner: UUID, frame: CGRect)]] = [:]
     /// Every view that has had each label: a view made again shows here.
     private static var everyOwner: [String: Set<UUID>] = [:]
 
     static func set(_ label: String, frame: CGRect, owner: UUID) {
+        holders[label, default: []].removeAll { $0.owner == owner }
+        holders[label, default: []].append((owner, frame))
         frames[label] = frame
-        owners[label] = owner
         everyOwner[label, default: []].insert(owner)
     }
 
@@ -55,9 +59,8 @@ enum DebugLabels {
     static func made(_ label: String) -> Int { everyOwner[label]?.count ?? 0 }
 
     static func clear(_ label: String, owner: UUID) {
-        guard owners[label] == owner else { return }
-        frames[label] = nil
-        owners[label] = nil
+        holders[label]?.removeAll { $0.owner == owner }
+        frames[label] = holders[label]?.last?.frame
     }
 }
 
@@ -367,14 +370,15 @@ enum DebugDriver {
             guard let webView = Browser.debugShared?.pageTab?.webView else { throw Failure("no page in front") }
             _ = try? await webView.callAsyncJavaScript(expand(try arg(0)), contentWorld: .defaultClient)
             try await Task.sleep(for: .milliseconds(400))
-        case "expectjs", "expectjsin":
+        case "expectjs", "expectjsin", "expectjsfront":
             // expectjs EXPRESSION VALUE: run in the page in front (Hop's world), compare.
             // expectjsin TAB EXPRESSION VALUE: in the page of the tab with that title.
+            // expectjsfront EXPRESSION VALUE: in the page in front of the window in front.
             let offset = command == "expectjsin" ? 1 : 0
             let expression = try arg(offset), expected = try arg(offset + 1)
             let target = command == "expectjsin"
                 ? Browser.debugShared?.debugTab(args[0])
-                : Browser.debugShared?.selectedTab
+                : command == "expectjsfront" ? Browser.front?.selectedTab : Browser.debugShared?.selectedTab
             guard let webView = target?.webView else { throw Failure("no page to run that in") }
             let result = try await webView.callAsyncJavaScript("return \(expression)", contentWorld: .defaultClient)
             let actual = result.map { "\($0)" } ?? "nil"

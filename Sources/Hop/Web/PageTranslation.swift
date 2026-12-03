@@ -104,7 +104,7 @@ final class TranslationHandler: NSObject, WKScriptMessageHandler {
               let webView = message.webView,
               let body = message.body as? [String: Any],
               let run = body["run"] as? String else { return }
-        browser?.translationObservedChanges(run: run, in: webView)
+        (Browser.owning(webView) ?? browser)?.translationObservedChanges(run: run, in: webView)
     }
 }
 

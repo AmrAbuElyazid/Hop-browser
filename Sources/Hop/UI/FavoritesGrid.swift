@@ -145,6 +145,13 @@ struct FavoritesGrid: View {
             session.willLand = true
             return
         }
+        // Out of the window: a window of its own opens on the favorite's page.
+        if session.aimOutside(allowed: !browser.isPrivate) {
+            session.target = nil
+            if session.preview != nil { session.preview = nil }
+            session.willLand = true
+            return
+        }
         session.aimAtContent(dragging: id)
         if session.isOverContent {
             session.willLand = session.target != nil
@@ -168,9 +175,13 @@ struct FavoritesGrid: View {
         guard let id = dragging else { return }
         let target = session.target
         let spaceTarget = session.spaceTarget
+        let outside = session.outsideWindow ? session.screenLocation : nil
         let savedOrder = originalOrder
         end()
-        if let destID = spaceTarget, let dest = browser.space(destID) {
+        if let outside, let tab = browser.tabs[id] {
+            if let savedOrder { browser.restoreFavorites(savedOrder, in: browser.currentSpace) }
+            browser.moveToNewWindow(tab, at: outside)
+        } else if let destID = spaceTarget, let dest = browser.space(destID) {
             if let savedOrder { browser.restoreFavorites(savedOrder, in: browser.currentSpace) }
             browser.moveToSpace(.tab(id), to: dest)
         } else if let target, let tab = browser.tabs[id] {

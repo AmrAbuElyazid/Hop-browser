@@ -232,7 +232,7 @@ extension Browser {
     func openNewWindow(with url: URL? = nil, in spaceID: UUID? = nil) {
         guard let openWindow, !isPrivate else { return }
         let id = UUID()
-        library.opening[id] = (spaceID ?? currentSpaceID, url)
+        library.opening[id] = Library.Opening(spaceID: spaceID ?? currentSpaceID, url: url)
         openWindow(id: "window", value: id)
     }
 

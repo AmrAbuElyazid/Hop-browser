@@ -40,8 +40,16 @@ final class Library {
     @ObservationIgnored private(set) var browsers: [Browser] = []
     /// Windows open at the last quit, not yet opened again.
     @ObservationIgnored var windowsToRestore: [WindowRecord]
-    /// What a window about to open starts with: its space, and a link.
-    @ObservationIgnored var opening: [UUID: (spaceID: UUID?, url: URL?)] = [:]
+    /// What a window about to open starts with: its space, and a link or a
+    /// tab dragged out of another window (page and all), and where its top
+    /// left corner goes (where that tab was let go).
+    struct Opening {
+        var spaceID: UUID?
+        var url: URL?
+        var tab: BrowserTab?
+        var topLeft: NSPoint?
+    }
+    @ObservationIgnored var opening: [UUID: Opening] = [:]
 
     @ObservationIgnored private var histories: [UUID: HistoryStore] = [:]
     @ObservationIgnored private var dataStores: [UUID: WKWebsiteDataStore] = [:]

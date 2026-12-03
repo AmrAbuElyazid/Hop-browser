@@ -107,7 +107,8 @@ final class FormsHandler: NSObject, WKScriptMessageHandler {
               let webView = message.webView, Forms.allowed(message.frameInfo.securityOrigin) else { return }
         let frame = message.frameInfo
         let host = frame.securityOrigin.host.lowercased()
-        guard let browser else { return }
+        // The window its tab is in now: a tab dragged into a new window takes its page along.
+        guard let browser = Browser.owning(webView) ?? browser else { return }
         switch type {
         case "focus":
             browser.signInFocused(host: host, frame: frame, in: webView)

@@ -1,0 +1,36 @@
+# A tab dragged out of the window opens a window of its own with it, its
+# page brought along as it was rather than loaded again.
+activate
+expect windowBrowsers 1
+call open "{web}/article.html"
+waitfor loading false 5
+js "window.broughtAlong = 'yes'"
+dragby "tab:A Long Article - The Daily Fixture" -320 0
+waitfor windowBrowsers 2 3
+waitfor frontWindow other 3
+waitfor frontToday "A Long Article - The Daily Fixture" 3
+expect frontSelected "A Long Article - The Daily Fixture"
+expectjsfront "window.broughtAlong" yes
+expect-not today "A Long Article"
+expect windows 2
+expect strayPages ""
+call closewindow
+waitfor windowBrowsers 1 3
+activate
+
+# A pinned tab stays pinned; the new window opens its page.
+dragby "tab:GitHub" -320 0
+waitfor windowBrowsers 2 3
+waitfor frontWindow other 3
+expect-has frontToday "GitHub"
+expect-has pinned "GitHub"
+call closewindow
+waitfor windowBrowsers 1 3
+activate
+
+# A favorite too.
+call favorite "Hacker News"
+dragby "fav:Hacker News" -320 0
+waitfor windowBrowsers 2 3
+waitfor frontToday "Hacker News" 3
+expect favorites "Hacker News"

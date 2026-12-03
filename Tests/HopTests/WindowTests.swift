@@ -164,7 +164,7 @@ extension AllTests {
             let main = Scratch.browser()
             let id = UUID()
             let url = URL(string: "https://example.com/linked")!
-            main.library.opening[id] = (main.currentSpaceID, url)
+            main.library.opening[id] = Library.Opening(spaceID: main.currentSpaceID, url: url)
             let window = try #require(Browser.makeWindow(id: id, library: main.library))
             defer { window.closeWindow() }
             #expect(window.selectedTab?.url == url)

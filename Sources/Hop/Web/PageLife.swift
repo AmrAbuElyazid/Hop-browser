@@ -12,7 +12,10 @@ import WebKit
 enum PageLife {
     /// The pages some tab holds, in any window, private ones included.
     static var held: Set<ObjectIdentifier> {
-        Set(Browser.all.allObjects.flatMap(\.allPages).compactMap(\.webView).map(ObjectIdentifier.init))
+        let browsers = Browser.all.allObjects
+        // A tab dragged out of a window is on its way to a new one.
+        let moving = browsers.flatMap { $0.library.opening.values.compactMap(\.tab) }
+        return Set((browsers.flatMap(\.allPages) + moving).compactMap(\.webView).map(ObjectIdentifier.init))
     }
 
     /// Pages still open that no tab holds.
@@ -57,6 +60,13 @@ enum PageLife {
                 sweepSoon()
             }
         }
+    }
+}
+
+extension Browser {
+    /// The browser whose tab holds a page, whichever window it's in now.
+    static func owning(_ webView: WKWebView) -> Browser? {
+        all.allObjects.first { browser in browser.allPages.contains { $0.webView === webView } }
     }
 }
 

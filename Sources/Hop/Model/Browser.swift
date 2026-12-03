@@ -146,8 +146,17 @@ final class Browser {
     @ObservationIgnored var openWindow: OpenWindowAction?
     /// The window this browser shows in, from when it's shown.
     @ObservationIgnored weak var window: NSWindow? {
-        didSet { if window != nil { Self.windowed.add(self) } }
+        didSet {
+            guard let window else { return }
+            Self.windowed.add(self)
+            if let topLeft = pendingTopLeft {
+                pendingTopLeft = nil
+                window.setFrame(Self.frame(size: window.frame.size, topLeft: topLeft), display: true)
+            }
+        }
     }
+    /// Where a window opened for a tab dragged out goes: its top left corner.
+    @ObservationIgnored var pendingTopLeft: NSPoint?
     /// Every browser in a window, for the keyboard to find the one in front.
     nonisolated(unsafe) static let windowed = NSHashTable<Browser>.weakObjects()
     /// Every browser there is, private ones included: whatever holds a page.
@@ -237,7 +246,12 @@ final class Browser {
                                 currentSpaceID: saved?.currentSpaceID ?? opening?.spaceID ?? main.currentSpaceID,
                                 archive: [], settings: library.settings)
         let browser = Browser(snapshot: snapshot, library: library, windowID: id)
-        if let url = opening?.url { browser.newTab(url) }
+        if let tab = opening?.tab {
+            browser.adoptMoved(tab)
+        } else if let url = opening?.url {
+            browser.newTab(url)
+        }
+        browser.pendingTopLeft = opening?.topLeft
         return browser
     }
 
@@ -667,6 +681,68 @@ final class Browser {
         for id in before.subtracting(after) { tabs[id]?.lastActive = now }
         screenChanged(from: before, to: after, focusedLeaving: focusedBefore)
         scheduleSave()
+    }
+
+    /// A tab dragged out of the window: a new window with it, its top left
+    /// corner where it was let go (`point`, on screen). One of Today's moves
+    /// there, page and all; a favorite or pinned tab stays put and the new
+    /// window opens its page.
+    func moveToNewWindow(_ tab: BrowserTab, at point: NSPoint) {
+        guard let openWindow, !isPrivate, tabs[tab.id] === tab, let space = space(tab.spaceID) else { return }
+        let id = UUID()
+        if tab.isPinned {
+            guard let url = tab.url ?? tab.pinnedURL else { return }
+            library.opening[id] = Library.Opening(spaceID: space.id, url: url, topLeft: point)
+        } else {
+            let before = shownTabs(in: currentSpace)
+            let focusedBefore = selectedTab?.id
+            let wasSelected = space.selectedTabID == tab.id
+            space.recent.removeAll { $0 == tab.id }
+            let otherHalf = leaveSplit(tab)
+            space.today.removeAll { $0 == tab.id }
+            // The page leaves this window without closing: the new one takes it.
+            tab.controller?.detach()
+            tab.controller = nil
+            if let webView = tab.webView {
+                if let window = webView.window, let responder = window.firstResponder as? NSView,
+                   responder === webView || responder.isDescendant(of: webView) {
+                    window.makeFirstResponder(nil)
+                }
+                webView.removeFromSuperview()
+            }
+            tabs[tab.id] = nil
+            library.opening[id] = Library.Opening(spaceID: space.id, tab: tab, topLeft: point)
+            if wasSelected { reselect(otherHalf ?? previousTab(in: space), in: space) }
+            let after = shownTabs(in: currentSpace)
+            let now = Date.now
+            for other in before.subtracting(after) { tabs[other]?.lastActive = now }
+            screenChanged(from: before, to: after, focusedLeaving: focusedBefore)
+            scheduleSave()
+        }
+        openWindow(id: "window", value: id)
+    }
+
+    /// A tab dragged here out of another window, at the top of Today.
+    func adoptMoved(_ tab: BrowserTab) {
+        let space = space(tab.spaceID) ?? currentSpace
+        tab.spaceID = space.id
+        tabs[tab.id] = tab
+        space.today.insert(tab.id, at: 0)
+        if let webView = tab.webView { attach(webView, to: tab) }
+        select(tab)
+        scheduleSave()
+    }
+
+    /// A window's frame with its top left corner at `topLeft`, kept on the
+    /// screen it's dropped on (all of it, as far as it fits).
+    static func frame(size: NSSize, topLeft: NSPoint) -> NSRect {
+        var frame = NSRect(x: topLeft.x, y: topLeft.y - size.height, width: size.width, height: size.height)
+        guard let area = (NSScreen.screens.first { $0.frame.contains(topLeft) } ?? NSScreen.main)?.visibleFrame else { return frame }
+        frame.size.width = min(frame.width, area.width)
+        frame.size.height = min(frame.height, area.height)
+        frame.origin.x = min(max(frame.minX, area.minX), area.maxX - frame.width)
+        frame.origin.y = min(max(frame.minY, area.minY), area.maxY - frame.height)
+        return frame
     }
 
     /// The tab a space shows next. A space that isn't on screen only

@@ -41,7 +41,10 @@ struct MainView: View {
         .overlay {
             if let switcher = browser.switcher { TabSwitcherView(switcher: switcher) }
         }
-        .background(KeyWindowWatch(window: { browser.window = $0 }) { key in
+        .background(KeyWindowWatch(window: { window in
+            browser.window = window
+            dragSession.window = window
+        }) { key in
             // ⌃ let go in another window or app never reaches this one.
             guard key else { return browser.switcherCancel() }
             Browser.front = browser
