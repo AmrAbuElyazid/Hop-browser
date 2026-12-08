@@ -80,8 +80,8 @@ struct FavoritesGrid: View {
         }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { gridFrame = $0 }
         .padding(.horizontal, Self.inset)
-        .animation(.snappy(duration: 0.22), value: favorites.map(\.id))
-        .animation(.snappy(duration: 0.22), value: layout.columns)
+        .animation(Motion.glide, value: favorites.map(\.id))
+        .animation(Motion.glide, value: layout.columns)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
     }
 
@@ -279,6 +279,7 @@ struct FavoriteTile: View {
         }
         .frame(height: lifted ? nil : height)
         .opacity(hole ? 0.35 : 1)
+        .pressGive(Motion.Give.tile, enabled: !browser.sidebarDragging && !lifted, bouncy: true)
         .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .onTapGesture { browser.select(tab) }
         .onHover { hovering = $0 }

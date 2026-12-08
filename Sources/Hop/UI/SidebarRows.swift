@@ -47,6 +47,7 @@ struct TabRow: View {
         .padding(.trailing, 4)
         .frame(height: rowHeight)
         .background(RowBackground(selected: selected, hovering: hovered))
+        .pressGive(Motion.Give.row, enabled: !dragging && !lifted)
         .contentShape(Rectangle())
         .onTapGesture { browser.select(tab) }
         .onHover { hovering = $0 }
@@ -163,12 +164,13 @@ struct SplitRow: View {
         .padding(.trailing, Self.trailingPadding)
         .frame(height: rowHeight)
         .background(RowBackground(selected: onScreen, hovering: hovered))
+        .pressGive(Motion.Give.row, enabled: !dragging && !lifted)
         .contentShape(Rectangle())
         .onHover { inside in
             hovering = inside
             if !inside { hoveredSegmentID = nil }
         }
-        .animation(.snappy(duration: 0.16), value: expandedID)
+        .animation(Motion.snap, value: expandedID)
         // Between segments: about the pane you're in, else the first.
         .contextMenu {
             if let tab = tabs.first(where: { $0.id == space.selectedTabID }) ?? tabs.first {
@@ -406,6 +408,7 @@ struct FolderRow: View {
         .padding(.trailing, 6)
         .frame(height: rowHeight)
         .background(RowBackground(selected: false, hovering: hovering && !dragging, targeted: targeted))
+        .pressGive(Motion.Give.row, enabled: !dragging && !lifted && !renaming)
         .contentShape(Rectangle())
         .onTapGesture {
             guard !renaming else { return }

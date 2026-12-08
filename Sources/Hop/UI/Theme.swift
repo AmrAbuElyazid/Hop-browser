@@ -193,7 +193,7 @@ struct SidebarIconButton: View {
                 .frame(width: 26, height: 26)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableIconStyle(scale: Motion.Give.icon))
         .foregroundStyle(disabled ? .tertiary : .secondary)
         .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
             .fill(Color.primary.opacity(hovering && !disabled ? 0.08 : 0)))
@@ -218,7 +218,7 @@ struct RowButton: View {
                 .frame(width: 20, height: 20)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableIconStyle(scale: Motion.Give.icon))
         .foregroundStyle(tint.map(AnyShapeStyle.init) ?? AnyShapeStyle(.secondary))
         .background(RoundedRectangle(cornerRadius: 5, style: .continuous)
             .fill(Color.primary.opacity(hovering ? 0.1 : 0)))

@@ -253,7 +253,7 @@ struct SidebarList: View {
                 if drag != nil { cancelDrag() }
                 ignoringPress = false
             }
-            .animation(.snappy(duration: 0.22), value: elements.map(\.id))
+            .animation(Motion.glide, value: elements.map(\.id))
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { box.width = $0 }
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { box.contentFrame = $0 }
         }
@@ -678,6 +678,7 @@ struct NewTabRow: View {
         .padding(.horizontal, 8)
         .frame(height: 30)
         .background(RowBackground(selected: false, hovering: hovering && !dragging))
+        .pressGive(Motion.Give.row, enabled: !dragging)
         .contentShape(Rectangle())
         .onTapGesture { browser.showCommandBar(.newTab) }
         .onHover { hovering = $0 }
@@ -780,9 +781,9 @@ struct SpaceDot: View {
             }
             .frame(width: 18, height: 24)
             .contentShape(Rectangle())
-            .animation(.snappy(duration: 0.16), value: targeted)
+            .animation(Motion.pop, value: targeted)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableIconStyle(scale: Motion.Give.dot))
         .help(space.name)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { session.spaceDots[space.id] = $0 }
         .onDisappear { session.spaceDots[space.id] = nil }
