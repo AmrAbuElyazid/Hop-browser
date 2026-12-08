@@ -99,7 +99,7 @@ struct TabMenu: View {
         }
         Divider()
         if tab.isAwake, !browser.shownTabs(in: browser.currentSpace).contains(tab.id) {
-            Button("Put to Sleep") { browser.sleepGracefully(tab) }
+            Button("Put to Sleep") { browser.sleepGracefully(tab, byHand: true) }
         }
         Button(tab.isPinned ? "Unload" : "Close Tab") { browser.close(tab) }
         if tab.isPinned {

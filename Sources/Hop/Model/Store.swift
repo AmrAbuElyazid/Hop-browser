@@ -88,6 +88,11 @@ enum Store {
         saving.async { encodeAndWrite(value, to: url, kept: kept) }
     }
 
+    /// Drains any pending async saves so test resets don't race with an earlier test's write.
+    static func flushSavesForTests() {
+        saving.sync {}
+    }
+
     /// Saves now, once any save before it is done: as Hop quits.
     static func saveNow<Value: Encodable & Sendable>(_ value: Value, to url: URL) {
         let kept = Self.kept.contains(url)
@@ -111,19 +116,35 @@ enum Store {
     }
 
     /// Keeps a rolling last-good backup (`state.backup.json`) before overwriting
-    /// `state.json`, plus a `state.pre-shrink.json` copy if a save unexpectedly
-    /// drops below half the previous size (when previous > 4 KB).
-    nonisolated static func rotateStateBackups(at url: URL, incomingSize: Int) {
+    /// `state.json` using an O(1) hard link (falling back to copy only if
+    /// hard-linking isn't supported), plus a `state.pre-shrink.json` snapshot if
+    /// a save unexpectedly drops below half the previous size (previous > 4 KB).
+    /// Pre-shrink snapshots older than 7 days are automatically aged out.
+    nonisolated static func rotateStateBackups(at url: URL, incomingSize: Int, now: Date = .now) {
         let fm = FileManager.default
-        guard fm.fileExists(atPath: url.path),
-              let existing = try? Data(contentsOf: url), !existing.isEmpty else { return }
+        guard let attrs = try? fm.attributesOfItem(atPath: url.path),
+              let existingSize = (attrs[.size] as? NSNumber)?.intValue, existingSize > 0 else { return }
         let dir = url.deletingLastPathComponent()
-        if existing.count > 4096, incomingSize * 2 < existing.count {
-            let preShrink = dir.appendingPathComponent("state.pre-shrink.json")
-            try? existing.write(to: preShrink, options: .atomic)
+        let preShrink = dir.appendingPathComponent("state.pre-shrink.json")
+        if existingSize > 4096, incomingSize * 2 < existingSize {
+            linkOrCopy(from: url, to: preShrink, fm: fm)
+            try? fm.setAttributes([.modificationDate: now], ofItemAtPath: preShrink.path)
+        } else if let preAttrs = try? fm.attributesOfItem(atPath: preShrink.path),
+                  let modified = preAttrs[.modificationDate] as? Date,
+                  now.timeIntervalSince(modified) > 7 * 24 * 3600 {
+            try? fm.removeItem(at: preShrink)
         }
         let backup = dir.appendingPathComponent("state.backup.json")
-        try? existing.write(to: backup, options: .atomic)
+        linkOrCopy(from: url, to: backup, fm: fm)
+    }
+
+    nonisolated private static func linkOrCopy(from source: URL, to destination: URL, fm: FileManager) {
+        try? fm.removeItem(at: destination)
+        do {
+            try fm.linkItem(at: source, to: destination)
+        } catch {
+            try? fm.copyItem(at: source, to: destination)
+        }
     }
 
     /// Reads the rolling backup for `state.json`, if present.

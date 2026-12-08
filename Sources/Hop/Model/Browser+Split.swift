@@ -207,6 +207,7 @@ extension Browser {
             }
             validateSplits(in: space)
         }
+        GlassPanes.unsettle(window)
         screenChanged(from: before, to: shownTabs(in: currentSpace), focusedLeaving: focusedBefore)
         scheduleSave()
     }
@@ -323,6 +324,7 @@ extension Browser {
         withAnimation(.snappy(duration: 0.25)) {
             _ = space.splits.remove(at: index)
         }
+        GlassPanes.unsettle(window)
         screenChanged(from: before, to: shownTabs(in: space), focusedLeaving: focusedBefore)
         scheduleSave()
     }
@@ -359,6 +361,7 @@ extension Browser {
             }
             validateSplits(in: space)
         }
+        GlassPanes.unsettle(window)
         screenChanged(from: before, to: shownTabs(in: currentSpace), focusedLeaving: focusedBefore)
         scheduleSave()
     }
@@ -544,6 +547,7 @@ extension Browser {
                 space.selectedTabID = previousTab(in: space)?.id
             }
         }
+        GlassPanes.unsettle(window)
         screenChanged(from: before, to: shownTabs(in: currentSpace), focusedLeaving: focusedBefore)
         scheduleSave()
     }

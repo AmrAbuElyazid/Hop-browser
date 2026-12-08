@@ -274,8 +274,8 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         // from WebKit's back/forward cache (a no-op on fresh pages).
         guard let tab, let browser else { return }
         tab.interactionStateDirty = true
-        let clearedSession = KeptSession.committed(for: tab.id, url: webView.url)
-        let clearedPlace = KeptPlace.committed(for: tab.id, url: webView.url)
+        let clearedSession = KeptSession.committed(for: tab.id, in: browser.windowID, url: webView.url)
+        let clearedPlace = KeptPlace.committed(for: tab.id, in: browser.windowID, url: webView.url)
         if clearedSession || clearedPlace {
             Blocker.shared.setWakeScripts([], on: webView.configuration.userContentController)
         }

@@ -86,6 +86,13 @@ final class BrowserTab: Identifiable {
     var webView: WKWebView?
 
     @ObservationIgnored var interactionState: Data?
+    /// Saved `interactionState` waiting to be applied once a newly woken webView
+    /// finishes `whenInWindow` / cookie / blocker readiness. Preserved across
+    /// saves, duplicates, and re-sleeps until applied so empty state never clobbers it.
+    @ObservationIgnored var pendingWakeState: Data?
+    /// Monotonic token incremented on wake, explicit load, and teardown so stale
+    /// deferred wake closures never overwrite a newer navigation.
+    @ObservationIgnored var wakeLoadGeneration = 0
     /// True once the page has committed/navigated/scrolled since the last
     /// `interactionState` capture, avoiding synchronous XPC serialization of
     /// every unchanged awake tab on 2-second debounced saves.
@@ -111,8 +118,13 @@ final class BrowserTab: Identifiable {
     }
 
     func snapshotRecord(forcingInteractionState force: Bool = false) -> TabRecord {
+        if let pending = pendingWakeState {
+            return TabRecord(id: id, spaceID: spaceID, url: url, title: title, pinnedURL: pinnedURL,
+                             lastActive: lastActive, interactionState: pending)
+        }
         if let webView, force || interactionStateDirty || interactionState == nil {
-            if let state = webView.interactionState as? Data {
+            if webView.url != nil || interactionState == nil,
+               let state = webView.interactionState as? Data {
                 interactionState = state
             }
             interactionStateDirty = false

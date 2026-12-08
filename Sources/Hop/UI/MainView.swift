@@ -100,6 +100,16 @@ struct SidebarResizer: View {
     @Environment(Browser.self) private var browser
     @Binding var liveWidth: Double?
     @State private var startWidth: Double?
+    @GestureState private var dragging = false
+
+    private func finishDrag() {
+        if let committed = liveWidth {
+            browser.settings.sidebarWidth = committed
+        }
+        liveWidth = nil
+        startWidth = nil
+        GlassPanes.unsettle(browser.window)
+    }
 
     var body: some View {
         Color.clear
@@ -107,23 +117,21 @@ struct SidebarResizer: View {
             .contentShape(Rectangle())
             .pointerStyle(.frameResize(position: .trailing))
             .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                .updating($dragging) { _, state, _ in state = true }
                 .onChanged { value in
                     let start = startWidth ?? liveWidth ?? browser.settings.sidebarWidth
-                    if startWidth == nil {
-                        startWidth = start
-                        GlassPanes.unsettle(browser.window)
-                    }
+                    if startWidth == nil { startWidth = start }
+                    GlassPanes.unsettle(browser.window)
                     liveWidth = min(AppSettings.widestSidebar,
                                     max(AppSettings.narrowestSidebar, start + value.translation.width))
                 }
-                .onEnded { _ in
-                    if let committed = liveWidth {
-                        browser.settings.sidebarWidth = committed
-                    }
-                    liveWidth = nil
-                    startWidth = nil
-                    GlassPanes.unsettle(browser.window)
-                })
+                .onEnded { _ in finishDrag() })
+            .onChange(of: dragging) { _, active in
+                if !active, startWidth != nil || liveWidth != nil { finishDrag() }
+            }
+            .onDisappear {
+                if startWidth != nil || liveWidth != nil { finishDrag() }
+            }
             .offset(x: 4)
             .testLabel("sidebar-resizer")
     }

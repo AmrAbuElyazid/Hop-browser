@@ -25,6 +25,9 @@ enum Favicons {
         return configuration
     }()
 
+    /// Single shared session across favicon fetches for TLS & HTTP/2 connection reuse.
+    nonisolated private static let session = URLSession(configuration: sessionConfiguration)
+
     private static let folder: URL = {
         let folder = Store.caches.appendingPathComponent("favicons", isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -171,21 +174,24 @@ enum Favicons {
         return found.sorted { $0.rank > $1.rank }.map(\.url)
     }
 
-    /// Streams in network chunks rather than byte-by-byte and cancels early as
-    /// soon as `limit` is exceeded. Also returns the final URL after redirects.
+    /// Streams in network chunks over the shared `URLSession` rather than
+    /// byte-by-byte, cancels early as soon as `limit` is exceeded, and honors
+    /// Swift `Task` cancellation. Also returns the final URL after redirects.
     nonisolated private static func fetch(_ url: URL, limit: Int) async -> (Data, URL)? {
-        await ChunkedFetch.run(url: url, limit: limit, dropOnOverflow: limit == maxBytes, configuration: sessionConfiguration)
+        await ChunkedFetch.run(url: url, limit: limit, dropOnOverflow: limit == maxBytes, session: session)
     }
 
     nonisolated private final class ChunkedFetch: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+        private let lock = NSLock()
         private let limit: Int
         private let dropOnOverflow: Bool
         private var data = Data()
         private var finalURL: URL
         private var overflowed = false
         private var failed = false
+        private var cancelled = false
         private var continuation: CheckedContinuation<(Data, URL)?, Never>?
-        private var session: URLSession?
+        private var task: URLSessionDataTask?
 
         init(url: URL, limit: Int, dropOnOverflow: Bool) {
             self.finalURL = url
@@ -193,59 +199,112 @@ enum Favicons {
             self.dropOnOverflow = dropOnOverflow
         }
 
-        static func run(url: URL, limit: Int, dropOnOverflow: Bool, configuration: URLSessionConfiguration) async -> (Data, URL)? {
+        static func run(url: URL, limit: Int, dropOnOverflow: Bool, session: URLSession) async -> (Data, URL)? {
+            guard !Task.isCancelled else { return nil }
             let fetcher = ChunkedFetch(url: url, limit: limit, dropOnOverflow: dropOnOverflow)
-            return await withCheckedContinuation { continuation in
-                fetcher.continuation = continuation
-                let session = URLSession(configuration: configuration, delegate: fetcher, delegateQueue: nil)
-                fetcher.session = session
-                session.dataTask(with: url).resume()
+            let task = session.dataTask(with: url)
+            task.delegate = fetcher
+            fetcher.attach(task)
+            return await withTaskCancellationHandler {
+                await withCheckedContinuation { continuation in
+                    if fetcher.start(with: continuation) {
+                        task.resume()
+                    }
+                }
+            } onCancel: {
+                fetcher.cancel()
             }
         }
 
-        private func finish(_ result: (Data, URL)?) {
-            guard let continuation else { return }
+        private func attach(_ task: URLSessionDataTask) {
+            lock.lock()
+            self.task = task
+            let shouldCancel = cancelled
+            lock.unlock()
+            if shouldCancel { task.cancel() }
+        }
+
+        private func start(with continuation: CheckedContinuation<(Data, URL)?, Never>) -> Bool {
+            lock.lock()
+            if cancelled {
+                lock.unlock()
+                continuation.resume(returning: nil)
+                return false
+            }
+            self.continuation = continuation
+            lock.unlock()
+            return true
+        }
+
+        private func cancel() {
+            lock.lock()
+            cancelled = true
+            let task = self.task
+            self.task = nil
+            let continuation = self.continuation
             self.continuation = nil
-            session?.invalidateAndCancel()
-            session = nil
-            continuation.resume(returning: result)
+            lock.unlock()
+            task?.cancel()
+            continuation?.resume(returning: nil)
+        }
+
+        private func finish(_ result: (Data, URL)?) {
+            lock.lock()
+            let continuation = self.continuation
+            self.continuation = nil
+            self.task = nil
+            lock.unlock()
+            continuation?.resume(returning: result)
         }
 
         func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                         completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
             guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+                lock.lock()
                 failed = true
+                lock.unlock()
                 completionHandler(.cancel)
                 return
             }
+            lock.lock()
             if let url = response.url { finalURL = url }
             if dropOnOverflow, response.expectedContentLength > Int64(limit) {
                 overflowed = true
+                lock.unlock()
                 completionHandler(.cancel)
                 return
             }
+            lock.unlock()
             completionHandler(.allow)
         }
 
         func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive chunk: Data) {
+            var shouldCancel = false
+            lock.lock()
             data.append(chunk)
             if data.count > limit {
                 overflowed = true
                 if !dropOnOverflow { data = Data(data.prefix(limit)) }
-                dataTask.cancel()
+                shouldCancel = true
             }
+            lock.unlock()
+            if shouldCancel { dataTask.cancel() }
         }
 
         func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-            if failed {
-                finish(nil)
+            lock.lock()
+            let result: (Data, URL)?
+            if failed || cancelled {
+                result = nil
             } else if overflowed {
-                finish(dropOnOverflow ? nil : (data, finalURL))
+                result = dropOnOverflow ? nil : (data, finalURL)
             } else if error != nil {
-                finish(nil)
+                result = nil
             } else {
-                finish((data, finalURL))
+                result = (data, finalURL)
             }
+            lock.unlock()
+            finish(result)
         }
     }
 

@@ -45,23 +45,37 @@ final class CommandBarModel {
         var mode: CommandBarMode
         var spaceID: UUID
         var selectedTabID: UUID?
-        var tabCount: Int
-        var archiveCount: Int
+        var tabsFingerprint: Int
+        var archiveFingerprint: Int
+        var historyRevision: Int
     }
     @ObservationIgnored private var cachedKey: CacheKey?
     @ObservationIgnored private var cachedItems: [CommandItem] = []
 
     init(typed: String = "") { self.typed = typed }
 
-    /// Returns cached search results unless inputs/tab-set changed, avoiding
-    /// re-running fuzzy search across 20,000 history entries on Option/layout redraws.
+    /// Returns cached search results unless inputs, tabs, archive, or history changed,
+    /// avoiding re-running fuzzy search across 20,000 history entries on Option/layout redraws.
     func items(in browser: Browser, mode: CommandBarMode) -> [CommandItem] {
+        var tabHash = Hasher()
+        for id in browser.currentSpace.allTabIDs {
+            tabHash.combine(id)
+            if let tab = browser.tabs[id] {
+                tabHash.combine(tab.title)
+                tabHash.combine(tab.url?.absoluteString)
+            }
+        }
+        var archiveHash = Hasher()
+        archiveHash.combine(browser.archive.count)
+        if let first = browser.archive.first { archiveHash.combine(first.id) }
+        let historyRev = browser.history(for: browser.currentSpace.profileID).revision
         let key = CacheKey(typed: typed, completed: completed, suggestions: suggestions,
                            suggestionsFor: suggestionsFor, mode: mode,
                            spaceID: browser.currentSpaceID,
                            selectedTabID: browser.currentSpace.selectedTabID,
-                           tabCount: browser.tabs.count,
-                           archiveCount: browser.archive.count)
+                           tabsFingerprint: tabHash.finalize(),
+                           archiveFingerprint: archiveHash.finalize(),
+                           historyRevision: historyRev)
         if cachedKey == key { return cachedItems }
         let fresh = CommandSearch.items(for: self, in: browser, mode: mode)
         cachedKey = key

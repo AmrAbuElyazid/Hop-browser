@@ -138,6 +138,7 @@ extension WKWebView {
         if let page = self as? PageView {
             guard !page.isClosed else { return }
             page.isClosed = true
+            page.clearPendingWindowWork()
         }
         Stuck.watch(self)
         closeAllMediaPresentations {}

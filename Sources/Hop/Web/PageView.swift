@@ -49,6 +49,10 @@ final class PageView: WKWebView {
         }
     }
 
+    func clearPendingWindowWork() {
+        pendingWindowWork = []
+    }
+
     private func flushPendingWindowWork() {
         guard !pendingWindowWork.isEmpty, !isClosed, window != nil,
               bounds.width > 0, bounds.height > 0 else { return }

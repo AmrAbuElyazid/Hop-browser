@@ -49,7 +49,7 @@ final class HistoryStore {
 
     /// Builds the search index off the main thread ahead of the first keystroke.
     func warm() {
-        guard indexed == nil, !entries.isEmpty else { return }
+        guard loaded, indexed == nil, !entries.isEmpty else { return }
         if Store.isScratch {
             _ = index
             return
@@ -68,85 +68,143 @@ final class HistoryStore {
     /// Keeps the index current for one changed page, without rebuilding it all.
     private func reindex(_ key: URL) {
         generation += 1
+        revision += 1
         guard var current = indexed else { return }
         current[key] = entries[key].map(Self.indexed)
         indexed = current
     }
+    /// Monotonic version bumped whenever history changes (or async load finishes).
+    private(set) var revision = 0
     private var generation = 0
+    private var loaded = false
+    private var dirty = false
     private var cleared = false
+    private var pendingClearSince: Date?
+    private var pendingRemovedURLs: Set<URL> = []
+    private var loadTask: Task<Void, Never>?
     private var saveTask: Task<Void, Never>?
     private static let limit = 20_000
 
     /// False for a private window's: kept in memory only, never read or written.
     let persistent: Bool
 
-    init(profileID: UUID, persistent: Bool = true) {
+    init(profileID: UUID, persistent: Bool = true, asyncLoad: Bool = !Store.isScratch) {
         self.profileID = profileID
         self.persistent = persistent
-        guard persistent else { return }
-        let url = Store.historyURL(profileID)
-        // Unit tests stay synchronous; normal app launches read, decode, and
-        // build the byte index off the main thread so startup stays instant.
-        if Store.isScratch {
-            guard let data = Store.read(url) else { return }
-            guard let list = try? JSONDecoder().decode([HistoryEntry].self, from: data) else {
-                Store.setAside(url)
-                return
-            }
-            entries = Dictionary(list.map { ($0.url, $0) }) { a, b in a.lastVisit > b.lastVisit ? a : b }
+        guard persistent else {
+            loaded = true
             return
         }
-        guard FileManager.default.fileExists(atPath: url.path) else { return }
-        Task { @MainActor [weak self] in
+        let url = Store.historyURL(profileID)
+        // Unit tests stay synchronous by default; normal app launches read,
+        // decode, and build the byte index off the main thread so startup stays instant.
+        if !asyncLoad {
+            loadSynchronously(from: url)
+            return
+        }
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            loaded = true
+            return
+        }
+        loaded = false
+        loadTask = Task { @MainActor [weak self] in
             enum LoadOutcome: Sendable {
                 case missing
-                case unreadable
+                case readError
+                case corrupt
                 case ready([URL: HistoryEntry], [URL: Indexed])
             }
             let outcome = await Task.detached(priority: .utility) { () -> LoadOutcome in
-                guard let data = try? Data(contentsOf: url) else { return .missing }
-                guard let list = try? JSONDecoder().decode([HistoryEntry].self, from: data) else { return .unreadable }
-                let loaded = Dictionary(list.map { ($0.url, $0) }) { a, b in a.lastVisit > b.lastVisit ? a : b }
-                let built = loaded.mapValues(Self.indexed)
-                return .ready(loaded, built)
+                let data: Data
+                do {
+                    data = try Data(contentsOf: url)
+                } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError {
+                    return .missing
+                } catch {
+                    return .readError
+                }
+                guard let list = try? JSONDecoder().decode([HistoryEntry].self, from: data) else { return .corrupt }
+                let decoded = Dictionary(list.map { ($0.url, $0) }) { a, b in a.lastVisit > b.lastVisit ? a : b }
+                let built = decoded.mapValues(Self.indexed)
+                return .ready(decoded, built)
             }.value
-            guard let self else { return }
+            guard let self, !self.loaded else { return }
+            self.loadTask = nil
             switch outcome {
             case .missing:
-                return
-            case .unreadable:
+                self.loaded = true
+            case .readError, .corrupt:
                 Store.setAside(url)
-                return
-            case .ready(let loaded, let built):
-                guard !self.cleared else { return }
-                if self.entries.isEmpty {
-                    self.entries = loaded
-                    self.indexed = built
+                self.loaded = true
+            case .ready(let diskEntries, let diskIndex):
+                self.applyLoaded(diskEntries, index: diskIndex)
+            }
+            if self.dirty { self.scheduleSave() }
+        }
+    }
+
+    /// Awaits an in-flight async load (used by tests exercising the async path).
+    func waitForLoad() async {
+        await loadTask?.value
+    }
+
+    private func loadSynchronously(from url: URL) {
+        loaded = true
+        guard let data = Store.read(url) else { return }
+        guard let list = try? JSONDecoder().decode([HistoryEntry].self, from: data) else {
+            Store.setAside(url)
+            return
+        }
+        let diskEntries = Dictionary(list.map { ($0.url, $0) }) { a, b in a.lastVisit > b.lastVisit ? a : b }
+        applyLoaded(diskEntries, index: nil)
+    }
+
+    /// Merges disk entries with any visits, removals, or clears that happened
+    /// while the background load was still in flight.
+    private func applyLoaded(_ diskEntries: [URL: HistoryEntry], index diskIndex: [URL: Indexed]?) {
+        loaded = true
+        defer {
+            pendingClearSince = nil
+            pendingRemovedURLs.removeAll()
+            generation += 1
+            revision += 1
+        }
+        if cleared { return }
+
+        var merged = diskEntries
+        var mergedIndex = diskIndex
+        if let since = pendingClearSince {
+            merged = merged.filter { $0.value.lastVisit < since }
+            mergedIndex = nil
+        }
+        if !pendingRemovedURLs.isEmpty {
+            for removed in pendingRemovedURLs {
+                merged.removeValue(forKey: removed)
+                mergedIndex?.removeValue(forKey: removed)
+            }
+        }
+        if !entries.isEmpty {
+            for (k, live) in entries {
+                if var older = merged[k] {
+                    older.visits += live.visits
+                    older.lastVisit = max(older.lastVisit, live.lastVisit)
+                    if !live.title.isEmpty { older.title = live.title }
+                    merged[k] = older
+                    mergedIndex?[k] = Self.indexed(older)
                 } else {
-                    // Merge any visits recorded during those first milliseconds.
-                    var merged = loaded
-                    var mergedIndex = built
-                    for (k, live) in self.entries {
-                        if var older = merged[k] {
-                            older.visits += live.visits
-                            older.lastVisit = max(older.lastVisit, live.lastVisit)
-                            if !live.title.isEmpty { older.title = live.title }
-                            merged[k] = older
-                            mergedIndex[k] = Self.indexed(older)
-                        } else {
-                            merged[k] = live
-                            mergedIndex[k] = Self.indexed(live)
-                        }
-                    }
-                    self.entries = merged
-                    self.indexed = mergedIndex
+                    merged[k] = live
+                    mergedIndex?[k] = Self.indexed(live)
                 }
             }
         }
+        entries = merged
+        indexed = mergedIndex
+        if entries.count > Self.limit { pruneOldest() }
     }
 
     func record(_ url: URL, title: String) {
         guard let key = Self.key(url) else { return }
+        pendingRemovedURLs.remove(key)
         var entry = entries[key] ?? HistoryEntry(url: key, title: "", lastVisit: .now, visits: 0)
         entry.visits += 1
         entry.lastVisit = .now
@@ -163,6 +221,7 @@ final class HistoryStore {
         var added = 0
         for entry in imported {
             guard let key = Self.key(entry.url) else { continue }
+            pendingRemovedURLs.remove(key)
             if var existing = entries[key] {
                 existing.visits += entry.visits
                 existing.lastVisit = max(existing.lastVisit, entry.lastVisit)
@@ -175,6 +234,8 @@ final class HistoryStore {
         }
         if entries.count > Self.limit { pruneOldest() }
         indexed = nil
+        generation += 1
+        revision += 1
         scheduleSave()
         return added
     }
@@ -187,7 +248,12 @@ final class HistoryStore {
     }
 
     func remove(_ url: URL) {
-        guard entries.removeValue(forKey: url) != nil else { return }
+        let removedLive = entries.removeValue(forKey: url) != nil
+        if !loaded {
+            pendingRemovedURLs.insert(url)
+        } else if !removedLive {
+            return
+        }
         reindex(url)
         scheduleSave()
     }
@@ -196,11 +262,18 @@ final class HistoryStore {
     func clear(since date: Date?) {
         if let date {
             entries = entries.filter { $0.value.lastVisit < date }
+            if !loaded {
+                pendingClearSince = pendingClearSince.map { min($0, date) } ?? date
+            }
         } else {
             cleared = true
+            pendingClearSince = nil
+            pendingRemovedURLs.removeAll()
             entries = [:]
         }
         indexed = nil
+        generation += 1
+        revision += 1
         scheduleSave()
     }
 
@@ -292,25 +365,40 @@ final class HistoryStore {
         let keep = entries.values.sorted { $0.lastVisit > $1.lastVisit }.prefix(Self.limit * 9 / 10)
         entries = Dictionary(keep.map { ($0.url, $0) }) { a, _ in a }
         indexed = nil
+        generation += 1
+        revision += 1
     }
 
     private func scheduleSave() {
-        guard saveTask == nil, persistent else { return }
+        dirty = true
+        guard loaded, saveTask == nil, persistent else { return }
         saveTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(10))
             // Saved already (saveNow), meanwhile.
             guard !Task.isCancelled, let self else { return }
             self.saveTask = nil
-            guard self.persistent else { return }
+            guard self.persistent, self.loaded else { return }
+            self.dirty = false
             Store.save(Array(self.entries.values), to: Store.historyURL(self.profileID))
         }
     }
 
-    /// Saves now, as Hop quits (and in tests).
+    /// Saves now, as Hop quits (and in tests). Never overwrites on-disk history
+    /// with an empty/partial snapshot if the initial async load hasn't finished yet.
     func saveNow() {
         saveTask?.cancel()
         saveTask = nil
         guard persistent else { return }
-        Store.saveNow(Array(entries.values), to: Store.historyURL(profileID))
+        let url = Store.historyURL(profileID)
+        if !loaded {
+            // Nothing changed since launch while async load was in flight: leave
+            // the existing file untouched rather than erasing it.
+            guard dirty || cleared || pendingClearSince != nil || !pendingRemovedURLs.isEmpty else { return }
+            loadTask?.cancel()
+            loadTask = nil
+            loadSynchronously(from: url)
+        }
+        dirty = false
+        Store.saveNow(Array(entries.values), to: url)
     }
 }

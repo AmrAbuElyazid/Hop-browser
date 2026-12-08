@@ -295,8 +295,16 @@ final class PasskeysHandler: NSObject, WKScriptMessageHandlerWithReply {
                   Passkeys.origin(scheme: top.scheme ?? "", host: top.host() ?? "", port: top.port ?? 0) == origin
             else { return replyHandler(nil, "NotAllowedError") }
         }
-        guard kind == "create" || kind == "get", let options = body["options"] as? [String: Any], let window = webView.window else {
+        guard kind == "create" || kind == "get", let options = body["options"] as? [String: Any],
+              let window = TabController.windowToAsk(over: webView) else {
             return replyHandler(nil, "NotAllowedError")
+        }
+        if let browser = Browser.owning(webView),
+           let tab = browser.allPages.first(where: { $0.webView === webView }) {
+            let visible = browser.isShowing(tab) || browser.littleTabs[tab.id] === tab
+            guard visible, !browser.isCovered(tab) else {
+                return replyHandler(nil, "NotAllowedError")
+            }
         }
         let requested = kind == "create" ? (options["rp"] as? [String: Any])?["id"] as? String : options["rpId"] as? String
         guard let rp = Passkeys.relyingParty(requested, host: security.host),
@@ -311,9 +319,19 @@ final class PasskeysHandler: NSObject, WKScriptMessageHandlerWithReply {
         let request = Pending(origin: origin, reply: replyHandler)
         pending[key] = request
         let clientData = ASPublicKeyCredentialClientData(challenge: challenge, origin: origin)
-        Task { @MainActor [weak self] in
+        Task { @MainActor [weak self, weak webView] in
             let platformAllowed = await PasskeyConsent.platformAllowed()
             guard !request.isAnswered else { return }
+            guard let webView, TabController.windowToAsk(over: webView) === window else {
+                if self?.pending[key] === request { self?.pending[key] = nil }
+                return request.answer(nil, "NotAllowedError")
+            }
+            if let browser = Browser.owning(webView),
+               let tab = browser.allPages.first(where: { $0.webView === webView }),
+               !(browser.isShowing(tab) || browser.littleTabs[tab.id] === tab) || browser.isCovered(tab) {
+                if self?.pending[key] === request { self?.pending[key] = nil }
+                return request.answer(nil, "NotAllowedError")
+            }
             guard let requests = kind == "create"
                     ? PasskeyRequests.registration(options, rp: rp, clientData: clientData, platform: platformAllowed)
                     : PasskeyRequests.assertion(options, rp: rp, clientData: clientData, platform: platformAllowed),

@@ -149,22 +149,25 @@ final class SessionCookies: NSObject, WKHTTPCookieStoreObserver {
     }
 
     /// Snapshots all watched stores and asks WebKit to flush its own persistent
-    /// cookies to disk on quit (best effort within a tight deadline).
+    /// cookies to disk on quit (best effort within a tight deadline, exiting as
+    /// soon as all stores finish).
     static func flushOnQuit() {
         let stores = Array(shared.watched)
         guard !stores.isEmpty else { return }
+        var remaining = stores.count
         for (key, store) in stores {
             shared.waiting[key]?.cancel()
             shared.waiting[key] = nil
             Task { @MainActor in
+                defer { remaining -= 1 }
                 await shared.save(key)
                 await Self.flushToDisk(store.httpCookieStore)
             }
         }
-        // Pump the main runloop briefly (up to 400ms) so fast XPC replies land before exit.
+        // Pump the main runloop briefly (up to 400ms) until all XPC replies land.
         let deadline = Date.now.addingTimeInterval(0.4)
-        while Date.now < deadline {
-            if !RunLoop.main.run(mode: .default, before: Date.now.addingTimeInterval(0.02)) { break }
+        while remaining > 0, Date.now < deadline {
+            if !RunLoop.main.run(mode: .default, before: Date.now.addingTimeInterval(0.01)) { break }
         }
     }
 

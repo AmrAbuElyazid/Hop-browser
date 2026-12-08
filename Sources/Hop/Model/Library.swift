@@ -201,6 +201,12 @@ final class Library {
         }
     }
 
+    /// Cancels any debounced save (used when tests reset the scratch data folder).
+    func cancelPendingSave() {
+        saveTask?.cancel()
+        saveTask = nil
+    }
+
     /// Saves now, as Hop quits (and in tests).
     func saveNow() {
         saveTask?.cancel()

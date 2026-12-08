@@ -148,8 +148,14 @@ final class GlassPanes: NSView {
         guard hosts.count == 1, let host = hosts.first, !host.isHiddenOrHasHiddenAncestor,
               let hostLayer = host.layer else { return nil }
         let pages = host.subviews.compactMap { $0 as? WKWebView }.filter { !$0.isHidden && $0.alphaValue >= 1 }
-        guard let page = pages.last, page.frame.contains(host.bounds.insetBy(dx: 1, dy: 1)),
-              (page.value(forKey: "drawsBackground") as? Bool) != false else { return nil }
+        guard let page = pages.last, page.frame.contains(host.bounds.insetBy(dx: 1, dy: 1)) else { return nil }
+        let drawsBackground: Bool
+        if page.responds(to: NSSelectorFromString("_drawsBackground")) || page.responds(to: NSSelectorFromString("drawsBackground")) {
+            drawsBackground = (page.value(forKey: "drawsBackground") as? Bool) != false
+        } else {
+            drawsBackground = true
+        }
+        guard drawsBackground else { return nil }
         var layer: CALayer? = hostLayer
         while let at = layer {
             if at.opacity < 1 || at.isHidden { return nil }

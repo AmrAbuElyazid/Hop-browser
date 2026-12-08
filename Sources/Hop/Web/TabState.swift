@@ -35,6 +35,7 @@ final class KeptPicture: @unchecked Sendable {
     private let data: Data?
     private let file: URL?
     let size: CGSize
+    private var cachedImage: NSImage?
 
     init(_ jpeg: Data, size: CGSize, inMemory: Bool) {
         self.size = size
@@ -47,9 +48,12 @@ final class KeptPicture: @unchecked Sendable {
         }
     }
 
+    @MainActor
     var image: NSImage? {
-        guard let bytes else { return nil }
-        return NSImage(data: bytes)
+        if let cachedImage { return cachedImage }
+        guard let bytes, let decoded = NSImage(data: bytes) else { return nil }
+        cachedImage = decoded
+        return decoded
     }
 
     var bytes: Data? { data ?? file.flatMap { try? Data(contentsOf: $0) } }
@@ -118,8 +122,13 @@ final class KeptPicture: @unchecked Sendable {
 /// injecting a one-shot `.atDocumentStart` script on wake, removed on commit.
 @MainActor
 enum KeptSession {
+    struct Key: Hashable {
+        let windowID: UUID?
+        let tabID: UUID
+    }
+
     static let cap = 512 * 1024
-    private static var kept: [UUID: String] = [:]
+    private static var kept: [Key: String] = [:]
 
     private static let readScript = """
         (() => {
@@ -143,21 +152,26 @@ enum KeptSession {
         return raw
     }
 
-    static func remember(_ storage: String?, for tabID: UUID, keeping openIDs: Set<UUID>) {
-        kept = kept.filter { openIDs.contains($0.key) }
-        kept[tabID] = storage
+    static func remember(_ storage: String?, for tabID: UUID, in windowID: UUID? = nil, keeping openIDs: Set<UUID>) {
+        // Only prune entries belonging to this window so other windows' sleeping tabs stay intact.
+        kept = kept.filter { $0.key.windowID != windowID || openIDs.contains($0.key.tabID) }
+        kept[Key(windowID: windowID, tabID: tabID)] = storage
     }
 
-    static func clear(for tabID: UUID) {
-        kept[tabID] = nil
+    static func clear(for tabID: UUID, in windowID: UUID? = nil) {
+        kept[Key(windowID: windowID, tabID: tabID)] = nil
     }
 
-    static func hasKept(for tabID: UUID) -> Bool {
-        kept[tabID] != nil
+    static func clearAll(in windowID: UUID) {
+        kept = kept.filter { $0.key.windowID != windowID }
     }
 
-    static func restoreScript(for tabID: UUID) -> WKUserScript? {
-        guard let json = kept[tabID] else { return nil }
+    static func hasKept(for tabID: UUID, in windowID: UUID? = nil) -> Bool {
+        kept[Key(windowID: windowID, tabID: tabID)] != nil
+    }
+
+    static func restoreScript(for tabID: UUID, in windowID: UUID? = nil) -> WKUserScript? {
+        guard let json = kept[Key(windowID: windowID, tabID: tabID)] else { return nil }
         let source = """
             (() => {
               try {
@@ -171,9 +185,10 @@ enum KeptSession {
     }
 
     @discardableResult
-    static func committed(for tabID: UUID, url: URL?) -> Bool {
-        guard kept[tabID] != nil, let url, url.absoluteString != "about:blank" else { return false }
-        kept[tabID] = nil
+    static func committed(for tabID: UUID, in windowID: UUID? = nil, url: URL?) -> Bool {
+        let key = Key(windowID: windowID, tabID: tabID)
+        guard kept[key] != nil, let url, url.absoluteString != "about:blank" else { return false }
+        kept[key] = nil
         return true
     }
 }
@@ -183,7 +198,12 @@ enum KeptSession {
 /// tab sleep/wake, stopping immediately on user input or page self-scroll.
 @MainActor
 enum KeptPlace {
-    private static var kept: [UUID: String] = [:]
+    struct Key: Hashable {
+        let windowID: UUID?
+        let tabID: UUID
+    }
+
+    private static var kept: [Key: String] = [:]
 
     private static let readScript = """
         (() => {
@@ -227,21 +247,25 @@ enum KeptPlace {
         return raw
     }
 
-    static func remember(_ place: String?, for tabID: UUID, keeping openIDs: Set<UUID>) {
-        kept = kept.filter { openIDs.contains($0.key) }
-        kept[tabID] = place
+    static func remember(_ place: String?, for tabID: UUID, in windowID: UUID? = nil, keeping openIDs: Set<UUID>) {
+        kept = kept.filter { $0.key.windowID != windowID || openIDs.contains($0.key.tabID) }
+        kept[Key(windowID: windowID, tabID: tabID)] = place
     }
 
-    static func clear(for tabID: UUID) {
-        kept[tabID] = nil
+    static func clear(for tabID: UUID, in windowID: UUID? = nil) {
+        kept[Key(windowID: windowID, tabID: tabID)] = nil
     }
 
-    static func hasKept(for tabID: UUID) -> Bool {
-        kept[tabID] != nil
+    static func clearAll(in windowID: UUID) {
+        kept = kept.filter { $0.key.windowID != windowID }
     }
 
-    static func restoreScript(for tabID: UUID) -> WKUserScript? {
-        guard let json = kept[tabID] else { return nil }
+    static func hasKept(for tabID: UUID, in windowID: UUID? = nil) -> Bool {
+        kept[Key(windowID: windowID, tabID: tabID)] != nil
+    }
+
+    static func restoreScript(for tabID: UUID, in windowID: UUID? = nil) -> WKUserScript? {
+        guard let json = kept[Key(windowID: windowID, tabID: tabID)] else { return nil }
         let source = """
             (() => {
               try {
@@ -285,9 +309,10 @@ enum KeptPlace {
     }
 
     @discardableResult
-    static func committed(for tabID: UUID, url: URL?) -> Bool {
-        guard kept[tabID] != nil, let url, url.absoluteString != "about:blank" else { return false }
-        kept[tabID] = nil
+    static func committed(for tabID: UUID, in windowID: UUID? = nil, url: URL?) -> Bool {
+        let key = Key(windowID: windowID, tabID: tabID)
+        guard kept[key] != nil, let url, url.absoluteString != "about:blank" else { return false }
+        kept[key] = nil
         return true
     }
 }

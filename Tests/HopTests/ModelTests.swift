@@ -21,7 +21,11 @@ extension AllTests {
         /// A fresh browser: one empty "Personal" space, nothing saved.
         static func browser() -> Browser {
             _ = folder
+            for old in Browser.all.allObjects { old.library.cancelPendingSave() }
+            Store.flushSavesForTests()
             try? FileManager.default.removeItem(at: Store.stateURL)
+            try? FileManager.default.removeItem(at: Store.stateBackupURL)
+            try? FileManager.default.removeItem(at: Store.statePreShrinkURL)
             return Browser.load()
         }
     }

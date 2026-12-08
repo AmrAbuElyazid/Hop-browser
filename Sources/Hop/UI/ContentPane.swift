@@ -101,6 +101,8 @@ final class WebHost: NSView {
     private static let hosts = NSHashTable<WebHost>.weakObjects()
     /// The page this host was last asked to show.
     private weak var wanted: WKWebView?
+    /// Last frame reported to `GlassPanes`, so steady-state layouts don't unsettle repeatedly.
+    private var lastGlassFrame: NSRect = .zero
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -139,7 +141,10 @@ final class WebHost: NSView {
     /// goes there as this one leaves.
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        guard window == nil else { return }
+        if let window {
+            GlassPanes.unsettle(window)
+            return
+        }
         if let old = mutedPage {
             mutedPage = nil
             let covered = Browser.owning(old)?.coveredPages.contains(old) == true
@@ -151,8 +156,18 @@ final class WebHost: NSView {
         }
     }
 
+    override func setFrameSize(_ newSize: NSSize) {
+        let changed = frame.size != newSize
+        super.setFrameSize(newSize)
+        if changed, window != nil { GlassPanes.unsettle(window) }
+    }
+
     override func layout() {
         super.layout()
+        if frame != lastGlassFrame {
+            lastGlassFrame = frame
+            GlassPanes.unsettle(window)
+        }
         // Keep WebKit's fullscreen placeholder sized to this host so exiting
         // fullscreen returns the page at the window's current pane size.
         for view in subviews where PageView.isFullscreenPlaceholder(view) && view.frame != bounds {
@@ -221,6 +236,7 @@ final class WebHost: NSView {
     func show(_ webView: WKWebView?, isFocused: Bool = true, visible: Bool = true, keepAliveHidden: Bool = false) {
         let gainedFocus = isFocused && !focused
         let becameVisible = visible && !self.visible
+        let visibilityChanged = visible != self.visible
         focused = isFocused
         self.visible = visible
         self.keepAliveHidden = keepAliveHidden
@@ -242,6 +258,7 @@ final class WebHost: NSView {
             if !isHidden { isHidden = true }
             if alphaValue != 1 { alphaValue = 1 }
         }
+        if visibilityChanged { GlassPanes.unsettle(window) }
         updatePointerMute(for: webView)
 
         // A page in HTML5 fullscreen has been lent to WebKit's fullscreen window,
