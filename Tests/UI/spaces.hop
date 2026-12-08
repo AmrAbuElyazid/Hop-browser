@@ -45,6 +45,7 @@ wait 0.3
 dragonto "tab:Welcome fixture" "folder:New Folder"
 key cmd+n
 waitfor windows 2 4
+wait 0.4
 dragonto "folder:New Folder" "spacedot:Personal"
 wait 0.5
 call space Personal

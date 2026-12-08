@@ -52,7 +52,8 @@ struct Grain: View {
                   let cg = ctx.makeImage() else {
                 return NSImage(size: NSSize(width: size, height: size))
             }
-            return NSImage(cgImage: cg, size: NSSize(width: size, height: size))
+            // Render the 128px bitmap at 64pt so 2x Retina displays get crisp 1:1 physical grain pixels.
+            return NSImage(cgImage: cg, size: NSSize(width: size / 2, height: size / 2))
         }
         return image
     }

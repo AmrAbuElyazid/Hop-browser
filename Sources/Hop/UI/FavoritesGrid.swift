@@ -7,11 +7,21 @@ import SwiftUI
 struct FavoritesGrid: View {
     @Environment(Browser.self) private var browser
     @Environment(TabDragSession.self) private var session
+    /// Non-observed geometry storage so render-only horizontal swipe drift or
+    /// arrival nudges never trigger SwiftUI redraws of `FavoritesGrid`.
+    final class LayoutBox {
+        var tileFrames: [UUID: CGRect] = [:]
+        var gridFrame: CGRect = .zero
+        var visibleFrame: CGRect = .zero
+        var columns = 1
+        var tileHeight: CGFloat = 42
+        var count = 0
+    }
+
     @State private var height: CGFloat = 42
     /// The width the tiles have to share.
     @State private var width: CGFloat = 0
-    /// Each tile's place in the window, to see which one a drag is over.
-    @State private var tileFrames: [UUID: CGRect] = [:]
+    @State private var box = LayoutBox()
     @State private var dragging: UUID?
     /// The order before the drag, for putting it back on Escape.
     @State private var originalOrder: [UUID]?
@@ -19,9 +29,12 @@ struct FavoritesGrid: View {
     @State private var ignoring = false
     @GestureState private var pressing = false
 
-    /// The grid's tiles' area and the part of it on screen, in the window.
-    @State private var gridFrame: CGRect = .zero
-    @State private var visibleFrame: CGRect = .zero
+    private func publishSlots() {
+        guard box.visibleFrame.width > 0 else { return }
+        session.favoriteSlots = FavoriteSlots(frame: box.gridFrame, visible: box.visibleFrame,
+                                              columns: box.columns, tileHeight: box.tileHeight,
+                                              count: box.count)
+    }
 
     var body: some View {
         let favorites = browser.currentFavorites
@@ -41,18 +54,22 @@ struct FavoritesGrid: View {
                     .scrollIndicators(.automatic)
                     .scrollBounceBehavior(.basedOnSize)
                     .frame(height: min(height, layout.tallest))
-                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { visibleFrame = $0 }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
+                        if abs(width - $0) > 0.5 { width = $0 }
+                    }
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                        box.visibleFrame = $0
+                        publishSlots()
+                    }
                     .testLabel("favorites")
                     .onChange(of: pressing) { if !pressing { pressEnded() } }
                     .onChange(of: session.cancels) { cancelled() }
                     .onChange(of: browser.currentSpaceID) { if dragging != nil { cancelled() } }
-                    .onChange(of: SlotsKey(grid: gridFrame, visible: visibleFrame, columns: layout.columns,
-                                           tileHeight: layout.tileHeight, count: favorites.count), initial: true) { _, key in
-                        // Not before the grid has been laid out (it has no place yet).
-                        guard key.visible.width > 0 else { return }
-                        session.favoriteSlots = FavoriteSlots(frame: key.grid, visible: key.visible, columns: key.columns,
-                                                              tileHeight: key.tileHeight, count: key.count)
+                    .onChange(of: SlotsKey(columns: layout.columns, tileHeight: layout.tileHeight, count: favorites.count), initial: true) { _, key in
+                        box.columns = key.columns
+                        box.tileHeight = key.tileHeight
+                        box.count = key.count
+                        publishSlots()
                     }
                     .onDisappear {
                         session.favoriteSlots = nil
@@ -63,8 +80,6 @@ struct FavoritesGrid: View {
     }
 
     private struct SlotsKey: Equatable {
-        var grid: CGRect
-        var visible: CGRect
         var columns: Int
         var tileHeight: CGFloat
         var count: Int
@@ -74,15 +89,20 @@ struct FavoritesGrid: View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Self.spacing), count: layout.columns), spacing: Self.spacing) {
             ForEach(favorites) { tab in
                 FavoriteTile(tab: tab, height: layout.tileHeight, hole: dragging == tab.id || incoming == tab.id)
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { tileFrames[tab.id] = $0 }
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { box.tileFrames[tab.id] = $0 }
                     .simultaneousGesture(drag(tab))
             }
         }
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { gridFrame = $0 }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+            box.gridFrame = $0
+            publishSlots()
+        }
         .padding(.horizontal, Self.inset)
         .animation(Motion.glide, value: favorites.map(\.id))
         .animation(Motion.glide, value: layout.columns)
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+            if abs(height - $0) > 0.5 { height = $0 }
+        }
     }
 
     // MARK: Layout
@@ -121,7 +141,7 @@ struct FavoritesGrid: View {
             .onChanged { value in
                 guard !ignoring else { return }
                 if dragging == nil {
-                    guard !session.isActive, let frame = tileFrames[tab.id] else {
+                    guard !session.isActive, let frame = box.tileFrames[tab.id] else {
                         ignoring = true
                         return
                     }
@@ -164,7 +184,7 @@ struct FavoritesGrid: View {
         session.willLand = true
         // Over another favorite: it steps aside, to the side the drag came from.
         let list = browser.currentSpace.favorites
-        guard let (otherID, _) = tileFrames.first(where: { $0.key != id && list.contains($0.key) && $0.value.contains(point) }),
+        guard let (otherID, _) = box.tileFrames.first(where: { $0.key != id && list.contains($0.key) && $0.value.contains(point) }),
               let other = browser.tabs[otherID], let from = list.firstIndex(of: id), let to = list.firstIndex(of: otherID)
         else { return }
         let before = to > from ? (to + 1 < list.count ? browser.tabs[list[to + 1]] : nil) : other
@@ -289,9 +309,9 @@ struct FavoriteTile: View {
         }
         .frame(height: lifted ? nil : height)
         .opacity(hole ? 0.35 : 1)
-        .pressGive(Motion.Give.tile, enabled: !browser.sidebarDragging && !lifted, bouncy: true)
         .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .onTapGesture { browser.select(tab) }
+        .pressGive(Motion.Give.tile, enabled: !browser.sidebarDragging && !lifted, bouncy: true)
         .onHover { hovering = $0 }
         .help(tab.displayTitle)
         .contextMenu {

@@ -420,7 +420,10 @@ struct CommandBar: View {
                                         .offset(y: HighlightMath.offset(index: selection, row: 34, spacing: 2, inset: 6))
                                         .allowsHitTesting(false)
                                         .animation(Motion.snap, value: selection)
-                                        .transaction(value: itemIDs) { $0.animation = nil }
+                                        .transaction(value: itemIDs) {
+                                            $0.disablesAnimations = true
+                                            $0.animation = nil
+                                        }
                                 }
                             }
                         }

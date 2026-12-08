@@ -35,14 +35,19 @@ private struct SpaceDriftLayer<Content: View>: View {
                 }
             } keyframes: { _ in
                 let reduced = Motion.reduced
+                let light = Motion.light
                 let startX: CGFloat = (!reduced && direction != 0) ? CGFloat(direction) * 18 : 0
                 KeyframeTrack(\.x) {
                     MoveKeyframe(startX)
-                    SpringKeyframe(0, duration: 0.34, spring: .init(response: 0.34, dampingRatio: 0.86))
+                    if light {
+                        CubicKeyframe(0, duration: 0.16)
+                    } else {
+                        SpringKeyframe(0, duration: 0.34, spring: .init(response: 0.34, dampingRatio: 0.86))
+                    }
                 }
                 KeyframeTrack(\.opacity) {
                     MoveKeyframe(reduced ? 0.6 : 0.35)
-                    CubicKeyframe(1, duration: reduced ? 0.15 : 0.22)
+                    CubicKeyframe(1, duration: reduced ? 0.15 : (light ? 0.16 : 0.22))
                 }
             }
             .onChange(of: browser.currentSpaceID) { old, new in
@@ -322,8 +327,11 @@ struct SidebarList: View {
     var body: some View {
         let layout = layout(hiding: drag?.id)
         let elements = layout.elements(gap: drag?.placement?.gap, highlightEmpty: drag?.placement == .emptyPinned)
-        let slot = SidebarLayout.selectionSlot(in: elements, selectedTabID: browser.currentSpace.selectedTabID,
-                                               visibleSplitID: browser.visibleSplit?.id)
+        let elementIDs = elements.map(\.id)
+        let selectedTabID = browser.currentSpace.selectedTabID
+        let visibleSplitID = browser.visibleSplit?.id
+        let slot = SidebarLayout.selectionSlot(in: elements, selectedTabID: selectedTabID,
+                                               visibleSplitID: visibleSplitID)
         ScrollView(.vertical) {
             VStack(spacing: 0) {
                 ForEach(elements) { element in
@@ -332,14 +340,18 @@ struct SidebarList: View {
                 }
             }
             .background(alignment: .topLeading) {
-                if let slot {
-                    SelectionPill()
-                        .frame(height: slot.height)
-                        .offset(y: slot.top)
-                        .transition(.opacity)
+                ZStack(alignment: .topLeading) {
+                    if let slot {
+                        SelectionPill()
+                            .frame(height: slot.height)
+                            .offset(y: slot.top)
+                            .transition(.opacity)
+                    }
                 }
+                .animation(Motion.snap, value: selectedTabID)
+                .animation(Motion.snap, value: visibleSplitID)
+                .animation(Motion.glide, value: elementIDs)
             }
-            .animation(Motion.snap, value: slot)
             .padding(.bottom, 16)
             .frame(maxWidth: .infinity, alignment: .topLeading)
             .coordinateSpace(.named(SidebarLayout.coordinateSpace))
@@ -349,7 +361,7 @@ struct SidebarList: View {
                 if drag != nil { cancelDrag() }
                 ignoringPress = false
             }
-            .animation(Motion.glide, value: elements.map(\.id))
+            .animation(Motion.glide, value: elementIDs)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { box.width = $0 }
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { box.contentFrame = $0 }
         }
@@ -779,9 +791,9 @@ struct NewTabRow: View {
         .padding(.horizontal, 8)
         .frame(height: 30)
         .background(RowBackground(selected: false, hovering: hovering && !dragging))
-        .pressGive(Motion.Give.row, enabled: !dragging)
         .contentShape(Rectangle())
         .onTapGesture { browser.showCommandBar(.newTab) }
+        .pressGive(Motion.Give.row, enabled: !dragging)
         .onHover { hovering = $0 }
         .testLabel("newtab")
     }
@@ -816,7 +828,7 @@ struct SidebarAudioBar: View {
                         .foregroundStyle(tab.isMuted ? AnyShapeStyle(.tertiary) : AnyShapeStyle(browser.currentSpace.tint.color))
                         .symbolEffect(.variableColor.iterative.dimInactiveLayers,
                                       options: .repeat(.continuous),
-                                      isActive: tab.isPlayingAudio && !tab.isMuted && !Motion.reduced)
+                                      isActive: tab.isPlayingAudio && !tab.isMuted && !Motion.reduced && !Motion.light)
                         .allowsHitTesting(false)
 
                     RowButton(symbol: tab.isPlayingAudio ? "pause.fill" : "play.fill",
@@ -877,8 +889,9 @@ struct SpaceDot: View {
     @State private var hovering = false
 
     private var swipeNeighborScale: CGFloat {
+        guard !Motion.reduced else { return 1 }
         let travel = drift.travel
-        guard !Motion.reduced, travel != 0,
+        guard travel != 0,
               let currentIndex = browser.spaces.firstIndex(where: { $0.id == browser.currentSpaceID }),
               let myIndex = browser.spaces.firstIndex(where: { $0.id == space.id }) else { return 1 }
         let targetIndex = currentIndex + (travel < 0 ? 1 : -1)

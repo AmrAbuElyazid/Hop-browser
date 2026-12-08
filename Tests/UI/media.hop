@@ -4,7 +4,7 @@
 activate
 # Under the default stopWithSound autoplay policy, unmuted audio without a click is blocked.
 call open "{web}/audio.html"
-waitfor title "Audio fixture (blocked)" 5
+waitfor selected "Audio fixture (blocked)" 5
 expect audioPages ""
 key cmd+w
 # With autoplay allowed, verify sound stops cleanly across every close/sleep path.

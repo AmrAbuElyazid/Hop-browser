@@ -58,9 +58,9 @@ struct TabRow: View {
         .padding(.trailing, 4)
         .frame(height: rowHeight)
         .background(RowBackground(selected: lifted && selected, hovering: hovered && !selected))
-        .pressGive(Motion.Give.row, enabled: !dragging && !lifted)
         .contentShape(Rectangle())
         .onTapGesture { browser.select(tab) }
+        .pressGive(Motion.Give.row, enabled: !dragging && !lifted)
         .onHover { hovering = $0 }
         .contextMenu { TabMenu(tab: tab) }
         .testLabel(lifted ? "lifted" : "tab:" + tab.displayTitle)
@@ -175,8 +175,8 @@ struct SplitRow: View {
         .padding(.trailing, Self.trailingPadding)
         .frame(height: rowHeight)
         .background(RowBackground(selected: lifted && onScreen, hovering: hovered && !onScreen))
-        .pressGive(Motion.Give.row, enabled: !dragging && !lifted)
         .contentShape(Rectangle())
+        .pressGive(Motion.Give.row, enabled: !dragging && !lifted)
         .onHover { inside in
             hovering = inside
             if !inside { hoveredSegmentID = nil }
@@ -231,7 +231,7 @@ private struct SplitSegment: View {
     var body: some View {
         let dark = scheme == .dark
         HStack(spacing: 6) {
-            Favicon(tab: tab)
+            Favicon(tab: tab, plated: !lifted)
                 .overlay(alignment: .topTrailing) {
                     if tab.usingCamera || tab.usingMicrophone {
                         Circle().fill(.red).frame(width: 5, height: 5).offset(x: 2, y: -2)
@@ -419,12 +419,12 @@ struct FolderRow: View {
         .padding(.trailing, 6)
         .frame(height: rowHeight)
         .background(RowBackground(selected: false, hovering: hovering && !dragging, targeted: targeted))
-        .pressGive(Motion.Give.row, enabled: !dragging && !lifted && !renaming)
         .contentShape(Rectangle())
         .onTapGesture {
             guard !renaming else { return }
             browser.toggleFolder(folder.id)
         }
+        .pressGive(Motion.Give.row, enabled: !dragging && !lifted && !renaming)
         .onHover { hovering = $0 }
         .contextMenu {
             Button("Rename") { browser.renamingFolderID = folder.id }
