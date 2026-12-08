@@ -19,9 +19,13 @@ struct HopCommands: Commands {
         guard let key = NSApp.keyWindow else { return browser.closeSelected() }
         // A sheet over the window (Library, Move Over): not the tab behind it.
         if key.sheetParent != nil { return }
-        if let owner = FullScreenControl.owning(window: key), let page = owner.fullscreenPage {
-            FullScreenControl.exitFullscreen(in: page)
-            return owner.browser.closeSelected()
+        if let owner = FullScreenControl.owning(window: key),
+           let tab = owner.fullscreenTab,
+           let page = owner.fullscreenPage {
+            FullScreenControl.exitFullscreen(in: page) {
+                owner.browser.closeFullscreenTab(tab)
+            }
+            return
         }
         if focused != nil || key === main.window || main.activeLittleID != nil { return browser.closeSelected() }
         key.performClose(nil)

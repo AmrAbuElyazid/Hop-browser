@@ -80,17 +80,21 @@ enum SwitcherKeys {
                 // WebKit's HTML5 fullscreen window for one of its pages).
                 // In Little Hop's, Settings or a sheet, ⌃Tab is theirs.
                 let window = event.window ?? NSApp.keyWindow
-                let owner = open.map { (browser: $0, fullscreenPage: nil as WKWebView?) }
+                let owner = open.map { FullScreenControl.Owner(browser: $0, fullscreenTab: nil, fullscreenPage: nil) }
                     ?? FullScreenControl.owning(window: window)
                 guard let owner else { return false }
                 let browser = owner.browser
                 let flags = event.modifierFlags.intersection([.command, .control, .option])
                 if event.keyCode == 48, flags == .control {   // Tab
+                    let backwards = event.modifierFlags.contains(.shift)
                     if let page = owner.fullscreenPage {
-                        FullScreenControl.exitFullscreen(in: page)
-                        browser.window?.makeKeyAndOrderFront(nil)
+                        FullScreenControl.exitFullscreen(in: page) {
+                            browser.window?.makeKeyAndOrderFront(nil)
+                            browser.switcherStep(backwards: backwards)
+                        }
+                    } else {
+                        browser.switcherStep(backwards: backwards)
                     }
-                    browser.switcherStep(backwards: event.modifierFlags.contains(.shift))
                     return true
                 }
                 if browser.switcher != nil, event.keyCode == 53 {   // Escape

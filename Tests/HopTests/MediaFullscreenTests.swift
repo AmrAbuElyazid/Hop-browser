@@ -194,11 +194,16 @@ extension AllTests {
                 """, scripts: FloatingVideo.scripts)
             _ = waiter
 
-            // Mark the shadow-DOM video as floating and confirm document.pictureInPictureElement finds it.
+            // Mark the shadow-DOM video as floating and confirm O(1) guard + shadow lookup work.
+            let beforeActive = try await webView.evaluateJavaScript("document.pictureInPictureElement === null") as? Bool
+            #expect(beforeActive == true)
+
             let foundInShadow = try await webView.evaluateJavaScript("""
                 (function() {
                   var v = document.getElementById('host').shadowRoot.getElementById('sv');
                   v.setAttribute('\(FloatingVideo.mark)', '');
+                  v.setAttribute('\(FloatingVideo.requestedAttr)', '');
+                  document.documentElement.setAttribute('\(FloatingVideo.shadowAttr)', '');
                   return document.pictureInPictureElement === v && v.webkitPresentationMode === 'picture-in-picture';
                 })()
                 """) as? Bool
@@ -237,15 +242,31 @@ extension AllTests {
             _ = await FloatingVideo.run(FloatingVideo.release, in: webView)
             let events = try await webView.evaluateJavaScript("window.__events") as? [String]
             #expect(events == ["leave", "mode"])
-            let cleared = try await webView.evaluateJavaScript("document.pictureInPictureElement === null") as? Bool
+            let cleared = try await webView.evaluateJavaScript("document.pictureInPictureElement === null && !document.documentElement.hasAttribute('\(FloatingVideo.shadowAttr)')") as? Bool
             #expect(cleared == true)
+
+            // Auto/manual float (no requestedAttr) does NOT fire a spurious leavepictureinpicture.
+            _ = try await webView.evaluateJavaScript("""
+                (function() {
+                  window.__events = [];
+                  var v = document.getElementById('host').shadowRoot.getElementById('sv');
+                  v.setAttribute('\(FloatingVideo.mark)', '');
+                  document.documentElement.setAttribute('\(FloatingVideo.shadowAttr)', '');
+                  return 0;
+                })()
+                """)
+            _ = try await webView.evaluateJavaScript("""
+                window.__hopFloat = document.getElementById('host').shadowRoot.getElementById('sv'); 0;
+                """, in: nil, contentWorld: .defaultClient)
+            _ = await FloatingVideo.run(FloatingVideo.release, in: webView)
+            let autoEvents = try await webView.evaluateJavaScript("window.__events") as? [String]
+            #expect(autoEvents == ["mode"])
         }
 
-        @Test func mediaGraceMuteAndBackgroundAudioTabs() throws {
+        @Test func mediaGraceRequiresSustainedPlaybackAndHousekeepingHonorsIt() async throws {
             let browser = Scratch.browser()
             let t1 = browser.newTab(URL(string: "https://one.example/")!)
             let t2 = browser.newTab(URL(string: "https://two.example/")!)
-            // t2 is now selected, t1 is in the background.
             #expect(browser.selectedTab === t2)
 
             // Mute toggle updates state cleanly.
@@ -255,11 +276,22 @@ extension AllTests {
             browser.toggleMute(t1)
             #expect(!t1.isMuted)
 
+            // Brief 1-second notification ping does NOT trigger the 2 h media grace.
+            let t0 = Date.now
+            MediaCoordinator.shared.audioChanged(true, for: t1, now: t0)
+            MediaCoordinator.shared.audioChanged(false, for: t1, now: t0.addingTimeInterval(1))
+            #expect(t1.lastHeard == nil)
+
+            // Sustained playback (>= 20s) DOES set lastHeard.
+            MediaCoordinator.shared.audioChanged(true, for: t1, now: t0)
+            MediaCoordinator.shared.audioChanged(false, for: t1, now: t0.addingTimeInterval(25))
+            #expect(t1.lastHeard != nil)
+
             // Background playing tab appears in backgroundAudioTabs; visible & floating tabs do not.
             t1.isPlayingAudio = true
-            t1.lastHeard = Date.now.addingTimeInterval(-10)
+            t1.audioStartedAt = t0
             t2.isPlayingAudio = true
-            t2.lastHeard = Date.now
+            t2.audioStartedAt = t0.addingTimeInterval(5)
             #expect(browser.backgroundAudioTabs.map(\.id) == [t1.id])
 
             t1.videoFloating = true
@@ -274,38 +306,95 @@ extension AllTests {
             #expect(!t1.miniPlayerPaused)
             #expect(browser.backgroundAudioTabs.map(\.id) == [t2.id])
 
-            // Paused-media grace (2h) protects a recently heard background tab from sleep & archive.
+            // Actually exercise the async housekeeping sleep path:
+            // With recent lastHeard (< 2h), t2 stays awake after awaiting; once expired (> 2h), t2 sleeps!
             browser.settings.sleepAfter = .thirtyMinutes
-            browser.settings.archiveAfter = .twelveHours
             t2.isPlayingAudio = false
+            t2.audioStartedAt = nil
             t2.lastActive = Date.now.addingTimeInterval(-3600)
             t2.lastHeard = Date.now.addingTimeInterval(-1800) // 30m ago < 2h grace
             browser.runHousekeeping(now: .now)
+            try await Task.sleep(for: .milliseconds(250))
             #expect(t2.isAwake)
 
+            // Now expire lastHeard (> 2h ago) and confirm housekeeping puts t2 to sleep.
+            t2.lastHeard = Date.now.addingTimeInterval(-(MediaCoordinator.pausedMediaGrace + 60))
+            browser.runHousekeeping(now: .now)
+            for _ in 0..<20 where t2.isAwake {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            #expect(!t2.isAwake)
+
             // Fullscreen & audio-playing tabs are always protected by keepsPage.
-            t2.isFullscreen = true
-            #expect(t2.keepsPage)
-            t2.isFullscreen = false
-            t2.isPlayingAudio = true
-            #expect(t2.keepsPage)
-            t2.isPlayingAudio = false
-            #expect(!t2.keepsPage)
+            t1.isFullscreen = true
+            #expect(t1.keepsPage)
+            t1.isFullscreen = false
+            t1.isPlayingAudio = true
+            #expect(t1.keepsPage)
+            t1.isPlayingAudio = false
+            #expect(!t1.keepsPage)
+        }
+
+        @Test func closeFullscreenTabTargetsExactTabIncludingLittleHopAndPeek() {
+            let browser = Scratch.browser()
+            let mainTab = browser.newTab(URL(string: "https://main.example/")!)
+            let littleID = browser.openLittle(URL(string: "https://little.example/")!)
+            guard let littleTab = browser.littleTab(littleID) else {
+                Issue.record("Expected Little Hop tab")
+                return
+            }
+            // Even when activeLittleID is nil (e.g. Little Hop resigned key to WKFullScreenWindow),
+            // closing the fullscreen Little Hop tab leaves the main window's selected tab intact!
+            browser.activeLittleID = nil
+            browser.closeFullscreenTab(littleTab)
+            #expect(browser.littleTab(littleID) == nil)
+            #expect(browser.selectedTab === mainTab)
+            #expect(browser.tabs[mainTab.id] === mainTab)
+        }
+
+        @Test func fullScreenReturnSuppressionAndAudioWatchDeinit() {
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+                                  styleMask: [.titled], backing: .buffered, defer: false)
+            window.orderFront(nil)
+            defer { window.orderOut(nil) }
+
+            let now = ProcessInfo.processInfo.systemUptime
+            // Suppressed during exitFullscreen window -> returning yields nil.
+            FullScreenReturn.suppress(for: 2.0, now: now)
+            #expect(FullScreenReturn.returning(left: window, key: nil, clicked: false, now: now + 0.5, fills: { _ in true }) == nil)
+            // After suppression expires -> returning yields the fullscreen window.
+            #expect(FullScreenReturn.returning(left: window, key: nil, clicked: false, now: now + 3.0, fills: { _ in true }) === window)
+
+            // AudioWatch cleans up in deinit without needing explicit stop().
+            let config = WKWebViewConfiguration.forTests
+            let webView = WKWebView(frame: .zero, configuration: config)
+            do {
+                let watch = AudioWatch()
+                watch.watch(webView) { _ in }
+            }
+            // If deinit leaked the KVO observer, accessing the webView/deallocating would crash.
+            _ = webView.isPlayingAudio
         }
 
         @Test func youTubeSkipperDoesNotFastForwardVideoPlaybackRate() {
             #expect(!Blocker.youTubeSkipper.source.contains("playbackRate"))
         }
 
-        @Test func webHostPreservesFullscreenPlaceholderAndSwallowsUnusedEscape() {
+        @Test func webHostPreservesFullscreenPlaceholderAndForwardsCancelOperation() {
             let browser = Scratch.browser()
             let tab = browser.newTab(URL(string: "https://example.test/")!)
             guard let webView = tab.webView else {
                 Issue.record("Expected awake webView")
                 return
             }
+            final class ResponderCatcher: NSResponder {
+                var cancelled = 0
+                override func cancelOperation(_ sender: Any?) { cancelled += 1 }
+            }
+            let catcher = ResponderCatcher()
             let host = WebHost()
             host.frame = NSRect(x: 0, y: 0, width: 640, height: 480)
+            host.nextResponder = catcher
 
             // Fake a fullscreen placeholder subview as WebKit leaves inside the host.
             final class WKFullScreenPlaceholderView: NSView {}
@@ -313,11 +402,12 @@ extension AllTests {
             host.addSubview(placeholder)
 
             #expect(PageView.isFullscreenPlaceholder(placeholder))
-            // Updating while placeholder is in place keeps the placeholder alive.
             host.show(webView, isFocused: false, visible: true, keepAliveHidden: false)
             #expect(placeholder.superview === host)
-            // Escape inside WebHost is a safe no-op (never exits window fullscreen).
+
+            // Outside macOS window fullscreen, Escape forwards cleanly via nextResponder without throwing.
             host.cancelOperation(nil)
+            #expect(catcher.cancelled == 1)
         }
     }
 }

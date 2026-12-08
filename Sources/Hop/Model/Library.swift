@@ -22,7 +22,7 @@ final class Library {
         didSet {
             if settings.blockAds != oldValue.blockAds { browsers.forEach { $0.retuneBlocker() } }
             if settings.pdfViewer != oldValue.pdfViewer { browsers.forEach { $0.retunePDFViewers() } }
-            if settings.keepsMediaKeys != oldValue.keepsMediaKeys {
+            if !isPrivate, settings.keepsMediaKeys != oldValue.keepsMediaKeys {
                 MediaKeysKeeper.shared.keepsInBackground = { [weak self] in self?.settings.keepsMediaKeys ?? false }
                 MediaKeysKeeper.shared.settingChanged()
             }

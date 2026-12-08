@@ -6,11 +6,15 @@ This file is copied into the app (Contents/Resources/THIRD_PARTY_NOTICES.md).
 ## Search
 
 https://github.com/driceroland/Search — used in `Sources/Hop/Web/Inspector.swift`,
-`Sources/Hop/Web/Blocker.swift` (from `Shield.swift` and `YouTubeAds.swift`) and
-`Sources/Hop/Model/Import.swift` (Arc's sidebar, from `ImportArc.swift`) and
-`Sources/Hop/Web/FloatingVideo.swift` (from `NativePiP.swift`) and
-`Sources/Hop/Web/SiteLocation.swift` (from `SiteLocation.swift`) and
-`Sources/Hop/Model/ImportPasswords.swift` (Chromium's password recipe, from `Import.swift`).
+`Sources/Hop/Web/Blocker.swift` (from `Shield.swift` and `YouTubeAds.swift`),
+`Sources/Hop/Model/Import.swift` (Arc's sidebar, from `ImportArc.swift`),
+`Sources/Hop/Web/FloatingVideo.swift` (from `NativePiP.swift`),
+`Sources/Hop/Web/SiteLocation.swift` (from `SiteLocation.swift`),
+`Sources/Hop/Model/ImportPasswords.swift` (Chromium's password recipe, from `Import.swift`),
+`Sources/Hop/Web/FullScreenControl.swift` (from `FullScreenReturn.swift`, `FullScreenTitle.swift` and `VideoKeys.swift`),
+`Sources/Hop/Web/MediaCoordinator.swift` (from `MediaKeys.swift`, `Tab.swift`, `NativePiP.swift` and `Player.swift`),
+and adapted in part in `Sources/Hop/Web/PageView.swift` (VisionKit fullscreen overlay guard, from `Tab.swift`)
+and `Sources/Hop/UI/ContentPane.swift` (beep swallow & keep-alive host, from `Stage.swift`).
 
 ```
 MIT License

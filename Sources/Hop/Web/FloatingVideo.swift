@@ -21,6 +21,12 @@ enum FloatingVideo {
     /// On the video while it floats, so the page's picture in picture
     /// properties (see `pageScript`) can say so.
     static let mark = "data-hop-floating"
+    /// On `document.documentElement` when the floating video lives inside a
+    /// shadow root, avoiding full-DOM shadow walks on normal pages.
+    static let shadowAttr = "data-hop-pip-shadow"
+    /// On the video when the page itself called `requestPictureInPicture()`,
+    /// so `leavepictureinpicture` only fires paired with `enterpictureinpicture`.
+    static let requestedAttr = "data-hop-pip-requested"
 
     /// What the window needs to know of the video, as the page measures it
     /// (CSS pixels, from the top left of the page's view).
@@ -117,10 +123,20 @@ enum FloatingVideo {
           v.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
         }
         function hopBegin(v) {
-          if (window.__hopFloat && window.__hopFloat !== v) window.__hopFloat.removeAttribute('\(mark)');
+          if (window.__hopFloat && window.__hopFloat !== v) {
+            window.__hopFloat.removeAttribute('\(mark)');
+            window.__hopFloat.removeAttribute('\(requestedAttr)');
+          }
           if (!window.__hopScroll) window.__hopScroll = [window.scrollX, window.scrollY];
           window.__hopFloat = v;
           v.setAttribute('\(mark)', '');
+          if (document.documentElement) {
+            if (v.getRootNode && v.getRootNode() !== document) {
+              document.documentElement.setAttribute('\(shadowAttr)', '');
+            } else {
+              document.documentElement.removeAttribute('\(shadowAttr)');
+            }
+          }
           window.__hopScrolled = 0;
           hopInView(v);
           return hopAnswer(v);
@@ -215,12 +231,21 @@ enum FloatingVideo {
         (function () {
           var v = window.__hopFloat;
           var hadMark = v && v.hasAttribute && v.hasAttribute('\(mark)');
-          if (v) v.removeAttribute('\(mark)');
+          var hadRequested = v && v.hasAttribute && v.hasAttribute('\(requestedAttr)');
+          if (v) {
+            v.removeAttribute('\(mark)');
+            v.removeAttribute('\(requestedAttr)');
+          }
+          if (document.documentElement) {
+            document.documentElement.removeAttribute('\(shadowAttr)');
+          }
           var to = window.__hopScroll;
           if (to && window.__hopMoved) window.scrollTo({ left: to[0], top: to[1], behavior: 'instant' });
           window.__hopFloat = null; window.__hopScroll = null; window.__hopScrolled = 0; window.__hopMoved = false;
-          if (v && hadMark) {
+          if (v && hadRequested) {
             try { v.dispatchEvent(new Event('leavepictureinpicture', { bubbles: true })); } catch (e) {}
+          }
+          if (v && hadMark) {
             try { v.dispatchEvent(new Event('webkitpresentationmodechanged')); } catch (e) {}
           }
           return 'released';
@@ -288,22 +313,33 @@ enum FloatingVideo {
     private static var pageScript: String {
         """
         (() => {
-          const CH = '\(channel)', MARK = '\(mark)';
+          const CH = '\(channel)', MARK = '\(mark)', SHADOW = '\(shadowAttr)', REQUESTED = '\(requestedAttr)';
           const V = window.HTMLVideoElement && HTMLVideoElement.prototype, D = Document.prototype;
           if (!V) return;
-          const floating = (root) => {
-            root = root || document;
-            const direct = root.querySelector && root.querySelector('video[' + MARK + ']');
+          let cached = null;
+          const findInShadows = (root) => {
+            if (!root || !root.querySelectorAll) return null;
+            const direct = root.querySelector('video[' + MARK + ']');
             if (direct) return direct;
-            if (!root.querySelectorAll) return null;
             const all = root.querySelectorAll('*');
             for (let i = 0; i < all.length; i++) {
               if (all[i].shadowRoot) {
-                const nested = floating(all[i].shadowRoot);
+                const nested = findInShadows(all[i].shadowRoot);
                 if (nested) return nested;
               }
             }
             return null;
+          };
+          const floating = () => {
+            if (cached && cached.isConnected && cached.hasAttribute(MARK)) return cached;
+            cached = null;
+            const direct = document.querySelector('video[' + MARK + ']');
+            if (direct) { cached = direct; return direct; }
+            const docEl = document.documentElement;
+            if (!docEl || !docEl.hasAttribute(SHADOW)) return null;
+            const nested = findInShadows(document);
+            cached = nested;
+            return nested;
           };
           const raise = (video, kind) => video.dispatchEvent(new CustomEvent(CH, { detail: kind, bubbles: true, composed: true }));
           const pipWindow = new EventTarget();
@@ -328,7 +364,16 @@ enum FloatingVideo {
               try { document.exitFullscreen().catch(() => {}); } catch (e) {}
             }
             // Floating from now, as the page will check; Hop takes the mark off if it can't.
+            cached = this;
             this.setAttribute(MARK, '');
+            this.setAttribute(REQUESTED, '');
+            if (document.documentElement) {
+              if (this.getRootNode && this.getRootNode() !== document) {
+                document.documentElement.setAttribute(SHADOW, '');
+              } else {
+                document.documentElement.removeAttribute(SHADOW);
+              }
+            }
             raise(this, 'float');
             fireEnter(this);
             return Promise.resolve(pipWindow);

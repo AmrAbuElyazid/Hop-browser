@@ -5,47 +5,65 @@
 import AppKit
 import WebKit
 
-/// Resolves which `Browser` owns a window — either directly or through an
-/// element in HTML5 fullscreen inside WebKit's private fullscreen window.
+/// Resolves which `Browser` (and specific fullscreen `BrowserTab`) owns a
+/// window — either directly or through an element in HTML5 fullscreen inside
+/// WebKit's private fullscreen window.
 enum FullScreenControl {
-    static func owning(window: NSWindow?) -> (browser: Browser, fullscreenPage: WKWebView?)? {
+    struct Owner {
+        let browser: Browser
+        let fullscreenTab: BrowserTab?
+        let fullscreenPage: WKWebView?
+    }
+
+    static func owning(window: NSWindow?) -> Owner? {
         guard let window else { return nil }
         let browsers = Browser.all.allObjects
         if let direct = browsers.first(where: { $0.window === window }) {
-            return (direct, nil)
+            return Owner(browser: direct, fullscreenTab: nil, fullscreenPage: nil)
         }
         for browser in browsers {
             for tab in browser.allPages {
                 guard let page = tab.webView, page.window === window,
                       page.fullscreenState != .notInFullscreen else { continue }
-                return (browser, page)
+                return Owner(browser: browser, fullscreenTab: tab, fullscreenPage: page)
             }
         }
         return nil
     }
 
-    /// Asks the page to leave HTML5 fullscreen cleanly via DOM APIs.
-    static func exitFullscreen(in page: WKWebView) {
-        page.evaluateJavaScript("""
-            (function () {
-              if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
-                try { document.exitFullscreen().catch(function () {}); } catch (e) {}
-              } else if (document.webkitFullscreenElement && typeof document.webkitExitFullscreen === 'function') {
-                try { document.webkitExitFullscreen(); } catch (e) {}
-              }
-            })();
-            """, in: nil, in: .defaultClient) { _ in }
+    /// Leaves HTML5 fullscreen cleanly via WebKit's `closeAllMediaPresentations`
+    /// while suppressing `FullScreenReturn` so the subsequent window activation
+    /// never bounces back into fullscreen. Runs `then` once WebKit completes
+    /// (with a safety timeout so shortcuts never hang).
+    static func exitFullscreen(in page: WKWebView, then: @escaping @MainActor () -> Void = {}) {
+        FullScreenReturn.suppress(for: 2.0)
+        guard page.fullscreenState != .notInFullscreen else {
+            then()
+            return
+        }
+        var finished = false
+        let finish: @MainActor () -> Void = {
+            guard !finished else { return }
+            finished = true
+            then()
+        }
+        page.closeAllMediaPresentations {
+            MainActor.assumeIsolated { finish() }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            MainActor.assumeIsolated { finish() }
+        }
     }
 }
 
 /// Returns the user to WebKit's HTML5 fullscreen Space when switching back to
-/// Hop via ⌘Tab, Space swipe, Mission Control, Dock, or re-selecting the tab,
-/// instead of stranding them on WebKit's blurred placeholder window.
+/// Hop via ⌘Tab / Dock activation or re-selecting the active fullscreen tab,
+/// without blocking intentional visits to the main window via Mission Control,
+/// Space swipes, `⌘\``, or closing Settings.
 enum FullScreenReturn {
     private static weak var left: NSWindow?
     private static var watches: [NSObjectProtocol] = []
-    private static var lastBounce: TimeInterval = -.infinity
-    static let gap: TimeInterval = 0.3
+    private static var suppressUntil: TimeInterval = -.infinity
 
     static func start() {
         guard watches.isEmpty else { return }
@@ -57,76 +75,43 @@ enum FullScreenReturn {
             center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
                 DispatchQueue.main.async { MainActor.assumeIsolated { back() } }
             },
-            center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { note in
-                MainActor.assumeIsolated {
-                    guard let window = note.object as? NSWindow,
-                          Browser.all.allObjects.contains(where: { $0.window === window }) else { return }
-                    let clicked = mouseDown(in: window)
-                    DispatchQueue.main.async { MainActor.assumeIsolated { landed(on: window, clicked: clicked) } }
-                }
-            },
-            NSWorkspace.shared.notificationCenter.addObserver(
-                forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
-            ) { _ in
-                MainActor.assumeIsolated {
-                    guard NSApp.isActive, let window = NSApp.keyWindow,
-                          Browser.all.allObjects.contains(where: { $0.window === window }) else { return }
-                    let clicked = mouseDown(in: window)
-                    DispatchQueue.main.async { MainActor.assumeIsolated { landed(on: window, clicked: clicked) } }
-                }
-            },
         ]
     }
 
-    static func mouseDown(in window: NSWindow) -> Bool {
-        guard let event = NSApp.currentEvent,
-              [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type) else { return false }
-        return event.window === window && ProcessInfo.processInfo.systemUptime - event.timestamp < 1
-    }
-
-    static func landed(on window: NSWindow, clicked: Bool) {
-        guard !Store.isScratch,
-              let browser = Browser.all.allObjects.first(where: { $0.window === window }),
-              NSApp.keyWindow === window, let tab = browser.selectedTab else { return }
-        let now = ProcessInfo.processInfo.systemUptime
-        guard let full = landing(front: tab.webView?.window, key: window, clicked: clicked,
-                                 sinceLast: now - lastBounce, fills: holdsFullScreenPage) else { return }
-        lastBounce = now
-        full.makeKeyAndOrderFront(nil)
-    }
-
-    static func landing(front: NSWindow?, key: NSWindow?, clicked: Bool,
-                        sinceLast: TimeInterval, fills: (NSWindow) -> Bool) -> NSWindow? {
-        guard sinceLast >= gap else { return nil }
-        return returning(left: front, key: key, clicked: clicked, fills: fills)
+    /// Temporarily suppresses auto-return while a shortcut or PiP flow is
+    /// deliberately leaving HTML5 fullscreen.
+    static func suppress(for seconds: TimeInterval, now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        left = nil
+        suppressUntil = max(suppressUntil, now + seconds)
     }
 
     static func leaving(key: NSWindow?) {
         left = key.flatMap { holdsFullScreenPage($0) ? $0 : nil }
     }
 
-    static func back() {
+    static func back(now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         defer { left = nil }
         guard !Store.isScratch,
               let window = returning(left: left, key: NSApp.keyWindow,
                                      clicked: NSEvent.pressedMouseButtons != 0,
-                                     fills: holdsFullScreenPage) else { return }
+                                     now: now, fills: holdsFullScreenPage) else { return }
         window.makeKeyAndOrderFront(nil)
     }
 
     /// Re-selecting an already-active tab whose page is in WebKit's fullscreen
     /// window brings that fullscreen window key and front.
     @discardableResult
-    static func front(_ tab: BrowserTab) -> Bool {
+    static func front(_ tab: BrowserTab, now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
         guard let window = returning(left: tab.webView?.window, key: NSApp.keyWindow,
-                                     clicked: false, fills: holdsFullScreenPage) else { return false }
+                                     clicked: false, now: now, fills: holdsFullScreenPage) else { return false }
         if !Store.isScratch { window.makeKeyAndOrderFront(nil) }
         return true
     }
 
     static func returning(left: NSWindow?, key: NSWindow?, clicked: Bool,
+                          now: TimeInterval = ProcessInfo.processInfo.systemUptime,
                           fills: (NSWindow) -> Bool) -> NSWindow? {
-        guard !clicked, let left, left !== key, left.isVisible, fills(left) else { return nil }
+        guard now >= suppressUntil, !clicked, let left, left !== key, left.isVisible, fills(left) else { return nil }
         return left
     }
 

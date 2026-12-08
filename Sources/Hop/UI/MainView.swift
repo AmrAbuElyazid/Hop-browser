@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import Translation
+import WebKit
 
 struct MainView: View {
     @Environment(Browser.self) private var browser
@@ -200,8 +201,8 @@ struct SidebarPeek: View {
         guard hide == nil else { return }
         hide = Task {
             try? await Task.sleep(for: .milliseconds(350))
-            // Not while a row is being dragged or a menu is open from it.
-            while !Task.isCancelled, browser.sidebarDragging || NSApp.windows.contains(where: Self.isMenu) {
+            // Not while a row/pane is being dragged or a menu is open from it.
+            while !Task.isCancelled, browser.sidebarDragging || session.isActive || NSApp.windows.contains(where: Self.isMenu) {
                 try? await Task.sleep(for: .milliseconds(200))
             }
             hide = nil
@@ -258,14 +259,26 @@ struct PointerWatch: NSViewRepresentable {
         private var resign: NSObjectProtocol?
         private var exitArea: NSTrackingArea?
         private weak var areaOwner: NSView?
+        /// True while a left-mouse drag began inside a web page (e.g. video
+        /// scrubber or text selection) so dragging near the left edge doesn't
+        /// pop the sidebar over the page, while dragging panes/chrome still reveals it.
+        private var dragStartedInPage = false
 
         func start() {
-            // Only hover moves (not `.leftMouseDragged`): dragging a video
-            // scrubber or selecting text toward the left edge must not pop out
-            // the hidden sidebar over the page.
-            monitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved]) { [weak self] event in
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown, .leftMouseDragged, .leftMouseUp]) { [weak self] event in
                 guard let self, let window = self.view?.window, event.window === window else { return event }
-                self.moved(event.locationInWindow.x)
+                switch event.type {
+                case .leftMouseDown:
+                    self.dragStartedInPage = Self.isInsideWebView(at: event.locationInWindow, in: window)
+                case .leftMouseUp:
+                    self.dragStartedInPage = false
+                case .leftMouseDragged:
+                    if !self.dragStartedInPage { self.moved(event.locationInWindow.x) }
+                case .mouseMoved:
+                    self.moved(event.locationInWindow.x)
+                default:
+                    break
+                }
                 return event
             }
             resign = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification,
@@ -285,6 +298,16 @@ struct PointerWatch: NSViewRepresentable {
 
         override func mouseExited(with event: NSEvent) { left() }
         override func mouseEntered(with event: NSEvent) {}
+
+        private static func isInsideWebView(at pointInWindow: NSPoint, in window: NSWindow) -> Bool {
+            guard let content = window.contentView else { return false }
+            var hit = content.hitTest(content.convert(pointInWindow, from: nil))
+            while let current = hit {
+                if current is WKWebView { return true }
+                hit = current.superview
+            }
+            return false
+        }
 
         func stop() {
             if let monitor { NSEvent.removeMonitor(monitor) }

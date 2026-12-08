@@ -191,6 +191,8 @@ final class WebHost: NSView {
     /// Whether this host is currently shown on screen.
     private var visible = true
     private var keepAliveHidden = false
+    /// True while this host muted pointer tracking on its invisible keep-alive page.
+    private var mutedPointer = false
 
     /// Shows a page, or none. Only the focused pane's page takes the keys:
     /// as it arrives, or as its pane becomes the focused one.
@@ -205,9 +207,20 @@ final class WebHost: NSView {
         if visible {
             if isHidden { isHidden = false }
             if alphaValue != 1 { alphaValue = 1 }
+            if mutedPointer, let webView {
+                mutedPointer = false
+                let covered = Browser.owning(webView)?.coveredPages.contains(webView) == true
+                WebFactory.ignoresPointer(webView, covered)
+            }
         } else if keepAliveHidden {
             if isHidden { isHidden = false }
             if alphaValue != 0 { alphaValue = 0 }
+            // Invisible keep-alive pages (calls / fullscreen) must not receive
+            // mouse-moved tracking events or flicker the cursor over the active tab.
+            if let webView, !mutedPointer {
+                mutedPointer = true
+                WebFactory.ignoresPointer(webView, true)
+            }
             // An unseen live call/fullscreen host must never keep keyboard focus.
             if let webView, let window = webView.window, window === self.window,
                let responder = window.firstResponder as? NSView,
@@ -217,6 +230,11 @@ final class WebHost: NSView {
         } else {
             if !isHidden { isHidden = true }
             if alphaValue != 1 { alphaValue = 1 }
+            if mutedPointer, let webView {
+                mutedPointer = false
+                let covered = Browser.owning(webView)?.coveredPages.contains(webView) == true
+                WebFactory.ignoresPointer(webView, covered)
+            }
         }
 
         // A page in HTML5 fullscreen has been lent to WebKit's fullscreen window,
@@ -274,21 +292,21 @@ final class WebHost: NSView {
     /// command bar, Find) or it has them already. Retries once after SwiftUI
     /// finishes settling so keyboard controls don't drop on tab/PiP return.
     private func focus(_ webView: WKWebView?) {
-        func attempt() {
-            guard self.focused, self.visible, let webView, webView.superview === self,
-                  webView.fullscreenState == .notInFullscreen, !FloatWindow.shared.holds(webView),
-                  let window = webView.window, !(window.firstResponder is NSTextView) else { return }
-            if let responder = window.firstResponder as? NSView, responder === webView || responder.isDescendant(of: webView) {
+        func attempt(host: WebHost, page: WKWebView) {
+            guard host.focused, host.visible, page.superview === host,
+                  page.fullscreenState == .notInFullscreen, !FloatWindow.shared.holds(page),
+                  let window = page.window, !(window.firstResponder is NSTextView) else { return }
+            if let responder = window.firstResponder as? NSView, responder === page || responder.isDescendant(of: page) {
                 return
             }
-            window.makeFirstResponder(webView.keyTarget)
+            window.makeFirstResponder(page.keyTarget)
         }
         DispatchQueue.main.async { [weak self, weak webView] in
-            guard self != nil, webView != nil else { return }
-            attempt()
+            guard let self, let webView else { return }
+            attempt(host: self, page: webView)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self, weak webView] in
-                guard self != nil, webView != nil else { return }
-                attempt()
+                guard let self, let webView else { return }
+                attempt(host: self, page: webView)
             }
         }
     }

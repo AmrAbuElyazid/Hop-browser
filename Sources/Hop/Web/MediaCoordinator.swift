@@ -85,12 +85,21 @@ final class MediaKeysKeeper {
 }
 
 /// Observes WebKit's private `_isPlayingAudio` property via KVO, guarded with
-/// `responds(to:)` so any WebKit without it simply reports no audio.
+/// `responds(to:)` so any WebKit without it simply reports no audio. Cleans up
+/// automatically in `deinit` so an observer can never dangle.
 final class AudioWatch: NSObject {
     private static let key = "_isPlayingAudio"
 
-    private weak var webView: WKWebView?
+    nonisolated(unsafe) private weak var webView: WKWebView?
+    nonisolated(unsafe) private var observing = false
     private var onChange: ((Bool) -> Void)?
+
+    deinit {
+        if observing, let webView {
+            webView.removeObserver(self, forKeyPath: Self.key)
+            observing = false
+        }
+    }
 
     func watch(_ webView: WKWebView, _ onChange: @escaping (Bool) -> Void) {
         stop()
@@ -98,16 +107,22 @@ final class AudioWatch: NSObject {
         self.webView = webView
         self.onChange = onChange
         webView.addObserver(self, forKeyPath: Self.key, options: [.new], context: nil)
-        // Sync initial state if already playing when attached (e.g. tab moved across windows).
-        let initial = webView.isPlayingAudio
-        if initial { onChange(true) }
+        observing = true
+    }
+
+    /// Syncs current playback state in both directions after `tab.webView` is attached.
+    func syncNow() {
+        guard observing, let webView else { return }
+        onChange?(webView.isPlayingAudio)
     }
 
     func stop() {
-        guard let webView, onChange != nil else { return }
-        webView.removeObserver(self, forKeyPath: Self.key)
+        if observing, let webView {
+            webView.removeObserver(self, forKeyPath: Self.key)
+        }
+        observing = false
         onChange = nil
-        self.webView = nil
+        webView = nil
     }
 
     override func observeValue(
@@ -168,8 +183,14 @@ final class MediaCoordinator {
     static let timerGraceDelay: TimeInterval = 15
     /// Paused audio/video tabs stay awake for 2 hours so podcasts/music don't reset.
     static let pausedMediaGrace: TimeInterval = 2 * 3600
+    /// Minimum continuous playback duration before a paused tab earns the 2 h
+    /// sleep/archive grace (prevents 1-second chat pings from keeping tabs awake).
+    static let sustainedPlaybackSeconds: TimeInterval = 20
 
     private let keepAwakeTabs = NSHashTable<BrowserTab>.weakObjects()
+    /// Refcount per `WKPreferences` so popups sharing their opener's preferences
+    /// never re-throttle an opener that is still playing background audio.
+    private var unthrottledPrefsCount: [ObjectIdentifier: Int] = [:]
     private var activity: NSObjectProtocol?
     private var activitySweep: Timer?
 
@@ -266,13 +287,6 @@ final class MediaCoordinator {
             for (var i = 0; i < videos.length; i++) {
               if (!videos[i].paused && !videos[i].ended) { now = true; break; }
             }
-            if (!now) {
-              // Check open shadow roots only if no top-level video is playing and host uses custom elements.
-              var frames = document.getElementsByTagName('iframe');
-              if (frames.length > 0 && videos.length === 0) {
-                // Embedded players are handled via `webView.isPlayingAudio`.
-              }
-            }
             if (now === playingVideo) return;
             playingVideo = now;
             var h = window.webkit && webkit.messageHandlers && webkit.messageHandlers.hopMedia;
@@ -298,10 +312,9 @@ final class MediaCoordinator {
 
     // MARK: - Audio events
 
-    func audioChanged(_ playing: Bool, for tab: BrowserTab) {
+    func audioChanged(_ playing: Bool, for tab: BrowserTab, now: Date = .now) {
         let wasPlaying = tab.isPlayingAudio
         tab.isPlayingAudio = playing
-        if playing || wasPlaying { tab.lastHeard = .now }
 
         tab.quietTimer?.invalidate()
         tab.quietTimer = nil
@@ -309,6 +322,7 @@ final class MediaCoordinator {
         tab.timerPaceTask = nil
 
         if playing {
+            if !wasPlaying { tab.audioStartedAt = now }
             tab.miniPlayerPaused = false
             if tab.miniPlayerSuspended, let webView = tab.webView {
                 tab.miniPlayerSuspended = false
@@ -322,7 +336,16 @@ final class MediaCoordinator {
             return
         }
 
+        let startedAt = tab.audioStartedAt
+        tab.audioStartedAt = nil
         guard wasPlaying else { return }
+
+        // Only award the 2 h paused-media sleep grace after real playback (≥20 s,
+        // active video, or explicit mini-player pause), never a brief notification ping.
+        let sustained = startedAt.map { now.timeIntervalSince($0) >= Self.sustainedPlaybackSeconds } ?? false
+        if sustained || tab.hasPlayingVideo || tab.miniPlayerPaused {
+            tab.lastHeard = now
+        }
 
         // Keep full DOM timer pace briefly so players (Spotify/SoundCloud) can
         // advance cleanly to the next track before throttling resumes.
@@ -361,14 +384,36 @@ final class MediaCoordinator {
     // MARK: - Background DOM timer throttling
 
     func setFullTimerPace(_ on: Bool, for tab: BrowserTab) {
-        guard let webView = tab.webView, tab.fullTimerPace != on else { return }
-        tab.fullTimerPace = on
-        let preferences = webView.configuration.preferences
+        guard tab.fullTimerPace != on else { return }
+        if on {
+            guard let preferences = tab.webView?.configuration.preferences else { return }
+            tab.fullTimerPace = true
+            tab.unthrottledPrefs = preferences
+            let key = ObjectIdentifier(preferences)
+            let next = (unthrottledPrefsCount[key] ?? 0) + 1
+            unthrottledPrefsCount[key] = next
+            if next == 1 { applyDOMTimerThrottling(false, to: preferences) }
+        } else {
+            tab.fullTimerPace = false
+            guard let preferences = tab.unthrottledPrefs ?? tab.webView?.configuration.preferences else { return }
+            tab.unthrottledPrefs = nil
+            let key = ObjectIdentifier(preferences)
+            let remaining = max(0, (unthrottledPrefsCount[key] ?? 1) - 1)
+            if remaining == 0 {
+                unthrottledPrefsCount.removeValue(forKey: key)
+                applyDOMTimerThrottling(true, to: preferences)
+            } else {
+                unthrottledPrefsCount[key] = remaining
+            }
+        }
+    }
+
+    private func applyDOMTimerThrottling(_ enabled: Bool, to preferences: WKPreferences) {
         let selector = NSSelectorFromString("_setHiddenPageDOMTimerThrottlingEnabled:")
         guard preferences.responds(to: selector),
               let method = class_getMethodImplementation(type(of: preferences), selector) else { return }
         typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
-        unsafeBitCast(method, to: Setter.self)(preferences, selector, !on)
+        unsafeBitCast(method, to: Setter.self)(preferences, selector, enabled)
     }
 
     // MARK: - Occlusion detection & App Nap keep-awake (calls & floating video)
@@ -476,6 +521,8 @@ final class MediaCoordinator {
         tab.quietTimer = nil
         tab.audioFrames = []
         tab.hasPlayingVideo = false
+        tab.audioStartedAt = nil
+        tab.lastHeard = nil
         releaseMiniPlayerPause(tab)
     }
 
@@ -484,8 +531,9 @@ final class MediaCoordinator {
         tab.quietTimer = nil
         tab.timerPaceTask?.cancel()
         tab.timerPaceTask = nil
-        tab.fullTimerPace = false
+        setFullTimerPace(false, for: tab)
         tab.isPlayingAudio = false
+        tab.audioStartedAt = nil
         tab.hasPlayingVideo = false
         tab.miniPlayerPaused = false
         tab.miniPlayerSuspended = false

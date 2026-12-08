@@ -480,6 +480,7 @@ final class Browser {
         tab.controller = TabController(tab: tab, browser: self, webView: webView)
         (webView as? PageView)?.isPrivate = isPrivate
         tab.webView = webView
+        tab.controller?.syncAudio()
         if tab.isMuted { PageMuter.set(true, on: webView) }
         MediaCoordinator.shared.settleKeepAwake(for: tab)
     }
@@ -609,10 +610,10 @@ final class Browser {
         default: mode
         }
         guard commandBar != mode else { return }
-        // Only hold keys when our window (or a Little Hop window) is key;
-        // holding globally while WKFullScreenWindow is key swallows all video keys.
+        // Only hold keys when our window (or a Little Hop window) is key, or no
+        // fullscreen window currently holds keyboard focus.
         let key = NSApp.keyWindow
-        if key == nil || key === window || activeLittleID != nil {
+        if key == nil || key === window || activeLittleID != nil || FullScreenControl.owning(window: key)?.fullscreenPage == nil {
             KeyBuffer.hold(for: "commandbar")
         }
         commandBar = mode
@@ -801,6 +802,25 @@ final class Browser {
     func previousTab(in space: Space) -> BrowserTab? {
         let mine = Set(space.allTabIDs)
         return space.recent.lazy.filter { $0 != space.selectedTabID && mine.contains($0) }.compactMap { self.tabs[$0] }.first
+    }
+
+    /// Closes the specific tab whose page was in HTML5 fullscreen (whether a
+    /// regular tab, a peek, or a Little Hop window) rather than assuming the
+    /// main window's selected tab.
+    func closeFullscreenTab(_ tab: BrowserTab) {
+        if littleTabs[tab.id] === tab {
+            let littleWindow = tab.webView?.window
+            closeLittle(tab.id)
+            if let littleWindow, littleWindow !== window { littleWindow.performClose(nil) }
+            return
+        }
+        if peek === tab {
+            closePeek()
+            return
+        }
+        if tabs[tab.id] === tab {
+            close(tab)
+        }
     }
 
     func closeSelected() {
@@ -1253,7 +1273,7 @@ final class Browser {
         let visible = shownTabs(in: currentSpace)
         return tabs.values
             .filter { ($0.isPlayingAudio || $0.miniPlayerPaused) && !visible.contains($0.id) && !$0.videoFloating && $0.webView != nil }
-            .sorted { ($0.lastHeard ?? .distantPast) > ($1.lastHeard ?? .distantPast) }
+            .sorted { ($0.audioStartedAt ?? $0.lastHeard ?? .distantPast) > ($1.audioStartedAt ?? $1.lastHeard ?? .distantPast) }
     }
 
     // MARK: - Floating video
@@ -1278,12 +1298,24 @@ final class Browser {
     }
 
     /// The page's own picture in picture button (see FloatingVideo.scripts).
+    /// If the video is currently in HTML5 fullscreen, waits for fullscreen to
+    /// finish exiting before floating (and always releases the PiP mark if it
+    /// cannot float so the page is never left stuck thinking it is in PiP).
     func floatRequested(by webView: WKWebView) {
-        guard let tab = allPages.first(where: { $0.webView === webView }),
-              webView.fullscreenState == .notInFullscreen else { return }
+        guard let tab = allPages.first(where: { $0.webView === webView }) else { return }
         Task { [weak self, weak tab] in
+            if webView.fullscreenState != .notInFullscreen {
+                FullScreenControl.exitFullscreen(in: webView) {}
+                for _ in 0..<40 where webView.fullscreenState != .notInFullscreen {
+                    try? await Task.sleep(for: .milliseconds(50))
+                }
+            }
+            guard let self, let tab, tab.webView === webView, webView.fullscreenState == .notInFullscreen else {
+                _ = await FloatingVideo.run(FloatingVideo.release, in: webView)
+                return
+            }
             let answer = await FloatingVideo.run(FloatingVideo.adopt, in: webView)
-            guard let self, let tab, tab.webView === webView, webView.fullscreenState == .notInFullscreen,
+            guard tab.webView === webView, webView.fullscreenState == .notInFullscreen,
                   let picture = FloatingVideo.Picture(answer) else {
                 // Nothing to show: the page doesn't think it floats.
                 _ = await FloatingVideo.run(FloatingVideo.release, in: webView)

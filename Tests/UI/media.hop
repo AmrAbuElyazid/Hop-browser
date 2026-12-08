@@ -2,6 +2,12 @@
 # window itself, a peek, a Little Hop window, a tab put to sleep. The
 # fixture plays silence, so it's sound to WebKit and nothing to hear.
 activate
+# Under the default stopWithSound autoplay policy, unmuted audio without a click is blocked.
+call open "{web}/audio.html"
+waitfor title "Audio fixture (blocked)" 5
+expect audioPages ""
+key cmd+w
+# With autoplay allowed, verify sound stops cleanly across every close/sleep path.
 call autoplay allowAll
 call open "{web}/audio.html"
 waitfor audioPages "Audio fixture" 5

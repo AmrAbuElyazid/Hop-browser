@@ -93,6 +93,11 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
     }
 
+    /// Syncs initial audio playback state once `tab.webView` is attached.
+    func syncAudio() {
+        audioWatch.syncNow()
+    }
+
     func detach() {
         audioWatch.stop()
         observations.forEach { $0.invalidate() }

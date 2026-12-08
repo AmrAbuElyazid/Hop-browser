@@ -265,9 +265,9 @@ extension Browser {
     /// the keys go back to the page, unless another text field or sheet has
     /// taken them.
     func focusPage() {
-        func attempt() {
-            guard commandBar == nil, !findVisible, renamingFolderID == nil,
-                  let page = pageTab?.webView, page.fullscreenState == .notInFullscreen,
+        func attempt(in browser: Browser) {
+            guard browser.commandBar == nil, !browser.findVisible, browser.renamingFolderID == nil,
+                  let page = browser.pageTab?.webView, page.fullscreenState == .notInFullscreen,
                   !FloatWindow.shared.holds(page), let window = page.window,
                   window.attachedSheet == nil else { return }
             if let responder = window.firstResponder as? NSView,
@@ -277,11 +277,11 @@ extension Browser {
         }
         // Once the overlay's view has left the window (with one retry after SwiftUI settles).
         DispatchQueue.main.async { [weak self] in
-            guard self != nil else { return }
-            attempt()
+            guard let self else { return }
+            attempt(in: self)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
-                guard self != nil else { return }
-                attempt()
+                guard let self else { return }
+                attempt(in: self)
             }
         }
     }

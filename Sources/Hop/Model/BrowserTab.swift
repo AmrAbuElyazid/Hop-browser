@@ -59,8 +59,11 @@ final class BrowserTab: Identifiable {
     /// Paused from the sidebar audio mini-player (keeps the mini-player row up
     /// with a Play button until resumed, dismissed, or navigated).
     var miniPlayerPaused = false
-    /// When the tab last played sound, for paused-media sleep grace (2 h).
+    /// When sustained audio/video playback last paused, for the 2 h sleep grace.
     @ObservationIgnored var lastHeard: Date?
+    /// When the current continuous audio playback stretch began (used to ignore
+    /// brief notification dings for sleep grace and sort active audio bars).
+    @ObservationIgnored var audioStartedAt: Date?
     /// True while a `<video>` element in the main frame is playing (used to
     /// skip scanning silent non-video pages on tab switch).
     @ObservationIgnored var hasPlayingVideo = false
@@ -69,6 +72,7 @@ final class BrowserTab: Identifiable {
     @ObservationIgnored var quietTimer: Timer?
     @ObservationIgnored var timerPaceTask: Task<Void, Never>?
     @ObservationIgnored var fullTimerPace = false
+    @ObservationIgnored var unthrottledPrefs: WKPreferences?
     @ObservationIgnored var pausedOcclusion = false
     @ObservationIgnored var miniPlayerSuspended = false
     var favicon: NSImage?
