@@ -1,26 +1,86 @@
 import SwiftUI
 
+/// Observed horizontal swipe drift read only by the render-only `SpaceDriftLayer`
+/// and `SpaceDot`s, so swiping never invalidates `SidebarList`.
+@Observable
+final class SpaceDrift {
+    var x: CGFloat = 0
+    var travel: CGFloat = 0
+}
+
+/// Applies render-only elastic swipe drift and a directional page-turn arrival
+/// nudge on space changes via `.visualEffect`, leaving layout geometry untouched.
+private struct SpaceDriftLayer<Content: View>: View {
+    @Environment(Browser.self) private var browser
+    let drift: SpaceDrift
+    @ViewBuilder let content: () -> Content
+
+    @State private var direction = 0
+    @State private var nudge = 0
+
+    private struct Arrival: Sendable {
+        var x: CGFloat = 0
+        var opacity: Double = 1
+    }
+
+    var body: some View {
+        let offsetX = Motion.reduced ? 0 : drift.x
+        content()
+            .visualEffect { view, _ in
+                view.offset(x: offsetX)
+            }
+            .keyframeAnimator(initialValue: Arrival(), trigger: nudge) { view, value in
+                view.visualEffect { inner, _ in
+                    inner.offset(x: value.x).opacity(value.opacity)
+                }
+            } keyframes: { _ in
+                let reduced = Motion.reduced
+                let startX: CGFloat = (!reduced && direction != 0) ? CGFloat(direction) * 18 : 0
+                KeyframeTrack(\.x) {
+                    MoveKeyframe(startX)
+                    SpringKeyframe(0, duration: 0.34, spring: .init(response: 0.34, dampingRatio: 0.86))
+                }
+                KeyframeTrack(\.opacity) {
+                    MoveKeyframe(reduced ? 0.6 : 0.35)
+                    CubicKeyframe(1, duration: reduced ? 0.15 : 0.22)
+                }
+            }
+            .onChange(of: browser.currentSpaceID) { old, new in
+                direction = SpaceSwipeMath.direction(from: old, to: new, in: browser.spaces.map(\.id))
+                nudge += 1
+            }
+    }
+}
+
 struct Sidebar: View {
     @Environment(Browser.self) private var browser
+    @State private var drift = SpaceDrift()
+
+    private func canSwipeSpace(forward: Bool) -> Bool {
+        guard let index = browser.spaces.firstIndex(where: { $0.id == browser.currentSpaceID }) else { return false }
+        return browser.spaces.indices.contains(index + (forward ? 1 : -1))
+    }
 
     var body: some View {
         let playing = browser.settings.showsMiniPlayer ? browser.backgroundAudioTabs : []
         VStack(spacing: 8) {
             SidebarTopBar()
             AddressPill()
-            VStack(spacing: 8) {
-                FavoritesGrid()
-                SidebarList()
-            }
-            .transaction(value: browser.currentSpaceID) {
-                $0.disablesAnimations = true
-                $0.animation = nil
+            SpaceDriftLayer(drift: drift) {
+                VStack(spacing: 8) {
+                    FavoritesGrid()
+                    SidebarList()
+                }
+                .transaction(value: browser.currentSpaceID) {
+                    $0.disablesAnimations = true
+                    $0.animation = nil
+                }
             }
             if !playing.isEmpty {
                 SidebarAudioBar(tabs: playing)
                     .transition(Motion.reduced ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
-            SidebarBottomBar()
+            SidebarBottomBar(drift: drift)
         }
         .animation(Motion.settle ?? Motion.fade, value: playing.map(\.id))
         .padding(.horizontal, 8)
@@ -28,7 +88,26 @@ struct Sidebar: View {
         .padding(.bottom, 8)
         // Empty parts of the sidebar move the window, as a title bar would.
         .background { Color.clear.contentShape(Rectangle()).gesture(WindowDragGesture()) }
-        .background(SpaceSwipe { forward in browser.switchSpace(by: forward ? 1 : -1) })
+        .background(SpaceSwipe(
+            canGo: { forward in canSwipeSpace(forward: forward) },
+            progress: { travel in
+                if let travel {
+                    let allowed = canSwipeSpace(forward: travel < 0)
+                    drift.travel = travel
+                    drift.x = Motion.reduced ? 0 : SpaceSwipeMath.drift(travel: travel, canGo: allowed)
+                } else {
+                    withAnimation(Motion.settle) {
+                        drift.x = 0
+                        drift.travel = 0
+                    }
+                }
+            },
+            swiped: { forward in
+                drift.x = 0
+                drift.travel = 0
+                browser.switchSpace(by: forward ? 1 : -1)
+            }
+        ))
         .contextMenu { SidebarMenu() }
         .testLabel("sidebar")
     }
@@ -767,6 +846,7 @@ struct SidebarAudioBar: View {
 
 struct SidebarBottomBar: View {
     @Environment(Browser.self) private var browser
+    let drift: SpaceDrift
 
     var body: some View {
         HStack(spacing: 4) {
@@ -779,7 +859,7 @@ struct SidebarBottomBar: View {
                     .lineLimit(1)
             } else {
                 ForEach(browser.spaces) { space in
-                    SpaceDot(space: space)
+                    SpaceDot(space: space, drift: drift)
                 }
                 SidebarIconButton(symbol: "plus", help: "New Space") { browser.creatingSpace = true }
             }
@@ -793,6 +873,18 @@ struct SpaceDot: View {
     @Environment(Browser.self) private var browser
     @Environment(TabDragSession.self) private var session
     let space: Space
+    let drift: SpaceDrift
+    @State private var hovering = false
+
+    private var swipeNeighborScale: CGFloat {
+        let travel = drift.travel
+        guard !Motion.reduced, travel != 0,
+              let currentIndex = browser.spaces.firstIndex(where: { $0.id == browser.currentSpaceID }),
+              let myIndex = browser.spaces.firstIndex(where: { $0.id == space.id }) else { return 1 }
+        let targetIndex = currentIndex + (travel < 0 ? 1 : -1)
+        guard myIndex == targetIndex else { return 1 }
+        return 1 + 0.35 * min(1, abs(travel) / SpaceSwipeMath.commitDistance)
+    }
 
     var body: some View {
         let current = browser.currentSpaceID == space.id
@@ -804,16 +896,18 @@ struct SpaceDot: View {
                         .strokeBorder(space.tint.color, lineWidth: 1.5)
                         .frame(width: 18, height: 18)
                 }
-                Circle()
-                    .fill(space.tint.color.opacity(current || targeted ? 1 : 0.45))
-                    .frame(width: current ? 10 : 8, height: current ? 10 : 8)
-                    .scaleEffect(targeted ? 1.5 : 1)
+                Capsule()
+                    .fill(space.tint.color.opacity(current || targeted ? 1 : hovering ? 0.7 : 0.45))
+                    .frame(width: current ? 14 : 7, height: 7)
+                    .scaleEffect(targeted ? 1.5 : swipeNeighborScale)
             }
             .frame(width: 18, height: 24)
             .contentShape(Rectangle())
+            .animation(Motion.pop, value: current)
             .animation(Motion.pop, value: targeted)
         }
         .buttonStyle(PressableIconStyle(scale: Motion.Give.dot))
+        .onHover { hovering = $0 }
         .help(space.name)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { session.spaceDots[space.id] = $0 }
         .onDisappear { session.spaceDots[space.id] = nil }

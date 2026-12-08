@@ -175,7 +175,7 @@ struct SpaceBackdrop: View {
             LinearGradient(colors: [tint.color.opacity(0.34), tint.color.opacity(0.14)],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
         }
-        .animation(.easeInOut(duration: 0.25), value: tint)
+        .animation(.easeInOut(duration: 0.3), value: tint)
     }
 }
 

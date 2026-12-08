@@ -86,5 +86,32 @@ extension AllTests {
             #expect(avg != nil)
             if let avg { #expect(abs(avg - 0.5) < 0.0001) }
         }
+
+        @Test func spaceSwipeMathResistanceCommitAndDirection() {
+            // Bounded, odd-symmetric, monotonic, and damped by 0.35 at edges.
+            #expect(SpaceSwipeMath.drift(travel: 0, canGo: true) == 0)
+            let d30 = SpaceSwipeMath.drift(travel: 30, canGo: true)
+            let d60 = SpaceSwipeMath.drift(travel: 60, canGo: true)
+            let d500 = SpaceSwipeMath.drift(travel: 500, canGo: true)
+            #expect(d30 > 0 && d60 > d30 && d500 > d60 && d500 < 24)
+            #expect(abs(SpaceSwipeMath.drift(travel: -60, canGo: true) + d60) < 0.0001)
+            let edge60 = SpaceSwipeMath.drift(travel: 60, canGo: false)
+            #expect(abs(edge60 - d60 * 0.35) < 0.0001)
+
+            // Commit threshold is exactly 70pt in either direction.
+            #expect(!SpaceSwipeMath.committed(travel: 69.9))
+            #expect(!SpaceSwipeMath.committed(travel: -69.9))
+            #expect(SpaceSwipeMath.committed(travel: 70))
+            #expect(SpaceSwipeMath.committed(travel: -70))
+
+            // Direction across space order, edges, and deleted/missing IDs.
+            let s1 = UUID(), s2 = UUID(), s3 = UUID(), missing = UUID()
+            let ids = [s1, s2, s3]
+            #expect(SpaceSwipeMath.direction(from: s1, to: s2, in: ids) == 1)
+            #expect(SpaceSwipeMath.direction(from: s3, to: s1, in: ids) == -1)
+            #expect(SpaceSwipeMath.direction(from: s2, to: s2, in: ids) == 0)
+            #expect(SpaceSwipeMath.direction(from: missing, to: s1, in: ids) == 0)
+            #expect(SpaceSwipeMath.direction(from: s1, to: missing, in: ids) == 0)
+        }
     }
 }
