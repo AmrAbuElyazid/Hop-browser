@@ -184,7 +184,6 @@ struct SidebarIconButton: View {
     var help: String = ""
     var disabled = false
     let action: () -> Void
-    @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
@@ -193,12 +192,7 @@ struct SidebarIconButton: View {
                 .frame(width: 26, height: 26)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(PressableIconStyle(scale: Motion.Give.icon))
-        .foregroundStyle(disabled ? .tertiary : .secondary)
-        .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
-            .fill(Color.primary.opacity(hovering && !disabled ? 0.08 : 0)))
-        .onHover { hovering = $0 }
-        .disabled(disabled)
+        .modifier(IconButtonChrome(disabled: disabled))
         .help(help)
     }
 }

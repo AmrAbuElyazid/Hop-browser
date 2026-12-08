@@ -4,6 +4,7 @@ struct Sidebar: View {
     @Environment(Browser.self) private var browser
 
     var body: some View {
+        let playing = browser.settings.showsMiniPlayer ? browser.backgroundAudioTabs : []
         VStack(spacing: 8) {
             SidebarTopBar()
             AddressPill()
@@ -15,14 +16,13 @@ struct Sidebar: View {
                 $0.disablesAnimations = true
                 $0.animation = nil
             }
-            if browser.settings.showsMiniPlayer {
-                let playing = browser.backgroundAudioTabs
-                if !playing.isEmpty {
-                    SidebarAudioBar(tabs: playing)
-                }
+            if !playing.isEmpty {
+                SidebarAudioBar(tabs: playing)
+                    .transition(Motion.reduced ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
             SidebarBottomBar()
         }
+        .animation(Motion.settle ?? Motion.fade, value: playing.map(\.id))
         .padding(.horizontal, 8)
         .padding(.top, 1)   // centers the top buttons on the traffic lights
         .padding(.bottom, 8)
@@ -731,6 +731,14 @@ struct SidebarAudioBar: View {
                     }
                     .buttonStyle(.plain)
                     .help("Go to “\(tab.displayTitle)”")
+
+                    Image(systemName: "waveform")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(tab.isMuted ? AnyShapeStyle(.tertiary) : AnyShapeStyle(browser.currentSpace.tint.color))
+                        .symbolEffect(.variableColor.iterative.dimInactiveLayers,
+                                      options: .repeat(.continuous),
+                                      isActive: tab.isPlayingAudio && !tab.isMuted && !Motion.reduced)
+                        .allowsHitTesting(false)
 
                     RowButton(symbol: tab.isPlayingAudio ? "pause.fill" : "play.fill",
                               help: tab.isPlayingAudio ? "Pause" : "Resume") {

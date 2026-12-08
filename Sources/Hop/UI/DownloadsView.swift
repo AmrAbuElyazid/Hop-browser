@@ -7,11 +7,16 @@ struct DownloadsButton: View {
     @State private var showing = false
 
     var body: some View {
-        SidebarIconButton(symbol: browser.downloads.isBusy ? "arrow.down.circle.dotted" : "arrow.down.circle",
-                          help: "Downloads") { showing.toggle() }
-            .popover(isPresented: $showing, arrowEdge: .top) {
-                DownloadsList(downloads: browser.downloads)
-            }
+        Button { showing.toggle() } label: {
+            DownloadsGlyph(downloads: browser.downloads)
+                .frame(width: 26, height: 26)
+                .contentShape(Rectangle())
+        }
+        .modifier(IconButtonChrome())
+        .help("Downloads")
+        .popover(isPresented: $showing, arrowEdge: .top) {
+            DownloadsList(downloads: browser.downloads)
+        }
     }
 }
 

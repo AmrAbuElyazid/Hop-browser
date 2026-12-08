@@ -248,6 +248,16 @@ struct FavoriteTile: View {
                 Circle().fill(.red).frame(width: 6, height: 6)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                     .padding(5)
+            } else if tab.isLoading, tab.isAwake {
+                LoadingRing(size: 9)
+                    .frame(width: 9, height: 9)
+                    .allowsHitTesting(false)
+                    .transition(.asymmetric(
+                        insertion: .opacity.animation(.easeOut(duration: 0.14).delay(0.25)),
+                        removal: .opacity.animation(.easeOut(duration: 0.12))
+                    ))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                    .padding(4)
             }
             if tab.isPlayingAudio || tab.isMuted {
                 Button { browser.toggleMute(tab) } label: {

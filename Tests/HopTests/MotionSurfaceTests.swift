@@ -51,5 +51,40 @@ extension AllTests {
             #expect(Motion.giveScale(pressed: false, depth: Motion.Give.dot) == 1)
             #expect(Motion.giveScale(pressed: true, depth: Motion.Give.dot) == Motion.Give.dot)
         }
+
+        @Test func downloadPulseDurationsAreAlwaysPositiveAndRespectReduceMotion() {
+            for reduced in [false, true] {
+                for light in [false, true] {
+                    let k = DownloadPulse.keyframes(reduced: reduced, light: light)
+                    #expect(k.up > 0)
+                    #expect(k.down > 0)
+                    #expect(k.peak == (reduced ? 1 : 1.3))
+                    let expectedSpan = light ? 0.16 : 0.3
+                    #expect(abs((k.up + k.down) - expectedSpan) < 0.0001)
+                }
+            }
+        }
+
+        @Test func downloadsGlyphFractionAveragesRunningItemsOnly() {
+            #expect(DownloadsGlyph.fraction(of: []) == nil)
+
+            let finished = DownloadItem(filename: "done.zip")
+            finished.state = .finished
+            finished.fraction = 1.0
+            let failed = DownloadItem(filename: "bad.zip")
+            failed.state = .failed
+            failed.fraction = 0.2
+            #expect(DownloadsGlyph.fraction(of: [finished, failed]) == nil)
+
+            let run1 = DownloadItem(filename: "a.dmg")
+            run1.state = .running
+            run1.fraction = 0.25
+            let run2 = DownloadItem(filename: "b.dmg")
+            run2.state = .running
+            run2.fraction = 0.75
+            let avg = DownloadsGlyph.fraction(of: [finished, run1, failed, run2])
+            #expect(avg != nil)
+            if let avg { #expect(abs(avg - 0.5) < 0.0001) }
+        }
     }
 }

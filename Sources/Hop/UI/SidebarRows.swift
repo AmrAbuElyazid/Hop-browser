@@ -27,13 +27,24 @@ struct TabRow: View {
                     .foregroundStyle(.red)
                     .help(tab.usingCamera ? "Using the camera" : "Using the microphone")
             }
-            if tab.isPlayingAudio || tab.isMuted {
-                RowButton(symbol: tab.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
-                          help: tab.isMuted ? "Unmute Tab" : "Mute Tab",
-                          tint: tab.isMuted ? nil : browser.currentSpace.tint.color) {
-                    browser.toggleMute(tab)
+            Group {
+                if tab.isPlayingAudio || tab.isMuted {
+                    TabSpeakerButton(isMuted: tab.isMuted,
+                                     tint: browser.currentSpace.tint.color,
+                                     help: tab.isMuted ? "Unmute Tab" : "Mute Tab") {
+                        browser.toggleMute(tab)
+                    }
+                } else if tab.isLoading, tab.isAwake, !hovered {
+                    LoadingRing(size: 12)
+                        .frame(width: 12, height: 12)
+                        .allowsHitTesting(false)
+                        .transition(.asymmetric(
+                            insertion: .opacity.animation(.easeOut(duration: 0.14).delay(0.25)),
+                            removal: .opacity.animation(.easeOut(duration: 0.12))
+                        ))
                 }
             }
+            .animation(Motion.quick, value: tab.isLoading)
             if hovered, tab.hasLeftPinnedHome {
                 RowButton(symbol: "arrow.uturn.backward", help: "Back to the pinned page") { browser.returnHome(tab) }
             }
