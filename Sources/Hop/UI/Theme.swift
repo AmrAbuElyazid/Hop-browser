@@ -174,6 +174,7 @@ struct SpaceBackdrop: View {
             VisualEffectBackground()
             LinearGradient(colors: [tint.color.opacity(0.34), tint.color.opacity(0.14)],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
+            Grain()
         }
         .animation(.easeInOut(duration: 0.3), value: tint)
     }

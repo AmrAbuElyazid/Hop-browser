@@ -163,6 +163,7 @@ struct PlacedSidebar: View {
                     card.fill(LinearGradient(colors: [browser.currentSpace.tint.color.opacity(0.22),
                                                       browser.currentSpace.tint.color.opacity(0.08)],
                                              startPoint: .topLeading, endPoint: .bottomTrailing))
+                    Grain().clipShape(card)
                 }
                 .compositingGroup()
                 .shadow(color: .black.opacity(0.28), radius: 16, x: 3)

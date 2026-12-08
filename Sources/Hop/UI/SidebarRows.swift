@@ -15,7 +15,7 @@ struct TabRow: View {
     var body: some View {
         let hovered = hovering && !dragging
         HStack(spacing: 8) {
-            Favicon(tab: tab)
+            Favicon(tab: tab, plated: !lifted)
             Text(tab.displayTitle)
                 .font(.system(size: 13))
                 .lineLimit(1)
@@ -444,9 +444,12 @@ struct FolderRow: View {
 }
 
 struct Favicon: View {
+    @Environment(\.colorScheme) private var scheme
     let tab: BrowserTab
+    var plated = false
 
     var body: some View {
+        let plate: IconContrast.Kind? = plated ? tab.favicon.flatMap { IconContrast.plate(for: $0, dark: scheme == .dark) } : nil
         Group {
             if let image = tab.favicon {
                 Image(nsImage: image)
@@ -468,6 +471,14 @@ struct Favicon: View {
             }
         }
         .frame(width: 16, height: 16)
+        .background {
+            if let plate {
+                RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                    .fill(plate == .light ? Color.white.opacity(0.92) : Color(white: 0.16).opacity(0.9))
+                    .padding(-2)
+                    .allowsHitTesting(false)
+            }
+        }
         .opacity(tab.isAwake ? 1 : 0.7)
     }
 }

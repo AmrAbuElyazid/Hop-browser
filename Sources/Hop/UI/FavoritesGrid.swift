@@ -242,7 +242,7 @@ struct FavoriteTile: View {
                 .fill(Color.white.opacity(selected || lifted ? (dark ? 0.2 : 0.75) : hovered ? (dark ? 0.12 : 0.45) : (dark ? 0.06 : 0.25)))
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(space.tint.color.opacity(selected ? 0.85 : splitOnScreen ? 0.45 : 0), lineWidth: 1.5)
-            Favicon(tab: tab)
+            Favicon(tab: tab, plated: !lifted)
                 .scaleEffect(1.25)
             if tab.usingCamera || tab.usingMicrophone {
                 Circle().fill(.red).frame(width: 6, height: 6)

@@ -114,4 +114,55 @@ extension AllTests {
             #expect(SpaceSwipeMath.direction(from: s1, to: missing, in: ids) == 0)
         }
     }
+
+    @MainActor @Suite(.serialized) struct IconContrastTests {
+        @Test func wcagLuminanceAndContrastValues() {
+            #expect(IconContrast.luminance(1, 1, 1) == 1)
+            #expect(IconContrast.luminance(0, 0, 0) == 0)
+            #expect(abs(IconContrast.luminance(0.5, 0.5, 0.5) - 0.214041) < 0.001)
+            #expect(abs(IconContrast.contrast(1, 0) - 21) < 0.0001)
+            #expect(abs(IconContrast.contrast(0, 1) - 21) < 0.0001)
+        }
+
+        @Test func plateDecisionRulesForMonochromeIconsHighlightsCoverageAndTemplates() {
+            let blackGlyph = IconContrast.Shade(mean: 0, lightShare: 0, darkShare: 1, cover: 0.4)
+            #expect(IconContrast.plate(for: blackGlyph, dark: true, template: false) == .light)
+            #expect(IconContrast.plate(for: blackGlyph, dark: false, template: false) == nil)
+
+            let whiteGlyph = IconContrast.Shade(mean: 1, lightShare: 1, darkShare: 0, cover: 0.4)
+            #expect(IconContrast.plate(for: whiteGlyph, dark: false, template: false) == .dark)
+            #expect(IconContrast.plate(for: whiteGlyph, dark: true, template: false) == nil)
+
+            // Readable highlight (lightShare >= 0.03) needs no plate in dark mode.
+            let blackWithHighlight = IconContrast.Shade(mean: 0.02, lightShare: 0.05, darkShare: 0.95, cover: 0.4)
+            #expect(IconContrast.plate(for: blackWithHighlight, dark: true, template: false) == nil)
+
+            // High coverage (own opaque background >= 0.8) needs no plate.
+            let opaqueSquare = IconContrast.Shade(mean: 0, lightShare: 0, darkShare: 1, cover: 0.85)
+            #expect(IconContrast.plate(for: opaqueSquare, dark: true, template: false) == nil)
+
+            // Template images are tinted by the system and never plated.
+            #expect(IconContrast.plate(for: blackGlyph, dark: true, template: true) == nil)
+        }
+
+        @Test func measuresRealNSImagesAndCachesResults() {
+            let blackMark = NSImage(size: NSSize(width: 32, height: 32), flipped: false) { rect in
+                NSColor.black.setFill()
+                NSBezierPath(ovalIn: rect.insetBy(dx: 8, dy: 8)).fill()
+                return true
+            }
+            #expect(IconContrast.plate(for: blackMark, dark: true) == .light)
+            #expect(IconContrast.plate(for: blackMark, dark: false) == nil)
+            // Repeat call hits cache with identical result.
+            #expect(IconContrast.measure(blackMark) == IconContrast.measure(blackMark))
+
+            let solidBlack = NSImage(size: NSSize(width: 32, height: 32), flipped: false) { rect in
+                NSColor.black.setFill()
+                rect.fill()
+                return true
+            }
+            // Full coverage (>= 0.8) brings its own ground -> no plate.
+            #expect(IconContrast.plate(for: solidBlack, dark: true) == nil)
+        }
+    }
 }
