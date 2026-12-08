@@ -33,7 +33,7 @@ enum URLInput {
     }
 
     /// An address the way people read it: no scheme, no "www.".
-    static func display(_ url: URL, hostOnly: Bool = false) -> String {
+    nonisolated static func display(_ url: URL, hostOnly: Bool = false) -> String {
         if hostOnly, let host = url.host() {
             return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
         }

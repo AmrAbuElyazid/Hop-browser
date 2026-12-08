@@ -6,13 +6,14 @@ struct TabRow: View {
     @Environment(Browser.self) private var browser
     let tab: BrowserTab
     let depth: Int
+    var selected = false
+    var dragging = false
     /// The copy that follows the pointer during a drag.
     var lifted = false
     @State private var hovering = false
 
     var body: some View {
-        let selected = browser.currentSpace.selectedTabID == tab.id
-        let hovered = hovering && !browser.sidebarDragging
+        let hovered = hovering && !dragging
         HStack(spacing: 8) {
             Favicon(tab: tab)
             Text(tab.displayTitle)
@@ -114,6 +115,9 @@ struct SplitRow: View {
     let split: SplitRecord
     let tabs: [BrowserTab]
     let depth: Int
+    var onScreen = false
+    var selectedTabID: UUID? = nil
+    var dragging = false
     var lifted = false
     @State private var hovering = false
     @State private var hoveredSegmentID: UUID?
@@ -126,14 +130,13 @@ struct SplitRow: View {
 
     var body: some View {
         let space = browser.currentSpace
-        let onScreen = browser.visibleSplit?.id == split.id
-        let hovered = hovering && !browser.sidebarDragging && !lifted
+        let hovered = hovering && !dragging && !lifted
         let activeHoverID = hovered ? hoveredSegmentID : nil
         let allPinned = browser.isAllPinned(split, in: space)
         let compact = tabs.count >= 3
         // In a 3-pane row, keep unfocused/unhovered segments compact (favicon only)
         // so the focused or hovered segment always gets a readable title.
-        let expandedID: UUID? = compact ? (activeHoverID ?? (onScreen ? space.selectedTabID : nil) ?? tabs.first?.id) : nil
+        let expandedID: UUID? = compact ? (activeHoverID ?? (onScreen ? selectedTabID : nil) ?? tabs.first?.id) : nil
         HStack(spacing: 0) {
             ForEach(Array(tabs.enumerated()), id: \.element.id) { index, tab in
                 if index > 0 {
@@ -143,7 +146,7 @@ struct SplitRow: View {
                 }
                 let showTitle = !compact || tab.id == expandedID
                 let segHovered = activeHoverID == tab.id
-                SplitSegment(tab: tab, split: split, focused: onScreen && space.selectedTabID == tab.id,
+                SplitSegment(tab: tab, split: split, focused: onScreen && selectedTabID == tab.id,
                              showTitle: showTitle, closable: segHovered && !allPinned, lifted: lifted,
                              onHoverChanged: { inside in
                                  if inside { hoveredSegmentID = tab.id }
@@ -358,6 +361,7 @@ struct FolderRow: View {
     let depth: Int
     /// A dragged row is over it, and would go inside.
     let targeted: Bool
+    var dragging = false
     var lifted = false
     @State private var hovering = false
     @State private var draft = ""
@@ -401,7 +405,7 @@ struct FolderRow: View {
         .padding(.leading, 4 + CGFloat(depth) * SidebarLayout.indent)
         .padding(.trailing, 6)
         .frame(height: rowHeight)
-        .background(RowBackground(selected: false, hovering: hovering && !browser.sidebarDragging, targeted: targeted))
+        .background(RowBackground(selected: false, hovering: hovering && !dragging, targeted: targeted))
         .contentShape(Rectangle())
         .onTapGesture {
             guard !renaming else { return }

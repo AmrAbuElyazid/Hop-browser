@@ -570,15 +570,17 @@ private struct LiftedRow: View {
         switch source {
         case .folder(let id):
             if case .folder(let folder)? = space.pinned.node(id) {
-                FolderRow(folder: folder, depth: 0, targeted: false, lifted: true)
+                FolderRow(folder: folder, depth: 0, targeted: false, dragging: true, lifted: true)
             }
         case .split(let id):
             if let split = browser.split(id: id, in: space) {
-                SplitRow(split: split, tabs: split.tabIDs.compactMap { browser.tabs[$0] }, depth: 0, lifted: true)
+                SplitRow(split: split, tabs: split.tabIDs.compactMap { browser.tabs[$0] }, depth: 0,
+                         onScreen: browser.visibleSplit?.id == split.id, selectedTabID: space.selectedTabID,
+                         dragging: true, lifted: true)
             }
         case .tab(let id), .pane(let id), .favorite(let id):
             if let tab = browser.tabs[id] {
-                TabRow(tab: tab, depth: 0, lifted: true)
+                TabRow(tab: tab, depth: 0, selected: space.selectedTabID == tab.id, dragging: true, lifted: true)
             }
         }
     }

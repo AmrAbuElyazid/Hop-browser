@@ -8,18 +8,21 @@ struct MainView: View {
     @Environment(\.openWindow) private var openWindow
     /// This window's drags of tabs, favorites and panes (see TabDragSession).
     @State private var dragSession = TabDragSession()
+    /// Live sidebar width during an edge drag, committed once to settings on end.
+    @State private var liveSidebarWidth: Double?
 
     var body: some View {
         @Bindable var browser = browser
+        let sidebarWidth = liveSidebarWidth ?? browser.settings.sidebarWidth
         ZStack(alignment: .leading) {
             ContentPane()
                 .padding(.vertical, 8)
                 .padding(.trailing, 8)
-                .padding(.leading, browser.sidebarVisible ? browser.settings.sidebarWidth : 8)
+                .padding(.leading, browser.sidebarVisible ? sidebarWidth : 8)
             if !browser.sidebarVisible {
                 SidebarPeek()
             }
-            PlacedSidebar()
+            PlacedSidebar(liveWidth: $liveSidebarWidth)
         }
         .background {
             ZStack {
@@ -36,7 +39,7 @@ struct MainView: View {
             if let mode = browser.commandBar, browser.activeLittleID == nil {
                 CommandBar(mode: mode, initialText: mode == .editCurrent ? browser.pageTab?.url?.absoluteString ?? "" : "",
                            // The page's margins, as ContentPane lays it out.
-                           page: (browser.sidebarVisible ? browser.settings.sidebarWidth : 8, 8))
+                           page: (browser.sidebarVisible ? sidebarWidth : 8, 8))
                     .id(mode)
             }
         }
@@ -65,7 +68,7 @@ struct MainView: View {
         .overlay { DragGhostLayer() }
         .overlay(alignment: .bottomLeading) {
             DownloadAnnouncement(downloads: browser.downloads,
-                                 width: browser.sidebarVisible ? browser.settings.sidebarWidth - 16 : 280)
+                                 width: browser.sidebarVisible ? sidebarWidth - 16 : 280)
                 .padding(.leading, 8)
                 // Above the sidebar's bottom bar, or in the page's corner.
                 .padding(.bottom, browser.sidebarVisible ? 44 : 16)
@@ -91,8 +94,11 @@ struct MainView: View {
 }
 
 /// The sidebar's right edge: drag it to make the sidebar wider or narrower.
+/// Tracks width in local view state during the drag and commits once to
+/// `browser.settings.sidebarWidth` on mouse-up to avoid per-frame settings writes.
 struct SidebarResizer: View {
     @Environment(Browser.self) private var browser
+    @Binding var liveWidth: Double?
     @State private var startWidth: Double?
 
     var body: some View {
@@ -102,12 +108,22 @@ struct SidebarResizer: View {
             .pointerStyle(.frameResize(position: .trailing))
             .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
                 .onChanged { value in
-                    let start = startWidth ?? browser.settings.sidebarWidth
-                    startWidth = start
-                    browser.settings.sidebarWidth = min(AppSettings.widestSidebar,
-                                                        max(AppSettings.narrowestSidebar, start + value.translation.width))
+                    let start = startWidth ?? liveWidth ?? browser.settings.sidebarWidth
+                    if startWidth == nil {
+                        startWidth = start
+                        GlassPanes.unsettle(browser.window)
+                    }
+                    liveWidth = min(AppSettings.widestSidebar,
+                                    max(AppSettings.narrowestSidebar, start + value.translation.width))
                 }
-                .onEnded { _ in startWidth = nil })
+                .onEnded { _ in
+                    if let committed = liveWidth {
+                        browser.settings.sidebarWidth = committed
+                    }
+                    liveWidth = nil
+                    startWidth = nil
+                    GlassPanes.unsettle(browser.window)
+                })
             .offset(x: 4)
             .testLabel("sidebar-resizer")
     }
@@ -121,9 +137,10 @@ struct SidebarResizer: View {
 struct PlacedSidebar: View {
     @Environment(Browser.self) private var browser
     @Environment(TabDragSession.self) private var session
+    @Binding var liveWidth: Double?
 
     var body: some View {
-        let width = browser.settings.sidebarWidth
+        let width = liveWidth ?? browser.settings.sidebarWidth
         let kept = browser.sidebarVisible
         // A tab carried out of a peek onto the pages: it slides away, still
         // there, so the drag that started in it goes on.
@@ -144,7 +161,7 @@ struct PlacedSidebar: View {
                 .opacity(browser.sidebarFloating ? 1 : 0)
             }
             .overlay(alignment: .trailing) {
-                if kept { SidebarResizer() }
+                if kept { SidebarResizer(liveWidth: $liveWidth) }
             }
             .offset(x: shown ? 0 : -(width + 24))
             // Out of sight, it's out of reach: no clicks, and no frame for

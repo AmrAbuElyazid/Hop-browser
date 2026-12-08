@@ -1,6 +1,7 @@
 // Adapted from Search (https://github.com/driceroland/Search), Shield.swift and YouTubeAds.swift.
 // Copyright (c) 2026 Office Commun. MIT License; see THIRD_PARTY_NOTICES.md.
 
+import CryptoKit
 import WebKit
 
 /// The ad and tracker blocker: a short list of third parties whose only job
@@ -17,6 +18,9 @@ final class Blocker {
     private(set) var trouble: String?
     /// Controllers that asked before the list was ready, and whether they want it.
     private var waiting: [(controller: WeakController, on: Bool)] = []
+    /// Callbacks waiting briefly for the rule list to load at launch.
+    private var readyWaiters: [@MainActor () -> Void] = []
+    private var compiling = false
     /// Whether each page's controller has the list, so following a link on
     /// the same terms doesn't take it out and put it back.
     private let holding = NSMapTable<WKUserContentController, NSNumber>.weakToStrongObjects()
@@ -74,31 +78,79 @@ final class Blocker {
         if let list { controller.add(list) }
     }
 
+    /// Runs `go` once the blocker rule list is loaded, or after `timeout` at most
+    /// (usually ~1 ms on cache hit via `lookUpContentRuleList`).
+    func whenReady(timeout: TimeInterval = 0.25, _ go: @escaping @MainActor () -> Void) {
+        if list != nil || trouble != nil {
+            go()
+            return
+        }
+        var ran = false
+        let once: @MainActor () -> Void = {
+            guard !ran else { return }
+            ran = true
+            go()
+        }
+        readyWaiters.append(once)
+        DispatchQueue.main.asyncAfter(deadline: .now() + timeout) {
+            MainActor.assumeIsolated { once() }
+        }
+    }
+
+    private func finishCompile(list compiled: WKContentRuleList?, error: Error?) {
+        compiling = false
+        if let compiled {
+            list = compiled
+            let pending = waiting
+            waiting = []
+            for entry in pending {
+                if let controller = entry.controller.value { tune(controller, on: entry.on) }
+            }
+        } else {
+            trouble = error?.localizedDescription ?? "Compiling the block list failed"
+        }
+        let waiters = readyWaiters
+        readyWaiters = []
+        waiters.forEach { $0() }
+    }
+
+    static func identifier(for data: Data) -> String {
+        let digest = SHA256.hash(data: data)
+        let hex = digest.prefix(8).map { String(format: "%02x", $0) }.joined()
+        return "hop-blocker-\(hex)"
+    }
+
     func compile() {
-        guard list == nil else { return }
+        guard list == nil, !compiling else { return }
+        compiling = true
         trouble = nil
-        guard let data = try? JSONSerialization.data(withJSONObject: Self.rules),
+        guard let data = try? JSONSerialization.data(withJSONObject: Self.rules, options: [.sortedKeys]),
               let json = String(data: data, encoding: .utf8),
               let store = WKContentRuleListStore.default()
         else {
+            finishCompile(list: nil, error: nil)
             trouble = "Couldn't build the block list"
             return
         }
-        // Clean up any rule list left under the old pre-rename identifier.
-        store.removeContentRuleList(forIdentifier: "ark-blocker") { _ in }
-        store.compileContentRuleList(forIdentifier: "hop-blocker", encodedContentRuleList: json) { [weak self] compiled, error in
+        let id = Self.identifier(for: data)
+        // Fast path: reuse WebKit's compiled rule list when the rules hash matches.
+        store.lookUpContentRuleList(forIdentifier: id) { [weak self] cached, _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                guard let compiled else {
-                    self.trouble = error?.localizedDescription ?? "Compiling the block list failed"
+                if let cached {
+                    self.finishCompile(list: cached, error: nil)
                     return
                 }
-                self.list = compiled
-                // Pages that opened while it compiled get it now.
-                let pending = self.waiting
-                self.waiting = []
-                for entry in pending {
-                    if let controller = entry.controller.value { self.tune(controller, on: entry.on) }
+                // Cache miss: remove stale rule lists and compile once under the hash id.
+                store.getAvailableContentRuleListIdentifiers { ids in
+                    for old in ids ?? [] where old != id && (old == "ark-blocker" || old == "hop-blocker" || old.hasPrefix("hop-blocker-")) {
+                        store.removeContentRuleList(forIdentifier: old) { _ in }
+                    }
+                }
+                store.compileContentRuleList(forIdentifier: id, encodedContentRuleList: json) { [weak self] compiled, error in
+                    MainActor.assumeIsolated {
+                        self?.finishCompile(list: compiled, error: error)
+                    }
                 }
             }
         }

@@ -38,7 +38,7 @@ struct LittleHopWindow: View {
                 ZStack(alignment: .top) {
                     Color(nsColor: .textBackgroundColor)
                     if tab.videoFloating { FloatPlaceholder(tab: tab) } else if let webView = tab.webView { PeekWeb(webView: webView) }
-                    if tab.isLoading { ProgressLine(progress: tab.progress, tint: browser.currentSpace.tint.color) }
+                    ProgressLine(tab: tab, tint: browser.currentSpace.tint.color)
                     if let pdf = tab.pdfViewer { PDFChrome(tab: tab, pdf: pdf) }
                     // While this window is in front, its page's reader, source, password bar and find bar show here.
                     if browser.activeLittleID == id {
@@ -160,7 +160,12 @@ struct KeyWindowWatch: NSViewRepresentable {
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            if let window { arrived(window) }
+            if let window {
+                // Hop manages its own session/tab restoration; skip AppKit's
+                // window-backing snapshot captures on quit/backgrounding.
+                window.disableSnapshotRestoration()
+                arrived(window)
+            }
         }
     }
 }

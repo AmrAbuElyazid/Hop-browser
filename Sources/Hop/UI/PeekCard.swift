@@ -47,9 +47,7 @@ struct PeekCard: View {
                 ZStack(alignment: .top) {
                     Color(nsColor: .textBackgroundColor)
                     if tab.videoFloating { FloatPlaceholder(tab: tab) } else if let webView = tab.webView { PeekWeb(webView: webView) }
-                    if tab.isLoading {
-                        ProgressLine(progress: tab.progress, tint: browser.currentSpace.tint.color)
-                    }
+                    ProgressLine(tab: tab, tint: browser.currentSpace.tint.color)
                     if let pdf = tab.pdfViewer {
                         PDFChrome(tab: tab, pdf: pdf)
                     }

@@ -273,6 +273,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         // source and its translation are gone. Restore any page brought back
         // from WebKit's back/forward cache (a no-op on fresh pages).
         guard let tab, let browser else { return }
+        tab.interactionStateDirty = true
         let clearedSession = KeptSession.committed(for: tab.id, url: webView.url)
         let clearedPlace = KeptPlace.committed(for: tab.id, url: webView.url)
         if clearedSession || clearedPlace {
@@ -302,6 +303,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
             browser?.attachPDFViewerIfNeeded(to: tab, in: webView)
         }
         if let tab {
+            tab.interactionStateDirty = true
             tab.wakeCoverTask?.cancel()
             tab.wakeCoverTask = nil
             if tab.wakePicture != nil { tab.wakePicture = nil }

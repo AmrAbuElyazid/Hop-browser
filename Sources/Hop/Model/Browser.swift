@@ -520,13 +520,15 @@ final class Browser {
                 WebFactory.load(url, in: webView)
             }
         }
-        let loadAfterCookies: @MainActor () -> Void = {
-            SessionCookies.beforeLoad(in: store, beginLoad)
+        let loadAfterReady: @MainActor () -> Void = {
+            SessionCookies.beforeLoad(in: store) {
+                Blocker.shared.whenReady(timeout: 0.25, beginLoad)
+            }
         }
         if window != nil, let pageView = webView as? PageView {
-            pageView.whenInWindow(fallback: 0.35, loadAfterCookies)
+            pageView.whenInWindow(fallback: 0.35, loadAfterReady)
         } else {
-            loadAfterCookies()
+            loadAfterReady()
         }
     }
 
@@ -648,6 +650,7 @@ final class Browser {
         // sleep or archive ahead of the pane you were working in.
         let now = Date.now
         previous?.lastActive = now
+        previous?.interactionStateDirty = true
         let wasAwake = tab.isAwake
         wake(tab)
         if wasAwake { revive(tab) }
@@ -668,6 +671,7 @@ final class Browser {
         if previous !== tab {
             screenChanged(from: before, to: after, focusedLeaving: focusedBefore)
             findVisible = false
+            GlassPanes.unsettle(window)
         }
         flushPendingTranslations(for: after)
         scheduleSave()
@@ -1822,6 +1826,7 @@ final class Browser {
     func toggleSidebar() {
         // Out of sight: coming in as a kept-open sidebar, not a card.
         if !sidebarVisible, !sidebarPeeking { sidebarFloating = false }
+        GlassPanes.unsettle(window)
         withAnimation(.snappy(duration: 0.25)) {
             sidebarVisible.toggle()
             sidebarPeeking = false
@@ -1836,6 +1841,7 @@ final class Browser {
     /// The hidden sidebar slides out over the page.
     func peekSidebar() {
         guard !sidebarVisible, !sidebarPeeking else { return }
+        GlassPanes.unsettle(window)
         // Still out of sight, so it takes the card's look at once.
         sidebarFloating = true
         withAnimation(.snappy(duration: 0.22)) { sidebarPeeking = true }
@@ -1906,7 +1912,10 @@ final class Browser {
         history(for: space.profileID).updateTitle(url, tab.title)
     }
 
-    func urlChanged(_ tab: BrowserTab) { scheduleSave() }
+    func urlChanged(_ tab: BrowserTab) {
+        tab.interactionStateDirty = true
+        scheduleSave()
+    }
 
     // MARK: - Housekeeping
 
@@ -2026,11 +2035,13 @@ final class Browser {
     func saveNow() { library.saveNow() }
 
     /// What this window keeps of its own, when it isn't the first.
-    var windowRecord: WindowRecord {
+    func windowRecord(forcingInteractionState force: Bool = true) -> WindowRecord {
         WindowRecord(id: windowID, currentSpaceID: currentSpaceID,
                      spaces: spaces.map { WindowSpaceRecord(id: $0.id, today: $0.today, selectedTabID: $0.selectedTabID,
                                                             splits: $0.splits.isEmpty ? nil : $0.splits, recent: $0.recent) },
                      // Its copies of pinned tabs too, with where they'd got to.
-                     tabs: tabs.values.map(\.record))
+                     tabs: tabs.values.map { $0.snapshotRecord(forcingInteractionState: force) })
     }
+
+    var windowRecord: WindowRecord { windowRecord(forcingInteractionState: true) }
 }

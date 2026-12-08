@@ -5,10 +5,10 @@ import WebKit
 
 extension View {
     /// Names a view so the debug driver can find it on screen. Does nothing
-    /// in release builds.
-    func testLabel(_ label: String) -> some View {
+    /// in release builds (autoclosure skips string formatting completely).
+    func testLabel(_ label: @autoclosure () -> String) -> some View {
         #if DEBUG
-        modifier(TestLabel(label: label))
+        modifier(TestLabel(label: label()))
         #else
         self
         #endif

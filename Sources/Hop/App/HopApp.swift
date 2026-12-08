@@ -6,6 +6,9 @@ struct HopApp: App {
     @State private var browser = Browser.load()
 
     init() {
+        // Disable macOS AppKit AutoFill heuristics that walk accessibility/view
+        // hierarchies on every focus change and keystroke in non-Safari browsers.
+        UserDefaults.standard.register(defaults: ["NSAutoFillHeuristicsEnabled": false])
         // Hop's windows are never macOS's own tabs (System Settings' "Prefer
         // tabs"): its tabs are in the sidebar.
         NSWindow.allowsAutomaticWindowTabbing = false

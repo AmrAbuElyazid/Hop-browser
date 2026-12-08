@@ -64,6 +64,20 @@ enum Store {
         }
     }
 
+    /// Writes raw bytes off the main thread on the serial saving queue.
+    static func writeAsync(_ data: Data, to url: URL, after: (@Sendable () -> Void)? = nil) {
+        let kept = Self.kept.contains(url)
+        saving.async {
+            guard !kept else { return }
+            do {
+                try data.write(to: url, options: .atomic)
+                after?()
+            } catch {
+                NSLog("Hop: couldn't save %@: %@", url.lastPathComponent, error.localizedDescription)
+            }
+        }
+    }
+
     /// Saves, one after another, off the main thread: what's saved is taken
     /// on the main thread, and turned into a file here.
     nonisolated private static let saving = DispatchQueue(label: "sh.amr.hop.saving", qos: .utility)

@@ -16,7 +16,7 @@ final class HistoryStore {
     /// page rather than on every keystroke (see `index`).
     private var indexed: [URL: Indexed]?
 
-    struct Indexed {
+    struct Indexed: Sendable {
         var entry: HistoryEntry
         var title: [UInt8]
         var display: [UInt8]
@@ -27,7 +27,7 @@ final class HistoryStore {
         var displayString: String
     }
 
-    private static func indexed(_ entry: HistoryEntry) -> Indexed {
+    nonisolated private static func indexed(_ entry: HistoryEntry) -> Indexed {
         let display = URLInput.display(entry.url)
         var site = URLComponents()
         site.scheme = entry.url.scheme
@@ -47,15 +47,33 @@ final class HistoryStore {
         return built
     }
 
-    /// Builds the search index ahead of the first keystroke that needs it.
-    func warm() { _ = index }
+    /// Builds the search index off the main thread ahead of the first keystroke.
+    func warm() {
+        guard indexed == nil, !entries.isEmpty else { return }
+        if Store.isScratch {
+            _ = index
+            return
+        }
+        let snapshot = entries
+        let gen = generation
+        Task { @MainActor [weak self] in
+            let built = await Task.detached(priority: .utility) {
+                snapshot.mapValues(Self.indexed)
+            }.value
+            guard let self, self.indexed == nil, self.generation == gen else { return }
+            self.indexed = built
+        }
+    }
 
     /// Keeps the index current for one changed page, without rebuilding it all.
     private func reindex(_ key: URL) {
+        generation += 1
         guard var current = indexed else { return }
         current[key] = entries[key].map(Self.indexed)
         indexed = current
     }
+    private var generation = 0
+    private var cleared = false
     private var saveTask: Task<Void, Never>?
     private static let limit = 20_000
 
@@ -65,12 +83,66 @@ final class HistoryStore {
     init(profileID: UUID, persistent: Bool = true) {
         self.profileID = profileID
         self.persistent = persistent
-        guard persistent, let data = Store.read(Store.historyURL(profileID)) else { return }
-        guard let list = try? JSONDecoder().decode([HistoryEntry].self, from: data) else {
-            Store.setAside(Store.historyURL(profileID))
+        guard persistent else { return }
+        let url = Store.historyURL(profileID)
+        // Unit tests stay synchronous; normal app launches read, decode, and
+        // build the byte index off the main thread so startup stays instant.
+        if Store.isScratch {
+            guard let data = Store.read(url) else { return }
+            guard let list = try? JSONDecoder().decode([HistoryEntry].self, from: data) else {
+                Store.setAside(url)
+                return
+            }
+            entries = Dictionary(list.map { ($0.url, $0) }) { a, b in a.lastVisit > b.lastVisit ? a : b }
             return
         }
-        entries = Dictionary(list.map { ($0.url, $0) }) { a, b in a.lastVisit > b.lastVisit ? a : b }
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        Task { @MainActor [weak self] in
+            enum LoadOutcome: Sendable {
+                case missing
+                case unreadable
+                case ready([URL: HistoryEntry], [URL: Indexed])
+            }
+            let outcome = await Task.detached(priority: .utility) { () -> LoadOutcome in
+                guard let data = try? Data(contentsOf: url) else { return .missing }
+                guard let list = try? JSONDecoder().decode([HistoryEntry].self, from: data) else { return .unreadable }
+                let loaded = Dictionary(list.map { ($0.url, $0) }) { a, b in a.lastVisit > b.lastVisit ? a : b }
+                let built = loaded.mapValues(Self.indexed)
+                return .ready(loaded, built)
+            }.value
+            guard let self else { return }
+            switch outcome {
+            case .missing:
+                return
+            case .unreadable:
+                Store.setAside(url)
+                return
+            case .ready(let loaded, let built):
+                guard !self.cleared else { return }
+                if self.entries.isEmpty {
+                    self.entries = loaded
+                    self.indexed = built
+                } else {
+                    // Merge any visits recorded during those first milliseconds.
+                    var merged = loaded
+                    var mergedIndex = built
+                    for (k, live) in self.entries {
+                        if var older = merged[k] {
+                            older.visits += live.visits
+                            older.lastVisit = max(older.lastVisit, live.lastVisit)
+                            if !live.title.isEmpty { older.title = live.title }
+                            merged[k] = older
+                            mergedIndex[k] = Self.indexed(older)
+                        } else {
+                            merged[k] = live
+                            mergedIndex[k] = Self.indexed(live)
+                        }
+                    }
+                    self.entries = merged
+                    self.indexed = mergedIndex
+                }
+            }
+        }
     }
 
     func record(_ url: URL, title: String) {
@@ -122,7 +194,12 @@ final class HistoryStore {
 
     /// Forgets pages visited since `date` (all of them for nil).
     func clear(since date: Date?) {
-        if let date { entries = entries.filter { $0.value.lastVisit < date } } else { entries = [:] }
+        if let date {
+            entries = entries.filter { $0.value.lastVisit < date }
+        } else {
+            cleared = true
+            entries = [:]
+        }
         indexed = nil
         scheduleSave()
     }

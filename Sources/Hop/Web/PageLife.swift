@@ -53,6 +53,7 @@ enum PageLife {
         clock = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { _ in
             MainActor.assumeIsolated { sweep() }
         }
+        clock?.tolerance = 5
         NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { note in
             MainActor.assumeIsolated {
                 guard let window = note.object as? NSWindow else { return }
@@ -138,6 +139,7 @@ extension WKWebView {
             guard !page.isClosed else { return }
             page.isClosed = true
         }
+        Stuck.watch(self)
         closeAllMediaPresentations {}
         pauseAllMediaPlayback {}
         setAllMediaPlaybackSuspended(true) {}

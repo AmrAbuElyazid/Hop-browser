@@ -86,6 +86,10 @@ final class BrowserTab: Identifiable {
     var webView: WKWebView?
 
     @ObservationIgnored var interactionState: Data?
+    /// True once the page has committed/navigated/scrolled since the last
+    /// `interactionState` capture, avoiding synchronous XPC serialization of
+    /// every unchanged awake tab on 2-second debounced saves.
+    @ObservationIgnored var interactionStateDirty = false
     @ObservationIgnored var controller: TabController?
 
     init(id: UUID = UUID(), spaceID: UUID, url: URL?, title: String = "", pinnedURL: URL? = nil,
@@ -106,11 +110,18 @@ final class BrowserTab: Identifiable {
                   interactionState: record.interactionState)
     }
 
-    var record: TabRecord {
-        TabRecord(id: id, spaceID: spaceID, url: url, title: title, pinnedURL: pinnedURL,
-                  lastActive: lastActive,
-                  interactionState: (webView?.interactionState as? Data) ?? interactionState)
+    func snapshotRecord(forcingInteractionState force: Bool = false) -> TabRecord {
+        if let webView, force || interactionStateDirty || interactionState == nil {
+            if let state = webView.interactionState as? Data {
+                interactionState = state
+            }
+            interactionStateDirty = false
+        }
+        return TabRecord(id: id, spaceID: spaceID, url: url, title: title, pinnedURL: pinnedURL,
+                         lastActive: lastActive, interactionState: interactionState)
     }
+
+    var record: TabRecord { snapshotRecord(forcingInteractionState: true) }
 
     var isPinned: Bool { pinnedURL != nil }
     var isAwake: Bool { webView != nil }

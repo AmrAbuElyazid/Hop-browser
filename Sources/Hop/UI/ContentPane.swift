@@ -383,20 +383,22 @@ struct EmptyTabView: View {
 }
 
 struct ProgressLine: View {
-    let progress: Double
+    let tab: BrowserTab
     let tint: Color
 
     var body: some View {
-        GeometryReader { geometry in
-            Capsule()
-                .fill(tint)
-                .frame(width: max(12, geometry.size.width * progress), height: 2.5)
-                .animation(.easeOut(duration: 0.2), value: progress)
+        if tab.isLoading {
+            GeometryReader { geometry in
+                Capsule()
+                    .fill(tint)
+                    .frame(width: max(12, geometry.size.width * tab.progress), height: 2.5)
+                    .animation(.easeOut(duration: 0.2), value: tab.progress)
+            }
+            .frame(height: 2.5)
+            .padding(.horizontal, 8)
+            .padding(.top, 1)
+            .allowsHitTesting(false)
         }
-        .frame(height: 2.5)
-        .padding(.horizontal, 8)
-        .padding(.top, 1)
-        .allowsHitTesting(false)
     }
 }
 

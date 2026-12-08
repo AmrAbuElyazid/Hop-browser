@@ -3,15 +3,26 @@ import WebKit
 
 /// Site icons, by host: in memory, on disk in Caches, refreshed weekly.
 enum Favicons {
-    private static var memory: [String: NSImage] = [:]
+    private static let memory: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 300
+        cache.totalCostLimit = 32 * 1024 * 1024
+        return cache
+    }()
     nonisolated private static let maxBytes = 512 * 1024
 
-    nonisolated private static let session: URLSession = {
+    /// Precompiled HTML link-tag regexes (avoid recompiling per tag/prefetch).
+    nonisolated private static let linkTagRegex = try! NSRegularExpression(pattern: "<link\\b[^>]*>", options: .caseInsensitive)
+    nonisolated private static let relAttrRegex = try! NSRegularExpression(pattern: "\\brel\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))", options: .caseInsensitive)
+    nonisolated private static let hrefAttrRegex = try! NSRegularExpression(pattern: "\\bhref\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))", options: .caseInsensitive)
+    nonisolated private static let sizesAttrRegex = try! NSRegularExpression(pattern: "\\bsizes\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))", options: .caseInsensitive)
+
+    nonisolated private static let sessionConfiguration: URLSessionConfiguration = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
         configuration.httpCookieAcceptPolicy = .never
         configuration.timeoutIntervalForRequest = 10
-        return URLSession(configuration: configuration)
+        return configuration
     }()
 
     private static let folder: URL = {
@@ -57,11 +68,16 @@ enum Favicons {
         return { host: location.hostname, hrefs: [...new Set(hrefs)] };
         """
 
+    private static func cacheImage(_ image: NSImage, for host: String, bytes: Int = 0) {
+        let cost = bytes > 0 ? bytes : Int(image.size.width * image.size.height * 4)
+        memory.setObject(image, forKey: host as NSString, cost: max(1, cost))
+    }
+
     static func cached(host: String) -> NSImage? {
         let host = host.lowercased()
-        if let image = memory[host] { return image }
+        if let image = memory.object(forKey: host as NSString) { return image }
         guard let data = try? Data(contentsOf: file(for: host)), !data.isEmpty, let image = NSImage(data: data) else { return nil }
-        memory[host] = image
+        cacheImage(image, for: host, bytes: data.count)
         return image
     }
 
@@ -70,10 +86,11 @@ enum Favicons {
     static func adopt(_ data: Data, host: String) {
         let host = host.lowercased()
         guard cached(host: host) == nil, let image = NSImage(data: data), image.isValid else { return }
-        memory[host] = image
-        Store.write(data, to: file(for: host))
-        // Shown at once, but the site's own page has the last word.
-        markStale(file(for: host))
+        cacheImage(image, for: host, bytes: data.count)
+        let target = file(for: host)
+        Store.writeAsync(data, to: target) {
+            try? FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceReferenceDate: 0)], ofItemAtPath: target.path)
+        }
     }
 
     static func refresh(for tab: BrowserTab, webView: WKWebView) {
@@ -93,8 +110,8 @@ enum Favicons {
                 guard let url = URL(string: href), url.scheme == "https",
                       let (data, _) = await fetch(url, limit: maxBytes), let image = NSImage(data: data), image.isValid
                 else { continue }
-                memory[host] = image
-                Store.write(data, to: file(for: host))
+                cacheImage(image, for: host, bytes: data.count)
+                Store.writeAsync(data, to: file(for: host))
                 if let tab, tab.url?.host()?.lowercased() == host { tab.favicon = image }
                 return
             }
@@ -122,11 +139,11 @@ enum Favicons {
         for url in candidates where url.scheme == "https" {
             guard let (data, _) = await fetch(url, limit: maxBytes),
                   let image = NSImage(data: data), image.isValid, image.size.width >= 16 else { continue }
-            memory[host] = image
-            Store.write(data, to: file(for: host))
+            cacheImage(image, for: host, bytes: data.count)
+            Store.writeAsync(data, to: file(for: host))
             return image
         }
-        Store.write(miss, to: file(for: host))
+        Store.writeAsync(miss, to: file(for: host))
         return nil
     }
 
@@ -136,42 +153,100 @@ enum Favicons {
     /// The icons a page's <link> tags name, best first: Apple's touch icon,
     /// then the largest by its stated size.
     nonisolated static func iconLinks(in html: String, base: URL) -> [URL] {
-        guard let tag = try? NSRegularExpression(pattern: "<link\\b[^>]*>", options: .caseInsensitive) else { return [] }
-        func attribute(_ name: String, in text: String) -> String? {
-            guard let regex = try? NSRegularExpression(pattern: "\\b\(name)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))", options: .caseInsensitive),
-                  let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return nil }
+        func attribute(_ regex: NSRegularExpression, in text: String) -> String? {
+            guard let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return nil }
             for group in 1...3 { if let range = Range(match.range(at: group), in: text) { return String(text[range]) } }
             return nil
         }
         var found: [(url: URL, rank: Int)] = []
-        for match in tag.matches(in: html, range: NSRange(html.startIndex..., in: html)) {
+        for match in linkTagRegex.matches(in: html, range: NSRange(html.startIndex..., in: html)) {
             guard let range = Range(match.range, in: html) else { continue }
             let text = String(html[range])
-            guard let rel = attribute("rel", in: text)?.lowercased(), rel.contains("icon"), !rel.contains("mask"),
-                  let href = attribute("href", in: text)?.replacingOccurrences(of: "&amp;", with: "&"),
+            guard let rel = attribute(relAttrRegex, in: text)?.lowercased(), rel.contains("icon"), !rel.contains("mask"),
+                  let href = attribute(hrefAttrRegex, in: text)?.replacingOccurrences(of: "&amp;", with: "&"),
                   let url = URL(string: href, relativeTo: base)?.absoluteURL else { continue }
-            let size = attribute("sizes", in: text).flatMap { Int($0.lowercased().split(separator: "x").first ?? "") } ?? 16
+            let size = attribute(sizesAttrRegex, in: text).flatMap { Int($0.lowercased().split(separator: "x").first ?? "") } ?? 16
             found.append((url, rel.contains("apple-touch-icon") ? 1000 : min(size, 512)))
         }
         return found.sorted { $0.rank > $1.rank }.map(\.url)
     }
 
-    /// Streams, and gives up as soon as it's bigger than `limit`. Also
-    /// says where it ended up, after redirects.
+    /// Streams in network chunks rather than byte-by-byte and cancels early as
+    /// soon as `limit` is exceeded. Also returns the final URL after redirects.
     nonisolated private static func fetch(_ url: URL, limit: Int) async -> (Data, URL)? {
-        guard let (bytes, response) = try? await session.bytes(from: url),
-              (response as? HTTPURLResponse)?.statusCode == 200
-        else { return nil }
-        var data = Data()
-        do {
-            for try await byte in bytes {
-                data.append(byte)
-                if data.count > limit { return limit == maxBytes ? nil : (data, response.url ?? url) }
-            }
-        } catch {
-            return nil
+        await ChunkedFetch.run(url: url, limit: limit, dropOnOverflow: limit == maxBytes, configuration: sessionConfiguration)
+    }
+
+    nonisolated private final class ChunkedFetch: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+        private let limit: Int
+        private let dropOnOverflow: Bool
+        private var data = Data()
+        private var finalURL: URL
+        private var overflowed = false
+        private var failed = false
+        private var continuation: CheckedContinuation<(Data, URL)?, Never>?
+        private var session: URLSession?
+
+        init(url: URL, limit: Int, dropOnOverflow: Bool) {
+            self.finalURL = url
+            self.limit = limit
+            self.dropOnOverflow = dropOnOverflow
         }
-        return (data, response.url ?? url)
+
+        static func run(url: URL, limit: Int, dropOnOverflow: Bool, configuration: URLSessionConfiguration) async -> (Data, URL)? {
+            let fetcher = ChunkedFetch(url: url, limit: limit, dropOnOverflow: dropOnOverflow)
+            return await withCheckedContinuation { continuation in
+                fetcher.continuation = continuation
+                let session = URLSession(configuration: configuration, delegate: fetcher, delegateQueue: nil)
+                fetcher.session = session
+                session.dataTask(with: url).resume()
+            }
+        }
+
+        private func finish(_ result: (Data, URL)?) {
+            guard let continuation else { return }
+            self.continuation = nil
+            session?.invalidateAndCancel()
+            session = nil
+            continuation.resume(returning: result)
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+                failed = true
+                completionHandler(.cancel)
+                return
+            }
+            if let url = response.url { finalURL = url }
+            if dropOnOverflow, response.expectedContentLength > Int64(limit) {
+                overflowed = true
+                completionHandler(.cancel)
+                return
+            }
+            completionHandler(.allow)
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive chunk: Data) {
+            data.append(chunk)
+            if data.count > limit {
+                overflowed = true
+                if !dropOnOverflow { data = Data(data.prefix(limit)) }
+                dataTask.cancel()
+            }
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            if failed {
+                finish(nil)
+            } else if overflowed {
+                finish(dropOnOverflow ? nil : (data, finalURL))
+            } else if error != nil {
+                finish(nil)
+            } else {
+                finish((data, finalURL))
+            }
+        }
     }
 
     static func isFresh(_ host: String) -> Bool {

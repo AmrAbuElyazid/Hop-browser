@@ -335,9 +335,7 @@ struct PaneView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
             if visible {
-                if tab.isLoading {
-                    ProgressLine(progress: tab.progress, tint: browser.currentSpace.tint.color)
-                }
+                ProgressLine(tab: tab, tint: browser.currentSpace.tint.color)
                 if let pdf = tab.pdfViewer, !covered {
                     PDFChrome(tab: tab, pdf: pdf)
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))

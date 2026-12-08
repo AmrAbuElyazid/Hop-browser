@@ -14,9 +14,12 @@ enum Forms {
           if (window.__hopForms) return;
           window.__hopForms = true;
           function post(message) { try { window.webkit.messageHandlers.hopForms.postMessage(message); } catch (e) {} }
+          function hasPassword(scope) { return !!(scope || document).querySelector('input[type=password]'); }
           function shown(e) { var r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; }
           function passwords(scope) {
-            return Array.prototype.filter.call((scope || document).querySelectorAll('input[type=password]'), shown);
+            var list = (scope || document).querySelectorAll('input[type=password]');
+            if (!list.length) return [];
+            return Array.prototype.filter.call(list, shown);
           }
           function nameFor(password) {
             if (!password) return null;
@@ -32,6 +35,7 @@ enum Forms {
           function signInField(t) {
             if (!(t instanceof HTMLInputElement)) return false;
             if (t.type === 'password') return true;
+            if (!hasPassword(t.form || document)) return false;
             var password = passwords(t.form || document)[0];
             return !!password && nameFor(password) === t;
           }
@@ -43,6 +47,7 @@ enum Forms {
           }, true);
           document.addEventListener('focusout', function (e) { if (signInField(e.target)) post({ type: 'blur' }); }, true);
           function sent(scope) {
+            if (!hasPassword(scope)) return;
             var password = passwords(scope).filter(function (p) { return p.value; })[0];
             if (!password) return;
             var name = nameFor(password);
@@ -57,6 +62,7 @@ enum Forms {
             return /\\b(show|hide|reveal|view|toggle|clear)\\b/.test(label) && label.length < 40;
           }
           document.addEventListener('click', function (e) {
+            if (!hasPassword(document)) return;
             var button = e.target.closest && e.target.closest('button, input[type=submit], [role=button]');
             if (button && !toggles(button)) sent(button.form || button.closest('form') || document);
           }, true);

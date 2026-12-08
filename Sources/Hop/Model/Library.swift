@@ -212,8 +212,9 @@ final class Library {
         guard !isPrivate, let main else { return }
         // Whatever another window changed in a shared space, in first.
         passOnNow()
-        let windows = browsers.dropFirst().map(\.windowRecord) + windowsToRestore
-        let snapshot = Snapshot(profiles: profiles, spaces: main.spaces.map(\.record), tabs: main.tabs.values.map(\.record),
+        let windows = browsers.dropFirst().map { $0.windowRecord(forcingInteractionState: waiting) } + windowsToRestore
+        let snapshot = Snapshot(profiles: profiles, spaces: main.spaces.map(\.record),
+                                tabs: main.tabs.values.map { $0.snapshotRecord(forcingInteractionState: waiting) },
                                 currentSpaceID: main.currentSpaceID, archive: archive, settings: settings,
                                 pendingRemovals: pendingRemovals.isEmpty ? nil : Array(pendingRemovals),
                                 sites: sites.isEmpty ? nil : sites,

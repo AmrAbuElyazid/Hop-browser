@@ -39,10 +39,17 @@ struct SpaceSwipe: NSViewRepresentable {
         func handle(_ event: NSEvent) {
             guard event.hasPreciseScrollingDeltas, event.momentumPhase.isEmpty,
                   let view, let window = view.window else { return }
+            if let eventWindow = event.window, eventWindow !== window { return }
+            let began = event.phase.contains(.began)
+            let ended = event.phase.contains(.ended) || event.phase.contains(.cancelled)
+            // Fast-path reject vertical page scrolling before converting coordinates.
+            if !began, !ended, travel == 0, abs(event.scrollingDeltaX) <= abs(event.scrollingDeltaY) * 1.5 {
+                return
+            }
             let inWindow = event.window === window ? event.locationInWindow
-                : event.window == nil ? window.convertPoint(fromScreen: event.locationInWindow) : nil
-            guard let inWindow, view.bounds.contains(view.convert(inWindow, from: nil)) else { return }
-            if event.phase.contains(.began) {
+                : window.convertPoint(fromScreen: event.locationInWindow)
+            guard view.bounds.contains(view.convert(inWindow, from: nil)) else { return }
+            if began {
                 travel = 0
                 done = false
             }
@@ -54,7 +61,7 @@ struct SpaceSwipe: NSViewRepresentable {
                     swiped(travel < 0)
                 }
             }
-            if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
+            if ended {
                 travel = 0
                 done = false
             }

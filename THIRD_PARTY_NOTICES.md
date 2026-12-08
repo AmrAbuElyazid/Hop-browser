@@ -13,8 +13,12 @@ https://github.com/driceroland/Search — used in `Sources/Hop/Web/Inspector.swi
 `Sources/Hop/Model/ImportPasswords.swift` (Chromium's password recipe, from `Import.swift`),
 `Sources/Hop/Web/FullScreenControl.swift` (from `FullScreenReturn.swift`, `FullScreenTitle.swift` and `VideoKeys.swift`),
 `Sources/Hop/Web/MediaCoordinator.swift` (from `MediaKeys.swift`, `Tab.swift`, `NativePiP.swift` and `Player.swift`),
-and adapted in part in `Sources/Hop/Web/PageView.swift` (VisionKit fullscreen overlay guard, from `Tab.swift`)
-and `Sources/Hop/UI/ContentPane.swift` (beep swallow & keep-alive host, from `Stage.swift`).
+`Sources/Hop/Web/TabState.swift` (from `Sleep.swift` and `KeptScroll.swift`),
+`Sources/Hop/Web/SessionCookies.swift` (from `SessionCookies.swift`),
+`Sources/Hop/Web/Stuck.swift` (from `Stuck.swift` and `WebProcess.swift`),
+and adapted in part in `Sources/Hop/Web/PageView.swift` (VisionKit fullscreen overlay guard, from `Tab.swift`),
+`Sources/Hop/UI/ContentPane.swift` (beep swallow & keep-alive host, from `Stage.swift`),
+and `Sources/Hop/UI/Theme.swift` (`GlassPanes` 4-pane blur cutout, from `Glass.swift`).
 
 ```
 MIT License

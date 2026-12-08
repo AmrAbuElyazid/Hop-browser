@@ -37,7 +37,37 @@ final class CommandBarModel {
     var suggestionsFor = ""
     @ObservationIgnored private var suggestTask: Task<Void, Never>?
 
+    private struct CacheKey: Equatable {
+        var typed: String
+        var completed: String?
+        var suggestions: [String]
+        var suggestionsFor: String
+        var mode: CommandBarMode
+        var spaceID: UUID
+        var selectedTabID: UUID?
+        var tabCount: Int
+        var archiveCount: Int
+    }
+    @ObservationIgnored private var cachedKey: CacheKey?
+    @ObservationIgnored private var cachedItems: [CommandItem] = []
+
     init(typed: String = "") { self.typed = typed }
+
+    /// Returns cached search results unless inputs/tab-set changed, avoiding
+    /// re-running fuzzy search across 20,000 history entries on Option/layout redraws.
+    func items(in browser: Browser, mode: CommandBarMode) -> [CommandItem] {
+        let key = CacheKey(typed: typed, completed: completed, suggestions: suggestions,
+                           suggestionsFor: suggestionsFor, mode: mode,
+                           spaceID: browser.currentSpaceID,
+                           selectedTabID: browser.currentSpace.selectedTabID,
+                           tabCount: browser.tabs.count,
+                           archiveCount: browser.archive.count)
+        if cachedKey == key { return cachedItems }
+        let fresh = CommandSearch.items(for: self, in: browser, mode: mode)
+        cachedKey = key
+        cachedItems = fresh
+        return fresh
+    }
 
     func update(typed: String, completed: String?, browser: Browser) {
         self.typed = typed
@@ -288,7 +318,7 @@ struct CommandBar: View {
     }
 
     var body: some View {
-        let items = CommandSearch.items(for: model, in: browser, mode: mode)
+        let items = model.items(in: browser, mode: mode)
         GeometryReader { geometry in
             // Reckoned on the whole window, title bar too, as the page is;
             // this view starts below the title bar.
@@ -342,7 +372,7 @@ struct CommandBar: View {
                                },
                                onChange: { typed, completed in model.update(typed: typed, completed: completed, browser: browser) },
                                // Keys typed fast can arrive before a redraw, so they read the results afresh.
-                               onCommand: { selector in handle(selector, items: CommandSearch.items(for: model, in: browser, mode: mode)) })
+                               onCommand: { selector in handle(selector, items: model.items(in: browser, mode: mode)) })
                         .testLabel("commandfield")
                 }
                 .padding(.horizontal, 16)
