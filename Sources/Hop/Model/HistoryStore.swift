@@ -204,7 +204,6 @@ final class HistoryStore {
 
     func record(_ url: URL, title: String) {
         guard let key = Self.key(url) else { return }
-        pendingRemovedURLs.remove(key)
         var entry = entries[key] ?? HistoryEntry(url: key, title: "", lastVisit: .now, visits: 0)
         entry.visits += 1
         entry.lastVisit = .now
@@ -221,7 +220,6 @@ final class HistoryStore {
         var added = 0
         for entry in imported {
             guard let key = Self.key(entry.url) else { continue }
-            pendingRemovedURLs.remove(key)
             if var existing = entries[key] {
                 existing.visits += entry.visits
                 existing.lastVisit = max(existing.lastVisit, entry.lastVisit)

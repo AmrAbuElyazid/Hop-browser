@@ -139,11 +139,20 @@ enum Store {
     }
 
     nonisolated private static func linkOrCopy(from source: URL, to destination: URL, fm: FileManager) {
-        try? fm.removeItem(at: destination)
+        let dir = destination.deletingLastPathComponent()
+        let staging = dir.appendingPathComponent(".\(destination.lastPathComponent).\(UUID().uuidString).tmp")
         do {
-            try fm.linkItem(at: source, to: destination)
+            try fm.linkItem(at: source, to: staging)
         } catch {
-            try? fm.copyItem(at: source, to: destination)
+            do {
+                try fm.copyItem(at: source, to: staging)
+            } catch {
+                try? fm.removeItem(at: staging)
+                return
+            }
+        }
+        if rename(staging.path, destination.path) != 0 {
+            try? fm.removeItem(at: staging)
         }
     }
 

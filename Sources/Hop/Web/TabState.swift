@@ -166,6 +166,11 @@ enum KeptSession {
         kept = kept.filter { $0.key.windowID != windowID }
     }
 
+    static func move(_ tabID: UUID, from oldWindowID: UUID, to newWindowID: UUID) {
+        guard let value = kept.removeValue(forKey: Key(windowID: oldWindowID, tabID: tabID)) else { return }
+        kept[Key(windowID: newWindowID, tabID: tabID)] = value
+    }
+
     static func hasKept(for tabID: UUID, in windowID: UUID? = nil) -> Bool {
         kept[Key(windowID: windowID, tabID: tabID)] != nil
     }
@@ -258,6 +263,11 @@ enum KeptPlace {
 
     static func clearAll(in windowID: UUID) {
         kept = kept.filter { $0.key.windowID != windowID }
+    }
+
+    static func move(_ tabID: UUID, from oldWindowID: UUID, to newWindowID: UUID) {
+        guard let value = kept.removeValue(forKey: Key(windowID: oldWindowID, tabID: tabID)) else { return }
+        kept[Key(windowID: newWindowID, tabID: tabID)] = value
     }
 
     static func hasKept(for tabID: UUID, in windowID: UUID? = nil) -> Bool {

@@ -188,6 +188,7 @@ final class Browser {
     @ObservationIgnored private var askingForCapture = false
     @ObservationIgnored private var sleepQueue: [(tabID: UUID, checkDrafts: Bool, capturePicture: Bool)] = []
     @ObservationIgnored private var sleepDrainTask: Task<Void, Never>?
+    @ObservationIgnored private var sleepDrainGeneration = 0
 
     // MARK: - Launch
 
@@ -628,8 +629,12 @@ final class Browser {
 
     private func drainSleepQueue() {
         guard sleepDrainTask == nil else { return }
+        sleepDrainGeneration += 1
+        let gen = sleepDrainGeneration
         sleepDrainTask = Task { [weak self] in
-            defer { self?.sleepDrainTask = nil }
+            defer {
+                if self?.sleepDrainGeneration == gen { self?.sleepDrainTask = nil }
+            }
             while let self, !Task.isCancelled, !self.sleepQueue.isEmpty {
                 let next = self.sleepQueue.removeFirst()
                 guard let tab = self.tabs[next.tabID] else { continue }
@@ -640,7 +645,7 @@ final class Browser {
     }
 
     private func performGracefulSleep(_ tab: BrowserTab, checkDrafts: Bool, capturePicture: Bool, byHand: Bool) async {
-        guard let webView = tab.webView, !shownTabs(in: currentSpace).contains(tab.id),
+        guard tabs[tab.id] === tab, let webView = tab.webView, !shownTabs(in: currentSpace).contains(tab.id),
               webView.fullscreenState == .notInFullscreen else { return }
         if !byHand, tab.keepsPage || downloads.isDownloading(in: webView) { return }
         let expectedURL = tab.url
@@ -648,7 +653,7 @@ final class Browser {
         let picture = capturePicture ? await KeptPicture.capture(from: webView, inMemory: isPrivate) : nil
         let storage = await KeptSession.capture(from: webView, isPrivate: isPrivate)
         let place = await KeptPlace.capture(from: webView)
-        guard tab.webView === webView, tab.url == expectedURL,
+        guard tabs[tab.id] === tab, tab.webView === webView, tab.url == expectedURL,
               !shownTabs(in: currentSpace).contains(tab.id),
               webView.fullscreenState == .notInFullscreen else { return }
         if !byHand, tab.keepsPage || downloads.isDownloading(in: webView) { return }
@@ -942,6 +947,8 @@ final class Browser {
                 webView.removeFromSuperview()
             }
             tabs[tab.id] = nil
+            KeptSession.move(tab.id, from: windowID, to: id)
+            KeptPlace.move(tab.id, from: windowID, to: id)
             // Nothing of this window's goes with it: its reader or source, a float being decided.
             closePageViews(of: tab)
             tab.floatGeneration += 1
@@ -2059,6 +2066,7 @@ final class Browser {
                     guard state != .playing else { return }
                     Task { [weak self, weak tab] in
                         guard let self, let tab, tab.webView === webView, !tab.keepsPage,
+                              !self.downloads.isDownloading(in: webView),
                               webView.fullscreenState == .notInFullscreen,
                               !self.shownTabs(in: self.currentSpace).contains(tab.id),
                               let space = self.space(tab.spaceID),

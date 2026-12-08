@@ -58,11 +58,14 @@ final class CommandBarModel {
     /// avoiding re-running fuzzy search across 20,000 history entries on Option/layout redraws.
     func items(in browser: Browser, mode: CommandBarMode) -> [CommandItem] {
         var tabHash = Hasher()
-        for id in browser.currentSpace.allTabIDs {
-            tabHash.combine(id)
-            if let tab = browser.tabs[id] {
-                tabHash.combine(tab.title)
-                tabHash.combine(tab.url?.absoluteString)
+        for space in browser.spaces {
+            tabHash.combine(space.id)
+            for id in space.allTabIDs {
+                tabHash.combine(id)
+                if let tab = browser.tabs[id] {
+                    tabHash.combine(tab.title)
+                    tabHash.combine(tab.url?.absoluteString)
+                }
             }
         }
         var archiveHash = Hasher()
