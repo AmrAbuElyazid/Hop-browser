@@ -480,6 +480,8 @@ final class Browser {
         tab.controller = TabController(tab: tab, browser: self, webView: webView)
         (webView as? PageView)?.isPrivate = isPrivate
         tab.webView = webView
+        if tab.isMuted { PageMuter.set(true, on: webView) }
+        MediaCoordinator.shared.settleKeepAwake(for: tab)
     }
 
     /// Lets go of a tab's web view; it keeps its address and history.
@@ -504,6 +506,7 @@ final class Browser {
            responder === webView || responder.isDescendant(of: webView) {
             window.makeFirstResponder(nil)
         }
+        MediaCoordinator.shared.teardown(tab)
         tab.webView?.removeFromSuperview()
         // Closed now, not whenever the last hold on its view goes (see PageLife).
         tab.webView?.closePage()
@@ -550,7 +553,12 @@ final class Browser {
         if let split = split(of: tab) { split.tabIDs.compactMap { tabs[$0] }.forEach(wake) }
         let after = shownTabs(in: space)
         for id in before.subtracting(after) { tabs[id]?.lastActive = now }
-        for id in after { tabs[id]?.lastActive = now }
+        for id in after {
+            if let shown = tabs[id] {
+                shown.lastActive = now
+                if shown.miniPlayerPaused { MediaCoordinator.shared.releaseMiniPlayerPause(shown) }
+            }
+        }
         closePageViews(keeping: visiblePageIDs)
         if previous !== tab {
             screenChanged(from: before, to: after, focusedLeaving: focusedBefore)
@@ -1221,6 +1229,33 @@ final class Browser {
         }
     }
 
+    // MARK: - Media & Audio
+
+    func toggleMute(_ tab: BrowserTab) {
+        tab.isMuted.toggle()
+        if let webView = tab.webView { PageMuter.set(tab.isMuted, on: webView) }
+    }
+
+    func toggleMiniPlayerPlayPause(_ tab: BrowserTab) {
+        if tab.isPlayingAudio {
+            MediaCoordinator.shared.pauseFromMiniPlayer(tab)
+        } else if tab.miniPlayerPaused {
+            MediaCoordinator.shared.resumeFromMiniPlayer(tab)
+        }
+    }
+
+    func dismissMiniPlayer(_ tab: BrowserTab) {
+        MediaCoordinator.shared.releaseMiniPlayerPause(tab)
+    }
+
+    /// Background tabs currently playing audio (or paused via the mini-player) and not floating.
+    var backgroundAudioTabs: [BrowserTab] {
+        let visible = shownTabs(in: currentSpace)
+        return tabs.values
+            .filter { ($0.isPlayingAudio || $0.miniPlayerPaused) && !visible.contains($0.id) && !$0.videoFloating && $0.webView != nil }
+            .sorted { ($0.lastHeard ?? .distantPast) > ($1.lastHeard ?? .distantPast) }
+    }
+
     // MARK: - Floating video
 
     /// ⇧⌘P: the page's video floats in Hop's window, or comes back.
@@ -1314,6 +1349,7 @@ final class Browser {
         let candidates = ordered.compactMap { tabs[$0] }.filter {
             guard let webView = $0.webView else { return false }
             return !$0.videoFloating && !$0.isFullscreen && webView.fullscreenState == .notInFullscreen
+                && ($0.hasPlayingVideo || webView.isPlayingAudio)
         }
         guard !candidates.isEmpty else { return }
         for tab in candidates {
@@ -1355,6 +1391,7 @@ final class Browser {
     func reconcileFloating() {
         for tab in allPages where tab.videoFloating && !FloatWindow.shared.holds(tab.webView) {
             tab.videoFloating = false
+            MediaCoordinator.shared.settleKeepAwake(for: tab)
         }
     }
 
@@ -1728,7 +1765,9 @@ final class Browser {
         let visible = shownTabs(in: currentSpace)
         if let limit = settings.sleepAfter.seconds {
             for tab in tabs.values where tab.isAwake && !visible.contains(tab.id) && !tab.keepsPage {
-                guard let space = space(tab.spaceID),
+                let mediaGrace = tab.lastHeard.map { now.timeIntervalSince($0) < MediaCoordinator.pausedMediaGrace } ?? false
+                guard !mediaGrace,
+                      let space = space(tab.spaceID),
                       now.timeIntervalSince(effectiveLastActive(of: tab, in: space)) > limit,
                       !splitHasActiveCapture(tab, in: space),
                       let webView = tab.webView else { continue }
@@ -1755,6 +1794,7 @@ final class Browser {
                 }
                 for id in space.today where !shown.contains(id) {
                     guard let tab = tabs[id], let active = lastActiveFor[id], !tab.keepsPage,
+                          tab.lastHeard.map({ now.timeIntervalSince($0) >= MediaCoordinator.pausedMediaGrace }) ?? true,
                           now.timeIntervalSince(active) > limit,
                           !splitHasActiveCapture(tab, in: space) else { continue }
                     guard let webView = tab.webView else {

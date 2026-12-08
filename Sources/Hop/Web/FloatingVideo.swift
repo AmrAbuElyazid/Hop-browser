@@ -227,7 +227,7 @@ enum FloatingVideo {
         })();
         """
 
-    enum Control: String { case playPause, mute, pause }
+    enum Control: String { case playPause, mute, pause, skipBack, skipForward }
 
     /// The window's buttons, on the floating video.
     static func control(_ control: Control) -> String {
@@ -239,6 +239,8 @@ enum FloatingVideo {
             case 'playPause': if (v.paused || v.ended) { var p = v.play(); if (p && p.catch) p.catch(function () {}); } else v.pause(); break;
             case 'mute': v.muted = !v.muted; break;
             case 'pause': v.pause(); break;
+            case 'skipBack': if (isFinite(v.currentTime)) v.currentTime = Math.max(0, v.currentTime - 10); break;
+            case 'skipForward': if (isFinite(v.currentTime)) v.currentTime = isFinite(v.duration) ? Math.min(v.duration, v.currentTime + 10) : v.currentTime + 10; break;
           }
           return v.paused ? 'paused' : 'playing';
         })();

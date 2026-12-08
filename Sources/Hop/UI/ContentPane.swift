@@ -174,7 +174,7 @@ final class WebHost: NSView {
     /// own fullscreen window and still exit on Escape as expected.
     override func cancelOperation(_ sender: Any?) {
         if wanted != nil, window?.styleMask.contains(.fullScreen) == true { return }
-        super.cancelOperation(sender)
+        nextResponder?.tryToPerform(#selector(NSResponder.cancelOperation(_:)), with: sender)
     }
 
     /// Gives a page to the host that wants it, if one does: a window's
@@ -248,6 +248,7 @@ final class WebHost: NSView {
         } else {
             for view in showing {
                 if let page = view as? WKWebView, page.fullscreenState != .notInFullscreen { continue }
+                if PageView.isFullscreenPlaceholder(view) { continue }
                 view.removeFromSuperview()
             }
         }

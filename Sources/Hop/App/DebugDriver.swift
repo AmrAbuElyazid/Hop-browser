@@ -739,6 +739,11 @@ enum DebugDriver {
             PageCast.dryRun = args.first != "off"
         case "cast":
             browser.cast()
+        case "autoplay":
+            guard let policy = args.first.flatMap(AutoplayPolicy.init(rawValue:)) else {
+                throw Failure("autoplay stopWithSound|never|allowAll")
+            }
+            browser.settings.autoplay = policy
         default: throw Failure("unknown action \(action)")
         }
     }

@@ -2,6 +2,7 @@
 # window itself, a peek, a Little Hop window, a tab put to sleep. The
 # fixture plays silence, so it's sound to WebKit and nothing to hear.
 activate
+call autoplay allowAll
 call open "{web}/audio.html"
 waitfor audioPages "Audio fixture" 5
 key cmd+w

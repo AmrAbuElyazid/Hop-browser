@@ -94,6 +94,7 @@ final class FloatWindow: NSObject {
         }
         show(picture, reshaping: !first)
         tab.videoFloating = true
+        MediaCoordinator.shared.settleKeepAwake(for: tab)
         if first {
             panel.alphaValue = 0
             panel.orderFrontRegardless()
@@ -130,6 +131,19 @@ final class FloatWindow: NSObject {
         panel.orderOut(nil)
         page.removeFromSuperview()
         tab?.videoFloating = false
+        if let tab { MediaCoordinator.shared.settleKeepAwake(for: tab) }
+    }
+
+    /// Resumes an iframe-suspended float if the page started playing audio again
+    /// (for example via AirPods or hardware media keys).
+    func audioStarted(on webView: WKWebView) {
+        guard page === webView, suspended else { return }
+        suspended = false
+        webView.setAllMediaPlaybackSuspended(false) {}
+        if let picture {
+            panel.surface.controls.update(paused: picture.inFrame ? false : picture.paused,
+                                          muted: picture.muted, inFrame: picture.inFrame)
+        }
     }
 
     // MARK: - Buttons
@@ -158,6 +172,10 @@ final class FloatWindow: NSObject {
     }
 
     func toggleSound() { send(.mute) }
+    func skipBack() { send(.skipBack) }
+    func skipForward() { send(.skipForward) }
+
+    func refreshNow() { measure() }
 
     private func send(_ control: FloatingVideo.Control) {
         guard let page else { return }
@@ -171,9 +189,11 @@ final class FloatWindow: NSObject {
 
     private func startMeasuring() {
         tracker?.invalidate()
-        tracker = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+        let timer = Timer.scheduledTimer(withTimeInterval: 0.75, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.measure() }
         }
+        timer.tolerance = 0.2
+        tracker = timer
     }
 
     private func stopMeasuring() {
@@ -202,7 +222,7 @@ final class FloatWindow: NSObject {
                 // Gone, hidden or out of view: kept in view where it can be, and
                 // otherwise the window closes after a few seconds.
                 self.missing += 1
-                if self.missing >= 12 { self.end() }
+                if self.missing >= 4 { self.end() }
             }
         }
     }
@@ -380,7 +400,9 @@ final class FloatSurface: NSView {
     private func pointerMoved(_ event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         if gesture == nil { cursor(for: FloatGeometry.edge(at: point, in: bounds.size)).set() }
+        let wasShown = controls.isShown
         controls.show()
+        if !wasShown { owner?.refreshNow() }
     }
 
     private func cursor(for edge: FloatGeometry.Edge) -> NSCursor {
@@ -449,6 +471,9 @@ final class FloatControls: NSView {
     let backButton: FloatButton
     let playButton: FloatButton
     let soundButton: FloatButton
+    let skipBackButton: FloatButton
+    let skipForwardButton: FloatButton
+    private var inFrame = false
     private var hiding: DispatchWorkItem?
 
     init(owner: FloatWindow) {
@@ -457,13 +482,15 @@ final class FloatControls: NSView {
         backButton = FloatButton(symbol: "pip.exit", label: "Back to Tab", size: 26, pointSize: 12) { [weak owner] in owner?.backToTab() }
         playButton = FloatButton(symbol: "pause.fill", label: "Pause", size: 46, pointSize: 20) { [weak owner] in owner?.playPause() }
         soundButton = FloatButton(symbol: "speaker.wave.2.fill", label: "Mute", size: 26, pointSize: 11) { [weak owner] in owner?.toggleSound() }
+        skipBackButton = FloatButton(symbol: "gobackward.10", label: "Back 10 Seconds", size: 30, pointSize: 13) { [weak owner] in owner?.skipBack() }
+        skipForwardButton = FloatButton(symbol: "goforward.10", label: "Forward 10 Seconds", size: 30, pointSize: 13) { [weak owner] in owner?.skipForward() }
         super.init(frame: NSRect(x: 0, y: 0, width: 420, height: 236))
         wantsLayer = true
         shade.colors = [NSColor.black.withAlphaComponent(0.45).cgColor, NSColor.black.withAlphaComponent(0.05).cgColor,
                         NSColor.black.withAlphaComponent(0.05).cgColor, NSColor.black.withAlphaComponent(0.45).cgColor]
         shade.locations = [0, 0.3, 0.7, 1]
         layer?.addSublayer(shade)
-        [closeButton, backButton, playButton, soundButton].forEach(addSubview)
+        [closeButton, backButton, playButton, soundButton, skipBackButton, skipForwardButton].forEach(addSubview)
         alphaValue = 0
     }
 
@@ -482,7 +509,16 @@ final class FloatControls: NSView {
         closeButton.setFrameOrigin(NSPoint(x: inset, y: bounds.height - inset - closeButton.frame.height))
         backButton.setFrameOrigin(NSPoint(x: bounds.width - inset - backButton.frame.width, y: bounds.height - inset - backButton.frame.height))
         soundButton.setFrameOrigin(NSPoint(x: bounds.width - inset - soundButton.frame.width, y: inset))
-        playButton.setFrameOrigin(NSPoint(x: (bounds.width - playButton.frame.width) / 2, y: (bounds.height - playButton.frame.height) / 2))
+        let playX = (bounds.width - playButton.frame.width) / 2
+        let playY = (bounds.height - playButton.frame.height) / 2
+        playButton.setFrameOrigin(NSPoint(x: playX, y: playY))
+        let skipGap: CGFloat = 18
+        let skipY = (bounds.height - skipBackButton.frame.height) / 2
+        skipBackButton.setFrameOrigin(NSPoint(x: playX - skipGap - skipBackButton.frame.width, y: skipY))
+        skipForwardButton.setFrameOrigin(NSPoint(x: playX + playButton.frame.width + skipGap, y: skipY))
+        let hideSkip = inFrame || bounds.width < 280
+        skipBackButton.isHidden = hideSkip
+        skipForwardButton.isHidden = hideSkip
     }
 
     /// Only a button takes a click (see FloatSurface.hitTest), and only while they show.
@@ -494,9 +530,13 @@ final class FloatControls: NSView {
 
     /// `inFrame`: a player in a frame, whose sound the window can't reach.
     func update(paused: Bool, muted: Bool, inFrame: Bool = false) {
+        self.inFrame = inFrame
         playButton.set(symbol: paused ? "play.fill" : "pause.fill", label: paused ? "Play" : "Pause")
         soundButton.set(symbol: muted ? "speaker.slash.fill" : "speaker.wave.2.fill", label: muted ? "Unmute" : "Mute")
         soundButton.isHidden = inFrame
+        let hideSkip = inFrame || bounds.width < 280
+        skipBackButton.isHidden = hideSkip
+        skipForwardButton.isHidden = hideSkip
     }
 
     func show() {

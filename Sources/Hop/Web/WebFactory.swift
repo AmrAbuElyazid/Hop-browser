@@ -2,16 +2,27 @@ import AppKit
 import WebKit
 
 enum WebFactory {
+    /// One shared process pool for Hop's pages so WebKit coordinates process
+    /// reuse, geolocation, and media sessions instead of cold-starting a pool
+    /// per tab. Kept as `AnyObject` to avoid the deprecated `WKProcessPool`
+    /// symbol warning while still wiring `SiteLocation`.
+    static let sharedProcessPool: AnyObject? = {
+        let pool = WKWebViewConfiguration().value(forKey: "processPool") as AnyObject?
+        if let pool { SiteLocation.provide(pool) }
+        return pool
+    }()
+
     /// A page's own scripts and handlers. Every page gets its own, popups
     /// included, so the blocker can be on for one and off for another.
     static func makeContentController(browser: Browser) -> WKUserContentController {
         let controller = WKUserContentController()
-        // Sign-in forms (see Forms) and dynamic translation observer (see PageTranslation),
-        // heard only in Hop's own world.
+        // Sign-in forms (see Forms), dynamic translation (see PageTranslation),
+        // floating video (see FloatingVideo), and media coordination (see MediaCoordinator),
+        // heard strictly in Hop's own world.
         controller.add(FormsHandler(browser: browser), contentWorld: .defaultClient, name: Forms.handlerName)
         controller.add(TranslationHandler(browser: browser), contentWorld: .defaultClient, name: PageTranslation.handlerName)
-        // A page's own picture in picture button, for Hop's floating window (see FloatingVideo).
         controller.add(FloatHandler(browser: browser), contentWorld: .defaultClient, name: FloatingVideo.handlerName)
+        controller.add(MediaHandler(browser: browser), contentWorld: .defaultClient, name: MediaCoordinator.handlerName)
         standardScripts.forEach(controller.addUserScript)
         // Passkeys' handler, when Hop is signed for them (see Passkeys); their scripts are standard.
         Passkeys.install(in: controller)
@@ -20,9 +31,9 @@ enum WebFactory {
 
     static func makeWebView(dataStore: WKWebsiteDataStore, browser: Browser) -> WKWebView {
         let configuration = WKWebViewConfiguration()
+        if let pool = sharedProcessPool { configuration.setValue(pool, forKey: "processPool") }
         configuration.websiteDataStore = dataStore
         configuration.userContentController = makeContentController(browser: browser)
-        if let pool = configuration.value(forKey: "processPool") as AnyObject? { SiteLocation.provide(pool) }
         // Sites see Safari, which is what this engine is. Hop registers no
         // message handlers in the page's own world, so pages can't tell it's
         // an app (Google refuses sign-in to apps it spots that way).
@@ -32,12 +43,14 @@ enum WebFactory {
         configuration.preferences.isElementFullscreenEnabled = true
         configuration.preferences.isFraudulentWebsiteWarningEnabled = true
         configuration.allowsAirPlayForMediaPlayback = true
+        configuration.mediaTypesRequiringUserActionForPlayback = browser.settings.autoplay.mediaTypes
         return prepare(PageView(frame: .zero, configuration: configuration))
     }
 
     /// Scripts every page gets, in Hop's own world. The blocker adds its own
     /// on top, and puts these back when it changes a page's set.
-    static let standardScripts: [WKUserScript] = [Forms.script, Drafts.script, VideoKeys.script] + FloatingVideo.scripts + Passkeys.scripts
+    static let standardScripts: [WKUserScript] = [Forms.script, Drafts.script, VideoKeys.script, MediaCoordinator.watchScript]
+        + FloatingVideo.scripts + Passkeys.scripts
 
     /// What every page's view gets, popups included (WebKit configures those itself).
     @discardableResult

@@ -227,6 +227,15 @@ nonisolated struct AppSettings: Codable, Equatable, Sendable {
     var holdToQuit = true
     /// Shortcuts set in place of the defaults, as ShortcutMap keeps them.
     var shortcuts: [String: String] = [:]
+    /// Safari-style autoplay policy: Stop Media with Sound by default so
+    /// background tabs never hijack AirPods / Now Playing.
+    var autoplay: AutoplayPolicy = .stopWithSound
+    /// Keep AirPods / Play key bound to the last paused tab even when Hop is
+    /// in the background instead of handing them back after 10 seconds.
+    var keepsMediaKeys = false
+    /// Show a compact audio mini-player at the bottom of the sidebar while a
+    /// background tab plays sound.
+    var showsMiniPlayer = true
 
     static let narrowestSidebar: Double = 220
     static let widestSidebar: Double = 420
@@ -236,7 +245,7 @@ nonisolated struct AppSettings: Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case searchEngine, archiveAfter, sleepAfter, searchSuggestions, completeAddresses,
              blockAds, sidebarWidth, floatVideos, peekFromPins, readerFontSize, littleHop, pdfViewer,
-             holdToQuit, shortcuts
+             holdToQuit, shortcuts, autoplay, keepsMediaKeys, showsMiniPlayer
     }
 
     /// Key used before the internal rename from Ark to Hop, still read from older state.json files.
@@ -263,8 +272,24 @@ nonisolated struct AppSettings: Codable, Equatable, Sendable {
         pdfViewer = (try? c.decode(Bool.self, forKey: .pdfViewer)) ?? true
         holdToQuit = (try? c.decode(Bool.self, forKey: .holdToQuit)) ?? true
         shortcuts = (try? c.decode([String: String].self, forKey: .shortcuts)) ?? [:]
+        autoplay = (try? c.decode(AutoplayPolicy.self, forKey: .autoplay)) ?? .stopWithSound
+        keepsMediaKeys = (try? c.decode(Bool.self, forKey: .keepsMediaKeys)) ?? false
+        showsMiniPlayer = (try? c.decode(Bool.self, forKey: .showsMiniPlayer)) ?? true
         sidebarWidth = min(AppSettings.widestSidebar, max(AppSettings.narrowestSidebar,
                            (try? c.decode(Double.self, forKey: .sidebarWidth)) ?? 256))
+    }
+}
+
+nonisolated enum AutoplayPolicy: String, Codable, CaseIterable, Identifiable, Sendable {
+    case stopWithSound, never, allowAll
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .stopWithSound: "Stop Media with Sound"
+        case .never: "Never Auto-Play"
+        case .allowAll: "Allow All Auto-Play"
+        }
     }
 }
 

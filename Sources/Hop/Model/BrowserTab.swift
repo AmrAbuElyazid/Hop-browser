@@ -52,6 +52,25 @@ final class BrowserTab: Identifiable {
     var usingMicrophone = false
     /// An element on the page (typically a video) is in HTML5 fullscreen.
     var isFullscreen = false
+    /// WebKit reports the page is currently playing audio (`_isPlayingAudio`).
+    var isPlayingAudio = false
+    /// Page-level audio mute toggled by the user.
+    var isMuted = false
+    /// Paused from the sidebar audio mini-player (keeps the mini-player row up
+    /// with a Play button until resumed, dismissed, or navigated).
+    var miniPlayerPaused = false
+    /// When the tab last played sound, for paused-media sleep grace (2 h).
+    @ObservationIgnored var lastHeard: Date?
+    /// True while a `<video>` element in the main frame is playing (used to
+    /// skip scanning silent non-video pages on tab switch).
+    @ObservationIgnored var hasPlayingVideo = false
+    /// Subframes that played audio on this document, for Now Playing hand-back.
+    @ObservationIgnored var audioFrames: [WKFrameInfo] = []
+    @ObservationIgnored var quietTimer: Timer?
+    @ObservationIgnored var timerPaceTask: Task<Void, Never>?
+    @ObservationIgnored var fullTimerPace = false
+    @ObservationIgnored var pausedOcclusion = false
+    @ObservationIgnored var miniPlayerSuspended = false
     var favicon: NSImage?
     var webView: WKWebView?
 
@@ -85,8 +104,8 @@ final class BrowserTab: Identifiable {
     var isPinned: Bool { pinnedURL != nil }
     var isAwake: Bool { webView != nil }
     /// Its page stays awake: its video floats or may be about to, it is in
-    /// HTML5 fullscreen, or it is using the camera/microphone.
-    var keepsPage: Bool { videoFloating || floatPending || isFullscreen || usingCamera || usingMicrophone }
+    /// HTML5 fullscreen, it is playing sound, or it is using the camera/microphone.
+    var keepsPage: Bool { videoFloating || floatPending || isFullscreen || isPlayingAudio || usingCamera || usingMicrophone }
     /// Its page stays in the window, out of sight, until it's known whether
     /// its video floats (see Browser.screenChanged).
     var awaitsFloat: Bool { floatPending && !videoFloating }
@@ -108,5 +127,21 @@ final class BrowserTab: Identifiable {
     var hasLeftPinnedHome: Bool {
         guard let pinnedURL, let url else { return false }
         return url.host() != pinnedURL.host()
+    }
+}
+
+extension BrowserTab: HandsMediaKeysBack {
+    func handBackMediaKeys() {
+        MediaCoordinator.shared.handBackMediaKeys(for: self)
+    }
+}
+
+extension AutoplayPolicy {
+    var mediaTypes: WKAudiovisualMediaTypes {
+        switch self {
+        case .stopWithSound: .audio
+        case .never: .all
+        case .allowAll: []
+        }
     }
 }

@@ -249,6 +249,21 @@ struct FavoriteTile: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                     .padding(5)
             }
+            if tab.isPlayingAudio || tab.isMuted {
+                Button { browser.toggleMute(tab) } label: {
+                    Image(systemName: tab.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(tab.isMuted ? AnyShapeStyle(.secondary) : AnyShapeStyle(space.tint.color))
+                        .padding(.horizontal, 3)
+                        .padding(.vertical, 1.5)
+                        .background(Capsule().fill(Color(nsColor: .windowBackgroundColor).opacity(dark ? 0.55 : 0.72)))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .padding(3.5)
+                .help(tab.isMuted ? "Unmute Tab" : "Mute Tab")
+            }
             if split != nil {
                 // In a split: a crisp split badge on a subtle backing pill, lit while its split is on screen.
                 Image(systemName: "rectangle.split.2x1.fill")
@@ -276,6 +291,9 @@ struct FavoriteTile: View {
             }
             if tab.hasLeftPinnedHome {
                 Button("Back to Favorite’s Page") { browser.returnHome(tab) }
+            }
+            if tab.isAwake || tab.isMuted {
+                Button(tab.isMuted ? "Unmute Tab" : "Mute Tab") { browser.toggleMute(tab) }
             }
             Divider()
             if let split {

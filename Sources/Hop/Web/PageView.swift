@@ -18,8 +18,11 @@ final class PageView: WKWebView {
     /// (see `PageLife`).
     nonisolated(unsafe) static let all = NSHashTable<PageView>.weakObjects()
 
+    private var initialized = false
+
     override init(frame: CGRect, configuration: WKWebViewConfiguration) {
         super.init(frame: frame, configuration: configuration)
+        initialized = true
         Self.all.add(self)
     }
 
@@ -75,7 +78,11 @@ final class PageView: WKWebView {
 
     override func didAddSubview(_ subview: NSView) {
         super.didAddSubview(subview)
-        updateAnalysisOverlay(subview, inFullscreen: fullscreenState != .notInFullscreen)
+        // Guard `initialized`: WebKit adds internal subviews during `super.init`
+        // before `_impl` is assigned, so calling `fullscreenState` there crashes.
+        if initialized, Self.isAnalysisOverlay(subview) {
+            updateAnalysisOverlay(subview, inFullscreen: fullscreenState != .notInFullscreen)
+        }
         // Keep Hop's PDF viewer above WebKit's own PDF HUD if WebKit re-inserts it.
         if let viewer = pdfViewer, subview !== viewer, subviews.last !== viewer {
             addSubview(viewer, positioned: .above, relativeTo: nil)

@@ -83,10 +83,11 @@ struct SidebarIconButton: View {
     }
 }
 
-/// The small buttons inside a row (close, back to pinned page).
+/// The small buttons inside a row (close, back to pinned page, mute).
 struct RowButton: View {
     let symbol: String
     var help: String = ""
+    var tint: Color? = nil
     let action: () -> Void
     @State private var hovering = false
 
@@ -98,7 +99,7 @@ struct RowButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(tint.map(AnyShapeStyle.init) ?? AnyShapeStyle(.secondary))
         .background(RoundedRectangle(cornerRadius: 5, style: .continuous)
             .fill(Color.primary.opacity(hovering ? 0.1 : 0)))
         .onHover { hovering = $0 }

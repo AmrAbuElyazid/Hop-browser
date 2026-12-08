@@ -8,6 +8,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     private weak var browser: Browser?
     private weak var webView: WKWebView?
     private var observations: [NSKeyValueObservation] = []
+    private let audioWatch = AudioWatch()
     /// File names the main frame's responses suggest, by address: a PDF's
     /// name once it's shown. Kept, since a page brought back from history
     /// may come without asking again.
@@ -49,15 +50,27 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
                 MainActor.assumeIsolated { self?.tab?.canGoForward = view.canGoForward }
             },
             webView.observe(\.cameraCaptureState, options: [.new]) { [weak self] view, _ in
-                MainActor.assumeIsolated { self?.tab?.usingCamera = view.cameraCaptureState == .active }
+                MainActor.assumeIsolated {
+                    guard let self, let tab = self.tab else { return }
+                    tab.usingCamera = view.cameraCaptureState == .active
+                    MediaCoordinator.shared.settleKeepAwake(for: tab)
+                }
             },
             webView.observe(\.microphoneCaptureState, options: [.new]) { [weak self] view, _ in
-                MainActor.assumeIsolated { self?.tab?.usingMicrophone = view.microphoneCaptureState == .active }
+                MainActor.assumeIsolated {
+                    guard let self, let tab = self.tab else { return }
+                    tab.usingMicrophone = view.microphoneCaptureState == .active
+                    MediaCoordinator.shared.settleKeepAwake(for: tab)
+                }
             },
             webView.observe(\.fullscreenState, options: [.new]) { [weak self] view, _ in
                 MainActor.assumeIsolated { self?.fullscreenStateChanged(in: view) }
             },
         ]
+        audioWatch.watch(webView) { [weak self] playing in
+            guard let self, let tab = self.tab else { return }
+            MediaCoordinator.shared.audioChanged(playing, for: tab)
+        }
     }
 
     private func fullscreenStateChanged(in view: WKWebView) {
@@ -81,6 +94,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func detach() {
+        audioWatch.stop()
         observations.forEach { $0.invalidate() }
         observations = []
         webView?.navigationDelegate = nil
@@ -113,7 +127,16 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     // MARK: - Navigation
 
-    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 preferences: WKWebpagePreferences) async -> (WKNavigationActionPolicy, WKWebpagePreferences) {
+        if action.targetFrame?.isMainFrame == true, let browser {
+            AutoplayController.apply(browser.settings.autoplay, to: preferences)
+        }
+        let policy = await decidePolicy(for: action, in: webView)
+        return (policy, preferences)
+    }
+
+    private func decidePolicy(for action: WKNavigationAction, in webView: WKWebView) async -> WKNavigationActionPolicy {
         if action.shouldPerformDownload { return .download }
         guard let url = action.request.url else { return .allow }
         let scheme = url.scheme?.lowercased() ?? ""
@@ -245,6 +268,8 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         // source and its translation are gone. Restore any page brought back
         // from WebKit's back/forward cache (a no-op on fresh pages).
         guard let tab, let browser else { return }
+        MediaCoordinator.shared.pageNavigated(tab)
+        if tab.isMuted { PageMuter.set(true, on: webView) }
         browser.closePageViews(of: tab)
         tab.translation = nil
         Task { await PageTranslation.restore(webView) }

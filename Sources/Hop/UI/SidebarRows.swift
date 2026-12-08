@@ -26,6 +26,13 @@ struct TabRow: View {
                     .foregroundStyle(.red)
                     .help(tab.usingCamera ? "Using the camera" : "Using the microphone")
             }
+            if tab.isPlayingAudio || tab.isMuted {
+                RowButton(symbol: tab.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                          help: tab.isMuted ? "Unmute Tab" : "Mute Tab",
+                          tint: tab.isMuted ? nil : browser.currentSpace.tint.color) {
+                    browser.toggleMute(tab)
+                }
+            }
             if hovered, tab.hasLeftPinnedHome {
                 RowButton(symbol: "arrow.uturn.backward", help: "Back to the pinned page") { browser.returnHome(tab) }
             }
@@ -78,6 +85,9 @@ struct TabMenu: View {
             NSPasteboard.general.setString(url.absoluteString, forType: .string)
         }
         Button("Duplicate") { if let url = tab.url { browser.newTab(url) } }
+        if tab.isAwake || tab.isMuted {
+            Button(tab.isMuted ? "Unmute Tab" : "Mute Tab") { browser.toggleMute(tab) }
+        }
         if let split = browser.split(of: tab) {
             Button("Separate Tab") { browser.separatePane(tab) }
             Button("Separate Tabs") { browser.separateSplit(split.id) }
@@ -208,6 +218,11 @@ private struct SplitSegment: View {
                 .overlay(alignment: .topTrailing) {
                     if tab.usingCamera || tab.usingMicrophone {
                         Circle().fill(.red).frame(width: 5, height: 5).offset(x: 2, y: -2)
+                    } else if !showTitle, tab.isPlayingAudio || tab.isMuted {
+                        Image(systemName: tab.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                            .font(.system(size: 7, weight: .bold))
+                            .foregroundStyle(tab.isMuted ? AnyShapeStyle(.secondary) : AnyShapeStyle(browser.currentSpace.tint.color))
+                            .offset(x: 3, y: -3)
                     }
                 }
             if showTitle {
@@ -218,6 +233,17 @@ private struct SplitSegment: View {
                     .foregroundStyle(focused || tab.isAwake ? .primary : .secondary)
                     .layoutPriority(-1)
                 Spacer(minLength: 0)
+            }
+            if showTitle, tab.isPlayingAudio || tab.isMuted {
+                Button { browser.toggleMute(tab) } label: {
+                    Image(systemName: tab.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                        .font(.system(size: 9, weight: .bold))
+                        .frame(width: 16, height: 16)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(tab.isMuted ? AnyShapeStyle(.secondary) : AnyShapeStyle(browser.currentSpace.tint.color))
+                .help(tab.isMuted ? "Unmute Tab" : "Mute Tab")
             }
             if closable, showTitle {
                 Button { withAnimation(.snappy(duration: 0.22)) { browser.close(tab) } } label: {
@@ -271,6 +297,9 @@ struct SplitRowMenu: View {
         let canPinIntoFolder = !movable.isEmpty && movable.allSatisfy { $0.pinnedURL != nil || $0.url != nil }
 
         Button("Separate “\(title)”") { browser.separatePane(tab) }
+        if tab.isAwake || tab.isMuted {
+            Button(tab.isMuted ? "Unmute “\(title)”" : "Mute “\(title)”") { browser.toggleMute(tab) }
+        }
         MoveToSpaceMenu(title: "Move “\(title)” to Space", item: .tab(tab.id), excluding: space.id)
         if !allPinned {
             Button(tab.isPinned ? "Unload “\(title)”" : "Close “\(title)”") {

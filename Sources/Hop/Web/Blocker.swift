@@ -159,10 +159,11 @@ final class Blocker {
         return rules
     }
 
-    /// An ad that plays all the same on YouTube goes by muted and fast, and
-    /// the video's sound and speed come back the moment it's over. It never
-    /// seeks. Runs in Hop's own script world, which pages can't see, and
-    /// does nothing outside YouTube's hosts.
+    /// An ad that plays all the same on YouTube goes by muted, and the video's
+    /// sound comes back the moment it's over. Never speeds up to 16× or seeks:
+    /// YouTube times pre-rolls (<40% duration) to trigger its ad-blocker wall.
+    /// Runs in Hop's own script world, which pages can't see, and does nothing
+    /// outside YouTube's hosts.
     static let youTubeSkipper = WKUserScript(source: """
         (function () {
           'use strict';
@@ -179,14 +180,12 @@ final class Blocker {
             try {
               if (ad) {
                 if (!was) {
-                  was = { muted: video.muted, rate: video.playbackRate };
+                  was = { muted: video.muted };
                   held.set(video, was);
                   video.muted = true;
                 }
-                if (video.playbackRate !== 16) video.playbackRate = 16;
               } else if (was) {
                 held.delete(video);
-                video.playbackRate = was.rate;
                 video.muted = was.muted;
               }
             } catch (e) {}

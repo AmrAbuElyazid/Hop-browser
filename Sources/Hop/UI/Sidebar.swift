@@ -9,6 +9,12 @@ struct Sidebar: View {
             AddressPill()
             FavoritesGrid()
             SidebarList()
+            if browser.settings.showsMiniPlayer {
+                let playing = browser.backgroundAudioTabs
+                if !playing.isEmpty {
+                    SidebarAudioBar(tabs: playing)
+                }
+            }
             SidebarBottomBar()
         }
         .padding(.horizontal, 8)
@@ -668,6 +674,55 @@ struct NewTabRow: View {
         .onTapGesture { browser.showCommandBar(.newTab) }
         .onHover { hovering = $0 }
         .testLabel("newtab")
+    }
+}
+
+/// Compact glass audio player for background tabs making sound (or paused from here).
+struct SidebarAudioBar: View {
+    @Environment(Browser.self) private var browser
+    let tabs: [BrowserTab]
+
+    var body: some View {
+        VStack(spacing: 4) {
+            ForEach(tabs.prefix(2)) { tab in
+                HStack(spacing: 6) {
+                    Button { browser.select(tab) } label: {
+                        HStack(spacing: 7) {
+                            Favicon(tab: tab)
+                            Text(tab.displayTitle)
+                                .font(.system(size: 12, weight: .medium))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .foregroundStyle(.primary)
+                            Spacer(minLength: 0)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Go to “\(tab.displayTitle)”")
+
+                    RowButton(symbol: tab.isPlayingAudio ? "pause.fill" : "play.fill",
+                              help: tab.isPlayingAudio ? "Pause" : "Resume") {
+                        browser.toggleMiniPlayerPlayPause(tab)
+                    }
+                    RowButton(symbol: tab.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                              help: tab.isMuted ? "Unmute Tab" : "Mute Tab",
+                              tint: tab.isMuted ? nil : browser.currentSpace.tint.color) {
+                        browser.toggleMute(tab)
+                    }
+                    if tab.miniPlayerPaused, !tab.isPlayingAudio {
+                        RowButton(symbol: "xmark", help: "Dismiss") {
+                            browser.dismissMiniPlayer(tab)
+                        }
+                    }
+                }
+                .padding(.horizontal, 8)
+                .frame(height: 32)
+                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 10))
+                .contextMenu { TabMenu(tab: tab) }
+            }
+        }
+        .testLabel("audio-bar")
     }
 }
 

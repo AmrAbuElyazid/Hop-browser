@@ -22,7 +22,13 @@ final class Library {
         didSet {
             if settings.blockAds != oldValue.blockAds { browsers.forEach { $0.retuneBlocker() } }
             if settings.pdfViewer != oldValue.pdfViewer { browsers.forEach { $0.retunePDFViewers() } }
-            if !isPrivate { applyAppWide() }
+            if settings.keepsMediaKeys != oldValue.keepsMediaKeys {
+                MediaKeysKeeper.shared.keepsInBackground = { [weak self] in self?.settings.keepsMediaKeys ?? false }
+                MediaKeysKeeper.shared.settingChanged()
+            }
+            if !isPrivate, settings.shortcuts != oldValue.shortcuts || settings.holdToQuit != oldValue.holdToQuit {
+                applyAppWide()
+            }
             scheduleSave()
         }
     }
@@ -219,6 +225,7 @@ final class Library {
     private func applyAppWide() {
         Shortcuts.shared.load(settings.shortcuts)
         QuitGuard.isOn = settings.holdToQuit
+        MediaKeysKeeper.shared.keepsInBackground = { [weak self] in self?.settings.keepsMediaKeys ?? false }
     }
 
     private func willTerminate() {

@@ -181,6 +181,9 @@ struct BrowsingSettings: View {
                     Text("Open PDFs in Hop’s viewer")
                     Text("Page numbers, thumbnails, contents and fit to width. Off, PDFs open in Safari’s viewer.")
                 }
+                Picker("Auto-Play", selection: $browser.settings.autoplay) {
+                    ForEach(AutoplayPolicy.allCases) { Text($0.label).tag($0) }
+                }
             }
         }
         .formStyle(.grouped)
@@ -213,6 +216,16 @@ struct TabsSettings: View {
                 Toggle(isOn: $browser.settings.peekFromPins) {
                     Text("Open pinned tabs’ links to other sites in Peek")
                     Text("The pinned tab stays on its page. ⇧-click any link to peek at it.")
+                }
+            }
+            Section("Media") {
+                Toggle(isOn: $browser.settings.showsMiniPlayer) {
+                    Text("Show audio player for background tabs")
+                    Text("A compact control bar at the bottom of the sidebar while a tab plays sound off-screen.")
+                }
+                Toggle(isOn: $browser.settings.keepsMediaKeys) {
+                    Text("Keep AirPods and media keys on a paused tab")
+                    Text("Off, Hop hands media keys back to other apps once Hop moves to the background.")
                 }
             }
         }
