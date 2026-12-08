@@ -33,7 +33,9 @@ struct MainView: View {
         .overlay {
             // A Little Hop window in front shows its own.
             if let mode = browser.commandBar, browser.activeLittleID == nil {
-                CommandBar(mode: mode, initialText: mode == .editCurrent ? browser.pageTab?.url?.absoluteString ?? "" : "")
+                CommandBar(mode: mode, initialText: mode == .editCurrent ? browser.pageTab?.url?.absoluteString ?? "" : "",
+                           // The page's margins, as ContentPane lays it out.
+                           page: (browser.sidebarVisible ? browser.settings.sidebarWidth : 8, 8))
                     .id(mode)
             }
         }

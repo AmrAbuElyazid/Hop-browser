@@ -136,3 +136,31 @@ type "mailto:alice"
 wait 1.5
 expect commandItems "mailto:alice"
 key escape
+
+# A space with nothing open shows a field. The first key typed opens the
+# command bar and lands in it, with the keys after it.
+call suggestions off
+call newspace Empty
+expect selected none
+expect commandBar none
+type "wik"
+expect commandBar newTab
+expect responder field:commandbar
+expect fieldText wikipedia.org
+key escape
+expect commandBar none
+typefast "news"
+expect fieldText news.ycombinator.com
+key escape
+# Arrows, spaces and shortcuts aren't typing.
+key down
+key space
+expect commandBar none
+key cmd+r
+expect commandBar none
+# Clicking the field opens it too.
+click open-something
+expect commandBar newTab
+expect responder field:commandbar
+key escape
+expect commandBar none

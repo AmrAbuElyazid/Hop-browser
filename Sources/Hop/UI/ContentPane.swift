@@ -204,23 +204,66 @@ final class WebHost: NSView {
     }
 }
 
+/// What a space with no tab open shows: a field to type in. It only looks
+/// like one: a click, or the first key typed, opens the command bar right
+/// where it is, and the key lands there.
 struct EmptyTabView: View {
     @Environment(Browser.self) private var browser
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        VStack(spacing: 14) {
-            Text("Hop")
-                .font(.system(size: 44, weight: .semibold, design: .rounded))
-                .foregroundStyle(.quaternary)
+        GeometryReader { geometry in
             Button { browser.showCommandBar(.newTab) } label: {
-                Label("Open something", systemImage: "magnifyingglass")
-                    .padding(.horizontal, 6)
+                Text("Search or enter address")
+                    .font(.system(size: 17))
+                    .foregroundStyle(.tertiary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 21)
+                    .frame(height: 54)
+                    .background(Self.shape.fill(Color(nsColor: .textBackgroundColor)))
+                    .overlay(Self.shape.strokeBorder(.primary.opacity(0.12)))
+                    .contentShape(Self.shape)
             }
-            .buttonStyle(.glass)
+            .buttonStyle(.plain)
+            .pointerStyle(.horizontalText)
+            // A faint glow around it, as if lit from the page.
+            .shadow(color: colorScheme == .dark ? .white.opacity(0.05) : .black.opacity(0.07), radius: 36)
+            .accessibilityLabel("Search or enter address")
             .testLabel("open-something")
-            Text(Shortcuts.shared.glyphs(for: .newTab)).font(.caption).foregroundStyle(.tertiary)
+            // Where the command bar's field opens (the page is in the
+            // window's middle, so the same reckoning puts it in the same place).
+            .frame(width: CommandBar.width(over: geometry.size.width))
+            .position(x: geometry.size.width / 2, y: CommandBar.fieldMiddle(in: geometry.size.height))
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // The command bar takes its place while it's open.
+        .opacity(browser.commandBar == nil || browser.activeLittleID != nil ? 1 : 0)
+        .background(WindowEventWatch(kinds: [.keyDown]) { event, window in
+            guard browser.commandBar == nil, browser.switcher == nil, Self.isTyping(event, in: window) else { return false }
+            browser.showCommandBar(.newTab)
+            // Round again: the command bar holds keys until its field is up
+            // (see KeyBuffer), then hands them over in order.
+            NSApp.postEvent(event, atStart: true)
+            return true
+        })
+    }
+
+    private static let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+
+    /// A character typed with nothing else taking it: no shortcut, no
+    /// arrow or Escape, and no rename, Find or page holding the keyboard.
+    static func isTyping(_ event: NSEvent, in window: NSWindow) -> Bool {
+        guard window.isKeyWindow, window.attachedSheet == nil,
+              event.modifierFlags.isDisjoint(with: [.command, .control, .function]),
+              let scalar = event.characters?.unicodeScalars.first,
+              !CharacterSet.controlCharacters.contains(scalar),
+              !CharacterSet.whitespacesAndNewlines.contains(scalar),
+              !(0xF700...0xF8FF).contains(scalar.value) else { return false }
+        var responder = window.firstResponder as? NSView
+        while let view = responder {
+            if view is NSText || view is NSTextField || view is WKWebView { return false }
+            responder = view.superview
+        }
+        return true
     }
 }
 

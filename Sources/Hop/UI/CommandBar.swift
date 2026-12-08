@@ -243,13 +243,31 @@ struct CommandBar: View {
     /// The current address, for ⌘L.
     let initialText: String
     @State private var model: CommandBarModel
+    /// The page's distance from the window's sides (the sidebar's on the
+    /// left): the bar sits over the page, where a new tab's field is.
+    let page: (leading: CGFloat, trailing: CGFloat)
     /// True while ⌥ is held in `.newTab` mode (⌥↩ opens in Split View).
     @State private var optionHeld = false
 
-    init(mode: CommandBarMode, initialText: String) {
+    init(mode: CommandBarMode, initialText: String, page: (leading: CGFloat, trailing: CGFloat) = (0, 0)) {
         self.mode = mode
         self.initialText = initialText
+        self.page = page
         _model = State(initialValue: CommandBarModel(typed: initialText))
+    }
+
+    /// Where the field's middle goes in a window `height` tall: the bar is in
+    /// the middle as it looks with six rows (⌘T's recent tabs), and the field
+    /// stays put while the list below it grows and shrinks with what's typed.
+    /// A new tab's field (EmptyTabView) sits here too, so it opens in place.
+    static func fieldMiddle(in height: CGFloat) -> CGFloat {
+        max(24 + 27, height / 2 - (1 + 6 * 36 + 12) / 2)
+    }
+
+    /// The bar's width over a page `width` wide: as wide as fits, up to 640
+    /// (a Little Hop window can be narrow).
+    static func width(over width: CGFloat) -> CGFloat {
+        min(640, max(280, width - 40))
     }
 
     private var opensInSplit: Bool { mode.isSplit || (mode == .newTab && optionHeld && browser.selectedTab != nil) }
@@ -272,11 +290,15 @@ struct CommandBar: View {
     var body: some View {
         let items = CommandSearch.items(for: model, in: browser, mode: mode)
         GeometryReader { geometry in
+            // Reckoned on the whole window, title bar too, as the page is;
+            // this view starts below the title bar.
+            let titleBar = geometry.safeAreaInsets.top
+            let top = Self.fieldMiddle(in: geometry.size.height + titleBar) - titleBar - 27
             panel(items: items,
+                  top: top,
                   // What's left of the window below the field, so the list scrolls instead of running off it.
-                  room: max(120, geometry.size.height - 110 - 54 - 40),
-                  // As wide as fits, up to 640 (a Little Hop window can be narrow).
-                  width: min(640, max(280, geometry.size.width - 40)))
+                  room: max(120, geometry.size.height - top - 54 - 24),
+                  width: Self.width(over: geometry.size.width - page.leading - page.trailing))
         }
         .background(WindowEventWatch(kinds: [.flagsChanged]) { event, _ in
             optionHeld = event.modifierFlags.contains(.option)
@@ -291,7 +313,7 @@ struct CommandBar: View {
         .onDisappear { model.cancel() }
     }
 
-    private func panel(items: [CommandItem], room: CGFloat, width: CGFloat) -> some View {
+    private func panel(items: [CommandItem], top: CGFloat, room: CGFloat, width: CGFloat) -> some View {
         let symbol: String = switch mode {
         case .editCurrent: "globe"
         case .split: "rectangle.split.2x1"
@@ -350,7 +372,8 @@ struct CommandBar: View {
             .frame(width: width)
             .glassEffect(.regular, in: .rect(cornerRadius: 18))
             .shadow(color: .black.opacity(0.18), radius: 30, y: 12)
-            .padding(.top, 110)
+            .padding(.top, top)
+            .offset(x: (page.leading - page.trailing) / 2)
         }
     }
 
