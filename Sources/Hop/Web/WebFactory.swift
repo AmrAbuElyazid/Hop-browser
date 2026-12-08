@@ -37,7 +37,7 @@ enum WebFactory {
 
     /// Scripts every page gets, in Hop's own world. The blocker adds its own
     /// on top, and puts these back when it changes a page's set.
-    static let standardScripts: [WKUserScript] = [Forms.script, Drafts.script] + FloatingVideo.scripts + Passkeys.scripts
+    static let standardScripts: [WKUserScript] = [Forms.script, Drafts.script, VideoKeys.script] + FloatingVideo.scripts + Passkeys.scripts
 
     /// What every page's view gets, popups included (WebKit configures those itself).
     @discardableResult

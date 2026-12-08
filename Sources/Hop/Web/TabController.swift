@@ -64,6 +64,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         let state = view.fullscreenState
         let active = state != .notInFullscreen
         if tab?.isFullscreen != active { tab?.isFullscreen = active }
+        if state == .inFullscreen { FullScreenTitle.follow(view) }
         if state == .notInFullscreen {
             view.superview?.needsLayout = true
             // WebKit can return a page from fullscreen leaving the window
@@ -94,6 +95,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         let title = title.isEmpty ? tab?.pdfName ?? "" : title
         guard let tab, tab.title != title else { return }
         tab.title = title
+        if let webView, webView.fullscreenState == .inFullscreen { FullScreenTitle.follow(webView) }
         browser?.titleChanged(tab)
     }
 

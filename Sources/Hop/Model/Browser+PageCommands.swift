@@ -261,14 +261,28 @@ extension Browser {
         }
     }
 
-    /// Reader or Source closed: the keys go back to the page, unless
-    /// something else (the command bar, the find bar) has taken them.
+    /// Reader, Source, CommandBar, FindBar, Peek, Switcher or rename closed:
+    /// the keys go back to the page, unless another text field or sheet has
+    /// taken them.
     func focusPage() {
-        // Once the card's view has left the window.
-        DispatchQueue.main.async { [weak self] in
-            guard let page = self?.pageTab?.webView, let window = page.window,
-                  window.firstResponder === window || (window.firstResponder as? NSView)?.window == nil else { return }
+        func attempt() {
+            guard commandBar == nil, !findVisible, renamingFolderID == nil,
+                  let page = pageTab?.webView, page.fullscreenState == .notInFullscreen,
+                  !FloatWindow.shared.holds(page), let window = page.window,
+                  window.attachedSheet == nil else { return }
+            if let responder = window.firstResponder as? NSView,
+               responder === page || responder.isDescendant(of: page) { return }
+            if let editor = window.firstResponder as? NSTextView, editor.window != nil { return }
             window.makeFirstResponder(page.keyTarget)
+        }
+        // Once the overlay's view has left the window (with one retry after SwiftUI settles).
+        DispatchQueue.main.async { [weak self] in
+            guard self != nil else { return }
+            attempt()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+                guard self != nil else { return }
+                attempt()
+            }
         }
     }
 

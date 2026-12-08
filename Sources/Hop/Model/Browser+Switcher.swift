@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import WebKit
 
 /// ⌃Tab, as in Arc: back to the tab you were on last. Holding ⌃ and
 /// pressing Tab again walks further back through the space's tabs in the
@@ -49,7 +50,10 @@ extension Browser {
         if let tab = tabs[chosen.tabs[chosen.index]], tab !== selectedTab { select(tab) }
     }
 
-    func switcherCancel() { switcher = nil }
+    func switcherCancel() {
+        switcher = nil
+        focusPage()
+    }
 }
 
 /// The ⌃Tab list: the tabs in the order you used them, and where you are in it.
@@ -72,12 +76,20 @@ enum SwitcherKeys {
                     if let open, !event.modifierFlags.contains(.control) { open.switcherCommit() }
                     return false
                 }
-                // The browser of the window taking the keys (main or private).
+                // The browser of the window taking the keys (main, private, or
+                // WebKit's HTML5 fullscreen window for one of its pages).
                 // In Little Hop's, Settings or a sheet, ⌃Tab is theirs.
                 let window = event.window ?? NSApp.keyWindow
-                guard let browser = open ?? browsers.first(where: { window != nil && $0.window === window }) else { return false }
+                let owner = open.map { (browser: $0, fullscreenPage: nil as WKWebView?) }
+                    ?? FullScreenControl.owning(window: window)
+                guard let owner else { return false }
+                let browser = owner.browser
                 let flags = event.modifierFlags.intersection([.command, .control, .option])
                 if event.keyCode == 48, flags == .control {   // Tab
+                    if let page = owner.fullscreenPage {
+                        FullScreenControl.exitFullscreen(in: page)
+                        browser.window?.makeKeyAndOrderFront(nil)
+                    }
                     browser.switcherStep(backwards: event.modifierFlags.contains(.shift))
                     return true
                 }

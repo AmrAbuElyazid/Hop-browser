@@ -226,12 +226,16 @@ struct PointerWatch: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> NSView {
-        let view = NSView()
+        let view = PassThroughView()
         context.coordinator.view = view
         context.coordinator.moved = moved
         context.coordinator.left = left
         context.coordinator.start()
         return view
+    }
+
+    private final class PassThroughView: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 
     func updateNSView(_ view: NSView, context: Context) {
@@ -256,7 +260,10 @@ struct PointerWatch: NSViewRepresentable {
         private weak var areaOwner: NSView?
 
         func start() {
-            monitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] event in
+            // Only hover moves (not `.leftMouseDragged`): dragging a video
+            // scrubber or selecting text toward the left edge must not pop out
+            // the hidden sidebar over the page.
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved]) { [weak self] event in
                 guard let self, let window = self.view?.window, event.window === window else { return event }
                 self.moved(event.locationInWindow.x)
                 return event
@@ -395,8 +402,9 @@ struct WindowButtons: NSViewRepresentable {
         let visible = visible
         DispatchQueue.main.async {
             guard let window = view.window else { return }
+            let keep = visible || window.styleMask.contains(.fullScreen)
             for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-                window.standardWindowButton(kind)?.isHidden = !visible
+                window.standardWindowButton(kind)?.isHidden = !keep
             }
         }
     }

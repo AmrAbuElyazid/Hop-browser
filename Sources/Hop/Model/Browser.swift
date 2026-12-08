@@ -81,9 +81,16 @@ final class Browser {
     var downloads: DownloadManager { library.downloads }
 
     // On screen right now; never saved.
-    var commandBar: CommandBarMode?
+    var commandBar: CommandBarMode? {
+        didSet { if commandBar == nil, oldValue != nil { focusPage() } }
+    }
     var findVisible = false {
-        didSet { if !findVisible { allPages.forEach { $0.pdfViewer?.clearFind() } } }
+        didSet {
+            if !findVisible {
+                allPages.forEach { $0.pdfViewer?.clearFind() }
+                if oldValue { focusPage() }
+            }
+        }
     }
     var findQuery = ""
     var findMissed = false
@@ -94,7 +101,9 @@ final class Browser {
     /// when it peeks until it's kept open, so a peek slides away as the card
     /// it was, and a kept-open sidebar slides away as it was.
     var sidebarFloating = false
-    var renamingFolderID: UUID?
+    var renamingFolderID: UUID? {
+        didSet { if renamingFolderID == nil, oldValue != nil { focusPage() } }
+    }
     var editingSpaceID: UUID?
     var creatingSpace = false
     /// The import sheet is open.
@@ -405,6 +414,7 @@ final class Browser {
         QuitGuard.install()
         // ⌃Tab goes to the browser of the window in front.
         SwitcherKeys.install()
+        FullScreenReturn.start()
         if let tab = selectedTab {
             wake(tab)
             if let split = split(of: tab) { split.tabIDs.compactMap { tabs[$0] }.forEach(wake) }
@@ -517,6 +527,9 @@ final class Browser {
     // MARK: - Opening and selecting
 
     func select(_ tab: BrowserTab) {
+        if tab === selectedTab, tab.spaceID == currentSpaceID, peek == nil, FullScreenReturn.front(tab) {
+            return
+        }
         if peek !== tab { closePeek() }
         passwordOffer = nil
         let previous = selectedTab
@@ -588,7 +601,12 @@ final class Browser {
         default: mode
         }
         guard commandBar != mode else { return }
-        KeyBuffer.hold(for: "commandbar")
+        // Only hold keys when our window (or a Little Hop window) is key;
+        // holding globally while WKFullScreenWindow is key swallows all video keys.
+        let key = NSApp.keyWindow
+        if key == nil || key === window || activeLittleID != nil {
+            KeyBuffer.hold(for: "commandbar")
+        }
         commandBar = mode
     }
 

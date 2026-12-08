@@ -168,6 +168,15 @@ final class WebHost: NSView {
         guard wanted != nil else { return super.keyDown(with: event) }
     }
 
+    /// Unused Escape returned from a page in macOS window fullscreen (⌃⌘F)
+    /// stops here instead of bubbling to AppKit and kicking the window out of
+    /// fullscreen, matching Safari. HTML5 fullscreen videos live in WebKit's
+    /// own fullscreen window and still exit on Escape as expected.
+    override func cancelOperation(_ sender: Any?) {
+        if wanted != nil, window?.styleMask.contains(.fullScreen) == true { return }
+        super.cancelOperation(sender)
+    }
+
     /// Gives a page to the host that wants it, if one does: a window's
     /// host before one out of a window.
     static func handOver(_ page: WKWebView, from leaving: NSView? = nil) {

@@ -16,10 +16,111 @@ enum ReservedShortcuts {
         guard monitor == nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             let handled = MainActor.assumeIsolated {
-                isReserved(event) && pageHasKeyboard(event.window)
-                    && NSApp.mainMenu?.performKeyEquivalent(with: event) == true
+                handle(event)
             }
             return handled ? nil : event
+        }
+    }
+
+    private static func handle(_ event: NSEvent) -> Bool {
+        guard isReserved(event), pageHasKeyboard(event.window) else { return false }
+        // Inside WebKit's HTML5 fullscreen window, route directly to the owning
+        // Browser and exit fullscreen cleanly before switching/opening/closing tabs.
+        if let owner = FullScreenControl.owning(window: event.window),
+           let fullscreenPage = owner.fullscreenPage {
+            return performInFullscreen(event, browser: owner.browser, page: fullscreenPage)
+        }
+        return NSApp.mainMenu?.performKeyEquivalent(with: event) == true
+    }
+
+    private static func performInFullscreen(_ event: NSEvent, browser: Browser, page: WKWebView) -> Bool {
+        guard let shortcut = Shortcut(event: event) else { return false }
+        if let action = Shortcuts.shared.map.action(for: shortcut), action.isReserved {
+            switch action {
+            case .back:
+                page.goBack()
+                return true
+            case .forward:
+                page.goForward()
+                return true
+            case .newTab:
+                FullScreenControl.exitFullscreen(in: page)
+                browser.window?.makeKeyAndOrderFront(nil)
+                browser.showCommandBar(.newTab)
+                return true
+            case .openLocation:
+                FullScreenControl.exitFullscreen(in: page)
+                browser.window?.makeKeyAndOrderFront(nil)
+                browser.showCommandBar(.editCurrent)
+                return true
+            case .closeTab:
+                FullScreenControl.exitFullscreen(in: page)
+                browser.closeSelected()
+                return true
+            case .reopenClosedTab:
+                FullScreenControl.exitFullscreen(in: page)
+                browser.window?.makeKeyAndOrderFront(nil)
+                browser.reopenClosed()
+                return true
+            case .nextTab:
+                FullScreenControl.exitFullscreen(in: page)
+                browser.window?.makeKeyAndOrderFront(nil)
+                browser.selectAdjacent(1)
+                return true
+            case .previousTab:
+                FullScreenControl.exitFullscreen(in: page)
+                browser.window?.makeKeyAndOrderFront(nil)
+                browser.selectAdjacent(-1)
+                return true
+            case .toggleSidebar:
+                FullScreenControl.exitFullscreen(in: page)
+                browser.window?.makeKeyAndOrderFront(nil)
+                browser.toggleSidebar()
+                return true
+            case .openSplit:
+                FullScreenControl.exitFullscreen(in: page)
+                browser.window?.makeKeyAndOrderFront(nil)
+                browser.showCommandBar(.split())
+                return true
+            case .separateSplit:
+                FullScreenControl.exitFullscreen(in: page)
+                browser.separateFocusedPane()
+                return true
+            case .swapPanes:
+                FullScreenControl.exitFullscreen(in: page)
+                browser.swapPanes()
+                return true
+            case .focusPreviousPane:
+                FullScreenControl.exitFullscreen(in: page)
+                browser.focusAdjacentPane(-1)
+                return true
+            case .focusNextPane:
+                FullScreenControl.exitFullscreen(in: page)
+                browser.focusAdjacentPane(1)
+                return true
+            default:
+                return false
+            }
+        }
+        guard shortcut.key.isWholeNumber, shortcut.key != "0", let n = Int(String(shortcut.key)) else { return false }
+        switch shortcut.modifiers {
+        case [.command]:
+            FullScreenControl.exitFullscreen(in: page)
+            browser.window?.makeKeyAndOrderFront(nil)
+            browser.selectTab(number: n)
+            return true
+        case [.control]:
+            FullScreenControl.exitFullscreen(in: page)
+            browser.window?.makeKeyAndOrderFront(nil)
+            browser.switchToSpace(number: n)
+            return true
+        case [.control, .shift] where n <= SplitRecord.maxPanes:
+            FullScreenControl.exitFullscreen(in: page)
+            browser.window?.makeKeyAndOrderFront(nil)
+            browser.focusPane(number: n)
+            return true
+        default:
+            return false
         }
     }
 
