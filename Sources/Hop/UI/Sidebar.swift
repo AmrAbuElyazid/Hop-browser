@@ -348,9 +348,9 @@ struct SidebarList: View {
                             .transition(.opacity)
                     }
                 }
+                .animation(Motion.glide, value: elementIDs)
                 .animation(Motion.snap, value: selectedTabID)
                 .animation(Motion.snap, value: visibleSplitID)
-                .animation(Motion.glide, value: elementIDs)
             }
             .padding(.bottom, 16)
             .frame(maxWidth: .infinity, alignment: .topLeading)

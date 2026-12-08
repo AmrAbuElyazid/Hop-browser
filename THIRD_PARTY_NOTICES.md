@@ -18,7 +18,8 @@ https://github.com/driceroland/Search — used in `Sources/Hop/Web/Inspector.swi
 `Sources/Hop/Web/Stuck.swift` (from `Stuck.swift` and `WebProcess.swift`),
 and adapted in part in `Sources/Hop/Web/PageView.swift` (VisionKit fullscreen overlay guard, from `Tab.swift`),
 `Sources/Hop/UI/ContentPane.swift` (beep swallow & keep-alive host, from `Stage.swift`),
-and `Sources/Hop/UI/Theme.swift` (`GlassPanes` 4-pane blur cutout, from `Glass.swift`).
+`Sources/Hop/UI/Theme.swift` (`GlassPanes` 4-pane blur cutout, from `Glass.swift`),
+and `Sources/Hop/UI/Surface.swift` (`Grain` tile and `IconContrast` thresholds, from `Design.swift`).
 
 ```
 MIT License
