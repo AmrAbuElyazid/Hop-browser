@@ -49,6 +49,21 @@ enum SidebarPlacement: Equatable {
     }
 }
 
+/// The vertical slot of the selected sidebar row, used to glide one
+/// `SelectionPill` behind the rows without per-row geometry readers.
+struct SelectionSlot: Equatable {
+    let top: CGFloat
+    let height: CGFloat
+}
+
+/// Shared vertical offset arithmetic for gliding highlight pills in uniform-row
+/// lists (⌃Tab switcher and Command Bar).
+enum HighlightMath {
+    static func offset(index: Int, start: Int = 0, row: CGFloat, spacing: CGFloat, inset: CGFloat = 0) -> CGFloat {
+        inset + CGFloat(index - start) * (row + spacing)
+    }
+}
+
 /// One thing in the sidebar's list. Each has a fixed height, so a drag can
 /// work out what's under the pointer from the model alone, without
 /// measuring views that are moving out of its way.
@@ -168,6 +183,26 @@ struct SidebarLayout {
         var out = rows.map(SidebarElement.row)
         if let gap { out.insert(.gap(depth: gap.depth), at: min(max(gap.index, 0), out.count)) }
         return out
+    }
+
+    /// The selected row's slot in `elements`, or `nil` if the selected tab is
+    /// hidden (e.g. inside a collapsed folder, lifted by a drag, or a favorite).
+    static func selectionSlot(in elements: [SidebarElement], selectedTabID: UUID?, visibleSplitID: UUID?) -> SelectionSlot? {
+        var top: CGFloat = 0
+        for element in elements {
+            if case .row(let row) = element, !row.isFolder {
+                let matched = if let splitID = row.splitID {
+                    splitID == visibleSplitID
+                } else {
+                    row.id == selectedTabID
+                }
+                if matched {
+                    return SelectionSlot(top: top, height: element.height - 1)
+                }
+            }
+            top += element.height
+        }
+        return nil
     }
 
     /// The row at `y`, with its top, in the list as shown without a drag.

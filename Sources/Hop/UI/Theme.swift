@@ -244,3 +244,26 @@ struct RowBackground: View {
                 .strokeBorder(Color.accentColor.opacity(targeted ? 0.85 : 0), lineWidth: 1.5))
     }
 }
+
+/// The single gliding selection highlight behind the active sidebar row.
+struct SelectionPill: View {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        let dark = scheme == .dark
+        RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .fill(Color.white.opacity(dark ? 0.15 : 0.62))
+            .shadow(color: .black.opacity(dark ? 0 : 0.07), radius: 2, y: 1)
+            .overlay {
+                if contrast == .increased {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.35), lineWidth: 1)
+                } else if dark {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.07), lineWidth: 0.5)
+                }
+            }
+            .allowsHitTesting(false)
+    }
+}

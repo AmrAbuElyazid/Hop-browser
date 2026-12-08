@@ -4,6 +4,7 @@ import SwiftUI
 struct TabSwitcherView: View {
     @Environment(Browser.self) private var browser
     let switcher: Switcher
+    @State private var appeared = false
 
     var body: some View {
         let tabs = switcher.tabs.compactMap { browser.tabs[$0] }
@@ -11,7 +12,7 @@ struct TabSwitcherView: View {
         let start = max(0, min(switcher.index - 4, tabs.count - 10))
         let shown = Array(tabs.enumerated()).dropFirst(start).prefix(10)
         VStack(alignment: .leading, spacing: 2) {
-            ForEach(Array(shown), id: \.element.id) { index, tab in
+            ForEach(Array(shown), id: \.element.id) { _, tab in
                 let members: [BrowserTab] = {
                     if let split = browser.split(of: tab) {
                         let resolved = split.tabIDs.compactMap { browser.tabs[$0] }
@@ -41,15 +42,28 @@ struct TabSwitcherView: View {
                 }
                 .padding(.horizontal, 10)
                 .frame(height: 32)
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.accentColor.opacity(index == switcher.index ? 0.25 : 0)))
+            }
+        }
+        .background(alignment: .topLeading) {
+            if tabs.indices.contains(switcher.index) {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color.accentColor.opacity(0.25))
+                    .frame(height: 32)
+                    .offset(y: HighlightMath.offset(index: switcher.index, start: start, row: 32, spacing: 2))
+                    .allowsHitTesting(false)
+                    .animation(Motion.snap, value: switcher.index - start)
             }
         }
         .padding(8)
         .frame(width: 420)
         .glassEffect(.regular, in: .rect(cornerRadius: 16))
         .shadow(color: .black.opacity(0.18), radius: 24, y: 10)
+        .scaleEffect(appeared || Motion.reduced ? 1 : 0.96)
+        .opacity(appeared ? 1 : 0)
         .allowsHitTesting(false)
         .accessibilityLabel("Recent tabs")
+        .onAppear {
+            withAnimation(Motion.settle ?? Motion.fade) { appeared = true }
+        }
     }
 }

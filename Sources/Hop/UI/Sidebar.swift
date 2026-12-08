@@ -7,8 +7,14 @@ struct Sidebar: View {
         VStack(spacing: 8) {
             SidebarTopBar()
             AddressPill()
-            FavoritesGrid()
-            SidebarList()
+            VStack(spacing: 8) {
+                FavoritesGrid()
+                SidebarList()
+            }
+            .transaction(value: browser.currentSpaceID) {
+                $0.disablesAnimations = true
+                $0.animation = nil
+            }
             if browser.settings.showsMiniPlayer {
                 let playing = browser.backgroundAudioTabs
                 if !playing.isEmpty {
@@ -237,6 +243,8 @@ struct SidebarList: View {
     var body: some View {
         let layout = layout(hiding: drag?.id)
         let elements = layout.elements(gap: drag?.placement?.gap, highlightEmpty: drag?.placement == .emptyPinned)
+        let slot = SidebarLayout.selectionSlot(in: elements, selectedTabID: browser.currentSpace.selectedTabID,
+                                               visibleSplitID: browser.visibleSplit?.id)
         ScrollView(.vertical) {
             VStack(spacing: 0) {
                 ForEach(elements) { element in
@@ -244,6 +252,15 @@ struct SidebarList: View {
                         .frame(height: element.height, alignment: .top)
                 }
             }
+            .background(alignment: .topLeading) {
+                if let slot {
+                    SelectionPill()
+                        .frame(height: slot.height)
+                        .offset(y: slot.top)
+                        .transition(.opacity)
+                }
+            }
+            .animation(Motion.snap, value: slot)
             .padding(.bottom, 16)
             .frame(maxWidth: .infinity, alignment: .topLeading)
             .coordinateSpace(.named(SidebarLayout.coordinateSpace))
@@ -324,7 +341,12 @@ struct SidebarList: View {
                 }
             }
             .padding(.bottom, 1)
-            .transition(.opacity)
+            .transition(.asymmetric(
+                insertion: Motion.reduced
+                    ? .opacity
+                    : .scale(scale: 0.94, anchor: .leading).combined(with: .opacity),
+                removal: .opacity
+            ))
         case .gap(let depth):
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(Color.primary.opacity(0.06))

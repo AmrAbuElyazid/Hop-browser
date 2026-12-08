@@ -46,7 +46,7 @@ struct TabRow: View {
         .padding(.leading, 8 + CGFloat(depth) * SidebarLayout.indent)
         .padding(.trailing, 4)
         .frame(height: rowHeight)
-        .background(RowBackground(selected: selected, hovering: hovered))
+        .background(RowBackground(selected: lifted && selected, hovering: hovered && !selected))
         .pressGive(Motion.Give.row, enabled: !dragging && !lifted)
         .contentShape(Rectangle())
         .onTapGesture { browser.select(tab) }
@@ -163,7 +163,7 @@ struct SplitRow: View {
         .padding(.leading, Self.leadingPadding + CGFloat(depth) * SidebarLayout.indent)
         .padding(.trailing, Self.trailingPadding)
         .frame(height: rowHeight)
-        .background(RowBackground(selected: onScreen, hovering: hovered))
+        .background(RowBackground(selected: lifted && onScreen, hovering: hovered && !onScreen))
         .pressGive(Motion.Give.row, enabled: !dragging && !lifted)
         .contentShape(Rectangle())
         .onHover { inside in

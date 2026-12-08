@@ -221,5 +221,54 @@ extension AllTests {
             #expect(Browser.site(of: "news.bbc.co.uk") == "bbc.co.uk")
             #expect(Browser.site(of: "github.com") == "github.com")
         }
+
+        // MARK: Selection pill & highlight math
+
+        @Test func selectionSlotTracksRowsSplitsCollapsedFoldersAndDragGaps() {
+            let elements = layout().elements()
+            // Top-level tab `a` is pinned row 0.
+            let slotA = SidebarLayout.selectionSlot(in: elements, selectedTabID: a, visibleSplitID: nil)
+            #expect(slotA == SelectionSlot(top: top(0), height: SidebarLayout.rowHeight - 1))
+
+            // Nested tab `b` is pinned row 2 (after a, f).
+            let slotB = SidebarLayout.selectionSlot(in: elements, selectedTabID: b, visibleSplitID: nil)
+            #expect(slotB == SelectionSlot(top: top(2), height: SidebarLayout.rowHeight - 1))
+
+            // Folder itself never receives a selection slot.
+            #expect(SidebarLayout.selectionSlot(in: elements, selectedTabID: f, visibleSplitID: nil) == nil)
+
+            // Tab inside collapsed folder returns nil.
+            let closedTree: [PinnedNode] = [.tab(a), .folder(Folder(id: f, name: "F", isOpen: false, children: [.tab(b), .tab(c)]))]
+            let closedElements = SidebarLayout(pinned: closedTree, today: [t1, t2]).elements()
+            #expect(SidebarLayout.selectionSlot(in: closedElements, selectedTabID: b, visibleSplitID: nil) == nil)
+
+            // Split row matches by visibleSplitID, never by host tab ID alone when split isn't visible.
+            let split = SplitRecord(tabIDs: [t1, t2])
+            let splitElements = SidebarLayout(pinned: tree, today: [t1, t2], splits: [split]).elements()
+            let expectedSplitTop = 28 + 4 * SidebarLayout.rowHeight + 18 + SidebarLayout.rowHeight
+            #expect(SidebarLayout.selectionSlot(in: splitElements, selectedTabID: t1, visibleSplitID: nil) == nil)
+            #expect(SidebarLayout.selectionSlot(in: splitElements, selectedTabID: t2, visibleSplitID: split.id)
+                    == SelectionSlot(top: expectedSplitTop, height: SidebarLayout.rowHeight - 1))
+
+            // Row hidden by an active drag returns nil.
+            let hidingA = layout(hiding: a).elements()
+            #expect(SidebarLayout.selectionSlot(in: hidingA, selectedTabID: a, visibleSplitID: nil) == nil)
+
+            // Inserting a drag gap above row `b` shifts its slot down by one rowHeight.
+            let withGap = layout().elements(gap: SidebarGap(section: .pinned, index: 0, depth: 0))
+            let shiftedB = SidebarLayout.selectionSlot(in: withGap, selectedTabID: b, visibleSplitID: nil)
+            #expect(shiftedB == SelectionSlot(top: top(2) + SidebarLayout.rowHeight, height: SidebarLayout.rowHeight - 1))
+        }
+
+        @Test func highlightMathOffsetsMatchSwitcherAndCommandBar() {
+            // Switcher: 32pt rows, 2pt spacing, no inset, windowed start.
+            #expect(HighlightMath.offset(index: 0, start: 0, row: 32, spacing: 2) == 0)
+            #expect(HighlightMath.offset(index: 3, start: 0, row: 32, spacing: 2) == 102)
+            #expect(HighlightMath.offset(index: 7, start: 3, row: 32, spacing: 2) == 136)
+
+            // Command bar: 34pt rows, 2pt spacing, 6pt inset.
+            #expect(HighlightMath.offset(index: 0, row: 34, spacing: 2, inset: 6) == 6)
+            #expect(HighlightMath.offset(index: 4, row: 34, spacing: 2, inset: 6) == 150)
+        }
     }
 }

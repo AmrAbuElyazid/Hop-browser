@@ -295,6 +295,7 @@ struct CommandBar: View {
     let page: (leading: CGFloat, trailing: CGFloat)
     /// True while ⌥ is held in `.newTab` mode (⌥↩ opens in Split View).
     @State private var optionHeld = false
+    @State private var appeared = false
 
     init(mode: CommandBarMode, initialText: String, page: (leading: CGFloat, trailing: CGFloat) = (0, 0)) {
         self.mode = mode
@@ -353,6 +354,7 @@ struct CommandBar: View {
         })
         .onAppear {
             optionHeld = NSEvent.modifierFlags.contains(.option)
+            withAnimation(Motion.settle ?? Motion.fade) { appeared = true }
             #if DEBUG
             CommandBarModel.debugCurrent = model
             #endif
@@ -371,7 +373,8 @@ struct CommandBar: View {
         case .newTab, .editCurrent: "Search or enter address"
         }
         return ZStack(alignment: .top) {
-            Color.black.opacity(0.08)
+            Color.black.opacity(appeared ? 0.08 : 0)
+                .animation(Motion.quick ?? Motion.fade, value: appeared)
                 .contentShape(Rectangle())
                 .onTapGesture { browser.commandBar = nil }
             VStack(spacing: 0) {
@@ -395,11 +398,12 @@ struct CommandBar: View {
                 .padding(.horizontal, 16)
                 .frame(height: 54)
                 if !items.isEmpty {
+                    let selection = model.selection(in: items)
+                    let itemIDs = items.map(\.id)
                     Divider().opacity(0.5)
                     ScrollViewReader { scroller in
                         ScrollView(.vertical) {
                             VStack(spacing: 2) {
-                                let selection = model.selection(in: items)
                                 ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                                     CommandRow(item: item, selected: index == selection, splitHint: willSplit(item))
                                         .id(item.id)
@@ -407,6 +411,18 @@ struct CommandBar: View {
                                 }
                             }
                             .padding(6)
+                            .background(alignment: .topLeading) {
+                                if items.indices.contains(selection) {
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        .fill(Color.accentColor.opacity(0.22))
+                                        .frame(height: 34)
+                                        .padding(.horizontal, 6)
+                                        .offset(y: HighlightMath.offset(index: selection, row: 34, spacing: 2, inset: 6))
+                                        .allowsHitTesting(false)
+                                        .animation(Motion.snap, value: selection)
+                                        .transaction(value: itemIDs) { $0.animation = nil }
+                                }
+                            }
                         }
                         .scrollIndicators(.never)
                         .frame(height: min(CGFloat(items.count) * 36 + 12, room))
@@ -419,8 +435,10 @@ struct CommandBar: View {
             .frame(width: width)
             .glassEffect(.regular, in: .rect(cornerRadius: 18))
             .shadow(color: .black.opacity(0.18), radius: 30, y: 12)
+            .scaleEffect(appeared || Motion.reduced ? 1 : 0.98, anchor: .top)
+            .opacity(appeared ? 1 : 0)
             .padding(.top, top)
-            .offset(x: (page.leading - page.trailing) / 2)
+            .offset(x: (page.leading - page.trailing) / 2, y: appeared || Motion.reduced ? 0 : -6)
         }
     }
 
@@ -561,8 +579,6 @@ struct CommandRow: View {
         }
         .padding(.horizontal, 10)
         .frame(height: 34)
-        .background(RoundedRectangle(cornerRadius: 9, style: .continuous)
-            .fill(Color.accentColor.opacity(selected ? 0.22 : 0)))
         .contentShape(Rectangle())
     }
 
