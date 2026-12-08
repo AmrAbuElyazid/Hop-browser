@@ -214,10 +214,15 @@ enum FloatingVideo {
     static let release = """
         (function () {
           var v = window.__hopFloat;
+          var hadMark = v && v.hasAttribute && v.hasAttribute('\(mark)');
           if (v) v.removeAttribute('\(mark)');
           var to = window.__hopScroll;
           if (to && window.__hopMoved) window.scrollTo({ left: to[0], top: to[1], behavior: 'instant' });
           window.__hopFloat = null; window.__hopScroll = null; window.__hopScrolled = 0; window.__hopMoved = false;
+          if (v && hadMark) {
+            try { v.dispatchEvent(new Event('leavepictureinpicture', { bubbles: true })); } catch (e) {}
+            try { v.dispatchEvent(new Event('webkitpresentationmodechanged')); } catch (e) {}
+          }
           return 'released';
         })();
         """
@@ -284,18 +289,46 @@ enum FloatingVideo {
           const CH = '\(channel)', MARK = '\(mark)';
           const V = window.HTMLVideoElement && HTMLVideoElement.prototype, D = Document.prototype;
           if (!V) return;
-          const floating = () => document.querySelector('video[' + MARK + ']');
+          const floating = (root) => {
+            root = root || document;
+            const direct = root.querySelector && root.querySelector('video[' + MARK + ']');
+            if (direct) return direct;
+            if (!root.querySelectorAll) return null;
+            const all = root.querySelectorAll('*');
+            for (let i = 0; i < all.length; i++) {
+              if (all[i].shadowRoot) {
+                const nested = floating(all[i].shadowRoot);
+                if (nested) return nested;
+              }
+            }
+            return null;
+          };
           const raise = (video, kind) => video.dispatchEvent(new CustomEvent(CH, { detail: kind, bubbles: true, composed: true }));
           const pipWindow = new EventTarget();
           Object.defineProperties(pipWindow, { width: { get: () => 0 }, height: { get: () => 0 }, onresize: { value: null, writable: true } });
           const define = (target, name, value) => Object.defineProperty(target, name, { value, configurable: true, writable: true });
           const getter = (target, name, get) => Object.defineProperty(target, name, { get, configurable: true });
+          const fireEnter = (video) => {
+            Promise.resolve().then(() => {
+              if (!video.hasAttribute(MARK)) return;
+              try {
+                const ev = new Event('enterpictureinpicture', { bubbles: true });
+                Object.defineProperty(ev, 'pictureInPictureWindow', { value: pipWindow });
+                video.dispatchEvent(ev);
+              } catch (e) {}
+              try { video.dispatchEvent(new Event('webkitpresentationmodechanged')); } catch (e) {}
+            });
+          };
           define(V, 'requestPictureInPicture', function requestPictureInPicture() {
             if (this.disablePictureInPicture) return Promise.reject(new DOMException('Picture in picture is turned off for this video.', 'InvalidStateError'));
             if (navigator.userActivation && !navigator.userActivation.isActive) return Promise.reject(new DOMException('A click or key press is needed.', 'NotAllowedError'));
+            if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
+              try { document.exitFullscreen().catch(() => {}); } catch (e) {}
+            }
             // Floating from now, as the page will check; Hop takes the mark off if it can't.
             this.setAttribute(MARK, '');
             raise(this, 'float');
+            fireEnter(this);
             return Promise.resolve(pipWindow);
           });
           define(D, 'exitPictureInPicture', function exitPictureInPicture() {
@@ -318,7 +351,10 @@ enum FloatingVideo {
             if (setMode) return setMode.call(this, name);
           });
           getter(V, 'webkitPresentationMode', function () {
-            if (this.hasAttribute(MARK)) return 'picture-in-picture';
+            if (this.hasAttribute(MARK)) {
+              const native = mode && mode.get ? mode.get.call(this) : 'inline';
+              if (native !== 'fullscreen') return 'picture-in-picture';
+            }
             return mode && mode.get ? mode.get.call(this) : 'inline';
           });
         })();

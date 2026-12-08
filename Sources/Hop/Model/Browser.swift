@@ -505,6 +505,7 @@ final class Browser {
         tab.progress = 0
         tab.usingCamera = false
         tab.usingMicrophone = false
+        tab.isFullscreen = false
         tab.readerAvailable = false
         tab.translation = nil
         tab.floatGeneration += 1
@@ -1211,9 +1212,11 @@ final class Browser {
             FloatWindow.shared.end()
             return
         }
+        guard webView.fullscreenState == .notInFullscreen else { return }
         Task { [weak self, weak tab] in
             let answer = await FloatingVideo.run(FloatingVideo.pick(byHand: true), in: webView)
-            guard let self, let tab, tab.webView === webView, let picture = FloatingVideo.Picture(answer) else {
+            guard let self, let tab, tab.webView === webView, webView.fullscreenState == .notInFullscreen,
+                  let picture = FloatingVideo.Picture(answer) else {
                 if answer != "none" { _ = await FloatingVideo.run(FloatingVideo.release, in: webView) }
                 return
             }
@@ -1223,10 +1226,12 @@ final class Browser {
 
     /// The page's own picture in picture button (see FloatingVideo.scripts).
     func floatRequested(by webView: WKWebView) {
-        guard let tab = allPages.first(where: { $0.webView === webView }) else { return }
+        guard let tab = allPages.first(where: { $0.webView === webView }),
+              webView.fullscreenState == .notInFullscreen else { return }
         Task { [weak self, weak tab] in
             let answer = await FloatingVideo.run(FloatingVideo.adopt, in: webView)
-            guard let self, let tab, tab.webView === webView, let picture = FloatingVideo.Picture(answer) else {
+            guard let self, let tab, tab.webView === webView, webView.fullscreenState == .notInFullscreen,
+                  let picture = FloatingVideo.Picture(answer) else {
                 // Nothing to show: the page doesn't think it floats.
                 _ = await FloatingVideo.run(FloatingVideo.release, in: webView)
                 return
@@ -1288,7 +1293,10 @@ final class Browser {
             ordered.remove(at: index)
             ordered.insert(focusedLeaving, at: 0)
         }
-        let candidates = ordered.compactMap { tabs[$0] }.filter { $0.webView != nil && !$0.videoFloating }
+        let candidates = ordered.compactMap { tabs[$0] }.filter {
+            guard let webView = $0.webView else { return false }
+            return !$0.videoFloating && !$0.isFullscreen && webView.fullscreenState == .notInFullscreen
+        }
         guard !candidates.isEmpty else { return }
         for tab in candidates {
             tab.floatGeneration += 1
@@ -1311,7 +1319,7 @@ final class Browser {
                     if answer != "none" { _ = await FloatingVideo.run(FloatingVideo.release, in: webView) }
                     continue
                 }
-                if tab.floatGeneration == generation {
+                if tab.floatGeneration == generation, webView.fullscreenState == .notInFullscreen {
                     floated = true
                     FloatWindow.shared.float(tab, page: webView, picture: picture, near: self.window)
                 } else {
@@ -1712,6 +1720,7 @@ final class Browser {
                     guard state != .playing else { return }
                     Task { [weak self, weak tab] in
                         guard !(await Drafts.hasDraft(in: webView)), let self, let tab, tab.webView === webView, !tab.keepsPage,
+                              webView.fullscreenState == .notInFullscreen,
                               !self.shownTabs(in: self.currentSpace).contains(tab.id) else { return }
                         self.sleep(tab)
                     }
@@ -1740,7 +1749,8 @@ final class Browser {
                         guard state != .playing else { return }
                         Task { [weak self, weak tab] in
                             guard !(await Drafts.hasDraft(in: webView)), let self, let tab, tab.webView === webView,
-                                  !tab.keepsPage, let space = self.space(tab.spaceID),
+                                  !tab.keepsPage, webView.fullscreenState == .notInFullscreen,
+                                  let space = self.space(tab.spaceID),
                                   !self.shownTabs(in: space).contains(tab.id) else { return }
                             self.archiveTab(tab)
                         }

@@ -46,8 +46,36 @@ final class PageView: WKWebView {
         }
     }
 
+    /// VisionKit's Live Text overlay added over a paused fullscreen video: its
+    /// single-click recognizer swallows every click until playback resumes,
+    /// leaving only the keyboard working (adapted from Search, Tab.swift).
+    private weak var hiddenAnalysis: NSView?
+
+    /// What WebKit leaves in a page's place while its video fills the screen.
+    static func isFullscreenPlaceholder(_ view: NSView) -> Bool {
+        String(describing: type(of: view)).contains("FullScreenPlaceholder")
+    }
+
+    static func isAnalysisOverlay(_ view: NSView) -> Bool {
+        NSStringFromClass(type(of: view)).hasPrefix("VKCImageAnalysisOverlayView")
+    }
+
+    /// Hides VisionKit's analysis overlay during fullscreen playback so clicks
+    /// reach the video player, and restores it when reused inline.
+    func updateAnalysisOverlay(_ subview: NSView, inFullscreen: Bool) {
+        guard Self.isAnalysisOverlay(subview) else { return }
+        if inFullscreen {
+            subview.isHidden = true
+            hiddenAnalysis = subview
+        } else if subview === hiddenAnalysis {
+            subview.isHidden = false
+            hiddenAnalysis = nil
+        }
+    }
+
     override func didAddSubview(_ subview: NSView) {
         super.didAddSubview(subview)
+        updateAnalysisOverlay(subview, inFullscreen: fullscreenState != .notInFullscreen)
         // Keep Hop's PDF viewer above WebKit's own PDF HUD if WebKit re-inserts it.
         if let viewer = pdfViewer, subview !== viewer, subviews.last !== viewer {
             addSubview(viewer, positioned: .above, relativeTo: nil)

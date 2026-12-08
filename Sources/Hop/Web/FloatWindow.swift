@@ -67,6 +67,8 @@ final class FloatWindow: NSObject {
     /// a time. `near`: the browser window, whose screen a first window
     /// goes on.
     func float(_ tab: BrowserTab, page: WKWebView, picture: FloatingVideo.Picture, near window: NSWindow?) {
+        // Never rip a page out of WebKit's HTML5 fullscreen window.
+        guard page.fullscreenState == .notInFullscreen else { return }
         if let current = self.page, current !== page { end(pausing: true) }
         let first = self.page == nil
         if let from = page.window, !(from is FloatPanel) { origin = from } else if first { origin = window }

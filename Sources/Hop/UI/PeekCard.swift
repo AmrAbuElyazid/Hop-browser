@@ -70,17 +70,29 @@ struct PeekCard: View {
 struct PeekWeb: NSViewRepresentable {
     let webView: WKWebView
 
-    func makeNSView(context: Context) -> NSView { NSView() }
+    func makeNSView(context: Context) -> NSView { PeekWebContainer() }
 
     func updateNSView(_ container: NSView, context: Context) {
-        // A page whose video floats is in the floating window until it ends.
+        // A page whose video floats is in the floating window; a page in HTML5
+        // fullscreen is lent to WebKit's fullscreen window with a placeholder
+        // here. Never rip it out or remove WebKit's placeholder.
+        if webView.fullscreenState != .notInFullscreen {
+            for view in container.subviews where PageView.isFullscreenPlaceholder(view) && view.frame != container.bounds {
+                view.frame = container.bounds
+            }
+            return
+        }
         guard webView.superview !== container, !FloatWindow.shared.holds(webView) else { return }
         container.subviews.forEach { $0.removeFromSuperview() }
         webView.frame = container.bounds
         webView.autoresizingMask = [.width, .height]
         container.addSubview(webView)
+        webView.needsLayout = true
+        webView.needsDisplay = true
+        webView.layer?.setNeedsDisplay()
         DispatchQueue.main.async { [weak webView] in
-            guard let webView, let window = webView.window, !(window.firstResponder is NSTextView) else { return }
+            guard let webView, webView.fullscreenState == .notInFullscreen,
+                  let window = webView.window, !(window.firstResponder is NSTextView) else { return }
             window.makeFirstResponder(webView.keyTarget)
         }
     }
@@ -91,8 +103,22 @@ struct PeekWeb: NSViewRepresentable {
     /// goes back to the host that wants it.
     static func dismantleNSView(_ container: NSView, coordinator: ()) {
         for view in container.subviews {
+            if let page = view as? WKWebView, page.fullscreenState != .notInFullscreen { continue }
             view.removeFromSuperview()
             if let page = view as? WKWebView { WebHost.handOver(page) }
+        }
+    }
+
+    private final class PeekWebContainer: NSView {
+        override func layout() {
+            super.layout()
+            for view in subviews where PageView.isFullscreenPlaceholder(view) && view.frame != bounds {
+                view.frame = bounds
+            }
+        }
+
+        override func keyDown(with event: NSEvent) {
+            // Stop unused keys from beeping when a page is hosted in Peek / Little Hop.
         }
     }
 }

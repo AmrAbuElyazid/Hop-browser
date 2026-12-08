@@ -82,14 +82,17 @@ struct WebContent: NSViewRepresentable {
     let webView: WKWebView?
     /// The pane you're in: its page takes the keys when it arrives.
     var isFocused = true
-    /// Out of sight, still mounted (its inspector is open).
+    /// Out of sight, still mounted (its inspector is open, it is on a call,
+    /// its video is in fullscreen, or it awaits float).
     var visible = true
+    /// Keep the host unhidden (`alphaValue = 0`) while out of sight so WebKit
+    /// keeps live camera/mic loops and fullscreen placeholders intact.
+    var keepAliveHidden = false
 
     func makeNSView(context: Context) -> WebHost { WebHost() }
 
     func updateNSView(_ host: WebHost, context: Context) {
-        if host.isHidden == visible { host.isHidden = !visible }
-        host.show(webView, isFocused: isFocused && visible)
+        host.show(webView, isFocused: isFocused && visible, visible: visible, keepAliveHidden: keepAliveHidden)
     }
 }
 
@@ -137,30 +140,89 @@ final class WebHost: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         guard window == nil else { return }
-        for case let page as WKWebView in subviews where !Self.isInspector(page) {
+        for case let page as WKWebView in subviews
+            where !Self.isInspector(page) && page.fullscreenState == .notInFullscreen {
             Self.handOver(page, from: self)
         }
+    }
+
+    override func layout() {
+        super.layout()
+        // Keep WebKit's fullscreen placeholder sized to this host so exiting
+        // fullscreen returns the page at the window's current pane size.
+        for view in subviews where PageView.isFullscreenPlaceholder(view) && view.frame != bounds {
+            view.frame = bounds
+        }
+    }
+
+    /// Nothing reaches a host kept mounted out of sight.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard visible else { return nil }
+        return super.hitTest(point)
+    }
+
+    /// Unused keys returned by WebKit stop here instead of falling off the
+    /// responder chain and triggering macOS's error beep (adapted from Search,
+    /// Stage.swift).
+    override func keyDown(with event: NSEvent) {
+        guard wanted != nil else { return super.keyDown(with: event) }
     }
 
     /// Gives a page to the host that wants it, if one does: a window's
     /// host before one out of a window.
     static func handOver(_ page: WKWebView, from leaving: NSView? = nil) {
         let others = hosts.allObjects.filter { $0 !== leaving && $0.wanted === page }
-        if let other = others.first(where: { $0.window != nil }) ?? others.first { other.show(page, isFocused: other.focused) }
+        if let other = others.first(where: { $0.window != nil }) ?? others.first {
+            other.show(page, isFocused: other.focused, visible: other.visible, keepAliveHidden: other.keepAliveHidden)
+        }
     }
 
     /// Whether this host's pane is the one you're in.
     private var focused = false
+    /// Whether this host is currently shown on screen.
+    private var visible = true
+    private var keepAliveHidden = false
 
     /// Shows a page, or none. Only the focused pane's page takes the keys:
     /// as it arrives, or as its pane becomes the focused one.
-    func show(_ webView: WKWebView?, isFocused: Bool = true) {
+    func show(_ webView: WKWebView?, isFocused: Bool = true, visible: Bool = true, keepAliveHidden: Bool = false) {
         let gainedFocus = isFocused && !focused
+        let becameVisible = visible && !self.visible
         focused = isFocused
+        self.visible = visible
+        self.keepAliveHidden = keepAliveHidden
         wanted = webView
+
+        if visible {
+            if isHidden { isHidden = false }
+            if alphaValue != 1 { alphaValue = 1 }
+        } else if keepAliveHidden {
+            if isHidden { isHidden = false }
+            if alphaValue != 0 { alphaValue = 0 }
+            // An unseen live call/fullscreen host must never keep keyboard focus.
+            if let webView, let window = webView.window, window === self.window,
+               let responder = window.firstResponder as? NSView,
+               responder === webView || responder.isDescendant(of: webView) {
+                window.makeFirstResponder(nil)
+            }
+        } else {
+            if !isHidden { isHidden = true }
+            if alphaValue != 1 { alphaValue = 1 }
+        }
+
+        // A page in HTML5 fullscreen has been lent to WebKit's fullscreen window,
+        // leaving a WKFullScreenPlaceholderView here. Never remove the placeholder
+        // or yank the WKWebView back out of fullscreen on SwiftUI updates.
+        if let webView, webView.fullscreenState != .notInFullscreen {
+            for view in subviews where PageView.isFullscreenPlaceholder(view) && view.frame != bounds {
+                view.frame = bounds
+            }
+            return
+        }
+
         let current = subviews.first { $0 is WKWebView && !$0.isHidden && !Self.isInspector($0) } as? WKWebView
         guard current !== webView || (webView != nil && webView?.superview !== self) else {
-            if gainedFocus { focus(webView) }
+            if gainedFocus || (becameVisible && isFocused) { focus(webView) }
             return
         }
         // A page that went away (slept, closed) takes its inspector with it.
@@ -175,7 +237,10 @@ final class WebHost: NSView {
             current.isHidden = true
             docked.forEach { $0.isHidden = true }
         } else {
-            showing.forEach { $0.removeFromSuperview() }
+            for view in showing {
+                if let page = view as? WKWebView, page.fullscreenState != .notInFullscreen { continue }
+                view.removeFromSuperview()
+            }
         }
         guard let webView else { return }
         if let entry = parked.removeValue(forKey: ObjectIdentifier(webView)), webView.superview === self {
@@ -186,20 +251,35 @@ final class WebHost: NSView {
             webView.frame = bounds
             webView.autoresizingMask = [.width, .height]
             addSubview(webView)
+            // Coming back into a window, WebKit can hold a stale/empty frame
+            // until asked to redraw.
+            webView.needsLayout = true
+            webView.needsDisplay = true
+            webView.layer?.setNeedsDisplay()
         }
         if isFocused { focus(webView) }
     }
 
     /// Hands the keys to the page, unless you're typing somewhere (the
-    /// command bar, Find) or it has them already.
+    /// command bar, Find) or it has them already. Retries once after SwiftUI
+    /// finishes settling so keyboard controls don't drop on tab/PiP return.
     private func focus(_ webView: WKWebView?) {
-        DispatchQueue.main.async { [weak self, weak webView] in
-            guard let self, self.focused, let webView, webView.superview === self, let window = webView.window,
-                  !(window.firstResponder is NSTextView) else { return }
+        func attempt() {
+            guard self.focused, self.visible, let webView, webView.superview === self,
+                  webView.fullscreenState == .notInFullscreen, !FloatWindow.shared.holds(webView),
+                  let window = webView.window, !(window.firstResponder is NSTextView) else { return }
             if let responder = window.firstResponder as? NSView, responder === webView || responder.isDescendant(of: webView) {
                 return
             }
             window.makeFirstResponder(webView.keyTarget)
+        }
+        DispatchQueue.main.async { [weak self, weak webView] in
+            guard self != nil, webView != nil else { return }
+            attempt()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self, weak webView] in
+                guard self != nil, webView != nil else { return }
+                attempt()
+            }
         }
     }
 }

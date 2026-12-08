@@ -166,14 +166,15 @@ struct PaneStage: View {
     }
 
     /// The pages to keep in the window: those on screen, and any with their
-    /// Web Inspector open, kept out of sight with it (an inspector taken out
-    /// of the window doesn't come back), or whose video may be about to
-    /// float (it goes straight from here into the floating window). Kept in
-    /// a stable order (see PaneRow).
+    /// Web Inspector open, an active call (camera/mic), an element in HTML5
+    /// fullscreen (so WebKit's placeholder stays in place), or whose video may
+    /// be about to float. Kept in a stable order (see PaneRow).
     private var mountedTabs: [BrowserTab] {
         let shownIDs = Set(shown.map(\.id))
         let parked = browser.tabs.values.filter { tab in
-            !shownIDs.contains(tab.id) && tab.webView != nil && (tab.awaitsFloat || Self.hasVisibleInspector(tab))
+            guard !shownIDs.contains(tab.id), let webView = tab.webView else { return false }
+            return tab.awaitsFloat || tab.isFullscreen || webView.fullscreenState != .notInFullscreen
+                || tab.usingCamera || tab.usingMicrophone || Self.hasVisibleInspector(tab)
         }
         return (shown + parked).sorted { $0.id.uuidString < $1.id.uuidString }
     }
@@ -292,7 +293,10 @@ struct PaneView: View {
                     .shadow(color: .black.opacity(lifted ? 0.3 : 0.16), radius: lifted ? 18 : 5, y: lifted ? 8 : 1)
             }
             // A page whose video floats is in the floating window, not here.
-            WebContent(webView: tab.videoFloating ? nil : tab.webView, isFocused: visible && focused && !covered, visible: visible)
+            let keepAlive = tab.usingCamera || tab.usingMicrophone || tab.isFullscreen
+                || (tab.webView?.fullscreenState ?? .notInFullscreen) != .notInFullscreen
+            WebContent(webView: tab.videoFloating ? nil : tab.webView, isFocused: visible && focused && !covered,
+                       visible: visible, keepAliveHidden: keepAlive)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             if visible, tab.videoFloating {
                 FloatPlaceholder(tab: tab)

@@ -54,7 +54,29 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
             webView.observe(\.microphoneCaptureState, options: [.new]) { [weak self] view, _ in
                 MainActor.assumeIsolated { self?.tab?.usingMicrophone = view.microphoneCaptureState == .active }
             },
+            webView.observe(\.fullscreenState, options: [.new]) { [weak self] view, _ in
+                MainActor.assumeIsolated { self?.fullscreenStateChanged(in: view) }
+            },
         ]
+    }
+
+    private func fullscreenStateChanged(in view: WKWebView) {
+        let state = view.fullscreenState
+        let active = state != .notInFullscreen
+        if tab?.isFullscreen != active { tab?.isFullscreen = active }
+        if state == .notInFullscreen {
+            view.superview?.needsLayout = true
+            // WebKit can return a page from fullscreen leaving the window
+            // itself as first responder so Space/arrows stop reaching the video.
+            DispatchQueue.main.async { [weak self, weak view] in
+                guard let self, let view, let tab = self.tab, let browser = self.browser,
+                      browser.pageTab === tab, let window = view.window,
+                      !(window.firstResponder is NSTextView) else { return }
+                if let responder = window.firstResponder as? NSView,
+                   responder === view || responder.isDescendant(of: view) { return }
+                window.makeFirstResponder(view.keyTarget)
+            }
+        }
     }
 
     func detach() {

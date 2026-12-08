@@ -50,6 +50,8 @@ final class BrowserTab: Identifiable {
     /// The page has the camera or microphone on right now.
     var usingCamera = false
     var usingMicrophone = false
+    /// An element on the page (typically a video) is in HTML5 fullscreen.
+    var isFullscreen = false
     var favicon: NSImage?
     var webView: WKWebView?
 
@@ -82,9 +84,9 @@ final class BrowserTab: Identifiable {
 
     var isPinned: Bool { pinnedURL != nil }
     var isAwake: Bool { webView != nil }
-    /// Its page stays awake: its video floats, or may be about to (see
-    /// FloatingVideo).
-    var keepsPage: Bool { videoFloating || floatPending }
+    /// Its page stays awake: its video floats or may be about to, it is in
+    /// HTML5 fullscreen, or it is using the camera/microphone.
+    var keepsPage: Bool { videoFloating || floatPending || isFullscreen || usingCamera || usingMicrophone }
     /// Its page stays in the window, out of sight, until it's known whether
     /// its video floats (see Browser.screenChanged).
     var awaitsFloat: Bool { floatPending && !videoFloating }
