@@ -314,6 +314,7 @@ final class MediaCoordinator {
 
     func audioChanged(_ playing: Bool, for tab: BrowserTab, now: Date = .now) {
         let wasPlaying = tab.isPlayingAudio
+        guard playing != wasPlaying else { return }
         tab.isPlayingAudio = playing
 
         tab.quietTimer?.invalidate()
@@ -322,7 +323,7 @@ final class MediaCoordinator {
         tab.timerPaceTask = nil
 
         if playing {
-            if !wasPlaying { tab.audioStartedAt = now }
+            tab.audioStartedAt = now
             tab.miniPlayerPaused = false
             if tab.miniPlayerSuspended, let webView = tab.webView {
                 tab.miniPlayerSuspended = false
@@ -338,7 +339,6 @@ final class MediaCoordinator {
 
         let startedAt = tab.audioStartedAt
         tab.audioStartedAt = nil
-        guard wasPlaying else { return }
 
         // Only award the 2 h paused-media sleep grace after real playback (≥20 s,
         // active video, or explicit mini-player pause), never a brief notification ping.

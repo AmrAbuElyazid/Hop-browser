@@ -359,6 +359,7 @@ extension AllTests {
             defer { window.orderOut(nil) }
 
             let now = ProcessInfo.processInfo.systemUptime
+            defer { FullScreenReturn.resetSuppression() }
             // Suppressed during exitFullscreen window -> returning yields nil.
             FullScreenReturn.suppress(for: 2.0, now: now)
             #expect(FullScreenReturn.returning(left: window, key: nil, clicked: false, now: now + 0.5, fills: { _ in true }) == nil)

@@ -140,6 +140,11 @@ final class WebHost: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         guard window == nil else { return }
+        if let old = mutedPage {
+            mutedPage = nil
+            let covered = Browser.owning(old)?.coveredPages.contains(old) == true
+            WebFactory.ignoresPointer(old, covered)
+        }
         for case let page as WKWebView in subviews
             where !Self.isInspector(page) && page.fullscreenState == .notInFullscreen {
             Self.handOver(page, from: self)
@@ -191,8 +196,25 @@ final class WebHost: NSView {
     /// Whether this host is currently shown on screen.
     private var visible = true
     private var keepAliveHidden = false
-    /// True while this host muted pointer tracking on its invisible keep-alive page.
-    private var mutedPointer = false
+    /// The specific invisible keep-alive page whose pointer tracking this host
+    /// muted (never a fullscreen or floating page).
+    private weak var mutedPage: WKWebView?
+
+    private func updatePointerMute(for webView: WKWebView?) {
+        let target: WKWebView? = (!visible && keepAliveHidden)
+            ? webView.flatMap { $0.fullscreenState == .notInFullscreen && !FloatWindow.shared.holds($0) ? $0 : nil }
+            : nil
+        guard mutedPage !== target else { return }
+        if let old = mutedPage {
+            mutedPage = nil
+            let covered = Browser.owning(old)?.coveredPages.contains(old) == true
+            WebFactory.ignoresPointer(old, covered)
+        }
+        if let target {
+            mutedPage = target
+            WebFactory.ignoresPointer(target, true)
+        }
+    }
 
     /// Shows a page, or none. Only the focused pane's page takes the keys:
     /// as it arrives, or as its pane becomes the focused one.
@@ -207,20 +229,9 @@ final class WebHost: NSView {
         if visible {
             if isHidden { isHidden = false }
             if alphaValue != 1 { alphaValue = 1 }
-            if mutedPointer, let webView {
-                mutedPointer = false
-                let covered = Browser.owning(webView)?.coveredPages.contains(webView) == true
-                WebFactory.ignoresPointer(webView, covered)
-            }
         } else if keepAliveHidden {
             if isHidden { isHidden = false }
             if alphaValue != 0 { alphaValue = 0 }
-            // Invisible keep-alive pages (calls / fullscreen) must not receive
-            // mouse-moved tracking events or flicker the cursor over the active tab.
-            if let webView, !mutedPointer {
-                mutedPointer = true
-                WebFactory.ignoresPointer(webView, true)
-            }
             // An unseen live call/fullscreen host must never keep keyboard focus.
             if let webView, let window = webView.window, window === self.window,
                let responder = window.firstResponder as? NSView,
@@ -230,12 +241,8 @@ final class WebHost: NSView {
         } else {
             if !isHidden { isHidden = true }
             if alphaValue != 1 { alphaValue = 1 }
-            if mutedPointer, let webView {
-                mutedPointer = false
-                let covered = Browser.owning(webView)?.coveredPages.contains(webView) == true
-                WebFactory.ignoresPointer(webView, covered)
-            }
         }
+        updatePointerMute(for: webView)
 
         // A page in HTML5 fullscreen has been lent to WebKit's fullscreen window,
         // leaving a WKFullScreenPlaceholderView here. Never remove the placeholder

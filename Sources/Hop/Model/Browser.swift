@@ -809,9 +809,12 @@ final class Browser {
     /// main window's selected tab.
     func closeFullscreenTab(_ tab: BrowserTab) {
         if littleTabs[tab.id] === tab {
-            let littleWindow = tab.webView?.window
+            let pageWindow = tab.webView?.window
+            let stillFullscreen = tab.webView?.fullscreenState != .notInFullscreen
+            if !stillFullscreen, let pageWindow, pageWindow !== window, !(pageWindow is FloatPanel) {
+                pageWindow.performClose(nil)
+            }
             closeLittle(tab.id)
-            if let littleWindow, littleWindow !== window { littleWindow.performClose(nil) }
             return
         }
         if peek === tab {

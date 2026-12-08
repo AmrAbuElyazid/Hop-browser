@@ -91,6 +91,10 @@ enum SwitcherKeys {
                         FullScreenControl.exitFullscreen(in: page) {
                             browser.window?.makeKeyAndOrderFront(nil)
                             browser.switcherStep(backwards: backwards)
+                            // If ⌃ was released before fullscreen finished exiting, commit immediately.
+                            if !NSEvent.modifierFlags.contains(.control) {
+                                browser.switcherCommit()
+                            }
                         }
                     } else {
                         browser.switcherStep(backwards: backwards)
