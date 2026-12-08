@@ -165,18 +165,40 @@ struct PaneStage: View {
         .onDisappear { if lift != nil { endLift() } }
     }
 
-    /// The pages to keep in the window: those on screen, and any with their
-    /// Web Inspector open, an active call (camera/mic), an element in HTML5
-    /// fullscreen (so WebKit's placeholder stays in place), or whose video may
-    /// be about to float. Kept in a stable order (see PaneRow).
+    /// Maximum number of recently used awake tabs kept warm in the window
+    /// (with `isHidden = true` for zero GPU cost) so switching back is instant.
+    static let warmPoolLimit = 6
+
+    /// The pages to keep in the window: those on screen, the LRU warm pool of
+    /// recent awake tabs in the current space, and any with their Web Inspector
+    /// open, an active call (camera/mic), an element in HTML5 fullscreen (so
+    /// WebKit's placeholder stays in place), or whose video may be about to float.
+    /// Kept in a stable order (see PaneRow).
     private var mountedTabs: [BrowserTab] {
-        let shownIDs = Set(shown.map(\.id))
-        let parked = browser.tabs.values.filter { tab in
-            guard !shownIDs.contains(tab.id), let webView = tab.webView else { return false }
-            return tab.awaitsFloat || tab.isFullscreen || webView.fullscreenState != .notInFullscreen
-                || tab.usingCamera || tab.usingMicrophone || Self.hasVisibleInspector(tab)
+        var keep = Set(shown.map(\.id))
+        var result = shown
+
+        // LRU warm pool: recent awake tabs in the current space stay mounted hidden
+        // so returning to them skips WKWebView view-hierarchy teardown/re-attach.
+        var warmCount = 0
+        for id in browser.currentSpace.recent where !keep.contains(id) {
+            guard warmCount < Self.warmPoolLimit, let tab = browser.tabs[id],
+                  tab.webView != nil, !tab.videoFloating else { continue }
+            keep.insert(id)
+            result.append(tab)
+            warmCount += 1
         }
-        return (shown + parked).sorted { $0.id.uuidString < $1.id.uuidString }
+
+        // Always keep special tabs mounted across all spaces.
+        for tab in browser.tabs.values where !keep.contains(tab.id) {
+            guard let webView = tab.webView else { continue }
+            if tab.awaitsFloat || tab.isFullscreen || webView.fullscreenState != .notInFullscreen
+                || tab.usingCamera || tab.usingMicrophone || Self.hasVisibleInspector(tab) {
+                keep.insert(tab.id)
+                result.append(tab)
+            }
+        }
+        return result.sorted { $0.id.uuidString < $1.id.uuidString }
     }
 
     private static func hasVisibleInspector(_ tab: BrowserTab) -> Bool {
@@ -298,6 +320,16 @@ struct PaneView: View {
             WebContent(webView: tab.videoFloating ? nil : tab.webView, isFocused: visible && focused && !covered,
                        visible: visible, keepAliveHidden: keepAlive)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            if visible, !tab.videoFloating, let picture = tab.wakePicture, let image = picture.image {
+                Image(nsImage: image)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fill)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
             if visible, tab.videoFloating {
                 FloatPlaceholder(tab: tab)
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))

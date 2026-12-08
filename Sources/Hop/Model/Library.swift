@@ -109,6 +109,7 @@ final class Library {
         let store = isPrivate || Self.keepsNoWebsiteData ? WKWebsiteDataStore.nonPersistent()
             : WKWebsiteDataStore(forIdentifier: profileID)
         dataStores[profileID] = store
+        if !isPrivate, !Self.keepsNoWebsiteData { SessionCookies.keep(store) }
         return store
     }
 
@@ -123,6 +124,7 @@ final class Library {
     func forget(profile id: UUID) {
         dataStores[id] = nil
         histories[id] = nil
+        SessionCookies.forget(profileID: id)
     }
 
     /// A private window closing: nothing of it stays.
@@ -234,6 +236,8 @@ final class Library {
         for browser in browsers { browser.selectedTab?.lastActive = .now }
         saveNow()
         for history in histories.values { history.saveNow() }
+        SessionCookies.flushOnQuit()
+        KeptPicture.cleanUp()
         PDFPreviewFiles.cleanUp()
     }
 }

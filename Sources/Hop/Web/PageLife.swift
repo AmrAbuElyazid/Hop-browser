@@ -71,6 +71,7 @@ enum Drafts {
     static let script = WKUserScript(source: """
         (() => {
           const typed = new Set(), seen = new WeakSet();
+          let toldFrame = false;
           // A search or filter box keeps its query on many sites; that's no draft.
           const search = (el) => el.getAttribute('type') === 'search' || /^(searchbox|combobox)$/.test(el.getAttribute('role') || '')
             || (el.closest && el.closest('[role=search]')) || /^(q|query|search|s)$/i.test(el.name || el.id || '');
@@ -82,6 +83,11 @@ enum Drafts {
             if (!event.isTrusted || !editable(el) || seen.has(el)) return;
             seen.add(el);
             typed.add(new WeakRef(el));
+            if (!toldFrame && window.top !== window) {
+              toldFrame = true;
+              const h = window.webkit && webkit.messageHandlers && webkit.messageHandlers.hopMedia;
+              if (h) h.postMessage('frame-draft');
+            }
           }, true);
           // Sent: a one-line field's text is done with.
           const done = (el) => { for (const ref of typed) { const t = ref.deref(); if (!t || t === el || (el.contains && el.contains(t))) { typed.delete(ref); if (t) seen.delete(t); } } };
@@ -101,12 +107,18 @@ enum Drafts {
             return false;
           };
         })();
-        """, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient)
+        """, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient)
 
-    static func hasDraft(in webView: WKWebView) async -> Bool {
-        let result = try? await webView.evaluateJavaScript("window.__hopHasDraft ? window.__hopHasDraft() : false",
-                                                          in: nil, contentWorld: .defaultClient)
-        return result as? Bool ?? false
+    static func hasDraft(in webView: WKWebView, frames: [WKFrameInfo] = []) async -> Bool {
+        let main = (try? await webView.evaluateJavaScript("window.__hopHasDraft ? window.__hopHasDraft() : false",
+                                                          in: nil, contentWorld: .defaultClient)) as? Bool ?? false
+        if main { return true }
+        for frame in frames {
+            let sub = (try? await webView.evaluateJavaScript("window.__hopHasDraft ? window.__hopHasDraft() : false",
+                                                             in: frame, contentWorld: .defaultClient)) as? Bool ?? false
+            if sub { return true }
+        }
+        return false
     }
 }
 

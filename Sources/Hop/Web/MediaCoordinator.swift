@@ -520,6 +520,7 @@ final class MediaCoordinator {
         tab.quietTimer?.invalidate()
         tab.quietTimer = nil
         tab.audioFrames = []
+        tab.draftFrames = []
         tab.hasPlayingVideo = false
         tab.audioStartedAt = nil
         tab.lastHeard = nil
@@ -538,6 +539,7 @@ final class MediaCoordinator {
         tab.miniPlayerPaused = false
         tab.miniPlayerSuspended = false
         tab.audioFrames = []
+        tab.draftFrames = []
         keepAwakeTabs.remove(tab)
         if tab.pausedOcclusion, let webView = tab.webView {
             tab.pausedOcclusion = false
@@ -566,6 +568,9 @@ final class MediaHandler: NSObject, WKScriptMessageHandler {
         case "frame-plays" where !message.frameInfo.isMainFrame:
             tab.audioFrames.append(message.frameInfo)
             if tab.audioFrames.count > 8 { tab.audioFrames.removeFirst(tab.audioFrames.count - 8) }
+        case "frame-draft" where !message.frameInfo.isMainFrame:
+            tab.draftFrames.append(message.frameInfo)
+            if tab.draftFrames.count > 8 { tab.draftFrames.removeFirst(tab.draftFrames.count - 8) }
         default:
             break
         }

@@ -36,6 +36,10 @@ final class DownloadManager {
 
     var isBusy: Bool { items.contains { $0.state == .running } }
 
+    func isDownloading(in webView: WKWebView) -> Bool {
+        items.contains { $0.state == .running && $0.download?.webView === webView }
+    }
+
     func track(_ download: WKDownload) {
         let item = DownloadItem(filename: download.originalRequest?.url?.lastPathComponent ?? "Download")
         item.download = download

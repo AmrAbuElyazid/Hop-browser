@@ -20,10 +20,33 @@ final class Blocker {
     /// Whether each page's controller has the list, so following a link on
     /// the same terms doesn't take it out and put it back.
     private let holding = NSMapTable<WKUserContentController, NSNumber>.weakToStrongObjects()
+    /// Per-tab one-shot wake scripts (KeptSession / KeptPlace) preserved across
+    /// `removeAllUserScripts()` until cleared on `didCommit`.
+    private let wakeScripts = NSMapTable<WKUserContentController, NSArray>.weakToStrongObjects()
 
     final class WeakController {
         weak var value: WKUserContentController?
         init(_ value: WKUserContentController) { self.value = value }
+    }
+
+    func setWakeScripts(_ scripts: [WKUserScript], on controller: WKUserContentController) {
+        if scripts.isEmpty {
+            wakeScripts.removeObject(forKey: controller)
+        } else {
+            wakeScripts.setObject(scripts as NSArray, forKey: controller)
+        }
+        rebuildScripts(on: controller, on: holding.object(forKey: controller)?.boolValue)
+    }
+
+    private func rebuildScripts(on controller: WKUserContentController, on: Bool?) {
+        controller.removeAllUserScripts()
+        WebFactory.standardScripts.forEach(controller.addUserScript)
+        if on == true {
+            controller.addUserScript(Self.youTubeSkipper)
+        }
+        if let extra = wakeScripts.object(forKey: controller) as? [WKUserScript] {
+            extra.forEach(controller.addUserScript)
+        }
     }
 
     /// Before a page loads: the list (and YouTube's ad skipper) on or off
@@ -37,12 +60,8 @@ final class Blocker {
         }
         if holding.object(forKey: controller)?.boolValue == on { return }
         controller.remove(list)
-        controller.removeAllUserScripts()
-        WebFactory.standardScripts.forEach(controller.addUserScript)
-        if on {
-            controller.add(list)
-            controller.addUserScript(Self.youTubeSkipper)
-        }
+        if on { controller.add(list) }
+        rebuildScripts(on: controller, on: on)
         holding.setObject(NSNumber(value: on), forKey: controller)
     }
 

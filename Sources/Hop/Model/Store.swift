@@ -45,6 +45,8 @@ enum Store {
     static var isScratch: Bool { folder != realFolder }
 
     static var stateURL: URL { folder.appendingPathComponent("state.json") }
+    static var stateBackupURL: URL { folder.appendingPathComponent("state.backup.json") }
+    static var statePreShrinkURL: URL { folder.appendingPathComponent("state.pre-shrink.json") }
 
     static func historyURL(_ profileID: UUID) -> URL {
         folder.appendingPathComponent("history-\(profileID.uuidString).json")
@@ -84,10 +86,37 @@ enum Store {
             return
         }
         do {
-            try JSONEncoder().encode(value).write(to: url, options: .atomic)
+            let encoded = try JSONEncoder().encode(value)
+            if url.lastPathComponent == "state.json" {
+                rotateStateBackups(at: url, incomingSize: encoded.count)
+            }
+            try encoded.write(to: url, options: .atomic)
         } catch {
             NSLog("Hop: couldn't save %@: %@", url.lastPathComponent, error.localizedDescription)
         }
+    }
+
+    /// Keeps a rolling last-good backup (`state.backup.json`) before overwriting
+    /// `state.json`, plus a `state.pre-shrink.json` copy if a save unexpectedly
+    /// drops below half the previous size (when previous > 4 KB).
+    nonisolated static func rotateStateBackups(at url: URL, incomingSize: Int) {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: url.path),
+              let existing = try? Data(contentsOf: url), !existing.isEmpty else { return }
+        let dir = url.deletingLastPathComponent()
+        if existing.count > 4096, incomingSize * 2 < existing.count {
+            let preShrink = dir.appendingPathComponent("state.pre-shrink.json")
+            try? existing.write(to: preShrink, options: .atomic)
+        }
+        let backup = dir.appendingPathComponent("state.backup.json")
+        try? existing.write(to: backup, options: .atomic)
+    }
+
+    /// Reads the rolling backup for `state.json`, if present.
+    static func readBackup(for url: URL) -> Data? {
+        let backup = url.deletingLastPathComponent().appendingPathComponent("state.backup.json")
+        guard FileManager.default.fileExists(atPath: backup.path) else { return nil }
+        return try? Data(contentsOf: backup)
     }
 
     /// Deletes a saved file, after any save of it still on its way.

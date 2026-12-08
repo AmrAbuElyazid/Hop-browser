@@ -69,6 +69,13 @@ final class BrowserTab: Identifiable {
     @ObservationIgnored var hasPlayingVideo = false
     /// Subframes that played audio on this document, for Now Playing hand-back.
     @ObservationIgnored var audioFrames: [WKFrameInfo] = []
+    /// Subframes that received user typing on this document, for draft protection.
+    @ObservationIgnored var draftFrames: [WKFrameInfo] = []
+    /// Disk-backed snapshot cover displayed briefly while a sleeping tab wakes.
+    var wakePicture: KeptPicture?
+    @ObservationIgnored var wakeCoverTask: Task<Void, Never>?
+    /// True while this tab is presenting a JS alert/confirm/prompt/open sheet.
+    @ObservationIgnored var showingDialog = false
     @ObservationIgnored var quietTimer: Timer?
     @ObservationIgnored var timerPaceTask: Task<Void, Never>?
     @ObservationIgnored var fullTimerPace = false
@@ -108,8 +115,11 @@ final class BrowserTab: Identifiable {
     var isPinned: Bool { pinnedURL != nil }
     var isAwake: Bool { webView != nil }
     /// Its page stays awake: its video floats or may be about to, it is in
-    /// HTML5 fullscreen, it is playing sound, or it is using the camera/microphone.
-    var keepsPage: Bool { videoFloating || floatPending || isFullscreen || isPlayingAudio || usingCamera || usingMicrophone }
+    /// HTML5 fullscreen, it is playing sound, it has an open dialog, or it is
+    /// using the camera/microphone.
+    var keepsPage: Bool {
+        videoFloating || floatPending || isFullscreen || isPlayingAudio || showingDialog || usingCamera || usingMicrophone
+    }
     /// Its page stays in the window, out of sight, until it's known whether
     /// its video floats (see Browser.screenChanged).
     var awaitsFloat: Bool { floatPending && !videoFloating }

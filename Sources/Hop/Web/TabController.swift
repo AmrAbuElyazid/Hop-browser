@@ -273,6 +273,12 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         // source and its translation are gone. Restore any page brought back
         // from WebKit's back/forward cache (a no-op on fresh pages).
         guard let tab, let browser else { return }
+        let clearedSession = KeptSession.committed(for: tab.id, url: webView.url)
+        let clearedPlace = KeptPlace.committed(for: tab.id, url: webView.url)
+        if clearedSession || clearedPlace {
+            Blocker.shared.setWakeScripts([], on: webView.configuration.userContentController)
+        }
+        SessionCookies.activity(in: webView.configuration.websiteDataStore)
         MediaCoordinator.shared.pageNavigated(tab)
         if tab.isMuted { PageMuter.set(true, on: webView) }
         browser.closePageViews(of: tab)
@@ -295,7 +301,13 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
             tab.pdfLoaded = true
             browser?.attachPDFViewerIfNeeded(to: tab, in: webView)
         }
-        if let tab { browser?.didFinishLoading(tab, in: webView) }
+        if let tab {
+            tab.wakeCoverTask?.cancel()
+            tab.wakeCoverTask = nil
+            if tab.wakePicture != nil { tab.wakePicture = nil }
+            SessionCookies.pageFinished(in: webView.configuration.websiteDataStore)
+            browser?.didFinishLoading(tab, in: webView)
+        }
     }
 
     /// The page's process went away: macOS took it back to free memory, or
@@ -458,6 +470,8 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         panel.allowsMultipleSelection = parameters.allowsMultipleSelection
         // Only for a page you're looking at: one in the background can't stop the app.
         guard let window = Self.windowToAsk(over: webView) else { return nil }
+        tab?.showingDialog = true
+        defer { tab?.showingDialog = false }
         return await panel.beginSheetModal(for: window) == .OK ? panel.urls : nil
     }
 
@@ -476,7 +490,8 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// answer, as if dismissed, and can't stop the app.
     static func windowToAsk(over webView: WKWebView) -> NSWindow? {
         guard let window = webView.window, !(window is FloatPanel), window.isVisible, !window.isMiniaturized,
-              window.attachedSheet == nil, !webView.isHiddenOrHasHiddenAncestor else { return nil }
+              window.attachedSheet == nil, !webView.isHiddenOrHasHiddenAncestor,
+              webView.alphaValue > 0, (webView.superview?.alphaValue ?? 1) > 0 else { return nil }
         return window
     }
 
@@ -484,6 +499,8 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// stopped its dialogs: from the second one in a row, the dialog offers to.
     private func present(_ alert: NSAlert, over webView: WKWebView) async -> NSApplication.ModalResponse? {
         guard !dialogsStopped, let window = Self.windowToAsk(over: webView) else { return nil }
+        tab?.showingDialog = true
+        defer { tab?.showingDialog = false }
         if dialogsShown > 0, Date.now.timeIntervalSince(lastDialog) < 10 {
             alert.showsSuppressionButton = true
             alert.suppressionButton?.title = "Don’t let this page show more dialogs"
@@ -508,7 +525,9 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         alert.informativeText = "Changes you made may not be saved."
         alert.addButton(withTitle: "Leave")
         alert.addButton(withTitle: "Stay").keyEquivalent = "\u{1b}"
-        alert.beginSheetModal(for: window) { [weak webView] response in
+        tab?.showingDialog = true
+        alert.beginSheetModal(for: window) { [weak self, weak webView] response in
+            self?.tab?.showingDialog = false
             let leave = response == .alertFirstButtonReturn
             completionHandler(leave)
             // Staying: WebKit keeps a load Hop started (an address typed,

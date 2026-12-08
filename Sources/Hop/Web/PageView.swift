@@ -19,11 +19,52 @@ final class PageView: WKWebView {
     nonisolated(unsafe) static let all = NSHashTable<PageView>.weakObjects()
 
     private var initialized = false
+    /// Deferred wake/load work waiting for this view to enter a window and lay out.
+    private var pendingWindowWork: [@MainActor () -> Void] = []
 
     override init(frame: CGRect, configuration: WKWebViewConfiguration) {
         super.init(frame: frame, configuration: configuration)
         initialized = true
         Self.all.add(self)
+    }
+
+    /// Runs `work` once this page is attached to a window with non-zero bounds
+    /// (so restored `interactionState` lays out at the real pane width), with a
+    /// `fallback` deadline so background/off-screen tabs still load promptly.
+    func whenInWindow(fallback: TimeInterval = 0.35, _ work: @escaping @MainActor () -> Void) {
+        guard !isClosed else { return }
+        if window != nil, bounds.width > 0, bounds.height > 0 {
+            work()
+            return
+        }
+        var ran = false
+        let once: @MainActor () -> Void = { [weak self] in
+            guard !ran, self?.isClosed == false else { return }
+            ran = true
+            work()
+        }
+        pendingWindowWork.append(once)
+        DispatchQueue.main.asyncAfter(deadline: .now() + fallback) {
+            MainActor.assumeIsolated { once() }
+        }
+    }
+
+    private func flushPendingWindowWork() {
+        guard !pendingWindowWork.isEmpty, !isClosed, window != nil,
+              bounds.width > 0, bounds.height > 0 else { return }
+        let items = pendingWindowWork
+        pendingWindowWork = []
+        items.forEach { $0() }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        flushPendingWindowWork()
+    }
+
+    override func layout() {
+        super.layout()
+        flushPendingWindowWork()
     }
 
     required init?(coder: NSCoder) { fatalError("made in code") }
