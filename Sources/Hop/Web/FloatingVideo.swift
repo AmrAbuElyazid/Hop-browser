@@ -122,6 +122,35 @@ enum FloatingVideo {
           window.__hopMoved = true;
           v.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
         }
+        // The window never takes the keys, so nothing in a floating page is
+        // being typed in: a field that takes the focus anyway (a site's
+        // search box opening over the video, as YouTube's did) lets go of it.
+        function hopEditable(e) {
+          if (!e || e.nodeType !== 1) return false;
+          if (e.isContentEditable) return true;
+          var t = e.tagName;
+          if (t === 'TEXTAREA' || t === 'SELECT') return true;
+          return t === 'INPUT' && !/^(button|submit|reset|checkbox|radio|range|color|file|image|hidden)$/i.test(e.type || '');
+        }
+        function hopUnfocus() {
+          var a = document.activeElement;
+          while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement;
+          if (hopEditable(a)) a.blur();
+        }
+        function hopGuardFocus() {
+          if (!window.__hopFocusGuard) {
+            window.__hopFocusGuard = function (event) {
+              if (!window.__hopFloat) return;
+              var path = event.composedPath ? event.composedPath() : [];
+              var target = path[0] || event.target;
+              if (hopEditable(target)) target.blur();
+            };
+            document.addEventListener('focusin', window.__hopFocusGuard, true);
+            // A page coming back into focus only says "focus" to its field.
+            window.addEventListener('focus', window.__hopFocusGuard, true);
+          }
+          hopUnfocus();
+        }
         function hopBegin(v) {
           if (window.__hopFloat && window.__hopFloat !== v) {
             window.__hopFloat.removeAttribute('\(mark)');
@@ -138,6 +167,7 @@ enum FloatingVideo {
             }
           }
           window.__hopScrolled = 0;
+          hopGuardFocus();
           hopInView(v);
           return hopAnswer(v);
         }
@@ -220,6 +250,7 @@ enum FloatingVideo {
           \(helpers)
           var v = window.__hopFloat;
           if (!v || !v.isConnected) return 'gone';
+          hopUnfocus();
           hopInView(v);
           return hopAnswer(v);
         })();

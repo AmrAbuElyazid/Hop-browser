@@ -143,6 +143,22 @@ waitfor float 460x259 3
 key cmd+shift+p
 waitfor float none 3
 
+# The window never takes the keys: a field holding the focus (a site's
+# search box, open over the video) lets go of it as the video floats, and
+# can't take it while it floats. Back in its page, it can.
+js "document.getElementById('q').focus()"
+expectjs "document.activeElement.tagName" INPUT
+key cmd+shift+p
+waitfor float 460x259 3
+expectjsin "Float fixture" "document.activeElement.tagName" BODY
+js "document.getElementById('q').focus()"
+expectjsin "Float fixture" "document.activeElement.tagName" BODY
+key cmd+shift+p
+waitfor float none 3
+js "document.getElementById('q').focus()"
+expectjs "document.activeElement.tagName" INPUT
+js "document.getElementById('q').blur()"
+
 # The page's own button (a click, so the page may): Hop's window, not macOS's.
 clickjs "#ask"
 waitfor float 460x259 3

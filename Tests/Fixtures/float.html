@@ -6,6 +6,7 @@
   #ask { position: absolute; left: 100px; top: 90px; font-size: 18px; }
   #leave { position: absolute; left: 220px; top: 90px; font-size: 18px; }
   #report { position: absolute; left: 340px; top: 90px; font-size: 18px; }
+  #q { position: absolute; left: 460px; top: 90px; font-size: 18px; }
 </style></head>
 <body>
 <!-- The page's own picture in picture button, as a player's would be. -->
@@ -13,6 +14,8 @@
 <button id="leave" onclick="document.exitPictureInPicture().then(function () { document.body.dataset.left = 'yes'; }, function (e) { document.body.dataset.left = e.name; })">Back</button>
 <!-- What the page's own world sees. -->
 <button id="report" onclick="var v = document.getElementById('v'); document.body.dataset.mode = v.webkitPresentationMode; document.body.dataset.element = String(document.pictureInPictureElement === v); document.body.dataset.enabled = String(document.pictureInPictureEnabled);">Report</button>
+<!-- A site's search box, which the floating window must never leave open. -->
+<input id="q" placeholder="Search">
 <canvas id="c" width="640" height="360" style="display: none"></canvas>
 <video id="v" autoplay playsinline muted></video>
 <script>
