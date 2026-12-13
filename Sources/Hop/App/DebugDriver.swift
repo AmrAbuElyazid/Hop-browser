@@ -929,6 +929,7 @@ enum DebugDriver {
             out["floatPage"] = float.tab?.displayTitle ?? "?"
             out["floatOnTop"] = "\(panel.isVisible && panel.level == .floating && panel.occlusionState.contains(.visible))"
             out["floatScreen"] = panel.screen.map { $0 == TestScreen.screen ? "builtin" : $0.localizedName } ?? "none"
+            out["floatMinimized"] = float.minimizedSide.map { $0 == .left ? "left" : "right" } ?? "no"
             if let panel = panel as? FloatPanel {
                 out["floatControls"] = panel.surface.controls.isShown ? "shown" : "hidden"
                 out["floatPlay"] = panel.surface.controls.playButton.symbol
@@ -1064,7 +1065,7 @@ enum DebugDriver {
 
     // MARK: - The floating video window
 
-    /// pip hover | click close|back|play|sound | doubleclick | dragby DX DY |
+    /// pip hover | click close|minimize|back|play|sound | tab | doubleclick | dragby DX DY |
     /// resize EDGE DX DY (EDGE: left, right, top, bottom, topleft, …) |
     /// place X Y W: the floating window, by hand. DY grows downward, as in
     /// `dragby`. Events go straight to that window (it never takes the keys).
@@ -1105,8 +1106,9 @@ enum DebugDriver {
             try await Task.sleep(for: .milliseconds(300))
         case "click":
             let controls = surface.controls
-            let buttons = ["close": controls.closeButton, "back": controls.backButton, "play": controls.playButton, "sound": controls.soundButton]
-            guard args.count > 1, let button = buttons[args[1]] else { throw Failure("pip click close|back|play|sound") }
+            let buttons = ["close": controls.closeButton, "minimize": controls.minimizeButton, "back": controls.backButton,
+                           "play": controls.playButton, "sound": controls.soundButton]
+            guard args.count > 1, let button = buttons[args[1]] else { throw Failure("pip click close|minimize|back|play|sound") }
             controls.show()
             try await Task.sleep(for: .milliseconds(300))
             let center = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
@@ -1114,6 +1116,15 @@ enum DebugDriver {
             try await Task.sleep(for: .milliseconds(40))
             send(.leftMouseUp, screen: panel.convertPoint(toScreen: center))
             try await Task.sleep(for: .milliseconds(400))
+        case "tab":
+            // A click on a minimized window's tab, the part left on screen.
+            guard let side = FloatWindow.shared.minimizedSide else { throw Failure("not minimized") }
+            let tab = FloatGeometry.tab / surface.bounds.width
+            let point = panel.convertPoint(toScreen: spot(side == .left ? 1 - tab / 2 : tab / 2, 0.5))
+            send(.leftMouseDown, screen: point)
+            try await Task.sleep(for: .milliseconds(40))
+            send(.leftMouseUp, screen: point)
+            try await Task.sleep(for: .milliseconds(500))
         case "doubleclick":
             let point = panel.convertPoint(toScreen: spot(0.3, 0.3))
             for count in 1...2 {
@@ -1145,7 +1156,7 @@ enum DebugDriver {
             panel.setFrame(frame, display: true)
             FloatWindow.shared.save()
         default:
-            throw Failure("pip hover|click|doubleclick|dragby|resize|place")
+            throw Failure("pip hover|click|tab|doubleclick|dragby|resize|place")
         }
     }
 

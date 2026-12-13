@@ -86,5 +86,30 @@ extension AllTests {
             #expect(bounds.width == 640)
             #expect(bounds.height < 360)
         }
+
+        @Test func minimizingLeavesATabOnTheNearerSide() {
+            let right = CGRect(x: 1000, y: 100, width: 400, height: 225)
+            #expect(G.side(for: right, on: [screen]) == .right)
+            #expect(G.minimized(right, to: .right, on: [screen]) == CGRect(x: 1512 - G.tab, y: 100, width: 400, height: 225))
+            let left = CGRect(x: 100, y: 500, width: 400, height: 225)
+            #expect(G.side(for: left, on: [screen]) == .left)
+            #expect(G.minimized(left, to: .left, on: [screen]) == CGRect(x: G.tab - 400, y: 500, width: 400, height: 225))
+            // Partly off the top: the tab comes down onto the screen.
+            let high = CGRect(x: 1000, y: 850, width: 400, height: 225)
+            #expect(G.minimized(high, to: .right, on: [screen]).maxY == screen.maxY)
+        }
+
+        @Test func minimizingPassesOverASideWithAScreenBeyond() {
+            // Another screen to the right: the window goes off the left instead.
+            let beside = CGRect(x: 1512, y: 0, width: 1920, height: 1080)
+            let frame = CGRect(x: 1000, y: 100, width: 400, height: 225)
+            #expect(G.side(for: frame, on: [screen, beside]) == .left)
+            // One beyond each side: the nearer one, as there's no better.
+            let other = CGRect(x: -1920, y: 0, width: 1920, height: 1080)
+            #expect(G.side(for: frame, on: [screen, beside, other]) == .right)
+            // A screen beyond, but not at the window's height: still that side.
+            let above = CGRect(x: 1512, y: 944, width: 1920, height: 1080)
+            #expect(G.side(for: frame, on: [screen, above]) == .right)
+        }
     }
 }

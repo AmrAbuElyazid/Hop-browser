@@ -136,6 +136,47 @@ nonisolated enum FloatGeometry {
         return CGRect(x: x.rounded(), y: y.rounded(), width: frame.width, height: frame.height)
     }
 
+    // MARK: - Minimized
+
+    /// What stays on screen of a minimized window: a tab to bring it back by.
+    static let tab: CGFloat = 22
+
+    /// The side of the screen a minimized window goes off.
+    enum Side: Sendable { case left, right }
+
+    /// The side a window minimizes to: the nearer side of the screen it's
+    /// most on, unless another screen is beyond it there (the window would
+    /// only go onto that one) and not beyond the other.
+    static func side(for frame: CGRect, on screens: [CGRect]) -> Side {
+        guard let screen = screen(for: frame, in: screens) else { return .right }
+        let nearer: Side = frame.midX > screen.midX ? .right : .left
+        func open(_ side: Side) -> Bool {
+            let beyond = CGRect(x: side == .right ? screen.maxX : screen.minX - frame.width, y: frame.minY,
+                                width: frame.width, height: frame.height)
+            return !screens.contains { $0 != screen && overlap(beyond, $0) > 0 }
+        }
+        if !open(nearer) {
+            let other: Side = nearer == .right ? .left : .right
+            if open(other) { return other }
+        }
+        return nearer
+    }
+
+    /// `frame` minimized to `side`: all but a tab off the side of its
+    /// screen, at the same height (kept on the screen).
+    static func minimized(_ frame: CGRect, to side: Side, on screens: [CGRect]) -> CGRect {
+        guard let screen = screen(for: frame, in: screens) else { return frame }
+        let x = side == .right ? screen.maxX - tab : screen.minX - frame.width + tab
+        let y = min(max(frame.minY, screen.minY), screen.maxY - frame.height)
+        return CGRect(x: x.rounded(), y: y.rounded(), width: frame.width, height: frame.height)
+    }
+
+    /// The screen a frame is most on, or the nearest.
+    static func screen(for frame: CGRect, in screens: [CGRect]) -> CGRect? {
+        if let most = screens.max(by: { overlap(frame, $0) < overlap(frame, $1) }), overlap(frame, most) > 0 { return most }
+        return screens.min { distance(frame, $0) < distance(frame, $1) }
+    }
+
     /// The part of a page to show, `crop` (page points, from its top left),
     /// as a view's bounds so it fills `size`: scaled alike both ways, any
     /// sliver of difference in shape cut evenly from both sides.

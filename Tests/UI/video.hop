@@ -143,6 +143,38 @@ waitfor float 460x259 3
 key cmd+shift+p
 waitfor float none 3
 
+# Minimize: off the nearer side of the screen but for a tab, still
+# playing. The tab moves along its side; a click on it brings the window
+# back where it was, at the tab's height.
+key cmd+shift+p
+waitfor float 460x259 3
+pip place 100 300 460
+expect floatFrame "100,423,460,259"
+expect floatMinimized no
+pip click minimize
+wait 0.5
+expect floatMinimized left
+expect floatFrame "-438,423,460,259"
+expectjsin "Float fixture" "document.getElementById('v').paused" 0
+pip dragby 0 -50
+expect floatMinimized left
+expect floatFrame "-438,473,460,259"
+pip tab
+expect floatMinimized no
+expect floatFrame "100,473,460,259"
+# Ended while minimized: the next one comes back whole, where it was.
+pip click minimize
+wait 0.5
+expect floatMinimized left
+key cmd+shift+p
+waitfor float none 3
+key cmd+shift+p
+waitfor float 460x259 3
+expect floatMinimized no
+expect floatFrame "100,473,460,259"
+key cmd+shift+p
+waitfor float none 3
+
 # The window never takes the keys: a field holding the focus (a site's
 # search box, open over the video) lets go of it as the video floats, and
 # can't take it while it floats. Back in its page, it can.
