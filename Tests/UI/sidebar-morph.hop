@@ -23,7 +23,8 @@ expect-has dropSidebar "x 0 width"
 key cmd+s
 wait 0.5
 move peek-edge 0.2
-expect sidebar peeking
+waitfor sidebar peeking 1
+wait 0.3
 expect-has dropSidebar "x 0 width"
 expect sidebarsMade 1
 click sidebar-toggle
@@ -37,9 +38,26 @@ expect fits true
 key cmd+s
 wait 0.5
 move peek-edge 0.2
-expect sidebar peeking
+waitfor sidebar peeking 1
+wait 0.3
 move content
 wait 0.8
 expect sidebar hidden
 expect dropSidebar none
+expect sidebarsMade 1
+
+# Passing by the edge leaves the page be; only resting there brings it out.
+movefast peek-edge 0.2
+wait 0.1
+expect sidebar hidden
+move content
+wait 0.4
+expect sidebar hidden
+movefast peek-edge 0.2
+wait 0.1
+expect sidebar hidden
+waitfor sidebar peeking 1
+move content
+wait 0.8
+expect sidebar hidden
 expect sidebarsMade 1

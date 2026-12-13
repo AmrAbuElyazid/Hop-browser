@@ -161,7 +161,7 @@ enum DebugDriver {
 
         // Input goes to the window in front, as a person's would. If something
         // else came forward (you clicked another app), Hop comes back first.
-        if ["key", "keydown", "keyup", "type", "typefast", "click", "drag", "dragonto", "dragby", "press", "middleclick", "move"].contains(command) {
+        if ["key", "keydown", "keyup", "type", "typefast", "click", "drag", "dragonto", "dragby", "press", "middleclick", "move", "movefast"].contains(command) {
             await ensureKey()
         }
 
@@ -297,9 +297,10 @@ enum DebugDriver {
             // What the system's typing aids can do to a selection.
             guard let editor = window?.firstResponder as? NSTextView else { throw Failure("no field editing") }
             editor.setSelectedRange(NSRange(location: (editor.string as NSString).length, length: 0))
-        case "move":
+        case "move", "movefast":
+            // movefast: no pause after, as a pointer passing by.
             mouse(.mouseMoved, at: try point(for: arg(0), fx: number(1, 0.5), fy: number(2, 0.5)))
-            try await Task.sleep(for: .milliseconds(300))
+            if command == "move" { try await Task.sleep(for: .milliseconds(300)) }
         case "call" where args.first == "import":
             try await importFixture(args.dropFirst().first)
         case "call":

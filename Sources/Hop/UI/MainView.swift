@@ -187,12 +187,19 @@ struct PlacedSidebar: View {
     }
 }
 
-/// The window's left edge while the sidebar is hidden: the pointer there
-/// slides the sidebar out over the page, and away again once it leaves.
+/// The window's left edge while the sidebar is hidden: the pointer resting
+/// there slides the sidebar out over the page, and away again once it leaves.
+/// Only resting: one passing by, or overshooting to the screen's edge and
+/// coming straight back, leaves the page be.
 struct SidebarPeek: View {
     @Environment(Browser.self) private var browser
     @Environment(TabDragSession.self) private var session
+    @State private var reveal: Task<Void, Never>?
     @State private var hide: Task<Void, Never>?
+
+    /// How long the pointer stays at the edge before the sidebar comes out:
+    /// longer than it takes to notice an overshoot and come back.
+    static let dwell = Duration.milliseconds(250)
 
     var body: some View {
         Color.clear
@@ -201,26 +208,45 @@ struct SidebarPeek: View {
             .testLabel("peek-edge")
             .background(PointerWatch(moved: { x in
                 if x <= 10 {
-                    show()
-                } else if x <= browser.settings.sidebarWidth + 6 {
-                    hide?.cancel()
-                    hide = nil
+                    if browser.sidebarPeeking { keep() } else { scheduleShow() }
+                    return
+                }
+                cancelShow()
+                if x <= browser.settings.sidebarWidth + 6 {
+                    keep()
                 } else if browser.sidebarPeeking {
                     scheduleHide()
                 }
             }, left: {
+                cancelShow()
                 if browser.sidebarPeeking { scheduleHide() }
             }))
             .frame(maxHeight: .infinity, alignment: .leading)
             .onChange(of: browser.sidebarPeeking) {
                 if browser.sidebarPeeking, !session.isActive { session.peekSlidOut = false }
             }
+            .onDisappear(perform: cancelShow)
     }
 
-    private func show() {
+    private func scheduleShow() {
+        guard reveal == nil else { return }
+        reveal = Task {
+            try? await Task.sleep(for: Self.dwell)
+            guard !Task.isCancelled else { return }
+            reveal = nil
+            keep()
+            browser.peekSidebar()
+        }
+    }
+
+    private func cancelShow() {
+        reveal?.cancel()
+        reveal = nil
+    }
+
+    private func keep() {
         hide?.cancel()
         hide = nil
-        browser.peekSidebar()
     }
 
     private func scheduleHide() {

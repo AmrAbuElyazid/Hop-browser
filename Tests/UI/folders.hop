@@ -28,13 +28,15 @@ key cmd+s
 expect sidebar hidden
 expect buttons hidden
 move peek-edge 0.2
-expect sidebar peeking
+waitfor sidebar peeking 1
+wait 0.3
 expect buttons shown
 move content
 wait 0.6
 expect sidebar hidden
 move peek-edge 0.2
-expect sidebar peeking
+waitfor sidebar peeking 1
+wait 0.3
 click sidebar-toggle
 expect sidebar visible
 key cmd+s
