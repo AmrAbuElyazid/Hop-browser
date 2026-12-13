@@ -16,7 +16,8 @@
 # which updates compare, is the build's UTC time (20261120153012), so a build
 # is newer than every build made before it.
 #
-# HOP_SIGN_IDENTITY overrides the certificate. dist notarizes with the
+# HOP_SIGN_IDENTITY overrides the certificate (otherwise it's the kind's
+# certificate for HOP_TEAM, Hop's team by default). dist notarizes with the
 # credentials notarytool keeps in your Keychain as "hop-notary" (or
 # HOP_NOTARY_PROFILE); make them once with
 #   xcrun notarytool store-credentials hop-notary --apple-id <you> --team-id <team>
@@ -146,7 +147,21 @@ if [[ -f "$PROFILE" ]]; then
     echo "Passkeys on: $(basename "$PROFILE")"
   fi
 fi
-SIGN=(--force --sign "$IDENTITY")
+# A kind of certificate ("Apple Development") names every one of that kind
+# in the keychain, another team's too (an employer's), and codesign won't
+# pick: sign with Hop's team's.
+SIGN_WITH="$IDENTITY"
+if [[ -z "${HOP_SIGN_IDENTITY:-}" ]]; then
+  HOP_TEAM="${HOP_TEAM:-WK36M23SMM}"
+  while read -r hash name; do
+    pem=$(security find-certificate -a -Z -p -c "$IDENTITY" | awk -v h="$hash" '/^SHA-1 hash:/ { p = ($3 == h) } p' || true)
+    if openssl x509 -noout -subject <<<"$pem" 2>/dev/null | grep -Eq "OU ?= ?$HOP_TEAM(,|$)"; then
+      SIGN_WITH="$hash" IDENTITY="${name//\"/}"
+      break
+    fi
+  done < <(security find-identity -v -p codesigning | awk -v kind="\"$IDENTITY:" 'index($0, kind) { hash = $2; sub(/^[^"]*/, ""); print hash, $0 }')
+fi
+SIGN=(--force --sign "$SIGN_WITH")
 if [[ "$HARDENED" == true ]]; then
   # The hardened runtime (needed to notarize) keeps from Hop what it doesn't
   # claim: what pages can ask for, and asking Dia for its pinned tabs.
