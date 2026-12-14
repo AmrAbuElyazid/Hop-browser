@@ -21,6 +21,8 @@ final class PageView: WKWebView {
     private var initialized = false
     /// Deferred wake/load work waiting for this view to enter a window and lay out.
     private var pendingWindowWork: [@MainActor () -> Void] = []
+    /// Created on first pinch/smart-zoom so normal tabs pay nothing.
+    private var transientZoomGuard: TransientZoomGuard?
 
     override init(frame: CGRect, configuration: WKWebViewConfiguration) {
         super.init(frame: frame, configuration: configuration)
@@ -69,6 +71,64 @@ final class PageView: WKWebView {
     override func layout() {
         super.layout()
         flushPendingWindowWork()
+    }
+
+    override func magnify(with event: NSEvent) {
+        super.magnify(with: event)
+        // Hop's PDF overlay handles its own magnification if a gesture bubbles up.
+        guard !isClosed, allowsMagnification, pdfViewer == nil else { return }
+        if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
+            ensureTransientZoomGuard().notePinchEnded()
+        }
+    }
+
+    override func smartMagnify(with event: NSEvent) {
+        super.smartMagnify(with: event)
+        guard !isClosed, allowsMagnification, pdfViewer == nil else { return }
+        ensureTransientZoomGuard().noteSmartZoom()
+    }
+
+    /// Waits for an in-flight pinch or smart-zoom commit to finish its
+    /// presentation update before a main-frame navigation can swap processes.
+    func waitForTransientZoom() async {
+        await transientZoomGuard?.waitIfNeeded()
+    }
+
+    func cancelTransientZoom() {
+        transientZoomGuard?.cancel()
+    }
+
+    private func ensureTransientZoomGuard() -> TransientZoomGuard {
+        if let transientZoomGuard { return transientZoomGuard }
+        let zoomGuard = TransientZoomGuard { [weak self] done in
+            guard let self, !self.isClosed else { done(); return }
+            Self.afterNextPresentationUpdate(on: self, done)
+        }
+        transientZoomGuard = zoomGuard
+        return zoomGuard
+    }
+
+    /// Calls `done` after the web process finishes its next presentation
+    /// update. Outside WebKit's public interface, so asked for before use.
+    static func afterNextPresentationUpdate(on webView: WKWebView, _ done: @escaping @MainActor () -> Void) {
+        let selector = NSSelectorFromString("_doAfterNextPresentationUpdate:")
+        let suspended = NSSelectorFromString("_isSuspended")
+        let closed = NSSelectorFromString("_isClosed")
+        guard webView.responds(to: selector),
+              !(webView.responds(to: suspended) && (webView.value(forKey: "_isSuspended") as? Bool == true)),
+              !(webView.responds(to: closed) && (webView.value(forKey: "_isClosed") as? Bool == true)) else {
+            done()
+            return
+        }
+        typealias Flush = @convention(c) (AnyObject, Selector, @escaping @convention(block) () -> Void) -> Void
+        let call = unsafeBitCast(webView.method(for: selector), to: Flush.self)
+        call(webView, selector) {
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { done() }
+            } else {
+                DispatchQueue.main.async { MainActor.assumeIsolated { done() } }
+            }
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("made in code") }
@@ -281,5 +341,180 @@ final class PageView: WKWebView {
                 index += 1
             }
         }
+    }
+}
+
+/// Keeps a main-frame navigation from committing a WebKit process swap while
+/// a pinch or smart-zoom's `commitTransientZoom` presentation callback is
+/// still in flight. WebKit detaches `RemoteLayerTreeHost` before cancelling
+/// pending presentation callbacks during a navigation swap, which crashes in
+/// `RemoteLayerTreeHost::layerForID` if that callback is still queued.
+///
+/// This narrows the window without disabling pinch-to-zoom; it cannot cover a
+/// gesture that ends *after* `decidePolicyForNavigationResponse` has already
+/// allowed the load and before `commitProvisionalPage` arrives.
+@MainActor
+final class TransientZoomGuard {
+    /// Covers WebKit's 250 ms snap animation plus margin for its completion
+    /// block to enqueue `callAfterNextPresentationUpdate`.
+    var pinchSettleDelay: Duration = .milliseconds(350)
+    /// Upper bound on waiting for the web process to answer a presentation
+    /// flush. Wide enough for a momentarily busy page (when the callback is
+    /// most likely still pending) while bounding a hung or off-screen page.
+    var flushTimeout: Duration = .milliseconds(750)
+    /// Hard cap on how long any single navigation waits, even under repeated
+    /// back-to-back zooms.
+    var maxWait: Duration = .milliseconds(1500)
+
+    private var settleDeadline: ContinuousClock.Instant?
+    private var needsPostCommitPass = false
+    private var settleTask: Task<Void, Never>?
+    private var cancelFlush: (() -> Void)?
+    private var waiters: [(id: UUID, wake: @MainActor () -> Void)] = []
+    private var closed = false
+    private let flushPresentation: (@escaping @MainActor () -> Void) -> Void
+
+    init(flushPresentation: @escaping (@escaping @MainActor () -> Void) -> Void) {
+        self.flushPresentation = flushPresentation
+    }
+
+    /// Whether a settle pass is active; exposed for tests.
+    var isPendingForTesting: Bool { settleTask != nil }
+
+    func notePinchEnded() {
+        noteCommit(after: pinchSettleDelay, needsPostCommitPass: false)
+    }
+
+    func noteSmartZoom() {
+        // Smart zoom doesn't call `commitTransientZoom` until the web process
+        // replies to `CollectGeometryForSmartMagnificationGesture`. Flush once
+        // right away (ordered behind that geometry reply on the same FIFO IPC
+        // stream), then wait out the 250 ms snap animation and flush again.
+        noteCommit(after: .zero, needsPostCommitPass: true)
+    }
+
+    private func noteCommit(after delay: Duration, needsPostCommitPass: Bool) {
+        guard !closed else { return }
+        if needsPostCommitPass { self.needsPostCommitPass = true }
+        let target = ContinuousClock.now + delay
+        if let existing = settleDeadline {
+            if target > existing { settleDeadline = target }
+        } else {
+            settleDeadline = target
+        }
+        guard settleTask == nil else { return }
+        settleTask = Task { @MainActor [weak self] in
+            await self?.runSettleLoop()
+        }
+    }
+
+    private func runSettleLoop() async {
+        defer {
+            settleDeadline = nil
+            needsPostCommitPass = false
+            settleTask = nil
+            wakeAllWaiters()
+        }
+        while !closed && !Task.isCancelled {
+            guard let deadline = settleDeadline else { return }
+            if ContinuousClock.now < deadline {
+                try? await Task.sleep(until: deadline, clock: .continuous)
+                continue
+            }
+            let flushedFor = deadline
+            let hadPostCommitPass = needsPostCommitPass
+            needsPostCommitPass = false
+            let completed = await flushWithTimeout()
+            if closed || Task.isCancelled { return }
+            if !completed {
+                // On a flush timeout, don't burn a second pass on a hung web
+                // process unless a newer zoom arrived while we waited.
+                if settleDeadline == flushedFor && !needsPostCommitPass { return }
+                continue
+            }
+            if hadPostCommitPass {
+                // Pass 1 proved the smart-zoom geometry reply was handled and
+                // WebKit's 250 ms snap animation has now started.
+                let next = ContinuousClock.now + pinchSettleDelay
+                if settleDeadline == nil || next > settleDeadline! {
+                    settleDeadline = next
+                }
+                continue
+            }
+            if settleDeadline == flushedFor && !needsPostCommitPass { return }
+        }
+    }
+
+    /// Returns `true` if the presentation callback completed before `flushTimeout`.
+    private func flushWithTimeout() async -> Bool {
+        let timeout = flushTimeout
+        let flush = flushPresentation
+        return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            var resumed = false
+            var timer: Task<Void, Never>?
+            let finish: @MainActor (Bool) -> Void = { [weak self] completed in
+                guard !resumed else { return }
+                resumed = true
+                timer?.cancel()
+                timer = nil
+                self?.cancelFlush = nil
+                continuation.resume(returning: completed)
+            }
+            cancelFlush = { finish(false) }
+            flush { finish(true) }
+            if !resumed {
+                timer = Task { @MainActor in
+                    try? await Task.sleep(for: timeout)
+                    finish(false)
+                }
+            }
+        }
+    }
+
+    /// Waits for any in-flight transient zoom commit to drain its presentation
+    /// callback, bounded by `maxWait`. Returns immediately when idle.
+    func waitIfNeeded() async {
+        guard !closed, settleTask != nil else { return }
+        let deadline = ContinuousClock.now + maxWait
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let id = UUID()
+            var resumed = false
+            var timer: Task<Void, Never>?
+            let wake: @MainActor () -> Void = { [weak self] in
+                guard !resumed else { return }
+                resumed = true
+                timer?.cancel()
+                timer = nil
+                self?.waiters.removeAll { $0.id == id }
+                continuation.resume()
+            }
+            if closed || settleTask == nil {
+                wake()
+                return
+            }
+            waiters.append((id, wake))
+            timer = Task { @MainActor in
+                try? await Task.sleep(until: deadline, clock: .continuous)
+                wake()
+            }
+        }
+    }
+
+    func cancel() {
+        closed = true
+        settleDeadline = nil
+        needsPostCommitPass = false
+        settleTask?.cancel()
+        settleTask = nil
+        let pendingFlush = cancelFlush
+        cancelFlush = nil
+        pendingFlush?()
+        wakeAllWaiters()
+    }
+
+    private func wakeAllWaiters() {
+        let pending = waiters.map(\.wake)
+        waiters.removeAll()
+        pending.forEach { $0() }
     }
 }

@@ -139,6 +139,7 @@ extension WKWebView {
             guard !page.isClosed else { return }
             page.isClosed = true
             page.clearPendingWindowWork()
+            page.cancelTransientZoom()
         }
         Stuck.watch(self)
         closeAllMediaPresentations {}

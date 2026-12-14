@@ -248,5 +248,235 @@ extension AllTests {
 
             webView.navigationDelegate = nil
         }
+
+        private func waitUntil(timeout: Duration = .seconds(1), _ condition: () -> Bool) async -> Bool {
+            let deadline = ContinuousClock.now + timeout
+            while !condition() {
+                if ContinuousClock.now >= deadline { return false }
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+            return true
+        }
+
+        @Test func transientZoomGuardWaitsForSettleAndPresentationFlush() async {
+            var pendingFlushes: [@MainActor () -> Void] = []
+            let zoomGuard = TransientZoomGuard { done in
+                pendingFlushes.append(done)
+            }
+            zoomGuard.pinchSettleDelay = .milliseconds(40)
+            zoomGuard.flushTimeout = .seconds(1)
+
+            // Idle: no delay and no presentation flush.
+            #expect(!zoomGuard.isPendingForTesting)
+            await zoomGuard.waitIfNeeded()
+            #expect(pendingFlushes.isEmpty)
+
+            // Pinch ended: waits through settle delay and the async presentation flush.
+            zoomGuard.notePinchEnded()
+            #expect(zoomGuard.isPendingForTesting)
+            var waiterDone = false
+            let waiter = Task { @MainActor in
+                await zoomGuard.waitIfNeeded()
+                waiterDone = true
+            }
+            #expect(await waitUntil { pendingFlushes.count == 1 })
+            #expect(!waiterDone)
+
+            pendingFlushes.removeFirst()()
+            await waiter.value
+            #expect(waiterDone)
+            #expect(!zoomGuard.isPendingForTesting)
+
+            // Settled: subsequent navigations don't flush again.
+            await zoomGuard.waitIfNeeded()
+            #expect(pendingFlushes.isEmpty)
+
+            // Synchronous flush callback (e.g. blank webView without a running process).
+            var syncCount = 0
+            let syncGuard = TransientZoomGuard { done in
+                syncCount += 1
+                done()
+            }
+            syncGuard.pinchSettleDelay = .milliseconds(30)
+            syncGuard.notePinchEnded()
+            await syncGuard.waitIfNeeded()
+            #expect(syncCount == 1)
+            #expect(!syncGuard.isPendingForTesting)
+        }
+
+        @Test func transientZoomGuardSmartZoomRunsTwoPassesEvenWhenFirstFlushIsLate() async throws {
+            var pendingFlushes: [@MainActor () -> Void] = []
+            let zoomGuard = TransientZoomGuard { done in
+                pendingFlushes.append(done)
+            }
+            zoomGuard.pinchSettleDelay = .milliseconds(80)
+            zoomGuard.flushTimeout = .seconds(1)
+            zoomGuard.maxWait = .seconds(2)
+
+            zoomGuard.noteSmartZoom()
+            var waiterDone = false
+            let waiter = Task { @MainActor in
+                await zoomGuard.waitIfNeeded()
+                waiterDone = true
+            }
+
+            // Pass 1 flushes immediately (ordering behind CollectGeometryForSmartMagnificationGesture).
+            #expect(await waitUntil { pendingFlushes.count == 1 })
+            // Simulate a busy web process replying late (120 ms).
+            try await Task.sleep(for: .milliseconds(120))
+            #expect(!waiterDone)
+            let pass1CompletedAt = ContinuousClock.now
+            pendingFlushes.removeFirst()()
+
+            // Pass 2 must wait out pinchSettleDelay after Pass 1 completes, then flush again.
+            #expect(await waitUntil { pendingFlushes.count == 1 })
+            #expect(ContinuousClock.now - pass1CompletedAt >= .milliseconds(70))
+            #expect(!waiterDone)
+
+            pendingFlushes.removeFirst()()
+            await waiter.value
+            #expect(waiterDone)
+            #expect(!zoomGuard.isPendingForTesting)
+        }
+
+        @Test func transientZoomGuardExtendsDuringFlushAndCapsWaitAndHungFlush() async throws {
+            var pendingFlushes: [@MainActor () -> Void] = []
+            let zoomGuard = TransientZoomGuard { done in
+                pendingFlushes.append(done)
+            }
+            zoomGuard.pinchSettleDelay = .milliseconds(40)
+            zoomGuard.flushTimeout = .seconds(1)
+
+            zoomGuard.notePinchEnded()
+            let waiter = Task { @MainActor in
+                await zoomGuard.waitIfNeeded()
+            }
+            #expect(await waitUntil { pendingFlushes.count == 1 })
+
+            // A second zoom arrives while the first flush is still in flight.
+            zoomGuard.notePinchEnded()
+            pendingFlushes.removeFirst()()
+            #expect(await waitUntil { pendingFlushes.count == 1 })
+            pendingFlushes.removeFirst()()
+            await waiter.value
+            #expect(!zoomGuard.isPendingForTesting)
+
+            // Repeated zooms extending a single loop still respect maxWait.
+            let cappedGuard = TransientZoomGuard { done in done() }
+            cappedGuard.pinchSettleDelay = .milliseconds(80)
+            cappedGuard.maxWait = .milliseconds(120)
+            cappedGuard.notePinchEnded()
+            let pusher = Task { @MainActor in
+                for _ in 0..<25 {
+                    try? await Task.sleep(for: .milliseconds(30))
+                    cappedGuard.notePinchEnded()
+                }
+            }
+            let capStart = ContinuousClock.now
+            await cappedGuard.waitIfNeeded()
+            #expect(ContinuousClock.now - capStart < .milliseconds(350))
+            pusher.cancel()
+            cappedGuard.cancel()
+
+            // A hung web process hits flushTimeout instead of stalling navigation,
+            // and a late callback afterwards is ignored safely.
+            var staleDone: (@MainActor () -> Void)?
+            let hungGuard = TransientZoomGuard { done in
+                staleDone = done
+            }
+            hungGuard.pinchSettleDelay = .milliseconds(20)
+            hungGuard.flushTimeout = .milliseconds(60)
+            let start = ContinuousClock.now
+            hungGuard.notePinchEnded()
+            await hungGuard.waitIfNeeded()
+            #expect(ContinuousClock.now - start < .milliseconds(400))
+            #expect(!hungGuard.isPendingForTesting)
+            staleDone?()
+        }
+
+        @Test func transientZoomGuardCancelWakesWaitersImmediately() async {
+            var flushStarted = false
+            let zoomGuard = TransientZoomGuard { _ in
+                flushStarted = true
+            }
+            zoomGuard.pinchSettleDelay = .milliseconds(20)
+            zoomGuard.flushTimeout = .seconds(5)
+            zoomGuard.maxWait = .seconds(5)
+
+            zoomGuard.notePinchEnded()
+            let waiter = Task { @MainActor in
+                await zoomGuard.waitIfNeeded()
+            }
+            #expect(await waitUntil { flushStarted })
+
+            let cancelStart = ContinuousClock.now
+            zoomGuard.cancel()
+            await waiter.value
+            #expect(ContinuousClock.now - cancelStart < .milliseconds(200))
+            #expect(!zoomGuard.isPendingForTesting)
+
+            // Closed guard ignores further events.
+            zoomGuard.notePinchEnded()
+            zoomGuard.noteSmartZoom()
+            #expect(!zoomGuard.isPendingForTesting)
+        }
+
+        @Test func sameDocumentFragmentDetectionSkipsOnlyInPageAnchorJumps() {
+            let page = URL(string: "https://example.com/doc")!
+            let sectionA = URL(string: "https://example.com/doc#a")!
+            let sectionB = URL(string: "https://example.com/doc#b")!
+            let other = URL(string: "https://example.com/other#a")!
+
+            #expect(TabController.isSameDocumentNavigation(from: page, to: sectionA, navigationType: .linkActivated, httpMethod: "GET"))
+            #expect(TabController.isSameDocumentNavigation(from: sectionA, to: sectionB, navigationType: .linkActivated, httpMethod: "GET"))
+
+            #expect(!TabController.isSameDocumentNavigation(from: sectionA, to: page, navigationType: .backForward, httpMethod: "GET"))
+            #expect(!TabController.isSameDocumentNavigation(from: page, to: other, navigationType: .linkActivated, httpMethod: "GET"))
+            #expect(!TabController.isSameDocumentNavigation(from: page, to: page, navigationType: .other, httpMethod: "GET"))
+            #expect(!TabController.isSameDocumentNavigation(from: sectionA, to: sectionB, navigationType: .reload, httpMethod: "GET"))
+            #expect(!TabController.isSameDocumentNavigation(from: page, to: sectionA, navigationType: .formSubmitted, httpMethod: "POST"))
+        }
+
+        @Test func pageViewPresentationFlushRunsOnRealWebView() async {
+            func flush(_ page: PageView, timeout: Duration = .seconds(2)) async -> Bool {
+                await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+                    var resumed = false
+                    var timer: Task<Void, Never>?
+                    let finish: @MainActor (Bool) -> Void = { ok in
+                        guard !resumed else { return }
+                        resumed = true
+                        timer?.cancel()
+                        timer = nil
+                        continuation.resume(returning: ok)
+                    }
+                    PageView.afterNextPresentationUpdate(on: page) { finish(true) }
+                    if !resumed {
+                        timer = Task { @MainActor in
+                            try? await Task.sleep(for: timeout)
+                            finish(false)
+                        }
+                    }
+                }
+            }
+
+            let page = PageView(frame: NSRect(x: 0, y: 0, width: 200, height: 200), configuration: .forTests)
+            // Blank page (no running process yet): fires cleanly without hanging.
+            #expect(await flush(page))
+
+            // Loaded page: fires after WebContent presentation update.
+            let waiter = CastLoadWaiter()
+            page.navigationDelegate = waiter
+            await withCheckedContinuation { continuation in
+                waiter.continuation = continuation
+                waiter.expected = page.loadHTMLString("<!doctype html><html><body>Zoom</body></html>",
+                                                      baseURL: URL(string: "https://example.test/"))
+            }
+            #expect(await flush(page))
+
+            page.navigationDelegate = nil
+            page.closePage()
+            // Closed page still completes immediately.
+            #expect(await flush(page))
+        }
     }
 }

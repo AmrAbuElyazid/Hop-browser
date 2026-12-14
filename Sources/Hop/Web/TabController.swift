@@ -132,12 +132,30 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     // MARK: - Navigation
 
+    /// Monotonic counter so a superseded main-frame policy decision waking
+    /// after `waitForTransientZoom()` can't overwrite a newer navigation's blocker state.
+    private var mainFrameDecision = 0
+
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  preferences: WKWebpagePreferences) async -> (WKNavigationActionPolicy, WKWebpagePreferences) {
         if action.targetFrame?.isMainFrame == true, let browser {
             AutoplayController.apply(browser.settings.autoplay, to: preferences)
         }
         let policy = await decidePolicy(for: action, in: webView)
+        if policy == .allow, action.targetFrame?.isMainFrame == true {
+            mainFrameDecision += 1
+            let decision = mainFrameDecision
+            if let page = webView as? PageView, !Self.isSameDocumentNavigation(action, from: webView.url) {
+                await page.waitForTransientZoom()
+                if page.isClosed { return (.cancel, preferences) }
+            }
+            // The blocker on or off for where the page is going, before it
+            // loads (and after any zoom wait so the current page keeps its rules),
+            // skipped if a newer navigation already superseded this one.
+            if decision == mainFrameDecision, let url = action.request.url, let browser {
+                Blocker.shared.tune(webView.configuration.userContentController, on: browser.blocksAds(on: url))
+            }
+        }
         return (policy, preferences)
     }
 
@@ -177,12 +195,6 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
             }
         }
         if ["http", "https", "about", "blob", "data", "file"].contains(scheme) {
-            // The blocker on or off for where the page is going, before it
-            // loads. Not for a link opening a window (no target frame): that
-            // page gets its own controller, tuned when it navigates.
-            if action.targetFrame?.isMainFrame == true, let browser {
-                Blocker.shared.tune(webView.configuration.userContentController, on: browser.blocksAds(on: url))
-            }
             return .allow
         }
 
@@ -212,6 +224,10 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
            disposition.lowercased().hasPrefix("attachment") {
             return .download
         }
+        if response.isForMainFrame, let page = webView as? PageView {
+            await page.waitForTransientZoom()
+            if page.isClosed { return .cancel }
+        }
         return .allow
     }
 
@@ -224,10 +240,30 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     /// The same document wherever in it you are ("#page=3").
-    private static func withoutFragment(_ url: URL) -> URL {
+    static func withoutFragment(_ url: URL) -> URL {
         var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
         parts?.fragment = nil
         return parts?.url ?? url
+    }
+
+    /// Fragment-only jumps within the current document can't swap processes.
+    /// Back/forward is excluded because history entries with matching URLs
+    /// minus fragment can still restore a separate document from bfcache.
+    static func isSameDocumentNavigation(from current: URL?, to target: URL?,
+                                         navigationType: WKNavigationType, httpMethod: String?) -> Bool {
+        guard let current, let target,
+              current != target,
+              current.fragment != nil || target.fragment != nil,
+              navigationType != .reload,
+              navigationType != .formSubmitted,
+              navigationType != .backForward,
+              (httpMethod ?? "GET").uppercased() == "GET" else { return false }
+        return withoutFragment(current) == withoutFragment(target)
+    }
+
+    private static func isSameDocumentNavigation(_ action: WKNavigationAction, from current: URL?) -> Bool {
+        isSameDocumentNavigation(from: current, to: action.request.url,
+                                 navigationType: action.navigationType, httpMethod: action.request.httpMethod)
     }
 
     /// The download button on WebKit's PDF bar, which hands the file over
