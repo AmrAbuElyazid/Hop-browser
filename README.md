@@ -83,14 +83,16 @@ once with Apple Development signing and once signed like releases.
    the update feed and shown when someone checks for updates by hand.
 2. `Scripts/release.sh <version> --publish`. It checks everything first (this
    repo on main and clean, the version newer than the last, the site repo at
-   `HOP_SITE` or `~/Development/amr-sh` clean and up to date, notarizing and
+   `HOP_SITE` or `~/Development/amr-sh` and Homebrew tap at `HOP_TAP` or
+   `~/Development/homebrew-tap` clean and up to date, notarizing and
    the update key set up), runs the unit tests, commits VERSION and the notes
    as "Release <version>", builds and notarizes, checks the download as
    Gatekeeper would, adds it to the site's signed feed and download page,
-   commits the site, tags the release `v<version>` and pushes the site. It then
-   waits until the live feed and download match. Without `--publish` it stops
-   before pushing. A failed run can be run again (commit any fix first): it
-   carries on from the release commit and builds what's committed. Once a
+   updates `Casks/hop.rb` in the Homebrew tap, commits both repos, tags the
+   release `v<version>`, pushes the site, waits until the live feed and
+   download match, and then pushes the Homebrew tap. Without `--publish` it
+   stops before pushing. A failed run can be run again (commit any fix first):
+   it carries on from the release commit and builds what's committed. Once a
    release is tagged, the same command with `--publish` or `--install` only
    publishes or installs it.
 3. Run the UI scripts and `Scripts/test-update.sh` before releasing anything

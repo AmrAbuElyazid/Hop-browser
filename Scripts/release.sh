@@ -1,9 +1,10 @@
 #!/bin/bash
 # Releases a version of Hop: built, notarized, signed for updates and put on
-# amr.sh, where every copy of Hop that updates itself finds it within the hour.
+# amr.sh (where every copy of Hop that updates itself finds it within the hour)
+# and the Homebrew tap (amrabuelyazid/tap/hop).
 #
 #   Scripts/release.sh 0.2.0                  everything up to publishing
-#   Scripts/release.sh 0.2.0 --publish        and publishes it (pushes the site)
+#   Scripts/release.sh 0.2.0 --publish        and publishes it (pushes the site and tap)
 #   Scripts/release.sh 0.2.0 --publish --install
 #                                             and puts it in ~/Applications too
 #                                             (once; after that Hop updates itself)
@@ -11,13 +12,15 @@
 # Write the release notes first, in Releases/<version>.md (Markdown; they're
 # shown when someone checks for updates by hand). Then:
 #   1. checks: this repo on main with nothing else changed, the version newer
-#      than the last one, the site repo (HOP_SITE, ~/Development/amr-sh) clean
-#      and up to date, notarizing set up, the update key in your Keychain;
+#      than the last one, the site repo (HOP_SITE, ~/Development/amr-sh) and
+#      Homebrew tap (HOP_TAP, ~/Development/homebrew-tap) clean and up to date,
+#      notarizing set up, the update key in your Keychain;
 #   2. runs the unit tests;
 #   3. commits VERSION and the notes as "Release <version>";
 #   4. builds, notarizes and checks the download (Scripts/build.sh dist);
-#   5. adds it to the site's update feed (public/hop/updates/appcast.xml, signed)
-#      and the download page (src/data/hop.json), and commits the site;
+#   5. adds it to the site's update feed (public/hop/updates/appcast.xml, signed),
+#      the download page (src/data/hop.json), and the Homebrew cask (Casks/hop.rb),
+#      and commits both repos;
 #   6. tags the release commit v<version>, last, so a tag means it shipped.
 # If a step fails, fix it (committing any fix) and run the same command again:
 # it carries on from the release commit rather than making another, and
@@ -40,19 +43,26 @@ done
 
 SITE="${HOP_SITE:-$HOME/Development/amr-sh}"
 UPDATES="$SITE/public/hop/updates"
+TAP="${HOP_TAP:-$HOME/Development/homebrew-tap}"
+CASK="$TAP/Casks/hop.rb"
 BIN=.build/artifacts/sparkle/Sparkle/bin
 NOTES="Releases/$VERSION_NEW.md"
 TAG="v$VERSION_NEW"
 ACCOUNT=hop
 CHECK=$(mktemp -d /tmp/hop-release.XXXXXX)
-# While the site has this release's files but not its commit, a failure puts it back.
+# While the site or tap has this release's files but not its commit, a failure puts them back.
 SITE_STAGED=false
+TAP_STAGED=false
 restore_site() {
   git -C "$SITE" reset -q -- public/hop src/data 2>/dev/null || true
   git -C "$SITE" checkout -q -- public/hop src/data 2>/dev/null || true
   git -C "$SITE" clean -qfd -- public/hop src/data 2>/dev/null || true
 }
-trap 'rm -rf "$CHECK"; [[ "$SITE_STAGED" == true ]] && restore_site; true' EXIT
+restore_tap() {
+  git -C "$TAP" reset -q -- Casks/hop.rb 2>/dev/null || true
+  git -C "$TAP" checkout -q -- Casks/hop.rb 2>/dev/null || true
+}
+trap 'rm -rf "$CHECK"; [[ "$SITE_STAGED" == true ]] && restore_site; [[ "$TAP_STAGED" == true ]] && restore_tap; true' EXIT
 step() { echo "▶ $*"; }
 die() { echo "release: $*" >&2; exit 1; }
 # a < b, for versions like 0.10.2
@@ -66,6 +76,9 @@ step "Checking"
 [[ "$(git rev-parse --abbrev-ref HEAD)" == main ]] || die "not on main"
 [[ -d "$SITE/.git" ]] || die "no site repo at $SITE (set HOP_SITE)"
 [[ "$(git -C "$SITE" rev-parse --abbrev-ref HEAD)" == main ]] || die "the site repo isn't on main"
+[[ -d "$TAP/.git" ]] || die "no Homebrew tap repo at $TAP (set HOP_TAP)"
+[[ "$(git -C "$TAP" rev-parse --abbrev-ref HEAD)" == main ]] || die "the Homebrew tap repo isn't on main"
+[[ -f "$CASK" ]] || die "no cask at $CASK"
 mkdir -p build
 
 if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
@@ -74,6 +87,11 @@ if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
   [[ -f "$UPDATES/Hop-$VERSION_NEW.zip" ]] && has_line "Hop $VERSION_NEW" git -C "$SITE" log --format=%s \
     || die "$TAG exists but the site has no commit for it"
   [[ -z "$(git -C "$SITE" status --porcelain)" ]] || die "the site repo has uncommitted changes"
+  if [[ "$PUBLISH" == true ]]; then
+    has_line "Hop $VERSION_NEW" git -C "$TAP" log --format=%s \
+      || die "$TAG exists but the Homebrew tap has no commit for it"
+    [[ -z "$(git -C "$TAP" status --porcelain)" ]] || die "the Homebrew tap repo has uncommitted changes"
+  fi
   ALREADY=true
   echo "  $VERSION_NEW is released; publishing or installing it"
 else
@@ -108,6 +126,15 @@ if [[ "$(git -C "$SITE" log -1 --format=%s)" == "Hop $VERSION_NEW" ]]; then
     die "the site has an unpublished commit for $VERSION_NEW from an earlier run; drop it (git -C \"$SITE\" reset --hard HEAD~1) and run again"
   fi
   die "the site already published $VERSION_NEW but $TAG is missing; tag the release commit by hand"
+fi
+
+[[ -z "$(git -C "$TAP" status --porcelain)" ]] || die "the Homebrew tap repo has uncommitted changes"
+git -C "$TAP" pull -q --ff-only || die "couldn't bring the Homebrew tap repo up to date"
+if [[ "$(git -C "$TAP" log -1 --format=%s)" == "Hop $VERSION_NEW" ]]; then
+  if [[ "$(git -C "$TAP" rev-parse HEAD)" != "$(git -C "$TAP" rev-parse '@{upstream}' 2>/dev/null)" ]]; then
+    die "the Homebrew tap has an unpublished commit for $VERSION_NEW from an earlier run; drop it (git -C \"$TAP\" reset --hard HEAD~1) and run again"
+  fi
+  die "the Homebrew tap already published $VERSION_NEW but $TAG is missing; tag the release commit by hand"
 fi
 
 swift package resolve >/dev/null
@@ -187,13 +214,35 @@ cat > "$SITE/src/data/hop.json" <<EOF
 }
 EOF
 (cd "$SITE" && bun run build >/dev/null 2>&1) || die "the site doesn't build"
+
+step "Updating Homebrew tap to $VERSION_NEW"
+TAP_STAGED=true
+SHA256="$(shasum -a 256 "$ZIP" | awk '{print $1}')"
+python3 - "$CASK" "$VERSION_NEW" "$SHA256" <<'PY'
+import pathlib, re, sys
+path = pathlib.Path(sys.argv[1])
+version, sha = sys.argv[2], sys.argv[3]
+text = path.read_text()
+text, n1 = re.subn(r'^(\s*version\s+)"[^"]+"', rf'\1"{version}"', text, count=1, flags=re.M)
+text, n2 = re.subn(r'^(\s*sha256\s+)"[0-9a-fA-F]{64}"', rf'\1"{sha}"', text, count=1, flags=re.M)
+if n1 != 1 or n2 != 1:
+    sys.exit(f"release: unexpected cask format in {path} (version={n1}, sha256={n2})")
+path.write_text(text)
+PY
+ruby -c "$CASK" >/dev/null || die "the updated Homebrew cask has a syntax error"
+grep -q "version \"$VERSION_NEW\"" "$CASK" || die "the Homebrew cask doesn't list $VERSION_NEW"
+grep -q "sha256 \"$SHA256\"" "$CASK" || die "the Homebrew cask doesn't list $SHA256"
+
 git -C "$SITE" add public/hop src/data/hop.json
 git -C "$SITE" commit -q -m "Hop $VERSION_NEW" -m "Build $BUILD, from Hop's commit $COMMIT."
 SITE_STAGED=false
+git -C "$TAP" add Casks/hop.rb
+git -C "$TAP" commit -q -m "Hop $VERSION_NEW" -m "Build $BUILD, from Hop's commit $COMMIT."
+TAP_STAGED=false
 
 # ── 6. Tag ───────────────────────────────────────────────────────────────────
 git tag -a "$TAG" -m "Hop $VERSION_NEW (build $BUILD)"
-step "Released $VERSION_NEW (build $BUILD), tagged $TAG; the site's commit is ready"
+step "Released $VERSION_NEW (build $BUILD), tagged $TAG; the site and Homebrew tap commits are ready"
 fi
 
 # What was put on the site, byte for byte.
@@ -216,7 +265,10 @@ if [[ "$PUBLISH" == true ]]; then
   curl -fsS --connect-timeout 10 --max-time 300 "https://amr.sh/hop/updates/Hop-$VERSION_NEW.zip?$RANDOM" \
     -o "$CHECK/live.zip" || die "the download isn't live"
   cmp -s "$CHECK/live.zip" "$ZIP" || die "the live download isn't this build"
-  echo "  live at https://amr.sh/hop"
+  if [[ "$(git -C "$TAP" rev-parse HEAD)" != "$(git -C "$TAP" rev-parse '@{upstream}' 2>/dev/null)" ]]; then
+    git -C "$TAP" push -q origin main
+  fi
+  echo "  live at https://amr.sh/hop and brew install --cask amrabuelyazid/tap/hop"
 elif [[ "$ALREADY" == false ]]; then
   echo "  publish with: Scripts/release.sh $VERSION_NEW --publish"
 fi
