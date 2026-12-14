@@ -452,6 +452,7 @@ public final class HeadlessSession {
         config.websiteDataStore = dataStore
         let controller = WKUserContentController()
         AgentPageDriver.installDebugObserver(on: controller)
+        AgentPageDriver.installWebMCPShim(on: controller)
         config.userContentController = controller
         config.applicationNameForUserAgent = Self.safariUserAgentName
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
@@ -670,16 +671,24 @@ public final class HeadlessSession {
 
         case "screenshot":
             let tab = try resolveTab(id: tabID)
-            let outPath: String
+            let outURL: URL
             if let explicit = params["path"]?.stringValue, !explicit.isEmpty {
-                outPath = (explicit as NSString).expandingTildeInPath
+                switch policy.validateOutputFile(
+                    explicit,
+                    requiredExtension: "png",
+                    restrictToAllowedRoots: true,
+                    workingDirectory: launchWorkingDirectory
+                ) {
+                case .success(let validated): outURL = validated
+                case .failure(let err): throw err
+                }
             } else {
                 let dir = FileManager.default.temporaryDirectory
-                outPath = dir.appendingPathComponent("hop-screenshot-\(UUID().uuidString.prefix(8)).png").path
+                outURL = dir.appendingPathComponent("hop-screenshot-\(UUID().uuidString.prefix(8)).png")
             }
             return try await driver.screenshot(
                 on: tab.webView,
-                to: URL(fileURLWithPath: outPath),
+                to: outURL,
                 fullPage: params["fullPage"]?.boolValue ?? false,
                 target: params["element"]?.stringValue
             )
@@ -687,7 +696,20 @@ public final class HeadlessSession {
         case "pdf":
             let tab = try resolveTab(id: tabID)
             let mode = params["mode"]?.stringValue ?? "text"
-            let outURL = params["path"]?.stringValue.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
+            let outURL: URL?
+            if let raw = params["path"]?.stringValue, !raw.isEmpty {
+                switch policy.validateOutputFile(
+                    raw,
+                    requiredExtension: "pdf",
+                    restrictToAllowedRoots: true,
+                    workingDirectory: launchWorkingDirectory
+                ) {
+                case .success(let validated): outURL = validated
+                case .failure(let err): throw err
+                }
+            } else {
+                outURL = nil
+            }
             return try await driver.pdf(on: tab.webView, mode: mode, outputURL: outURL)
 
         case "console":
@@ -747,7 +769,7 @@ public final class HeadlessSession {
             guard let key = params["key"]?.stringValue else {
                 throw AgentError.invalidParams("press requires 'key'")
             }
-            return try await driver.press(on: tab.webView, key: key)
+            return try await driver.press(on: tab.webView, key: key, trusted: params["trusted"]?.boolValue ?? false)
 
         case "select":
             let tab = try resolveTab(id: tabID)
@@ -822,6 +844,20 @@ public final class HeadlessSession {
             }
             let value = try await driver.evaluate(on: tab.webView, expression: expr, policy: policy)
             return .object(["value": value])
+
+        case "list_tools":
+            let tab = try resolveTab(id: tabID)
+            let tools = try await driver.listWebMCPTools(on: tab.webView)
+            return .object(["tools": try JSONValue.fromEncodable(tools)])
+
+        case "call_tool":
+            let tab = try resolveTab(id: tabID)
+            guard let name = params["name"]?.stringValue, !name.isEmpty else {
+                throw AgentError.invalidParams("call_tool requires 'name'")
+            }
+            let args = params["arguments"]?.objectValue ?? [:]
+            let timeout = params["timeout"]?.doubleValue ?? 15.0
+            return try await driver.callWebMCPTool(on: tab.webView, name: name, arguments: args, timeoutSeconds: timeout)
 
         case "viewport":
             guard let w = params["width"]?.intValue, let h = params["height"]?.intValue else {

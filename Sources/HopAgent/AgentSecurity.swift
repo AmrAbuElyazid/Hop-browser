@@ -349,6 +349,92 @@ public nonisolated struct AgentPolicy: Codable, Equatable, Sendable {
         return .success(url)
     }
 
+    /// Validates an output file path for screenshots (`.png`) or exported PDFs (`.pdf`).
+    /// Enforces extension matching, refuses symlinks and directories/special files, resolves
+    /// ancestor symlinks before checking allowed roots, and optionally restricts writes to
+    /// temporary directories with no overwrite (for read-only sessions) or to allowed output roots.
+    public func validateOutputFile(
+        _ rawPath: String,
+        requiredExtension: String,
+        restrictToAllowedRoots: Bool = false,
+        restrictToTempNoOverwrite: Bool = false,
+        workingDirectory: String? = nil
+    ) -> Result<URL, AgentError> {
+        let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return .failure(.invalidParams("Output file path is empty"))
+        }
+        let expanded = (trimmed as NSString).expandingTildeInPath
+        let url = URL(fileURLWithPath: expanded).standardizedFileURL
+        let expectedExt = requiredExtension.lowercased()
+        guard url.pathExtension.lowercased() == expectedExt else {
+            return .failure(.policyBlocked("Output path must end with '.\(expectedExt)'"))
+        }
+
+        // Reject symlinks or non-regular files at the raw target path first.
+        var st = stat()
+        if lstat(url.path, &st) == 0 {
+            let kind = st.st_mode & S_IFMT
+            if kind == S_IFLNK {
+                return .failure(.policyBlocked("Refusing to write through symlink: \(url.path)"))
+            }
+            if kind != S_IFREG {
+                return .failure(.policyBlocked("Output path exists and is not a regular file: \(url.path)"))
+            }
+            if restrictToTempNoOverwrite {
+                return .failure(.policyBlocked("Read-only sessions cannot overwrite an existing file: \(url.path)"))
+            }
+        }
+
+        let canonicalParentURL = Self.canonicalPathResolvingExistingAncestor(url.deletingLastPathComponent())
+        let canonicalParent = canonicalParentURL.path
+        let finalURL = canonicalParentURL.appendingPathComponent(url.lastPathComponent)
+
+        // Re-check resolved target path in case an ancestor directory was a symlink.
+        var finalSt = stat()
+        if lstat(finalURL.path, &finalSt) == 0 {
+            let kind = finalSt.st_mode & S_IFMT
+            if kind == S_IFLNK {
+                return .failure(.policyBlocked("Refusing to write through symlink: \(finalURL.path)"))
+            }
+            if kind != S_IFREG {
+                return .failure(.policyBlocked("Output path exists and is not a regular file: \(finalURL.path)"))
+            }
+            if restrictToTempNoOverwrite {
+                return .failure(.policyBlocked("Read-only sessions cannot overwrite an existing file: \(finalURL.path)"))
+            }
+        }
+
+        let tempRoots = [
+            Self.canonicalPath(FileManager.default.temporaryDirectory),
+            Self.canonicalPath(URL(fileURLWithPath: "/tmp", isDirectory: true)),
+        ]
+
+        if restrictToTempNoOverwrite {
+            let inTemp = tempRoots.contains { Self.isPath(canonicalParent, insideRoot: $0) }
+            guard inTemp else {
+                return .failure(.policyBlocked("Read-only sessions may only write output files inside the temporary directory"))
+            }
+            return .success(finalURL)
+        }
+
+        if restrictToAllowedRoots {
+            let cwd = workingDirectory ?? FileManager.default.currentDirectoryPath
+            let canonicalCWD = Self.canonicalPath(URL(fileURLWithPath: cwd, isDirectory: true))
+            let canonicalHome = Self.canonicalPath(FileManager.default.homeDirectoryForCurrentUser)
+            let cwdIsSafeDefault = canonicalCWD != "/" && !Self.isPath(canonicalHome, insideRoot: canonicalCWD)
+            let roots = tempRoots
+                + allowedFileRoots.map { Self.canonicalPath(URL(fileURLWithPath: $0, isDirectory: true)) }
+                + (cwdIsSafeDefault ? [canonicalCWD] : [])
+            let inAllowedRoot = roots.contains { Self.isPath(canonicalParent, insideRoot: $0) }
+            guard inAllowedRoot else {
+                return .failure(.policyBlocked("Output path '\(finalURL.path)' is outside allowed directories (write inside the temp directory, project working directory, or pass --allow-file <dir>)"))
+            }
+        }
+
+        return .success(finalURL)
+    }
+
     public static func hostMatches(_ host: String, rule: String) -> Bool {
         let h = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
         var r = rule.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
@@ -359,6 +445,24 @@ public nonisolated struct AgentPolicy: Codable, Equatable, Sendable {
 
     private static func canonicalPath(_ url: URL) -> String {
         url.resolvingSymlinksInPath().standardizedFileURL.path
+    }
+
+    /// Resolves symlinks on the deepest existing ancestor of `url`, then re-appends any
+    /// not-yet-created trailing path components so symlinked parent directories cannot
+    /// escape root restrictions even when intermediate directories do not exist yet.
+    private static func canonicalPathResolvingExistingAncestor(_ url: URL) -> URL {
+        let fm = FileManager.default
+        var current = url.standardizedFileURL
+        var trailing: [String] = []
+        while current.path != "/", !fm.fileExists(atPath: current.path) {
+            trailing.append(current.lastPathComponent)
+            current = current.deletingLastPathComponent()
+        }
+        var resolved = current.resolvingSymlinksInPath().standardizedFileURL
+        for comp in trailing.reversed() {
+            resolved.appendPathComponent(comp, isDirectory: true)
+        }
+        return resolved.standardizedFileURL
     }
 
     private static func isPath(_ candidate: String, insideRoot root: String) -> Bool {

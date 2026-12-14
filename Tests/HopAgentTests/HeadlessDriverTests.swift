@@ -254,6 +254,94 @@ struct HeadlessDriverTests {
                 </html>
                 """)
 
+            case "/m3":
+                return .html("""
+                <!doctype html>
+                <html>
+                <head><title>Milestone 3 Fixture</title></head>
+                <body>
+                  <div id="rich" contenteditable="true" style="min-height:24px;border:1px solid #ccc;">initial</div>
+                  <div id="lexical" contenteditable="true" style="min-height:24px;border:1px solid #ccc;">old</div>
+                  <input id="first-field" type="text" value="">
+                  <input id="second-field" type="text" value="">
+                  <input id="del-field" type="text" value="abcd">
+                  <textarea id="notes"></textarea>
+                  <textarea id="ro-notes" readonly>locked</textarea>
+                  <textarea id="max-notes" maxlength="4">abcd</textarea>
+                  <form id="doc-form" toolname="search_docs" tooldescription="Search local docs" toolautosubmit>
+                    <input type="hidden" name="csrf" value="secret-csrf-token">
+                    <input type="file" name="attachment">
+                    <label for="q">Query</label>
+                    <input id="q" name="q" type="text" required>
+                    <select name="scope"><option value="all">All</option><option value="api">API</option></select>
+                    <input type="radio" name="mode" value="fuzzy" checked>
+                    <input type="radio" name="mode" value="exact">
+                    <input type="checkbox" name="archived" checked>
+                  </form>
+                  <form id="manual-form" toolname="draft_note" tooldescription="Draft a note without autosubmit">
+                    <input name="body" type="text" required>
+                  </form>
+                  <div id="form-out">none</div>
+                  <div id="manual-out">not-submitted</div>
+                  <script>
+                    window.__beforeInputs = [];
+                    document.getElementById('rich').addEventListener('beforeinput', (e) => {
+                      window.__beforeInputs.push({ type: e.inputType, data: e.data });
+                    });
+                    // Lexical-like controlled editor: cancels beforeinput and updates DOM asynchronously.
+                    const lex = document.getElementById('lexical');
+                    window.__lexicalCount = 0;
+                    lex.addEventListener('beforeinput', (e) => {
+                      e.preventDefault();
+                      window.__lexicalCount++;
+                      const data = e.data || '';
+                      setTimeout(() => { lex.textContent = data; }, 10);
+                    });
+                    window.__trustedKeys = [];
+                    document.addEventListener('keydown', (e) => {
+                      window.__trustedKeys.push({ key: e.key, code: e.code, shiftKey: e.shiftKey, metaKey: e.metaKey, trusted: e.isTrusted });
+                    }, true);
+                    document.getElementById('doc-form').addEventListener('submit', (e) => {
+                      e.preventDefault();
+                      const q = e.target.querySelector('[name="q"]').value;
+                      const s = e.target.querySelector('[name="scope"]').value;
+                      const m = e.target.querySelector('[name="mode"]:checked').value;
+                      const arch = e.target.querySelector('[name="archived"]').checked;
+                      const csrf = e.target.querySelector('[name="csrf"]').value;
+                      document.getElementById('form-out').textContent = `searched:${q}:${s}:${m}:${arch}:${csrf}`;
+                    });
+                    document.getElementById('manual-form').addEventListener('submit', (e) => {
+                      e.preventDefault();
+                      document.getElementById('manual-out').textContent = 'submitted';
+                    });
+                    window.__oversizeSchemaError = null;
+                    if (navigator.modelContext) {
+                      navigator.modelContext.registerTool({
+                        name: 'add_numbers',
+                        description: 'Add two numbers together',
+                        inputSchema: { type: 'object', properties: { a: { type: 'number' }, b: { type: 'number' } }, required: ['a', 'b'] },
+                        execute: async ({ a, b }) => ({ sum: Number(a) + Number(b) })
+                      });
+                      navigator.modelContext.registerTool({
+                        name: 'hang_forever',
+                        description: 'Never resolves',
+                        execute: () => new Promise(() => {})
+                      });
+                      try {
+                        navigator.modelContext.registerTool({
+                          name: 'too_big',
+                          inputSchema: { type: 'object', description: 'x'.repeat(20000) },
+                          execute: () => ({})
+                        });
+                      } catch (err) {
+                        window.__oversizeSchemaError = String(err.message || err);
+                      }
+                    }
+                  </script>
+                </body>
+                </html>
+                """)
+
             case "/api/ok":
                 return .json("{\"ok\":true}", status: 200)
 
@@ -561,5 +649,168 @@ struct HeadlessDriverTests {
         let escapeResp = await session.handle(AgentRequest(method: "goto", params: ["url": .string(escapeLink.absoluteString)]))
         #expect(!escapeResp.ok)
         #expect(escapeResp.error?.code == "policy_blocked")
+    }
+
+    @Test func contentEditableExecCommandTrustedKeysAndWebMCP() async throws {
+        let server = try Self.makeFixtureServer()
+        defer { server.stop() }
+
+        let session = HeadlessSession(sessionName: "test-m3")
+        defer { session.stop() }
+
+        let opened = await session.handle(AgentRequest(method: "open", params: ["url": .string(server.baseURL + "/m3")]))
+        #expect(opened.ok)
+
+        // 1. Headless screenshot enforces output path safety (blocks ~/.zshrc).
+        let badShot = await session.handle(AgentRequest(method: "screenshot", params: ["path": .string("~/.zshrc")]))
+        #expect(!badShot.ok)
+        #expect(badShot.error?.code == "policy_blocked")
+
+        // 2. contenteditable fill + type uses execCommand('insertText'), firing genuine beforeinput events.
+        let filled = await session.handle(AgentRequest(method: "fill", params: ["target": .string("#rich"), "value": .string("Hello")]))
+        #expect(filled.ok)
+        let typed = await session.handle(AgentRequest(method: "type", params: ["text": .string(" World")]))
+        #expect(typed.ok)
+        let richText = await session.handle(AgentRequest(method: "eval", params: ["expression": .string("document.getElementById('rich').textContent")]))
+        #expect(richText.result?["value"]?.stringValue == "Hello World")
+        let beforeCount = await session.handle(AgentRequest(method: "eval", params: ["expression": .string("window.__beforeInputs.length")]))
+        #expect((beforeCount.result?["value"]?.intValue ?? 0) >= 2)
+
+        // Lexical-style controlled contenteditable (cancels beforeinput and updates asynchronously) must not double-insert.
+        let lexFill = await session.handle(AgentRequest(method: "fill", params: ["target": .string("#lexical"), "value": .string("LexicalText")]))
+        #expect(lexFill.ok)
+        try await Task.sleep(for: .milliseconds(40))
+        let lexText = await session.handle(AgentRequest(method: "eval", params: ["expression": .string("document.getElementById('lexical').textContent")]))
+        #expect(lexText.result?["value"]?.stringValue == "LexicalText")
+
+        // 3. Synthetic press edge cases: Shift+Enter, forward Delete, textarea readOnly & maxLength.
+        _ = await session.handle(AgentRequest(method: "eval", params: ["expression": .string("const el = document.getElementById('del-field'); el.focus(); el.setSelectionRange(1, 1); true")]))
+        let delPress = await session.handle(AgentRequest(method: "press", params: ["key": .string("Delete")]))
+        #expect(delPress.ok)
+        let delVal = await session.handle(AgentRequest(method: "eval", params: ["expression": .string("document.getElementById('del-field').value")]))
+        #expect(delVal.result?["value"]?.stringValue == "acd")
+
+        _ = await session.handle(AgentRequest(method: "eval", params: ["expression": .string("document.getElementById('ro-notes').focus(); true")]))
+        _ = await session.handle(AgentRequest(method: "press", params: ["key": .string("Enter")]))
+        let roVal = await session.handle(AgentRequest(method: "eval", params: ["expression": .string("document.getElementById('ro-notes').value")]))
+        #expect(roVal.result?["value"]?.stringValue == "locked")
+
+        _ = await session.handle(AgentRequest(method: "eval", params: ["expression": .string("document.getElementById('max-notes').focus(); true")]))
+        _ = await session.handle(AgentRequest(method: "press", params: ["key": .string("Enter")]))
+        let maxVal = await session.handle(AgentRequest(method: "eval", params: ["expression": .string("document.getElementById('max-notes').value")]))
+        #expect(maxVal.result?["value"]?.stringValue == "abcd")
+
+        // 4. Trusted native Tab moves focus, Enter inserts newline, Shift+1 -> '!', uppercase 'A' sets shiftKey, Cmd++ parses, non-ASCII rejected.
+        _ = await session.handle(AgentRequest(method: "eval", params: ["expression": .string("document.getElementById('first-field').focus(); window.__trustedKeys = []; true")]))
+        let tabPress = await session.handle(AgentRequest(method: "press", params: ["key": .string("Tab"), "trusted": .bool(true)]))
+        #expect(tabPress.ok)
+        #expect(tabPress.result?["trusted"]?.boolValue == true)
+        let activeAfterTab = await session.handle(AgentRequest(method: "eval", params: ["expression": .string("document.activeElement && document.activeElement.id")]))
+        #expect(activeAfterTab.result?["value"]?.stringValue == "second-field")
+        let sawTrustedTab = await session.handle(AgentRequest(method: "eval", params: ["expression": .string("window.__trustedKeys.some(k => k.key === 'Tab' && k.trusted === true)")]))
+        #expect(sawTrustedTab.result?["value"]?.boolValue == true)
+
+        let shiftOne = await session.handle(AgentRequest(method: "press", params: ["key": .string("Shift+1"), "trusted": .bool(true)]))
+        #expect(shiftOne.ok)
+        #expect(shiftOne.result?["pressed"]?.stringValue == "!")
+        let upperA = await session.handle(AgentRequest(method: "press", params: ["key": .string("A"), "trusted": .bool(true)]))
+        #expect(upperA.ok)
+        let sawShiftEvents = await session.handle(AgentRequest(method: "eval", params: ["expression": .string("window.__trustedKeys.some(k => k.key === '!' && k.shiftKey) && window.__trustedKeys.some(k => k.key === 'A' && k.shiftKey)")]))
+        #expect(sawShiftEvents.result?["value"]?.boolValue == true)
+
+        let cmdPlus = await session.handle(AgentRequest(method: "press", params: ["key": .string("Cmd++"), "trusted": .bool(true)]))
+        #expect(cmdPlus.ok)
+
+        let nonASCII = await session.handle(AgentRequest(method: "press", params: ["key": .string("é"), "trusted": .bool(true)]))
+        #expect(!nonASCII.ok)
+        #expect(nonASCII.error?.code == "invalid_params")
+
+        _ = await session.handle(AgentRequest(method: "fill", params: ["target": .string("#notes"), "value": .string("line1")]))
+        let enterPress = await session.handle(AgentRequest(method: "press", params: ["key": .string("Enter"), "trusted": .bool(true)]))
+        #expect(enterPress.ok)
+        _ = await session.handle(AgentRequest(method: "type", params: ["text": .string("line2")]))
+        let notesVal = await session.handle(AgentRequest(method: "eval", params: ["expression": .string("document.getElementById('notes').value")]))
+        #expect(notesVal.result?["value"]?.stringValue == "line1\nline2")
+
+        // 5. Experimental WebMCP: imperative tools, schema size cap, timeout race, and hardened declarative forms.
+        let oversizeErr = await session.handle(AgentRequest(method: "eval", params: ["expression": .string("window.__oversizeSchemaError")]))
+        let oversizeMsg = oversizeErr.result?["value"]?.stringValue ?? ""
+        #expect(oversizeMsg.contains("limit"))
+
+        let listResp = await session.handle(AgentRequest(method: "list_tools"))
+        #expect(listResp.ok)
+        let tools = listResp.result?["tools"]?.arrayValue ?? []
+        let toolNames = Set(tools.compactMap { $0["name"]?.stringValue })
+        #expect(toolNames.contains("add_numbers"))
+        #expect(toolNames.contains("search_docs"))
+        #expect(toolNames.contains("draft_note"))
+        #expect(!toolNames.contains("too_big"))
+
+        let impCall = await session.handle(AgentRequest(method: "call_tool", params: [
+            "name": .string("add_numbers"),
+            "arguments": .object(["a": .int(7), "b": .int(5)]),
+        ]))
+        #expect(impCall.ok)
+        #expect(impCall.result?["kind"]?.stringValue == "imperative")
+        #expect(impCall.result?["result"]?["sum"]?.intValue == 12)
+
+        // Hanging execute() promise times out cleanly instead of hanging.
+        let hangCall = await session.handle(AgentRequest(method: "call_tool", params: [
+            "name": .string("hang_forever"),
+            "timeout": .double(0.6),
+        ]))
+        #expect(!hangCall.ok)
+        #expect(hangCall.error?.code == "timeout")
+
+        // Declarative form WITHOUT `toolautosubmit` fills fields without submitting.
+        let manualCall = await session.handle(AgentRequest(method: "call_tool", params: [
+            "name": .string("draft_note"),
+            "arguments": .object(["body": .string("hello draft")]),
+        ]))
+        #expect(manualCall.ok)
+        #expect(manualCall.result?["result"]?["submitted"]?.boolValue == false)
+        let manualOut = await session.handle(AgentRequest(method: "eval", params: ["expression": .string("document.getElementById('manual-out').textContent")]))
+        #expect(manualOut.result?["value"]?.stringValue == "not-submitted")
+
+        // Declarative form rejects hidden CSRF fields and file inputs.
+        let csrfAttempt = await session.handle(AgentRequest(method: "call_tool", params: [
+            "name": .string("search_docs"),
+            "arguments": .object(["q": .string("x"), "csrf": .string("evil")]),
+        ]))
+        #expect(!csrfAttempt.ok)
+        #expect(csrfAttempt.error?.code == "invalid_params")
+
+        let fileAttempt = await session.handle(AgentRequest(method: "call_tool", params: [
+            "name": .string("search_docs"),
+            "arguments": .object(["q": .string("x"), "attachment": .string("/etc/passwd")]),
+        ]))
+        #expect(!fileAttempt.ok)
+        #expect(fileAttempt.error?.code == "invalid_params")
+
+        // Declarative form fails checkValidity() when required `q` is empty and does not submit.
+        let invalidCall = await session.handle(AgentRequest(method: "call_tool", params: [
+            "name": .string("search_docs"),
+            "arguments": .object(["q": .string(""), "scope": .string("api")]),
+        ]))
+        #expect(!invalidCall.ok)
+        #expect(invalidCall.error?.code == "invalid_params")
+        let formOutBefore = await session.handle(AgentRequest(method: "eval", params: ["expression": .string("document.getElementById('form-out').textContent")]))
+        #expect(formOutBefore.result?["value"]?.stringValue == "none")
+
+        // Valid declarative form call selects radio by value, parses "false" checkbox properly, preserves CSRF, and submits.
+        let declCall = await session.handle(AgentRequest(method: "call_tool", params: [
+            "name": .string("search_docs"),
+            "arguments": .object([
+                "q": .string("webkit"),
+                "scope": .string("api"),
+                "mode": .string("exact"),
+                "archived": .string("false"),
+            ]),
+        ]))
+        #expect(declCall.ok)
+        #expect(declCall.result?["kind"]?.stringValue == "declarative")
+        #expect(declCall.result?["result"]?["submitted"]?.boolValue == true)
+        let formOut = await session.handle(AgentRequest(method: "eval", params: ["expression": .string("document.getElementById('form-out').textContent")]))
+        #expect(formOut.result?["value"]?.stringValue == "searched:webkit:api:exact:false:secret-csrf-token")
     }
 }

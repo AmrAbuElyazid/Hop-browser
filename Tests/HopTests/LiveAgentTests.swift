@@ -631,5 +631,140 @@ extension AllTests {
             #expect(!stoppedNavResp.ok)
             #expect(stoppedNavResp.error?.code == "unauthorized")
         }
+
+        @Test func liveWebMCPDeclarativeDebugToggleAndTrustedKeyBlocking() async throws {
+            let html = """
+            <!doctype html>
+            <html><head><title>Live WebMCP</title></head><body>
+              <form id="f" toolname="lookup" tooldescription="Lookup item" toolautosubmit>
+                <input name="id" type="text" required>
+              </form>
+              <div id="res">empty</div>
+              <script>
+                document.getElementById('f').addEventListener('submit', (e) => {
+                  e.preventDefault();
+                  document.getElementById('res').textContent = 'got:' + e.target.querySelector('[name="id"]').value;
+                });
+                if (navigator.modelContext) {
+                  navigator.modelContext.registerTool({
+                    name: 'live_ping',
+                    description: 'Ping imperative live tool',
+                    execute: () => ({ pong: true })
+                  });
+                }
+              </script>
+            </body></html>
+            """
+            let http = try LiveTestHTTPServer(routes: [
+                "/": (200, "text/html; charset=utf-8", Data(html.utf8), 0),
+            ])
+            defer { http.stop() }
+
+            let browser = Scratch.browser()
+            let (dir, sockURL) = try makeTempSocket()
+            defer {
+                browser.settings.agentEnabled = false
+                try? FileManager.default.removeItem(at: dir)
+            }
+            browser.library.liveAgentSocketOverride = sockURL
+            browser.settings.agentEnabled = true
+            let server = try #require(browser.liveAgentServer)
+            let client = AgentSocketClient(socketURL: sockURL)
+
+            // Interactive session without debug: zero `.page`-world WebMCP shim, yet declarative `<form toolname>` works.
+            server.approvalHandler = { _ in
+                AgentApprovalDecision(approved: true, scope: .agentSpace, readOnly: false, allowEval: true, allowFiles: false, debug: false)
+            }
+            let conn = try await sendAsync(client, AgentRequest(method: "request_session"))
+            let token = try #require(conn.result?["token"]?.stringValue)
+
+            let opened = try await sendAsync(client, AgentRequest(method: "open", params: ["url": .string(http.baseURL + "/")], token: token))
+            #expect(opened.ok)
+            let initialTabs = browser.spaces.flatMap(\.allTabIDs).count
+
+            // 1. Verify zero `.page`-world shim was injected on non-debug live tab.
+            let shimCheck = try await sendAsync(client, AgentRequest(method: "eval", params: ["expression": .string("typeof window[Symbol.for('sh.amr.hop.webmcp')]")], token: token))
+            #expect(shimCheck.result?["value"]?.stringValue == "undefined")
+
+            let listed = try await sendAsync(client, AgentRequest(method: "list_tools", token: token))
+            #expect(listed.ok)
+            let names = (listed.result?["tools"]?.arrayValue ?? []).compactMap { $0["name"]?.stringValue }
+            #expect(names == ["lookup"])
+
+            let called = try await sendAsync(client, AgentRequest(method: "call_tool", params: [
+                "name": .string("lookup"),
+                "arguments": .object(["id": .string("42")]),
+            ], token: token))
+            #expect(called.ok)
+            let out = try await sendAsync(client, AgentRequest(method: "eval", params: ["expression": .string("document.getElementById('res').textContent")], token: token))
+            #expect(out.result?["value"]?.stringValue == "got:42")
+
+            // 2. Trusted key safety in live mode:
+            //    - Unattached background tab (`webView.window == nil`) refuses trusted keys (`policy_blocked`).
+            let unattachedPress = try await sendAsync(client, AgentRequest(method: "press", params: ["key": .string("Enter"), "trusted": .bool(true)], token: token))
+            #expect(!unattachedPress.ok)
+            #expect(unattachedPress.error?.code == "policy_blocked")
+
+            //    - Even when attached to an NSWindow, Cmd+W / Cmd+Q / Ctrl+Tab are blocked and close nothing!
+            let openedTabID = try #require(opened.result?["tab"]?["id"]?.stringValue)
+            let openedUUID = try #require(UUID(uuidString: openedTabID))
+            let agentTab = try #require(browser.tabs[openedUUID])
+            let liveWV = try #require(agentTab.webView)
+            let hostWin = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 800, height: 600),
+                                   styleMask: [.titled], backing: .buffered, defer: false)
+            hostWin.contentView = liveWV
+            defer { hostWin.orderOut(nil); hostWin.contentView = nil }
+
+            for blockedChord in ["Cmd+w", "Cmd+Shift+W", "Cmd+q", "Ctrl+Tab"] {
+                let resp = try await sendAsync(client, AgentRequest(method: "press", params: ["key": .string(blockedChord), "trusted": .bool(true)], token: token))
+                #expect(!resp.ok, "Expected live trusted chord \(blockedChord) to be blocked")
+                #expect(resp.error?.code == "policy_blocked")
+            }
+            #expect(browser.spaces.flatMap(\.allTabIDs).count == initialTabs)
+
+            //    - Safe non-command trusted key (Tab) succeeds on attached window.
+            let safeTrusted = try await sendAsync(client, AgentRequest(method: "press", params: ["key": .string("Tab"), "trusted": .bool(true)], token: token))
+            #expect(safeTrusted.ok)
+
+            // 3. `debug on` installs the WebMCP shim (with reload note), reload exposes imperative tool,
+            //    and `debug off` immediately removes the shim (`navigator.modelContext === undefined`).
+            let dbgOn = try await sendAsync(client, AgentRequest(method: "debug", params: ["enabled": .bool(true)], token: token))
+            #expect(dbgOn.ok)
+            let dbgNote = dbgOn.result?["note"]?.stringValue ?? ""
+            #expect(dbgNote.contains("reload"))
+            let reloaded = try await sendAsync(client, AgentRequest(method: "reload", token: token))
+            #expect(reloaded.ok)
+            let listAfterDebug = try await sendAsync(client, AgentRequest(method: "list_tools", token: token))
+            #expect(listAfterDebug.ok)
+            let namesAfterDebug = Set((listAfterDebug.result?["tools"]?.arrayValue ?? []).compactMap { $0["name"]?.stringValue })
+            #expect(namesAfterDebug.contains("live_ping"))
+            #expect(namesAfterDebug.contains("lookup"))
+            let pingCall = try await sendAsync(client, AgentRequest(method: "call_tool", params: ["name": .string("live_ping")], token: token))
+            #expect(pingCall.ok)
+            #expect(pingCall.result?["result"]?["pong"]?.boolValue == true)
+
+            let dbgOff = try await sendAsync(client, AgentRequest(method: "debug", params: ["enabled": .bool(false)], token: token))
+            #expect(dbgOff.ok)
+            let shimAfterOff = try await sendAsync(client, AgentRequest(method: "eval", params: ["expression": .string("typeof navigator.modelContext + ':' + typeof window[Symbol.for('sh.amr.hop.webmcp')]")], token: token))
+            #expect(shimAfterOff.result?["value"]?.stringValue == "undefined:undefined")
+
+            // 4. Read-only session can list_tools, but call_tool is blocked with `read_only`.
+            server.approvalHandler = { _ in
+                AgentApprovalDecision(approved: true, scope: .agentSpace, readOnly: true, allowEval: false, allowFiles: false, debug: false)
+            }
+            let roConn = try await sendAsync(client, AgentRequest(method: "request_session"))
+            let roToken = try #require(roConn.result?["token"]?.stringValue)
+            let roList = try await sendAsync(client, AgentRequest(method: "list_tools", token: roToken))
+            #expect(roList.ok)
+            let roCall = try await sendAsync(client, AgentRequest(method: "call_tool", params: ["name": .string("lookup")], token: roToken))
+            #expect(!roCall.ok)
+            #expect(roCall.error?.code == "read_only")
+
+            // 5. Disconnect removes both sessions cleanly (mirroring MCP live token cleanup on EOF/SIGTERM).
+            let d1 = try await sendAsync(client, AgentRequest(method: "disconnect", token: token))
+            let d2 = try await sendAsync(client, AgentRequest(method: "disconnect", token: roToken))
+            #expect(d1.ok && d2.ok)
+            #expect(server.sessions.isEmpty)
+        }
     }
 }

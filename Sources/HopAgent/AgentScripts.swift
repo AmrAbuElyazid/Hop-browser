@@ -555,9 +555,40 @@ nonisolated enum AgentScripts {
     }
 
     if (el.isContentEditable) {
-      el.textContent = value;
-      el.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, data: value, inputType: 'insertReplacementText' }));
-      return { ok: true, valueLength: String(value).length };
+      const doc = el.ownerDocument || document;
+      let inserted = false;
+      let beforeInputPrevented = false;
+      const onBeforeInput = (ev) => {
+        if (ev && ev.defaultPrevented) beforeInputPrevented = true;
+      };
+      doc.addEventListener('beforeinput', onBeforeInput);
+      try {
+        const range = doc.createRange();
+        range.selectNodeContents(el);
+        const sel = win.getSelection();
+        if (sel) {
+          sel.removeAllRanges();
+          sel.addRange(range);
+        }
+        if (value === '') {
+          inserted = doc.execCommand('delete', false);
+        } else {
+          inserted = doc.execCommand('insertText', false, value);
+        }
+      } catch (_) {
+        inserted = false;
+      } finally {
+        doc.removeEventListener('beforeinput', onBeforeInput);
+      }
+      if (!inserted && !beforeInputPrevented) {
+        // Yield a microtask so frameworks that apply edits asynchronously after beforeinput settle first.
+        await Promise.resolve();
+        if ((el.textContent || '') !== value) {
+          el.textContent = value;
+          el.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, data: value, inputType: 'insertReplacementText' }));
+        }
+      }
+      return { ok: true, valueLength: String(value).length, usedExecCommand: inserted || beforeInputPrevented };
     }
 
     return { ok: false, code: 'invalid_params', message: `Element <${tag.toLowerCase()}> is not fillable` };
@@ -586,8 +617,36 @@ nonisolated enum AgentScripts {
           try { el.setSelectionRange(start + ch.length, start + ch.length); } catch (_) {}
           el.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, data: ch, inputType: 'insertText' }));
         } else if (el.isContentEditable) {
-          el.textContent = (el.textContent || '') + ch;
-          el.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, data: ch, inputType: 'insertText' }));
+          const doc = el.ownerDocument || document;
+          let inserted = false;
+          let beforeInputPrevented = false;
+          const prevText = el.textContent || '';
+          const onBeforeInput = (ev) => {
+            if (ev && ev.defaultPrevented) beforeInputPrevented = true;
+          };
+          doc.addEventListener('beforeinput', onBeforeInput);
+          try {
+            const sel = win.getSelection();
+            if (sel && (sel.rangeCount === 0 || !el.contains(sel.anchorNode))) {
+              const range = doc.createRange();
+              range.selectNodeContents(el);
+              range.collapse(false);
+              sel.removeAllRanges();
+              sel.addRange(range);
+            }
+            inserted = doc.execCommand('insertText', false, ch);
+          } catch (_) {
+            inserted = false;
+          } finally {
+            doc.removeEventListener('beforeinput', onBeforeInput);
+          }
+          if (!inserted && !beforeInputPrevented) {
+            await Promise.resolve();
+            if ((el.textContent || '') === prevText) {
+              el.textContent = prevText + ch;
+              el.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, data: ch, inputType: 'insertText' }));
+            }
+          }
         }
       }
       el.dispatchEvent(new KeyboardEvent('keyup', { key: ch, bubbles: true, cancelable: true, composed: true, view: win }));
@@ -598,42 +657,121 @@ nonisolated enum AgentScripts {
     static let pressScript = helpers + #"""
     const el = __hop.deepestActiveElement(document) || document.body || document.documentElement;
     const win = el && el.ownerDocument && el.ownerDocument.defaultView ? el.ownerDocument.defaultView : window;
-    const parts = keySpec.split('+').map(p => p.trim()).filter(Boolean);
     let ctrlKey = false, altKey = false, shiftKey = false, metaKey = false;
-    let mainKey = parts[parts.length - 1] || keySpec;
-    for (let i = 0; i < parts.length - 1; i++) {
-      const m = parts[i].toLowerCase();
-      if (m === 'cmd' || m === 'meta' || m === 'command') metaKey = true;
-      else if (m === 'ctrl' || m === 'control') ctrlKey = true;
-      else if (m === 'alt' || m === 'opt' || m === 'option') altKey = true;
-      else if (m === 'shift') shiftKey = true;
+    let remaining = String(keySpec || '').trim();
+    if (!remaining) {
+      return { ok: false, code: 'invalid_params', message: 'Key specification is empty' };
     }
+    while (remaining !== '+') {
+      const plusIdx = remaining.indexOf('+');
+      if (plusIdx === -1) break;
+      const mod = remaining.slice(0, plusIdx).trim().toLowerCase();
+      const rest = remaining.slice(plusIdx + 1).trim();
+      if (!rest) {
+        return { ok: false, code: 'invalid_params', message: `Invalid key specification '${keySpec}'` };
+      }
+      if (mod === 'cmd' || mod === 'meta' || mod === 'command') metaKey = true;
+      else if (mod === 'ctrl' || mod === 'control') ctrlKey = true;
+      else if (mod === 'alt' || mod === 'opt' || mod === 'option') altKey = true;
+      else if (mod === 'shift') shiftKey = true;
+      else return { ok: false, code: 'invalid_params', message: `Unknown modifier '${remaining.slice(0, plusIdx).trim()}' in key '${keySpec}'` };
+      remaining = rest;
+    }
+    const mainKey = remaining;
     const aliases = {
       'enter': 'Enter', 'return': 'Enter', 'esc': 'Escape', 'escape': 'Escape',
       'tab': 'Tab', 'space': ' ', 'backspace': 'Backspace', 'delete': 'Delete',
       'up': 'ArrowUp', 'arrowup': 'ArrowUp', 'down': 'ArrowDown', 'arrowdown': 'ArrowDown',
-      'left': 'ArrowLeft', 'arrowleft': 'ArrowLeft', 'right': 'ArrowRight', 'arrowright': 'ArrowRight'
+      'left': 'ArrowLeft', 'arrowleft': 'ArrowLeft', 'right': 'ArrowRight', 'arrowright': 'ArrowRight',
+      'home': 'Home', 'end': 'End', 'pageup': 'PageUp', 'pagedown': 'PageDown'
     };
     const key = aliases[mainKey.toLowerCase()] || mainKey;
     const opts = { key, ctrlKey, altKey, shiftKey, metaKey, bubbles: true, cancelable: true, composed: true, view: win };
     const allowed = el.dispatchEvent(new KeyboardEvent('keydown', opts));
     if (allowed && !metaKey && !ctrlKey && !altKey) {
       if (key === 'Enter') {
-        if (el.tagName === 'INPUT' && el.form) {
+        if (el.tagName === 'TEXTAREA') {
+          if (!el.disabled && !el.readOnly) {
+            const desc = Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, 'value');
+            const cur = el.value || '';
+            const start = typeof el.selectionStart === 'number' ? el.selectionStart : cur.length;
+            const end = typeof el.selectionEnd === 'number' ? el.selectionEnd : cur.length;
+            const maxLen = typeof el.maxLength === 'number' && el.maxLength >= 0 ? el.maxLength : -1;
+            const next = cur.slice(0, start) + '\n' + cur.slice(end);
+            if (maxLen < 0 || next.length <= maxLen) {
+              if (desc && desc.set) desc.set.call(el, next);
+              else el.value = next;
+              try { el.setSelectionRange(start + 1, start + 1); } catch (_) {}
+              el.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, data: '\n', inputType: 'insertLineBreak' }));
+            }
+          }
+        } else if (el.isContentEditable) {
+          const doc = el.ownerDocument || document;
+          try {
+            if (shiftKey) {
+              doc.execCommand('insertLineBreak', false);
+            } else if (!doc.execCommand('insertParagraph', false)) {
+              doc.execCommand('insertLineBreak', false);
+            }
+          } catch (_) {}
+        } else if (el.tagName === 'INPUT' && el.form && !el.disabled) {
           if (typeof el.form.requestSubmit === 'function') el.form.requestSubmit();
           else el.form.submit();
-        } else if (el.tagName === 'BUTTON' || el.tagName === 'A') {
+        } else if ((el.tagName === 'BUTTON' || el.tagName === 'A') && !el.disabled) {
           el.click();
         }
-      } else if (key === 'Backspace' && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) {
-        const cur = el.value || '';
-        if (cur.length > 0) {
-          const proto = el.tagName === 'INPUT' ? win.HTMLInputElement.prototype : win.HTMLTextAreaElement.prototype;
-          const desc = Object.getOwnPropertyDescriptor(proto, 'value');
-          const next = cur.slice(0, -1);
-          if (desc && desc.set) desc.set.call(el, next);
-          else el.value = next;
-          el.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: 'deleteContentBackward' }));
+      } else if (key === 'Backspace') {
+        if ((el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') && !el.disabled && !el.readOnly) {
+          const cur = el.value || '';
+          if (cur.length > 0) {
+            const proto = el.tagName === 'INPUT' ? win.HTMLInputElement.prototype : win.HTMLTextAreaElement.prototype;
+            const desc = Object.getOwnPropertyDescriptor(proto, 'value');
+            const start = typeof el.selectionStart === 'number' ? el.selectionStart : cur.length;
+            const end = typeof el.selectionEnd === 'number' ? el.selectionEnd : cur.length;
+            let next, caret;
+            if (start !== end) {
+              next = cur.slice(0, start) + cur.slice(end);
+              caret = start;
+            } else if (start > 0) {
+              next = cur.slice(0, start - 1) + cur.slice(start);
+              caret = start - 1;
+            } else {
+              next = cur;
+              caret = 0;
+            }
+            if (next !== cur) {
+              if (desc && desc.set) desc.set.call(el, next);
+              else el.value = next;
+              try { el.setSelectionRange(caret, caret); } catch (_) {}
+              el.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: 'deleteContentBackward' }));
+            }
+          }
+        } else if (el.isContentEditable) {
+          try { (el.ownerDocument || document).execCommand('delete', false); } catch (_) {}
+        }
+      } else if (key === 'Delete') {
+        if ((el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') && !el.disabled && !el.readOnly) {
+          const cur = el.value || '';
+          if (cur.length > 0) {
+            const proto = el.tagName === 'INPUT' ? win.HTMLInputElement.prototype : win.HTMLTextAreaElement.prototype;
+            const desc = Object.getOwnPropertyDescriptor(proto, 'value');
+            const start = typeof el.selectionStart === 'number' ? el.selectionStart : cur.length;
+            const end = typeof el.selectionEnd === 'number' ? el.selectionEnd : cur.length;
+            let next = cur;
+            if (start !== end) {
+              next = cur.slice(0, start) + cur.slice(end);
+            } else if (start < cur.length) {
+              next = cur.slice(0, start) + cur.slice(start + 1);
+            }
+            if (next !== cur) {
+              if (desc && desc.set) desc.set.call(el, next);
+              else el.value = next;
+              try { el.setSelectionRange(start, start); } catch (_) {}
+              el.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: 'deleteContentForward' }));
+            }
+          }
+        } else if (el.isContentEditable) {
+          try { (el.ownerDocument || document).execCommand('forwardDelete', false); } catch (_) {}
         }
       }
     }
@@ -1102,5 +1240,497 @@ nonisolated enum AgentScripts {
     if (kind === 'network') return { available: true, entries: diag.readNetwork(Boolean(clear)) };
     if (kind === 'inflight') return { available: true, inflight: diag.inflightCount() };
     return { available: false, entries: [], inflight: 0 };
+    """#
+
+    // MARK: - Experimental WebMCP (navigator.modelContext / document.modelContext)
+
+    /// Lightweight opt-in WebMCP polyfill shim (runs ONLY in headless sessions or explicitly enabled
+    /// agent tabs; never injected on normal Hop tabs; registers ZERO WKScriptMessageHandlers).
+    static let webMCPShimScript = #"""
+    (function () {
+      const KEY = Symbol.for('sh.amr.hop.webmcp');
+      if (window[KEY]) return;
+      if (navigator.modelContext || document.modelContext) return;
+
+      const MAX_TOOLS = 100;
+      const MAX_SCHEMA_BYTES = 16 * 1024;
+      const MAX_TOTAL_SCHEMA_BYTES = 256 * 1024;
+      const jsonStringify = JSON.stringify;
+      const jsonParse = JSON.parse;
+      const objFreeze = Object.freeze;
+      const isArr = Array.isArray;
+      const MapCtor = Map;
+      const PromiseCtor = Promise;
+      const setTimer = window.setTimeout.bind(window);
+      const clearTimer = window.clearTimeout.bind(window);
+
+      const tools = new MapCtor();
+      let totalSchemaBytes = 0;
+      const clip = (s, n) => {
+        const str = String(s || '').trim();
+        return str.length > n ? str.slice(0, n - 1) + '…' : str;
+      };
+
+      function registerOne(def) {
+        if (!def || typeof def !== 'object') throw new TypeError('Tool definition must be an object');
+        const name = String(def.name || '').trim();
+        if (!name || name.length > 128) throw new TypeError('Invalid WebMCP tool name');
+        if (typeof def.execute !== 'function') throw new TypeError('WebMCP tool must provide an execute() function');
+        const existing = tools.get(name);
+        if (!existing && tools.size >= MAX_TOOLS) {
+          throw new RangeError('Maximum WebMCP tools limit reached');
+        }
+        let schema = { type: 'object', properties: {} };
+        let schemaBytes = 33;
+        if (def.inputSchema && typeof def.inputSchema === 'object') {
+          let raw = '';
+          try {
+            raw = jsonStringify(def.inputSchema) || '';
+          } catch (_) {
+            throw new TypeError('WebMCP tool inputSchema must be JSON-serializable');
+          }
+          if (raw.length > MAX_SCHEMA_BYTES) {
+            throw new RangeError(`WebMCP tool inputSchema exceeds ${MAX_SCHEMA_BYTES}-byte limit`);
+          }
+          if (raw) {
+            schema = jsonParse(raw);
+            schemaBytes = raw.length;
+          }
+        }
+        const nextTotal = totalSchemaBytes - (existing ? existing.schemaBytes : 0) + schemaBytes;
+        if (nextTotal > MAX_TOTAL_SCHEMA_BYTES) {
+          throw new RangeError(`Total WebMCP inputSchema size exceeds ${MAX_TOTAL_SCHEMA_BYTES}-byte limit`);
+        }
+        totalSchemaBytes = nextTotal;
+        tools.set(name, {
+          name,
+          description: clip(def.description || '', 500),
+          inputSchema: schema,
+          schemaBytes,
+          execute: def.execute
+        });
+      }
+
+      const context = objFreeze({
+        registerTool(def) {
+          registerOne(def);
+        },
+        unregisterTool(name) {
+          const key = String(name || '');
+          const existing = tools.get(key);
+          if (existing) {
+            totalSchemaBytes = Math.max(0, totalSchemaBytes - existing.schemaBytes);
+            tools.delete(key);
+          }
+        },
+        provideContext(opts) {
+          tools.clear();
+          totalSchemaBytes = 0;
+          const list = opts && isArr(opts.tools) ? opts.tools : [];
+          for (const def of list) registerOne(def);
+        },
+        clearContext() {
+          tools.clear();
+          totalSchemaBytes = 0;
+        }
+      });
+
+      try {
+        Object.defineProperty(navigator, 'modelContext', {
+          value: context,
+          enumerable: false,
+          configurable: true
+        });
+      } catch (_) {}
+      try {
+        Object.defineProperty(document, 'modelContext', {
+          value: context,
+          enumerable: false,
+          configurable: true
+        });
+      } catch (_) {}
+
+      Object.defineProperty(window, KEY, {
+        enumerable: false,
+        configurable: true,
+        value: objFreeze({
+          list() {
+            const out = [];
+            for (const t of tools.values()) {
+              out.push({
+                name: t.name,
+                description: t.description,
+                kind: 'imperative',
+                inputSchema: t.inputSchema
+              });
+            }
+            return out;
+          },
+          async call(name, args, timeoutMs) {
+            const t = tools.get(String(name || ''));
+            if (!t) return { ok: false, code: 'not_found', message: `WebMCP tool '${name}' is not registered` };
+            const boundedMs = (typeof timeoutMs === 'number' && isFinite(timeoutMs))
+              ? Math.max(500, Math.min(60000, Math.floor(timeoutMs)))
+              : 15000;
+            let timerId = null;
+            try {
+              const execPromise = PromiseCtor.resolve().then(() => t.execute(args && typeof args === 'object' ? args : {}));
+              const timeoutPromise = new PromiseCtor((_, reject) => {
+                timerId = setTimer(() => reject(new Error(`__HOP_WEBMCP_TIMEOUT__:${boundedMs}`)), boundedMs);
+              });
+              const res = await PromiseCtor.race([execPromise, timeoutPromise]);
+              let safe = null;
+              try {
+                const json = jsonStringify(res);
+                if (json && json.length > 65536) {
+                  safe = json.slice(0, 65536) + '… [truncated]';
+                } else if (json !== undefined) {
+                  safe = jsonParse(json);
+                }
+              } catch (_) {
+                safe = String(res);
+              }
+              return { ok: true, result: safe };
+            } catch (err) {
+              const msg = String(err && err.message ? err.message : err);
+              if (msg.startsWith('__HOP_WEBMCP_TIMEOUT__:')) {
+                return { ok: false, code: 'timeout', message: `WebMCP tool '${name}' timed out after ${boundedMs}ms` };
+              }
+              return { ok: false, code: 'js_error', message: msg };
+            } finally {
+              if (timerId !== null) clearTimer(timerId);
+            }
+          },
+          disable() {
+            tools.clear();
+            totalSchemaBytes = 0;
+            try { if (navigator.modelContext === context) delete navigator.modelContext; } catch (_) {}
+            try { if (document.modelContext === context) delete document.modelContext; } catch (_) {}
+            try { delete window[KEY]; } catch (_) {}
+          }
+        })
+      });
+    })();
+    """#
+
+    static let disableWebMCPShimScript = #"""
+    const bridge = window[Symbol.for('sh.amr.hop.webmcp')];
+    if (bridge && typeof bridge.disable === 'function') bridge.disable();
+    return true;
+    """#
+
+    /// Lists imperative tools registered on `window[Symbol.for('sh.amr.hop.webmcp')]` (runs in `.page`).
+    static let listImperativeWebMCPToolsScript = #"""
+    const bridge = window[Symbol.for('sh.amr.hop.webmcp')];
+    if (!bridge || typeof bridge.list !== 'function') return [];
+    const MAX_TOOLS = 100;
+    const MAX_SCHEMA_BYTES = 16 * 1024;
+    const MAX_TOTAL_BYTES = 256 * 1024;
+    let timerId = null;
+    try {
+      const listPromise = Promise.resolve().then(() => bridge.list());
+      const timeoutPromise = new Promise((_, reject) => {
+        timerId = setTimeout(() => reject(new Error('timeout')), 2000);
+      });
+      const raw = await Promise.race([listPromise, timeoutPromise]);
+      if (!Array.isArray(raw)) return [];
+      const out = [];
+      let totalBytes = 0;
+      for (const item of raw.slice(0, MAX_TOOLS)) {
+        if (!item || typeof item !== 'object') continue;
+        const name = String(item.name || '').trim();
+        if (!name || name.length > 128) continue;
+        let schema = { type: 'object', properties: {} };
+        let schemaLen = 33;
+        if (item.inputSchema && typeof item.inputSchema === 'object') {
+          try {
+            const json = JSON.stringify(item.inputSchema);
+            if (json && json.length <= MAX_SCHEMA_BYTES) {
+              schema = JSON.parse(json);
+              schemaLen = json.length;
+            }
+          } catch (_) {}
+        }
+        if (totalBytes + schemaLen > MAX_TOTAL_BYTES) break;
+        totalBytes += schemaLen;
+        out.push({
+          name,
+          description: String(item.description || '').slice(0, 500),
+          kind: 'imperative',
+          inputSchema: schema
+        });
+      }
+      return out;
+    } catch (_) {
+      return [];
+    } finally {
+      if (timerId !== null) clearTimeout(timerId);
+    }
+    """#
+
+    /// Invokes an imperative WebMCP tool by name with JSON arguments (runs in `.page`).
+    static let callImperativeWebMCPToolScript = #"""
+    const bridge = window[Symbol.for('sh.amr.hop.webmcp')];
+    if (!bridge || typeof bridge.call !== 'function') {
+      return { ok: false, code: 'not_found', message: 'No imperative WebMCP tools registered on this page' };
+    }
+    const ms = (typeof timeoutMs === 'number' && isFinite(timeoutMs))
+      ? Math.max(500, Math.min(60000, Math.floor(timeoutMs)))
+      : 15000;
+    let timerId = null;
+    try {
+      const callPromise = Promise.resolve().then(() => bridge.call(toolName, toolArgs, ms));
+      const timeoutPromise = new Promise((_, reject) => {
+        timerId = setTimeout(() => reject(new Error(`__HOP_WEBMCP_TIMEOUT__:${ms}`)), ms);
+      });
+      return await Promise.race([callPromise, timeoutPromise]);
+    } catch (err) {
+      const msg = String(err && err.message ? err.message : err);
+      if (msg.startsWith('__HOP_WEBMCP_TIMEOUT__:')) {
+        return { ok: false, code: 'timeout', message: `WebMCP tool '${toolName}' timed out after ${ms}ms` };
+      }
+      return { ok: false, code: 'js_error', message: msg };
+    } finally {
+      if (timerId !== null) clearTimeout(timerId);
+    }
+    """#
+
+    /// Discovers declarative WebMCP HTML forms (`<form toolname="...">`) in `hop-agent` world
+    /// (requires ZERO `.page`-world scripts).
+    static let listDeclarativeWebMCPToolsScript = helpers + #"""
+    const clip = (s, n) => {
+      const str = String(s || '').replace(/\s+/g, ' ').trim();
+      return str.length > n ? str.slice(0, n - 1) + '…' : str;
+    };
+    const IGNORED_TYPES = new Set(['submit', 'button', 'reset', 'hidden', 'image', 'file']);
+    const forms = [];
+    function collect(root) {
+      root.querySelectorAll('form[toolname]').forEach(f => forms.push(f));
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+      let node = walker.nextNode();
+      while (node) {
+        if (node.shadowRoot) collect(node.shadowRoot);
+        node = walker.nextNode();
+      }
+    }
+    collect(document);
+
+    const out = [];
+    for (const form of forms.slice(0, 100)) {
+      const name = (form.getAttribute('toolname') || '').trim();
+      if (!name) continue;
+      const description = clip(form.getAttribute('tooldescription') || form.getAttribute('aria-label') || '', 500);
+      const autosubmit = form.hasAttribute('toolautosubmit');
+      const props = {};
+      const required = [];
+      const radioOptions = new Map();
+      const controls = form.querySelectorAll('input[name], textarea[name], select[name]');
+      for (const el of controls) {
+        if (el.disabled || el.readOnly) continue;
+        const paramName = el.getAttribute('name');
+        if (!paramName) continue;
+        const typeAttr = el.tagName === 'INPUT' ? (el.getAttribute('type') || 'text').toLowerCase() : el.tagName.toLowerCase();
+        if (IGNORED_TYPES.has(typeAttr)) continue;
+
+        let label = el.getAttribute('toolparamdescription') || el.getAttribute('aria-label') || el.getAttribute('placeholder') || '';
+        if (!label && el.id) {
+          const lbl = (form.ownerDocument || document).querySelector(`label[for="${CSS.escape(el.id)}"]`);
+          if (lbl) label = lbl.textContent || '';
+        }
+
+        if (typeAttr === 'radio') {
+          let entry = radioOptions.get(paramName);
+          if (!entry) {
+            entry = { values: [], description: label, required: false };
+            radioOptions.set(paramName, entry);
+          }
+          if (!entry.values.includes(el.value)) entry.values.push(el.value);
+          if (!entry.description && label) entry.description = label;
+          if (el.required) entry.required = true;
+          continue;
+        }
+
+        let schemaType = 'string';
+        if (typeAttr === 'checkbox') schemaType = 'boolean';
+        else if (typeAttr === 'number' || typeAttr === 'range') schemaType = 'number';
+        const prop = { type: schemaType };
+        if (label) prop.description = clip(label, 200);
+        if (el.tagName === 'SELECT') {
+          prop.enum = Array.from(el.options).filter(o => !o.disabled).map(o => o.value);
+        }
+        props[paramName] = prop;
+        if (el.required && !required.includes(paramName)) required.push(paramName);
+      }
+      for (const [paramName, entry] of radioOptions.entries()) {
+        const prop = { type: 'string', enum: entry.values };
+        if (entry.description) prop.description = clip(entry.description, 200);
+        props[paramName] = prop;
+        if (entry.required && !required.includes(paramName)) required.push(paramName);
+      }
+      const inputSchema = { type: 'object', properties: props };
+      if (required.length > 0) inputSchema.required = required;
+      out.push({ name, description, kind: 'declarative', autosubmit, inputSchema });
+    }
+    return out;
+    """#
+
+    /// Fills (and submits only when `toolautosubmit` is present and valid) a declarative
+    /// `<form toolname="...">` in `hop-agent` world.
+    static let callDeclarativeWebMCPToolScript = helpers + #"""
+    const IGNORED_TYPES = new Set(['submit', 'button', 'reset', 'hidden', 'image', 'file']);
+    let targetForm = null;
+    function findForm(root) {
+      for (const f of root.querySelectorAll('form[toolname]')) {
+        if ((f.getAttribute('toolname') || '').trim() === toolName) return f;
+      }
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+      let node = walker.nextNode();
+      while (node) {
+        if (node.shadowRoot) {
+          const hit = findForm(node.shadowRoot);
+          if (hit) return hit;
+        }
+        node = walker.nextNode();
+      }
+      return null;
+    }
+    targetForm = findForm(document);
+    if (!targetForm) {
+      return { ok: false, code: 'not_found', message: `WebMCP tool '${toolName}' not found` };
+    }
+
+    // Build an explicit allowlist of declared writable fields so hidden/CSRF/file/disabled/unlisted
+    // inputs can never be tampered with.
+    const allowedFields = new Map();
+    const controls = targetForm.querySelectorAll('input[name], textarea[name], select[name]');
+    for (const el of controls) {
+      if (el.disabled || el.readOnly) continue;
+      const paramName = el.getAttribute('name');
+      if (!paramName) continue;
+      const typeAttr = el.tagName === 'INPUT' ? (el.getAttribute('type') || 'text').toLowerCase() : el.tagName.toLowerCase();
+      if (IGNORED_TYPES.has(typeAttr)) continue;
+      if (typeAttr === 'radio') {
+        let group = allowedFields.get(paramName);
+        if (!group || group.kind !== 'radio') {
+          group = { kind: 'radio', elements: [] };
+          allowedFields.set(paramName, group);
+        }
+        group.elements.push(el);
+      } else {
+        allowedFields.set(paramName, { kind: typeAttr, element: el });
+      }
+    }
+
+    const win = targetForm.ownerDocument && targetForm.ownerDocument.defaultView ? targetForm.ownerDocument.defaultView : window;
+    const args = (toolArgs && typeof toolArgs === 'object') ? toolArgs : {};
+    const parseBool = (v) => {
+      if (typeof v === 'boolean') return v;
+      if (typeof v === 'number') return v !== 0;
+      if (typeof v === 'string') {
+        const s = v.trim().toLowerCase();
+        if (s === 'false' || s === '0' || s === '' || s === 'no' || s === 'off') return false;
+        if (s === 'true' || s === '1' || s === 'yes' || s === 'on') return true;
+      }
+      return Boolean(v);
+    };
+
+    // Pass 1: validate every argument before mutating any form field so invalid calls never leave the form half-filled.
+    const planned = [];
+    for (const [k, v] of Object.entries(args)) {
+      const field = allowedFields.get(k);
+      if (!field) {
+        return { ok: false, code: 'invalid_params', message: `Parameter '${k}' is not a writable field on form '${toolName}'` };
+      }
+      if (field.kind === 'radio') {
+        const wanted = v === null || v === undefined ? '' : String(v);
+        const match = field.elements.find(r => r.value === wanted);
+        if (!match) {
+          return { ok: false, code: 'invalid_params', message: `Invalid option '${wanted}' for radio parameter '${k}'` };
+        }
+        planned.push({ key: k, kind: 'radio', element: match });
+      } else if (field.kind === 'select') {
+        const el = field.element;
+        const wanted = v === null || v === undefined ? '' : String(v);
+        const opt = Array.from(el.options).find(o => !o.disabled && (o.value === wanted || __hop.normalizeText(o.textContent) === wanted));
+        if (!opt) {
+          return { ok: false, code: 'invalid_params', message: `Invalid option '${wanted}' for select parameter '${k}'` };
+        }
+        planned.push({ key: k, kind: 'select', element: el, option: opt });
+      } else if (field.kind === 'checkbox') {
+        planned.push({ key: k, kind: 'checkbox', element: field.element, want: parseBool(v) });
+      } else {
+        const strVal = v === null || v === undefined ? '' : String(v);
+        planned.push({ key: k, kind: 'text', element: field.element, strVal });
+      }
+    }
+
+    // Pass 2: apply validated mutations cleanly.
+    const filled = [];
+    for (const item of planned) {
+      if (item.kind === 'radio') {
+        const match = item.element;
+        if (!match.checked) {
+          match.click();
+          if (!match.checked) {
+            match.checked = true;
+            match.dispatchEvent(new Event('input', { bubbles: true }));
+            match.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+        }
+        filled.push(item.key);
+      } else if (item.kind === 'select') {
+        const el = item.element;
+        el.value = item.option.value;
+        item.option.selected = true;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        filled.push(item.key);
+      } else if (item.kind === 'checkbox') {
+        const el = item.element;
+        if (el.checked !== item.want) {
+          el.click();
+          if (el.checked !== item.want) {
+            el.checked = item.want;
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+        }
+        filled.push(item.key);
+      } else {
+        const el = item.element;
+        const proto = el.tagName === 'INPUT' ? win.HTMLInputElement.prototype : win.HTMLTextAreaElement.prototype;
+        const desc = Object.getOwnPropertyDescriptor(proto, 'value');
+        if (desc && desc.set) desc.set.call(el, item.strVal);
+        else el.value = item.strVal;
+        el.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, data: item.strVal, inputType: 'insertReplacementText' }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        filled.push(item.key);
+      }
+    }
+
+    const autoSubmit = targetForm.hasAttribute('toolautosubmit');
+    if (!autoSubmit) {
+      return { ok: true, result: { submitted: false, pendingUserSubmit: true, tool: toolName, filled } };
+    }
+
+    if (typeof targetForm.checkValidity === 'function' && !targetForm.checkValidity()) {
+      const invalidFields = [];
+      for (const el of targetForm.querySelectorAll(':invalid')) {
+        const n = el.getAttribute('name') || el.id || el.tagName.toLowerCase();
+        invalidFields.push(el.validationMessage ? `${n}: ${el.validationMessage}` : n);
+      }
+      return {
+        ok: false,
+        code: 'invalid_params',
+        message: `Form '${toolName}' failed validation${invalidFields.length ? ` (${invalidFields.join('; ')})` : ''}`
+      };
+    }
+
+    if (typeof targetForm.requestSubmit === 'function') {
+      targetForm.requestSubmit();
+    } else {
+      targetForm.submit();
+    }
+    return { ok: true, result: { submitted: true, tool: toolName, filled } };
     """#
 }

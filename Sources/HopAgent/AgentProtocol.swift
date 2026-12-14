@@ -414,6 +414,23 @@ public nonisolated struct DialogRule: Codable, Equatable, Sendable {
     }
 }
 
+/// Experimental WebMCP (`navigator.modelContext` / `document.modelContext` / `<form toolname>`) tool descriptor.
+public nonisolated struct WebMCPToolInfo: Codable, Equatable, Sendable {
+    public let name: String
+    public let description: String
+    public let kind: String
+    public let inputSchema: JSONValue
+    public let autosubmit: Bool?
+
+    public init(name: String, description: String, kind: String, inputSchema: JSONValue, autosubmit: Bool? = nil) {
+        self.name = name
+        self.description = description
+        self.kind = kind
+        self.inputSchema = inputSchema
+        self.autosubmit = autosubmit
+    }
+}
+
 // MARK: - Encoding Helpers
 
 public nonisolated extension JSONValue {

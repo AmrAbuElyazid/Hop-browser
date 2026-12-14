@@ -252,4 +252,58 @@ struct AgentPolicyTests {
         )
         #expect(detachedPeer.displayName == "hop (detached, pid 4202)")
     }
+
+    @Test func outputFileValidationBlocksArbitraryAndSymlinkTargets() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("hop-out-val-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        let allowed = base.appendingPathComponent("allowed", isDirectory: true)
+        let outside = base.appendingPathComponent("outside", isDirectory: true)
+        try fm.createDirectory(at: allowed, withIntermediateDirectories: true)
+        try fm.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+
+        let policy = AgentPolicy(allowedFileRoots: [allowed.path])
+        let homePath = fm.homeDirectoryForCurrentUser.path
+
+        // Non-.png extension (e.g. ~/.zshrc) is always blocked.
+        if case .failure(let err) = policy.validateOutputFile("~/.zshrc", requiredExtension: "png", restrictToAllowedRoots: true, workingDirectory: homePath) {
+            #expect(err.code == "policy_blocked")
+        } else {
+            Issue.record("Expected ~/.zshrc to be blocked")
+        }
+
+        // Symlink target is blocked even inside temp.
+        let realTarget = outside.appendingPathComponent("real.png")
+        try Data([1, 2, 3]).write(to: realTarget)
+        let symTarget = allowed.appendingPathComponent("link.png")
+        try fm.createSymbolicLink(at: symTarget, withDestinationURL: realTarget)
+        if case .failure(let err) = policy.validateOutputFile(symTarget.path, requiredExtension: "png", restrictToAllowedRoots: true) {
+            #expect(err.code == "policy_blocked")
+        } else {
+            Issue.record("Expected symlink output target to be blocked")
+        }
+
+        // Writing inside $HOME (not temp, not --allow-file, and $HOME cwd is never implicitly allowed) is blocked.
+        let inHome = fm.homeDirectoryForCurrentUser.appendingPathComponent("hop-should-not-write-\(UUID().uuidString.prefix(6)).png")
+        if case .failure(let err) = policy.validateOutputFile(inHome.path, requiredExtension: "png", restrictToAllowedRoots: true, workingDirectory: homePath) {
+            #expect(err.code == "policy_blocked")
+        } else {
+            Issue.record("Expected $HOME output path to be blocked when cwd is $HOME")
+        }
+
+        // Read-only mode blocks overwriting an existing file even inside temp.
+        if case .failure(let err) = policy.validateOutputFile(realTarget.path, requiredExtension: "png", restrictToTempNoOverwrite: true) {
+            #expect(err.code == "policy_blocked")
+        } else {
+            Issue.record("Expected read-only overwrite to be blocked")
+        }
+
+        // Valid fresh .png inside temp and --allow-file succeeds.
+        let validNew = allowed.appendingPathComponent("nested/new-shot.png")
+        if case .success(let resolved) = policy.validateOutputFile(validNew.path, requiredExtension: "png", restrictToAllowedRoots: true) {
+            #expect(resolved.lastPathComponent == "new-shot.png")
+        } else {
+            Issue.record("Expected valid path inside --allow-file root to succeed")
+        }
+    }
 }

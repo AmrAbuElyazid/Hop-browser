@@ -36,6 +36,42 @@ public final class AgentPageDriver {
         )
     }
 
+    /// Builds the opt-in `.page`-world WebMCP (`navigator.modelContext` / `document.modelContext`) shim.
+    /// Never registers any `WKScriptMessageHandler` in `.page` world.
+    public static func makeWebMCPShimUserScript() -> WKUserScript {
+        WKUserScript(
+            source: AgentScripts.webMCPShimScript,
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true,
+            in: .page
+        )
+    }
+
+    /// Installs the opt-in `.page`-world WebMCP shim onto a `WKUserContentController`.
+    public static func installWebMCPShim(on controller: WKUserContentController) {
+        controller.addUserScript(makeWebMCPShimUserScript())
+    }
+
+    /// Injects the opt-in `.page`-world WebMCP shim into an already-loaded document.
+    public static func injectWebMCPShimNow(on webView: WKWebView) async {
+        _ = try? await webView.callAsyncJavaScript(
+            AgentScripts.webMCPShimScript,
+            arguments: [:],
+            in: nil,
+            contentWorld: .page
+        )
+    }
+
+    /// Disables and cleans up the `.page`-world WebMCP shim in the currently loaded document.
+    public static func disableWebMCPShimNow(on webView: WKWebView) async {
+        _ = try? await webView.callAsyncJavaScript(
+            AgentScripts.disableWebMCPShimScript,
+            arguments: [:],
+            in: nil,
+            contentWorld: .page
+        )
+    }
+
     /// Disables and cleans up the `.page`-world debug observer in the currently loaded document.
     public static func disableDebugObserverNow(on webView: WKWebView) async {
         _ = try? await webView.callAsyncJavaScript(
@@ -90,7 +126,7 @@ public final class AgentPageDriver {
         ])
     }
 
-    public func screenshot(on webView: WKWebView, to outputURL: URL, fullPage: Bool, target: String?) async throws -> JSONValue {
+    public func screenshot(on webView: WKWebView, to outputURL: URL, fullPage: Bool, target: String?, allowOverwrite: Bool = true) async throws -> JSONValue {
         let config = WKSnapshotConfiguration()
         config.afterScreenUpdates = true
 
@@ -132,7 +168,11 @@ public final class AgentPageDriver {
 
         let parent = outputURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
-        try png.write(to: outputURL, options: .atomic)
+        do {
+            try png.write(to: outputURL, options: allowOverwrite ? .atomic : .withoutOverwriting)
+        } catch let err as NSError where !allowOverwrite && err.domain == NSCocoaErrorDomain && err.code == NSFileWriteFileExistsError {
+            throw AgentError.policyBlocked("Refusing to overwrite existing file: \(outputURL.path)")
+        }
         return .object([
             "path": .string(outputURL.path),
             "bytes": .int(png.count),
@@ -141,7 +181,7 @@ public final class AgentPageDriver {
         ])
     }
 
-    public func pdf(on webView: WKWebView, mode: String, outputURL: URL? = nil, cachedPDFData: Data? = nil) async throws -> JSONValue {
+    public func pdf(on webView: WKWebView, mode: String, outputURL: URL? = nil, cachedPDFData: Data? = nil, allowOverwrite: Bool = true) async throws -> JSONValue {
         let data: Data
         if let cachedPDFData {
             data = cachedPDFData
@@ -158,7 +198,11 @@ public final class AgentPageDriver {
                 throw AgentError.invalidParams("pdf save requires an output file path")
             }
             try FileManager.default.createDirectory(at: outputURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: outputURL, options: .atomic)
+            do {
+                try data.write(to: outputURL, options: allowOverwrite ? .atomic : .withoutOverwriting)
+            } catch let err as NSError where !allowOverwrite && err.domain == NSCocoaErrorDomain && err.code == NSFileWriteFileExistsError {
+                throw AgentError.policyBlocked("Refusing to overwrite existing file: \(outputURL.path)")
+            }
             return .object(["path": .string(outputURL.path), "bytes": .int(data.count)])
         }
 
@@ -328,10 +372,151 @@ public final class AgentPageDriver {
         return .object(["typed": dict["typed"] ?? .int(text.count)])
     }
 
-    public func press(on webView: WKWebView, key: String) async throws -> JSONValue {
+    public func press(on webView: WKWebView, key: String, trusted: Bool = false, allowCommandShortcuts: Bool = true) async throws -> JSONValue {
+        if trusted {
+            let normalized = try await dispatchTrustedKey(on: webView, keySpec: key, allowCommandShortcuts: allowCommandShortcuts)
+            return .object(["pressed": .string(normalized), "trusted": .bool(true)])
+        }
         let raw = try await runAgentJS(webView, body: AgentScripts.pressScript, arguments: ["keySpec": key])
         let dict = try requireOKObject(raw)
-        return .object(["pressed": dict["key"] ?? .string(key)])
+        return .object(["pressed": dict["key"] ?? .string(key), "trusted": .bool(false)])
+    }
+
+    // MARK: - Experimental WebMCP
+
+    private static let maxWebMCPToolSchemaBytes = 16 * 1024
+    private static let maxWebMCPTotalSchemaBytes = 256 * 1024
+    private static let maxWebMCPResultBytes = 64 * 1024
+
+    /// Lists both imperative (`navigator.modelContext` / `document.modelContext`) and declarative
+    /// (`<form toolname="...">`) WebMCP tools on the current page.
+    public func listWebMCPTools(on webView: WKWebView, timeoutSeconds: TimeInterval = 3.0) async throws -> [WebMCPToolInfo] {
+        var result: [WebMCPToolInfo] = []
+        var seen = Set<String>()
+        var totalSchemaBytes = 0
+        let encoder = JSONEncoder()
+        let boundedTimeout = timeoutSeconds.isFinite ? max(0.5, min(15.0, timeoutSeconds)) : 3.0
+
+        func appendTools(_ items: [JSONValue], defaultKind: String) {
+            for item in items {
+                guard result.count < 100 else { break }
+                guard let name = item["name"]?.stringValue, !name.isEmpty, seen.insert(name).inserted else { continue }
+                let rawSchema = item["inputSchema"] ?? .object(["type": .string("object"), "properties": .object([:])])
+                let schemaBytes = (try? encoder.encode(rawSchema).count) ?? 0
+                let safeSchema: JSONValue
+                let countedBytes: Int
+                if schemaBytes > Self.maxWebMCPToolSchemaBytes {
+                    safeSchema = .object(["type": .string("object"), "properties": .object([:])])
+                    countedBytes = 33
+                } else {
+                    safeSchema = rawSchema
+                    countedBytes = schemaBytes
+                }
+                guard totalSchemaBytes + countedBytes <= Self.maxWebMCPTotalSchemaBytes else { break }
+                totalSchemaBytes += countedBytes
+                result.append(WebMCPToolInfo(
+                    name: name,
+                    description: item["description"]?.stringValue ?? "",
+                    kind: item["kind"]?.stringValue ?? defaultKind,
+                    inputSchema: safeSchema,
+                    autosubmit: item["autosubmit"]?.boolValue
+                ))
+            }
+        }
+
+        if let imperative = (try? await runPageJSWithTimeout(
+            webView,
+            body: AgentScripts.listImperativeWebMCPToolsScript,
+            arguments: [:],
+            timeoutSeconds: boundedTimeout
+        ))?.arrayValue {
+            appendTools(imperative, defaultKind: "imperative")
+        }
+
+        if let declarative = (try? await runAgentJS(webView, body: AgentScripts.listDeclarativeWebMCPToolsScript, arguments: [:]))?.arrayValue {
+            appendTools(declarative, defaultKind: "declarative")
+        }
+        return result
+    }
+
+    /// Invokes an imperative or declarative WebMCP tool on the page with a JSON object of arguments.
+    public func callWebMCPTool(
+        on webView: WKWebView,
+        name: String,
+        arguments: [String: JSONValue],
+        timeoutSeconds: TimeInterval = 15.0
+    ) async throws -> JSONValue {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw AgentError.invalidParams("WebMCP tool name is empty")
+        }
+        let boundedTimeout = timeoutSeconds.isFinite ? max(0.5, min(60.0, timeoutSeconds)) : 15.0
+        let bridgeArgs = toBridgeObject(arguments)
+
+        // Try imperative tool registry first (with hard timeout race so a hanging page Promise
+        // never stalls the main actor or server); fall back to declarative `<form toolname="...">`.
+        let impRaw = try await runPageJSWithTimeout(
+            webView,
+            body: AgentScripts.callImperativeWebMCPToolScript,
+            arguments: [
+                "toolName": trimmed,
+                "toolArgs": bridgeArgs,
+                "timeoutMs": Int(boundedTimeout * 1000),
+            ],
+            timeoutSeconds: boundedTimeout + 0.5
+        )
+        if let dict = impRaw.objectValue, dict["ok"]?.boolValue == true {
+            let safeResult = Self.capWebMCPResult(dict["result"] ?? .null)
+            return .object([
+                "tool": .string(trimmed),
+                "kind": .string("imperative"),
+                "result": safeResult,
+            ])
+        }
+        if let dict = impRaw.objectValue, dict["code"]?.stringValue != "not_found" {
+            throw AgentError(
+                code: dict["code"]?.stringValue ?? "js_error",
+                message: dict["message"]?.stringValue ?? "WebMCP tool failed"
+            )
+        }
+
+        let declRaw = try await runAgentJS(
+            webView,
+            body: AgentScripts.callDeclarativeWebMCPToolScript,
+            arguments: ["toolName": trimmed, "toolArgs": bridgeArgs]
+        )
+        let declDict = try requireOKObject(declRaw)
+        return .object([
+            "tool": .string(trimmed),
+            "kind": .string("declarative"),
+            "result": Self.capWebMCPResult(declDict["result"] ?? .null),
+        ])
+    }
+
+    private static func capWebMCPResult(_ value: JSONValue) -> JSONValue {
+        guard let encoded = try? JSONEncoder().encode(value), encoded.count > maxWebMCPResultBytes else {
+            return value
+        }
+        let prefix = String(decoding: encoded.prefix(maxWebMCPResultBytes), as: UTF8.self)
+        return .string(prefix + "… [truncated]")
+    }
+
+    private func toBridgeObject(_ dict: [String: JSONValue]) -> [String: Any] {
+        var out: [String: Any] = [:]
+        for (k, v) in dict { out[k] = toBridgeValue(v) }
+        return out
+    }
+
+    private func toBridgeValue(_ value: JSONValue) -> Any {
+        switch value {
+        case .null: return NSNull()
+        case .bool(let b): return b
+        case .int(let i): return i
+        case .double(let d): return d
+        case .string(let s): return s
+        case .array(let arr): return arr.map(toBridgeValue)
+        case .object(let obj): return toBridgeObject(obj)
+        }
     }
 
     public func select(on webView: WKWebView, target: String, value: String) async throws -> JSONValue {
@@ -498,6 +683,171 @@ public final class AgentPageDriver {
         }
     }
 
+    private struct USKeyEntry {
+        let keyCode: UInt16
+        let unshifted: String
+        let shifted: String
+        let impliedShift: Bool
+    }
+
+    private static func parseTrustedKeySpec(_ keySpec: String) throws -> (flags: NSEvent.ModifierFlags, mainKey: String) {
+        var remaining = keySpec.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !remaining.isEmpty else {
+            throw AgentError.invalidParams("Key specification is empty")
+        }
+        var flags: NSEvent.ModifierFlags = []
+        while remaining != "+" {
+            guard let plusIdx = remaining.firstIndex(of: "+") else { break }
+            let mod = remaining[..<plusIdx].trimmingCharacters(in: .whitespacesAndNewlines)
+            let rest = remaining[remaining.index(after: plusIdx)...].trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !rest.isEmpty else {
+                throw AgentError.invalidParams("Invalid key specification '\(keySpec)' (missing key after '+')")
+            }
+            switch mod.lowercased() {
+            case "cmd", "meta", "command": flags.insert(.command)
+            case "ctrl", "control": flags.insert(.control)
+            case "alt", "opt", "option": flags.insert(.option)
+            case "shift": flags.insert(.shift)
+            default:
+                throw AgentError.invalidParams("Unknown modifier '\(mod)' in key '\(keySpec)'")
+            }
+            remaining = rest
+        }
+        return (flags, remaining)
+    }
+
+    private func dispatchTrustedKey(on webView: WKWebView, keySpec: String, allowCommandShortcuts: Bool) async throws -> String {
+        guard let window = webView.window else {
+            throw AgentError.policyBlocked("Trusted key events require a tab attached to a window (select or reveal the tab first, or omit --trusted)")
+        }
+
+        let parsed = try Self.parseTrustedKeySpec(keySpec)
+        var flags = parsed.flags
+        let rawMain = parsed.mainKey
+
+        if !allowCommandShortcuts && !flags.isDisjoint(with: [.command, .control, .option]) {
+            throw AgentError.policyBlocked("Trusted key chords with Cmd/Ctrl/Option are blocked in live Hop mode to prevent triggering browser menu shortcuts (omit --trusted to send synthetic DOM KeyboardEvents)")
+        }
+
+        let (keyCode, chars, charsNoMod, normalized): (UInt16, String, String, String)
+        switch rawMain.lowercased() {
+        case "enter", "return":
+            (keyCode, chars, charsNoMod, normalized) = (36, "\r", "\r", "Enter")
+        case "tab":
+            let ch = flags.contains(.shift) ? "\u{19}" : "\t"
+            (keyCode, chars, charsNoMod, normalized) = (48, ch, "\t", "Tab")
+        case "esc", "escape":
+            (keyCode, chars, charsNoMod, normalized) = (53, "\u{1b}", "\u{1b}", "Escape")
+        case "space", " ":
+            (keyCode, chars, charsNoMod, normalized) = (49, " ", " ", "Space")
+        case "backspace":
+            (keyCode, chars, charsNoMod, normalized) = (51, "\u{7f}", "\u{7f}", "Backspace")
+        case "delete":
+            let ch = String(UnicodeScalar(NSDeleteFunctionKey)!)
+            (keyCode, chars, charsNoMod, normalized) = (117, ch, ch, "Delete")
+        case "up", "arrowup":
+            let ch = String(UnicodeScalar(NSUpArrowFunctionKey)!)
+            flags.insert(.function)
+            (keyCode, chars, charsNoMod, normalized) = (126, ch, ch, "ArrowUp")
+        case "down", "arrowdown":
+            let ch = String(UnicodeScalar(NSDownArrowFunctionKey)!)
+            flags.insert(.function)
+            (keyCode, chars, charsNoMod, normalized) = (125, ch, ch, "ArrowDown")
+        case "left", "arrowleft":
+            let ch = String(UnicodeScalar(NSLeftArrowFunctionKey)!)
+            flags.insert(.function)
+            (keyCode, chars, charsNoMod, normalized) = (123, ch, ch, "ArrowLeft")
+        case "right", "arrowright":
+            let ch = String(UnicodeScalar(NSRightArrowFunctionKey)!)
+            flags.insert(.function)
+            (keyCode, chars, charsNoMod, normalized) = (124, ch, ch, "ArrowRight")
+        case "home":
+            let ch = String(UnicodeScalar(NSHomeFunctionKey)!)
+            flags.insert(.function)
+            (keyCode, chars, charsNoMod, normalized) = (115, ch, ch, "Home")
+        case "end":
+            let ch = String(UnicodeScalar(NSEndFunctionKey)!)
+            flags.insert(.function)
+            (keyCode, chars, charsNoMod, normalized) = (119, ch, ch, "End")
+        case "pageup":
+            let ch = String(UnicodeScalar(NSPageUpFunctionKey)!)
+            flags.insert(.function)
+            (keyCode, chars, charsNoMod, normalized) = (116, ch, ch, "PageUp")
+        case "pagedown":
+            let ch = String(UnicodeScalar(NSPageDownFunctionKey)!)
+            flags.insert(.function)
+            (keyCode, chars, charsNoMod, normalized) = (121, ch, ch, "PageDown")
+        default:
+            guard rawMain.count == 1, let entry = Self.usKeyEntry(for: rawMain) else {
+                throw AgentError.invalidParams("Unsupported trusted key '\(rawMain)' (use 'type' or synthetic 'press' for non-ASCII or unmapped keys)")
+            }
+            if entry.impliedShift {
+                flags.insert(.shift)
+            }
+            let outChar = flags.contains(.shift) ? entry.shifted : entry.unshifted
+            (keyCode, chars, charsNoMod, normalized) = (entry.keyCode, outChar, entry.unshifted, outChar)
+        }
+
+        let windowNumber = window.windowNumber
+        let now = ProcessInfo.processInfo.systemUptime
+        guard let down = NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: flags,
+            timestamp: now,
+            windowNumber: windowNumber,
+            context: nil,
+            characters: chars,
+            charactersIgnoringModifiers: charsNoMod,
+            isARepeat: false,
+            keyCode: keyCode
+        ),
+        let up = NSEvent.keyEvent(
+            with: .keyUp,
+            location: .zero,
+            modifierFlags: flags,
+            timestamp: now + 0.02,
+            windowNumber: windowNumber,
+            context: nil,
+            characters: chars,
+            charactersIgnoringModifiers: charsNoMod,
+            isARepeat: false,
+            keyCode: keyCode
+        ) else {
+            throw AgentError.internalError("Failed to synthesize native NSEvent for key '\(keySpec)'")
+        }
+
+        webView.keyDown(with: down)
+        try? await Task.sleep(for: .milliseconds(25))
+        webView.keyUp(with: up)
+        try? await Task.sleep(for: .milliseconds(25))
+        return normalized
+    }
+
+    private static func usKeyEntry(for key: String) -> USKeyEntry? {
+        let baseKeys: [(code: UInt16, unshifted: String, shifted: String)] = [
+            (0, "a", "A"), (1, "s", "S"), (2, "d", "D"), (3, "f", "F"), (4, "h", "H"),
+            (5, "g", "G"), (6, "z", "Z"), (7, "x", "X"), (8, "c", "C"), (9, "v", "V"),
+            (11, "b", "B"), (12, "q", "Q"), (13, "w", "W"), (14, "e", "E"), (15, "r", "R"),
+            (16, "y", "Y"), (17, "t", "T"), (18, "1", "!"), (19, "2", "@"), (20, "3", "#"),
+            (21, "4", "$"), (22, "6", "^"), (23, "5", "%"), (24, "=", "+"), (25, "9", "("),
+            (26, "7", "&"), (27, "-", "_"), (28, "8", "*"), (29, "0", ")"), (30, "]", "}"),
+            (31, "o", "O"), (32, "u", "U"), (33, "[", "{"), (34, "i", "I"), (35, "p", "P"),
+            (37, "l", "L"), (38, "j", "J"), (39, "'", "\""), (40, "k", "K"), (41, ";", ":"),
+            (42, "\\", "|"), (43, ",", "<"), (44, "/", "?"), (45, "n", "N"), (46, "m", "M"),
+            (47, ".", ">"), (50, "`", "~"),
+        ]
+        for entry in baseKeys {
+            if key == entry.unshifted {
+                return USKeyEntry(keyCode: entry.code, unshifted: entry.unshifted, shifted: entry.shifted, impliedShift: false)
+            }
+            if key == entry.shifted {
+                return USKeyEntry(keyCode: entry.code, unshifted: entry.unshifted, shifted: entry.shifted, impliedShift: true)
+            }
+        }
+        return nil
+    }
+
     // MARK: - Private JS Execution Helpers
 
     private func formatJSError(_ error: Error) -> AgentError {
@@ -529,6 +879,52 @@ public final class AgentPageDriver {
             return JSONValue.fromBridge(result)
         } catch {
             throw formatJSError(error)
+        }
+    }
+
+    /// Runs a `.page`-world async JS snippet with an independent Swift-side deadline so a
+    /// page-defined unsettled Promise or hostile override can never stall the main actor indefinitely.
+    private func runPageJSWithTimeout(
+        _ webView: WKWebView,
+        body: String,
+        arguments: [String: Any],
+        timeoutSeconds: TimeInterval
+    ) async throws -> JSONValue {
+        let ms = max(100, Int(timeoutSeconds * 1000))
+        final class ResumeGate: @unchecked Sendable {
+            var resumed = false
+            var timeoutTask: Task<Void, Never>?
+            var finish: (@MainActor (Result<JSONValue, Error>) -> Void)?
+        }
+        let gate = ResumeGate()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<JSONValue, Error>) in
+                let finish: @MainActor (Result<JSONValue, Error>) -> Void = { result in
+                    guard !gate.resumed else { return }
+                    gate.resumed = true
+                    gate.timeoutTask?.cancel()
+                    gate.timeoutTask = nil
+                    gate.finish = nil
+                    continuation.resume(with: result)
+                }
+                gate.finish = finish
+                gate.timeoutTask = Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(ms))
+                    finish(.failure(AgentError.timeout("Page WebMCP script timed out after \(String(format: "%.1f", timeoutSeconds))s")))
+                }
+                Task { @MainActor in
+                    do {
+                        let raw = try await webView.callAsyncJavaScript(body, arguments: arguments, in: nil, contentWorld: .page)
+                        finish(.success(JSONValue.fromBridge(raw)))
+                    } catch {
+                        finish(.failure(self.formatJSError(error)))
+                    }
+                }
+            }
+        } onCancel: {
+            Task { @MainActor in
+                gate.finish?(.failure(AgentError.timeout("Page WebMCP script was cancelled")))
+            }
         }
     }
 

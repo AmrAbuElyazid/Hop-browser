@@ -75,8 +75,8 @@ description: Drive Hop's native macOS WebKit browser from the command line to op
 | `hop pdf [text\|outline\|fields\|save <path>]` | Read or export PDF content |
 | `hop click <@ref\|css> [--double\|--right\|--trusted]` | Click an element |
 | `hop hover <@ref\|css>` | Hover an element |
-| `hop fill <@ref\|css> <value>` | Fill an input/textarea/contenteditable |
-| `hop type <text>` / `press <Key>` | Type text or press keys (`Enter`, `Tab`, `Cmd+K`) |
+| `hop fill <@ref\|css> <value>` | Fill an input, textarea, or contenteditable editor (`execCommand('insertText')`) |
+| `hop type <text>` / `press <Key> [--trusted]` | Type text or press keys (`Enter`, `Tab`, `Cmd+K`; `--trusted` dispatches native NSEvent) |
 | `hop select <@ref\|css> <value>` / `check <@ref\|css> [--off]` | Select option or toggle checkbox |
 | `hop scroll <up\|down\|left\|right\|top\|bottom\|to @ref> [px]` | Scroll page or element into view |
 | `hop upload <@ref\|css> <file>` | Attach a local file to `<input type="file">` |
@@ -85,7 +85,9 @@ description: Drive Hop's native macOS WebKit browser from the command line to op
 | `hop console [--level error\|warn\|all] [--clear]` | Read captured console output |
 | `hop network [--failed] [--clear]` | Read captured fetch/XHR traffic |
 | `hop eval <js>` | Evaluate JavaScript in page context |
+| `hop tools` / `hop call <tool> [json]` | List or call experimental WebMCP (`navigator.modelContext` / `<form toolname>`) tools |
 | `hop cookies [list\|clear]` | Inspect or clear session cookies |
+| `hop mcp [--live \| --session <name>]` | Run stdio JSON-RPC 2.0 MCP server for Claude Desktop, Codex, Antigravity, Cursor |
 | `hop status` / `sessions` / `show` / `close-session` | Manage session lifecycle |
 
 Add `--json` to any command for structured JSON output, and `--tab <id>` to target a specific tab.
@@ -118,7 +120,7 @@ When the user asks you to work inside their running Hop browser (signed-in tabs,
 
 - `file://` URLs are blocked by default; pass `--allow-file <dir>` when starting a session if local HTML fixtures are needed.
 - `--allow-domain` / `--deny-domain` restrict main-frame, iframe, and popup navigations (not passive subresources).
-- `hop upload` is restricted to the session's working directory, system temp directory, and `--allow-file` roots.
+- `hop upload`, `hop screenshot <path.png>`, and `hop pdf save <path.pdf>` are restricted to the session's starting working directory (never `$HOME` or `/`), system temp directory, and `--allow-file` roots.
 - Always re-run `hop snapshot` when a command reports `stale_ref`.
 - Prefer `hop snapshot -i` over full DOM dumps or screenshots to conserve context.
 - Pass global flags (`--session`, `--tab`, `--timeout`, `--json`) **before** the subcommand (`hop --session s fill @e1 "--text"`).

@@ -73,11 +73,11 @@ public nonisolated struct CLIGlobalOptions: Equatable, Sendable {
 ///   structured/read-only commands.
 public nonisolated enum AgentCLIParser {
     private static let freeTextCommands: Set<String> = [
-        "type", "fill", "eval", "press", "dialog", "select",
+        "type", "fill", "eval", "press", "dialog", "select", "call",
     ]
 
     private static let startupFlagCommands: Set<String> = [
-        "open", "daemon", "connect",
+        "open", "daemon", "connect", "mcp",
     ]
 
     public static func parse(_ rawArgs: [String]) throws -> (CLIGlobalOptions, String, [String]) {

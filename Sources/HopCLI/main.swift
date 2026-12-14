@@ -54,14 +54,14 @@ private nonisolated func printUsage() {
       text [--reader] [--selector s] [--max-chars N]
                                          Extract article or page text
       screenshot [path] [--full] [--element <@ref|css>]
-                                         Capture PNG screenshot
+                                         Capture PNG screenshot (temp dir, session cwd, or --allow-file roots)
       pdf [text|outline|fields|save <path>]
-                                         Read or export PDF content
+                                         Read or export PDF (temp dir, session cwd, or --allow-file roots)
       click <@ref|css> [--double|--right|--middle] [--trusted]
       hover <@ref|css>
       fill <@ref|css> <value>
       type <text>
-      press <key>                        e.g. Enter, Tab, Escape, Cmd+K
+      press <key> [--trusted]            e.g. Enter, Tab, Escape, Cmd+K
       select <@ref|css> <value>
       check <@ref|css> [--off]
       scroll <up|down|left|right|top|bottom|to <@ref|css>> [px]
@@ -71,6 +71,8 @@ private nonisolated func printUsage() {
       console [--level error|warn|all] [--clear]
       network [--failed] [--clear]
       eval <expression>
+      tools                              List experimental WebMCP tools on page
+      call <tool-name> [json-args]       Invoke a WebMCP tool on page
       cookies [list|clear]
       viewport <WxH>
       show                               Show the headless session window
@@ -86,7 +88,10 @@ private nonisolated func printUsage() {
       split <tab-id-or-url>              Open tab or URL in Split View beside active tab
       debug [on|off]                     Toggle opt-in console/network capture on tab
 
-    Utilities:
+    MCP Server & Utilities:
+      mcp [--live [--scope agent|current|all] [--space <name>] [--readonly]
+           [--allow-eval] [--name <label>]] [--session <name>]
+                                         Run stdio JSON-RPC 2.0 MCP server
       skill [install [claude|codex|agy|all]]
                                          Print or install SKILL.md for coding agents
       help                               Show this help
@@ -239,6 +244,277 @@ private nonisolated func ensureDaemonRunning(globals: CLIGlobalOptions, socketUR
         usleep(25_000)
     }
     throw AgentError.timeout("Timed out waiting for headless Hop daemon to start")
+}
+
+// MARK: - MCP Stdio Runner
+
+private nonisolated final class MCPBackendState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _startedDaemonByUs = false
+    private var _liveToken: String?
+    private var _mintedLiveTokenByUs = false
+
+    init(initialLiveToken: String?) {
+        self._liveToken = initialLiveToken
+    }
+
+    var startedDaemonByUs: Bool {
+        get { lock.withLock { _startedDaemonByUs } }
+        set { lock.withLock { _startedDaemonByUs = newValue } }
+    }
+
+    var liveToken: String? {
+        get { lock.withLock { _liveToken } }
+        set { lock.withLock { _liveToken = newValue } }
+    }
+
+    var mintedLiveTokenByUs: Bool {
+        get { lock.withLock { _mintedLiveTokenByUs } }
+        set { lock.withLock { _mintedLiveTokenByUs = newValue } }
+    }
+
+    func setMintedLiveToken(_ token: String) {
+        lock.withLock {
+            _liveToken = token
+            _mintedLiveTokenByUs = true
+        }
+    }
+
+    func clearLiveToken() {
+        lock.withLock {
+            _liveToken = nil
+            _mintedLiveTokenByUs = false
+        }
+    }
+
+    func snapshotForCleanup() -> (startedDaemon: Bool, mintedToken: String?) {
+        lock.withLock {
+            (_startedDaemonByUs, _mintedLiveTokenByUs ? _liveToken : nil)
+        }
+    }
+}
+
+private nonisolated final class StopPipeSignaler: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stopped = false
+    private var writeFD: Int32
+
+    init(writeFD: Int32) {
+        self.writeFD = writeFD
+    }
+
+    func trigger() {
+        lock.withLock {
+            stopped = true
+            if writeFD >= 0 {
+                var byte: UInt8 = 1
+                _ = Darwin.write(writeFD, &byte, 1)
+            }
+        }
+    }
+
+    func closeWriteEnd() {
+        lock.withLock {
+            if writeFD >= 0 {
+                Darwin.close(writeFD)
+                writeFD = -1
+            }
+        }
+    }
+
+    var isStopped: Bool {
+        lock.withLock { stopped }
+    }
+}
+
+private nonisolated func runMCPCommand(globals: CLIGlobalOptions, args: [String]) -> Int32 {
+    var effectiveGlobals = globals
+    var connectParams: [String: JSONValue] = [:]
+    var liveOnlyFlagsUsed: [String] = []
+
+    var i = 0
+    while i < args.count {
+        switch args[i] {
+        case "--scope":
+            guard i + 1 < args.count else {
+                printError("--scope requires agent, current, or all")
+                return 2
+            }
+            liveOnlyFlagsUsed.append("--scope")
+            i += 1
+            guard let parsed = AgentLiveScope.parseCLI(args[i]) else {
+                printError("Invalid --scope '\(args[i])' (expected agent, current, or all)")
+                return 2
+            }
+            connectParams["scope"] = .string(parsed.rawValue)
+        case "--space":
+            guard i + 1 < args.count else {
+                printError("--space requires a Space name")
+                return 2
+            }
+            liveOnlyFlagsUsed.append("--space")
+            i += 1
+            connectParams["spaceName"] = .string(args[i])
+        case "--readonly", "--read-only":
+            liveOnlyFlagsUsed.append(args[i])
+            connectParams["readOnly"] = .bool(true)
+        case "--allow-eval":
+            liveOnlyFlagsUsed.append("--allow-eval")
+            connectParams["allowEval"] = .bool(true)
+        case "--name":
+            guard i + 1 < args.count else {
+                printError("--name requires a value")
+                return 2
+            }
+            liveOnlyFlagsUsed.append("--name")
+            i += 1
+            connectParams["clientName"] = .string(args[i])
+        default:
+            printError("Unknown mcp option '\(args[i])'")
+            return 2
+        }
+        i += 1
+    }
+
+    if !effectiveGlobals.live && !liveOnlyFlagsUsed.isEmpty {
+        printError("Options \(liveOnlyFlagsUsed.joined(separator: ", ")) are only supported with 'hop mcp --live'")
+        return 2
+    }
+
+    if !effectiveGlobals.allowFiles.isEmpty {
+        let resolvedPaths = effectiveGlobals.allowFiles.map { raw in
+            URL(fileURLWithPath: (raw as NSString).expandingTildeInPath).standardizedFileURL.path
+        }
+        connectParams["allowFiles"] = .array(resolvedPaths.map { .string($0) })
+    }
+    if effectiveGlobals.debug {
+        connectParams["debug"] = .bool(true)
+    }
+
+    // In headless mode with no explicit --session/--socket/HOP_AGENT_SOCKET, isolate this MCP server
+    // to its own ephemeral daemon so closing the MCP host automatically shuts down its browser daemon.
+    let envSocket = ProcessInfo.processInfo.environment["HOP_AGENT_SOCKET"]
+    let hasExplicitSocket = effectiveGlobals.socketOverride != nil || (envSocket != nil && !envSocket!.isEmpty)
+    let ownsEphemeralHeadless = !effectiveGlobals.live && !effectiveGlobals.sessionExplicit && !hasExplicitSocket
+    if ownsEphemeralHeadless {
+        effectiveGlobals.session = "mcp-\(getpid())"
+    }
+
+    let socketURL: URL
+    do {
+        socketURL = try effectiveGlobals.socketURL()
+    } catch let err as AgentError {
+        printError(err.message)
+        return 2
+    } catch {
+        printError(error.localizedDescription)
+        return 2
+    }
+
+    // Self-pipe + DispatchSource signal delivery avoids async-signal races and works regardless of
+    // which thread receives SIGTERM/SIGINT.
+    var stopPipe: [Int32] = [-1, -1]
+    guard Darwin.pipe(&stopPipe) == 0 else {
+        printError("Failed to create signal pipe")
+        return 1
+    }
+    for fd in stopPipe {
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+        let cur = fcntl(fd, F_GETFL)
+        if cur >= 0 { _ = fcntl(fd, F_SETFL, cur | O_NONBLOCK) }
+    }
+    let stopReadFD = stopPipe[0]
+    let stopSignaler = StopPipeSignaler(writeFD: stopPipe[1])
+
+    Darwin.signal(SIGTERM, SIG_IGN)
+    Darwin.signal(SIGINT, SIG_IGN)
+    let signalQueue = DispatchQueue(label: "sh.amr.hop.mcp.signals", qos: .utility)
+    let wakeStop: @Sendable () -> Void = {
+        stopSignaler.trigger()
+    }
+    let termSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: signalQueue)
+    termSource.setEventHandler(handler: wakeStop)
+    termSource.resume()
+    let intSource = DispatchSource.makeSignalSource(signal: SIGINT, queue: signalQueue)
+    intSource.setEventHandler(handler: wakeStop)
+    intSource.resume()
+
+    let state = MCPBackendState(initialLiveToken: effectiveGlobals.live ? effectiveGlobals.resolvedToken() : nil)
+    let frozenGlobals = effectiveGlobals
+    let frozenConnectParams = connectParams
+
+    defer {
+        termSource.cancel()
+        intSource.cancel()
+        stopSignaler.closeWriteEnd()
+        Darwin.close(stopReadFD)
+        let (startedDaemon, mintedToken) = state.snapshotForCleanup()
+        if frozenGlobals.live {
+            if let tok = mintedToken, AgentSocketProbe.isListening(at: socketURL) {
+                let client = AgentSocketClient(socketURL: socketURL)
+                _ = try? client.send(AgentRequest(method: "disconnect", token: tok), timeout: 3.0)
+            }
+        } else if ownsEphemeralHeadless && startedDaemon && AgentSocketProbe.isListening(at: socketURL) {
+            let client = AgentSocketClient(socketURL: socketURL)
+            _ = try? client.send(AgentRequest(method: "close_session"), timeout: 3.0)
+        }
+    }
+
+    let mcp = AgentMCPServer(
+        modeDescription: frozenGlobals.live ? "live" : "headless",
+        defaultTimeoutSeconds: frozenGlobals.timeout
+    ) { request, autoStart, timeoutSeconds in
+        do {
+            if frozenGlobals.live {
+                guard AgentSocketProbe.isListening(at: socketURL) else {
+                    return .failure(
+                        id: request.id,
+                        error: .notFound("Live Hop agent server is not running. Open Hop and enable Settings → Agents → Allow local AI agents to control Hop.")
+                    )
+                }
+                let client = AgentSocketClient(socketURL: socketURL)
+                if state.liveToken == nil {
+                    var handshakeParams = frozenConnectParams
+                    let approvalSecs = max(55.0, frozenGlobals.timeout)
+                    handshakeParams["timeout"] = .double(approvalSecs)
+                    let req = AgentRequest(method: "request_session", params: handshakeParams)
+                    let resp = try client.send(req, timeout: approvalSecs + 5.0)
+                    guard resp.ok, let minted = resp.result?["token"]?.stringValue, !minted.isEmpty else {
+                        return .failure(id: request.id, error: resp.error ?? .unauthorized("Live Hop connection was not approved"))
+                    }
+                    state.setMintedLiveToken(minted)
+                }
+                let authed = AgentRequest(id: request.id, method: request.method, params: request.params, token: state.liveToken)
+                let resp = try client.send(authed, timeout: timeoutSeconds)
+                if !resp.ok, resp.error?.code == "unauthorized" {
+                    state.clearLiveToken()
+                }
+                return resp
+            } else {
+                if autoStart {
+                    let wasRunning = AgentSocketProbe.isListening(at: socketURL)
+                    try ensureDaemonRunning(globals: frozenGlobals, socketURL: socketURL)
+                    if !wasRunning { state.startedDaemonByUs = true }
+                } else if !AgentSocketProbe.isListening(at: socketURL) {
+                    return .failure(
+                        id: request.id,
+                        error: .notFound("No headless Hop session is running yet. Call browser_open first.")
+                    )
+                }
+                let client = AgentSocketClient(socketURL: socketURL)
+                return try client.send(request, timeout: timeoutSeconds)
+            }
+        } catch let err as AgentError {
+            return .failure(id: request.id, error: err)
+        } catch {
+            return .failure(id: request.id, error: .internalError(error.localizedDescription))
+        }
+    }
+
+    withExtendedLifetime((termSource, intSource)) {
+        mcp.runStdio(stopFD: stopReadFD, shouldStop: { stopSignaler.isStopped })
+    }
+    return 0
 }
 
 // MARK: - Skill Installer
@@ -504,7 +780,20 @@ private nonisolated func buildRequest(command: String, args: [String], globals: 
         return make("type")
 
     case "press":
-        params["key"] = .string(try requireArg(0, usage: "hop press <key>"))
+        var key: String?
+        var trusted = false
+        for arg in args {
+            if arg == "--trusted" {
+                trusted = true
+            } else if key == nil {
+                key = arg
+            } else {
+                throw AgentError.invalidParams("Usage: hop press <key> [--trusted]")
+            }
+        }
+        guard let key else { throw AgentError.invalidParams("Usage: hop press <key> [--trusted]") }
+        params["key"] = .string(key)
+        if trusted { params["trusted"] = .bool(true) }
         return make("press")
 
     case "select":
@@ -607,6 +896,23 @@ private nonisolated func buildRequest(command: String, args: [String], globals: 
         guard !args.isEmpty else { throw AgentError.invalidParams("Usage: hop eval <expression>") }
         params["expression"] = .string(args.joined(separator: " "))
         return make("eval")
+
+    case "tools":
+        return make("list_tools")
+
+    case "call":
+        let toolName = try requireArg(0, usage: "hop call <tool-name> [json-args]")
+        params["name"] = .string(toolName)
+        if args.count > 1 {
+            let rawJSON = args.dropFirst().joined(separator: " ")
+            guard let data = rawJSON.data(using: .utf8),
+                  let decoded = try? JSONDecoder().decode(JSONValue.self, from: data),
+                  case .object = decoded else {
+                throw AgentError.invalidParams("Tool arguments must be a valid JSON object (e.g. '{\"query\":\"hop\"}')")
+            }
+            params["arguments"] = decoded
+        }
+        return make("call_tool")
 
     case "cookies":
         params["action"] = .string(args.first ?? "list")
@@ -767,6 +1073,22 @@ private nonisolated func printFormatted(command: String, response: AgentResponse
     case "eval":
         print((result["value"] ?? .null).compactString())
 
+    case "tools":
+        let tools = result["tools"]?.arrayValue ?? []
+        if tools.isEmpty {
+            print("(no WebMCP tools)")
+        } else {
+            for t in tools {
+                let name = t["name"]?.stringValue ?? ""
+                let kind = t["kind"]?.stringValue ?? ""
+                let desc = t["description"]?.stringValue ?? ""
+                print("\(name) [\(kind)]\(desc.isEmpty ? "" : " — \(desc)")")
+            }
+        }
+
+    case "call":
+        print((result["result"] ?? result).prettyString())
+
     case "dialog":
         if let armed = result["armed"]?.stringValue {
             print("armed next dialog: \(armed)")
@@ -841,6 +1163,10 @@ private func runMain() -> Int32 {
 
     if command == "daemon" {
         return runDaemon(globals: globals)
+    }
+
+    if command == "mcp" {
+        return runMCPCommand(globals: globals, args: cmdArgs)
     }
 
     let liveOnlyCommands: Set<String> = ["connect", "disconnect", "spaces", "space", "split", "debug"]

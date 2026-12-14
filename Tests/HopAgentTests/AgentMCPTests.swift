@@ -1,0 +1,323 @@
+import Darwin
+import Foundation
+import Testing
+@testable import HopAgent
+
+@Suite("AgentMCP Server")
+nonisolated struct AgentMCPTests {
+    private nonisolated final class RecordedCalls: @unchecked Sendable {
+        private let lock = NSLock()
+        private var items: [(AgentRequest, Bool, TimeInterval)] = []
+
+        func append(_ item: (AgentRequest, Bool, TimeInterval)) {
+            lock.withLock { items.append(item) }
+        }
+
+        var snapshot: [(AgentRequest, Bool, TimeInterval)] {
+            lock.withLock { items }
+        }
+    }
+
+    @Test func initializePingToolsListBatchesAndJsonRpcErrors() throws {
+        let recorded = RecordedCalls()
+        let server = AgentMCPServer(modeDescription: "headless", defaultTimeoutSeconds: 35.0) { req, autoStart, timeout in
+            recorded.append((req, autoStart, timeout))
+            if req.method == "open" {
+                return .success(id: req.id, result: .object([
+                    "tab": .object(["id": .string("tab-1"), "url": .string("https://example.com"), "title": .string("Example")]),
+                ]))
+            }
+            if req.method == "snapshot" {
+                return .success(id: req.id, result: .object([
+                    "url": .string("https://example.com"),
+                    "title": .string("Example"),
+                    "tree": .string("- button \"Go\" [ref=@e1]"),
+                    "refsCount": .int(1),
+                    "truncated": .bool(false),
+                ]))
+            }
+            if req.method == "wait" {
+                return .success(id: req.id, result: .object(["waited": .bool(true)]))
+            }
+            if req.method == "tab" {
+                return .success(id: req.id, result: .object(["ok": .bool(true)]))
+            }
+            return .failure(id: req.id, error: .notFound("not found"))
+        }
+
+        // 1. Parse error -> -32700
+        let parseErr = try #require(server.handleMessageData(Data("{bad json".utf8)))
+        #expect(parseErr["error"]?["code"]?.intValue == -32700)
+
+        // 2. Invalid jsonrpc version -> -32600; invalid object without `id` -> -32600 with id: null
+        let invalidVer = try #require(server.handleMessageData(Data(#"{"jsonrpc":"1.0","id":1,"method":"ping"}"#.utf8)))
+        #expect(invalidVer["error"]?["code"]?.intValue == -32600)
+
+        let invalidNoID = try #require(server.handleMessageData(Data(#"{"foo":1}"#.utf8)))
+        #expect(invalidNoID["error"]?["code"]?.intValue == -32600)
+        #expect(invalidNoID["id"] == .null)
+
+        // 3. Invalid `id` types (null, bool, array, object) -> -32600
+        for badIDJSON in [
+            #"{"jsonrpc":"2.0","id":null,"method":"ping"}"#,
+            #"{"jsonrpc":"2.0","id":true,"method":"ping"}"#,
+            #"{"jsonrpc":"2.0","id":[1],"method":"ping"}"#,
+            #"{"jsonrpc":"2.0","id":{"a":1},"method":"ping"}"#,
+        ] {
+            let err = try #require(server.handleMessageData(Data(badIDJSON.utf8)))
+            #expect(err["error"]?["code"]?.intValue == -32600)
+            #expect(err["id"] == .null)
+        }
+
+        // 4. Non-object `params` -> -32602
+        let badParams = try #require(server.handleMessageData(Data(#"{"jsonrpc":"2.0","id":10,"method":"ping","params":[1,2]}"#.utf8)))
+        #expect(badParams["error"]?["code"]?.intValue == -32602)
+        #expect(badParams["id"]?.intValue == 10)
+
+        // 5. JSON-RPC 2.0 batches (empty -> -32600; mixed requests + notification -> array of request responses; notification-only -> nil)
+        let emptyBatch = try #require(server.handleMessageData(Data("[]".utf8)))
+        #expect(emptyBatch["error"]?["code"]?.intValue == -32600)
+
+        let batchResp = try #require(server.handleMessageData(Data(#"[{"jsonrpc":"2.0","id":"b1","method":"ping"},{"jsonrpc":"2.0","method":"notifications/initialized"},{"jsonrpc":"2.0","id":"b2","method":"ping"}]"#.utf8)))
+        let batchItems = try #require(batchResp.arrayValue)
+        #expect(batchItems.count == 2)
+        #expect(batchItems[0]["id"]?.stringValue == "b1")
+        #expect(batchItems[1]["id"]?.stringValue == "b2")
+
+        let notifOnlyBatch = server.handleMessageData(Data(#"[{"jsonrpc":"2.0","method":"notifications/initialized"}]"#.utf8))
+        #expect(notifOnlyBatch == nil)
+
+        // 6. Initialize negotiates supported protocolVersion
+        let initResp = try #require(server.handleMessageData(Data(#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}"#.utf8)))
+        #expect(initResp["id"]?.intValue == 1)
+        #expect(initResp["result"]?["protocolVersion"]?.stringValue == "2024-11-05")
+        #expect(initResp["result"]?["serverInfo"]?["name"]?.stringValue == "hop")
+
+        // 7. Notification (no `id`) MUST return nil
+        let notif = server.handleMessageData(Data(#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#.utf8))
+        #expect(notif == nil)
+
+        // 8. Ping returns empty object
+        let ping = try #require(server.handleMessageData(Data(#"{"jsonrpc":"2.0","id":"p1","method":"ping"}"#.utf8)))
+        #expect(ping["id"]?.stringValue == "p1")
+        #expect(ping["result"] == .object([:]))
+
+        // 9. tools/list returns all 17 tools, and browser_screenshot is genuinely read-only (no `path` argument)
+        let listResp = try #require(server.handleMessageData(Data(#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#.utf8)))
+        let tools = try #require(listResp["result"]?["tools"]?.arrayValue)
+        #expect(tools.count == 17)
+        let shotTool = try #require(tools.first { $0["name"]?.stringValue == "browser_screenshot" })
+        #expect(shotTool["annotations"]?["readOnlyHint"]?.boolValue == true)
+        #expect(shotTool["inputSchema"]?["properties"]?["path"] == nil)
+
+        // 10. tools/call routes cleanly, extends socket timeout for long browser_wait, and avoids redundant tab/id params
+        let openCall = try #require(server.handleMessageData(Data(#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"browser_open","arguments":{"url":"https://example.com"}}}"#.utf8)))
+        #expect(openCall["result"]?["isError"]?.boolValue == false)
+
+        let snapCall = try #require(server.handleMessageData(Data(#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"browser_snapshot","arguments":{"interactiveOnly":true}}}"#.utf8)))
+        #expect(snapCall["result"]?["isError"]?.boolValue == false)
+        let snapText = snapCall["result"]?["content"]?.arrayValue?.first?["text"]?.stringValue ?? ""
+        #expect(snapText.contains("# Example — https://example.com"))
+        #expect(snapText.contains("[ref=@e1]"))
+
+        let waitCall = try #require(server.handleMessageData(Data(#"{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"browser_wait","arguments":{"kind":"selector","value":"main","timeout":55}}}"#.utf8)))
+        #expect(waitCall["result"]?["isError"]?.boolValue == false)
+
+        let tabSelect = try #require(server.handleMessageData(Data(#"{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"browser_tabs","arguments":{"action":"select","tab":"tab-9"}}}"#.utf8)))
+        #expect(tabSelect["result"]?["isError"]?.boolValue == false)
+
+        let calls = recorded.snapshot
+        #expect(calls.count == 4)
+        #expect(calls[0].0.method == "open" && calls[0].1 == true)
+        #expect(calls[2].0.method == "wait" && calls[2].2 >= 60.0)
+        #expect(calls[3].0.method == "tab")
+        #expect(calls[3].0.params?["id"]?.stringValue == "tab-9")
+        #expect(calls[3].0.params?["tab"] == nil)
+
+        // 11. Backend errors become MCP isError: true tool results
+        let errCall = try #require(server.handleMessageData(Data(#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"browser_click","arguments":{"target":"@e99"}}}"#.utf8)))
+        #expect(errCall["result"]?["isError"]?.boolValue == true)
+        let errText = errCall["result"]?["content"]?.arrayValue?.first?["text"]?.stringValue ?? ""
+        #expect(errText.contains("[not_found]"))
+
+        // 12. Unknown tool -> -32602; unknown method -> -32601
+        let badTool = try #require(server.handleMessageData(Data(#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"nope","arguments":{}}}"#.utf8)))
+        #expect(badTool["error"]?["code"]?.intValue == -32602)
+
+        let badMethod = try #require(server.handleMessageData(Data(#"{"jsonrpc":"2.0","id":7,"method":"resources/list"}"#.utf8)))
+        #expect(badMethod["error"]?["code"]?.intValue == -32601)
+    }
+
+    @Test func stdioPipeRoundTripInlineScreenshotAndNonBlockingPingDuringSlowTool() throws {
+        let tmpPNG = FileManager.default.temporaryDirectory
+            .appendingPathComponent("hop-mcp-test-\(UUID().uuidString.prefix(8)).png")
+        let fakePNGBytes = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00])
+        try fakePNGBytes.write(to: tmpPNG)
+        defer { try? FileManager.default.removeItem(at: tmpPNG) }
+
+        let gate = DispatchSemaphore(value: 0)
+        let toolEntered = DispatchSemaphore(value: 0)
+
+        let server = AgentMCPServer(modeDescription: "headless") { req, _, _ in
+            if req.method == "wait" {
+                toolEntered.signal()
+                _ = gate.wait(timeout: .now() + .seconds(5))
+                return .success(id: req.id, result: .object(["waited": .bool(true)]))
+            }
+            if req.method == "screenshot" {
+                return .success(id: req.id, result: .object([
+                    "path": .string(tmpPNG.path),
+                    "bytes": .int(fakePNGBytes.count),
+                    "width": .int(640),
+                    "height": .int(480),
+                ]))
+            }
+            return .success(id: req.id, result: .object(["ok": .bool(true)]))
+        }
+
+        var inFDs: [Int32] = [0, 0]
+        var outFDs: [Int32] = [0, 0]
+        #expect(Darwin.pipe(&inFDs) == 0)
+        #expect(Darwin.pipe(&outFDs) == 0)
+        defer {
+            Darwin.close(inFDs[0])
+            Darwin.close(outFDs[0])
+        }
+
+        // Make stdin non-blocking to verify EAGAIN handling never exits the loop prematurely.
+        let flags = fcntl(inFDs[0], F_GETFL)
+        #expect(fcntl(inFDs[0], F_SETFL, flags | O_NONBLOCK) == 0)
+
+        let serverDone = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .userInitiated).async {
+            server.runStdio(inputFD: inFDs[0], outputFD: outFDs[1])
+            Darwin.close(outFDs[1])
+            serverDone.signal()
+        }
+
+        func sendLine(_ s: String) {
+            let data = Data((s + "\n").utf8)
+            _ = data.withUnsafeBytes { raw in
+                Darwin.write(inFDs[1], raw.baseAddress, raw.count)
+            }
+        }
+
+        func readOneLine(from fd: Int32) throws -> JSONValue {
+            var buf: [UInt8] = []
+            var b: UInt8 = 0
+            while true {
+                let n = Darwin.read(fd, &b, 1)
+                if n <= 0 { break }
+                if b == 0x0A { break }
+                buf.append(b)
+            }
+            return try JSONDecoder().decode(JSONValue.self, from: Data(buf))
+        }
+
+        // 1. Initialize + notification + screenshot
+        sendLine(#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}"#)
+        sendLine(#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#)
+        sendLine(#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"browser_screenshot","arguments":{}}}"#)
+
+        let resp1 = try readOneLine(from: outFDs[0])
+        #expect(resp1["id"]?.intValue == 1)
+        #expect(resp1["result"]?["protocolVersion"]?.stringValue == "2025-03-26")
+
+        let resp2 = try readOneLine(from: outFDs[0])
+        #expect(resp2["id"]?.intValue == 2)
+        let blocks = try #require(resp2["result"]?["content"]?.arrayValue)
+        #expect(blocks.count == 2)
+        #expect(blocks[1]["type"]?.stringValue == "image")
+        #expect(blocks[1]["data"]?.stringValue == fakePNGBytes.base64EncodedString())
+        #expect(!FileManager.default.fileExists(atPath: tmpPNG.path))
+
+        // 2. While a slow tool call (or live approval wait) blocks the worker queue, `ping` still answers immediately!
+        sendLine(#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"browser_wait","arguments":{"kind":"ms","value":"100"}}}"#)
+        #expect(toolEntered.wait(timeout: .now() + .seconds(3)) == .success)
+
+        sendLine(#"{"jsonrpc":"2.0","id":4,"method":"ping"}"#)
+        let pingResp = try readOneLine(from: outFDs[0])
+        #expect(pingResp["id"]?.intValue == 4)
+        #expect(pingResp["result"] == .object([:]))
+
+        // Release slow tool and close stdin cleanly.
+        gate.signal()
+        let slowResp = try readOneLine(from: outFDs[0])
+        #expect(slowResp["id"]?.intValue == 3)
+        #expect(slowResp["result"]?["isError"]?.boolValue == false)
+
+        Darwin.close(inFDs[1])
+        #expect(serverDone.wait(timeout: .now() + .seconds(3)) == .success)
+    }
+
+    @Test func oversizeLineRecoveryAndStopFDImmediateShutdown() throws {
+        let server = AgentMCPServer(modeDescription: "headless") { req, _, _ in
+            .success(id: req.id, result: .object(["ok": .bool(true)]))
+        }
+
+        // Part A: >16 MB line triggers -32600 and recovers cleanly for the following valid request.
+        var inFDs: [Int32] = [0, 0]
+        var outFDs: [Int32] = [0, 0]
+        var stopFDs: [Int32] = [0, 0]
+        #expect(Darwin.pipe(&inFDs) == 0)
+        #expect(Darwin.pipe(&outFDs) == 0)
+        #expect(Darwin.pipe(&stopFDs) == 0)
+        defer {
+            Darwin.close(inFDs[0])
+            Darwin.close(outFDs[0])
+            Darwin.close(stopFDs[0])
+            Darwin.close(stopFDs[1])
+        }
+
+        let done = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .userInitiated).async {
+            server.runStdio(inputFD: inFDs[0], outputFD: outFDs[1], stopFD: stopFDs[0])
+            Darwin.close(outFDs[1])
+            done.signal()
+        }
+
+        // Write 16 MiB + 128 bytes of garbage followed by newline + valid ping on a writer thread
+        // (pipe capacity is smaller than 16 MiB so writer must run concurrently with reader).
+        let writerDone = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let chunk = Data(repeating: 0x61, count: 65_536) // 'a'
+            let chunksNeeded = (AgentMCPServer.maxInputLineBytes / chunk.count) + 1
+            for _ in 0..<chunksNeeded {
+                _ = chunk.withUnsafeBytes { raw in
+                    Darwin.write(inFDs[1], raw.baseAddress, raw.count)
+                }
+            }
+            let tail = Data("\n{\"jsonrpc\":\"2.0\",\"id\":\"after-big\",\"method\":\"ping\"}\n".utf8)
+            _ = tail.withUnsafeBytes { raw in
+                Darwin.write(inFDs[1], raw.baseAddress, raw.count)
+            }
+            writerDone.signal()
+        }
+
+        func readLine(from fd: Int32) throws -> JSONValue {
+            var buf: [UInt8] = []
+            var b: UInt8 = 0
+            while true {
+                let n = Darwin.read(fd, &b, 1)
+                if n <= 0 { break }
+                if b == 0x0A { break }
+                buf.append(b)
+            }
+            return try JSONDecoder().decode(JSONValue.self, from: Data(buf))
+        }
+
+        let errResp = try readLine(from: outFDs[0])
+        #expect(errResp["error"]?["code"]?.intValue == -32600)
+
+        let pingResp = try readLine(from: outFDs[0])
+        #expect(pingResp["id"]?.stringValue == "after-big")
+        #expect(pingResp["result"] == .object([:]))
+        #expect(writerDone.wait(timeout: .now() + .seconds(5)) == .success)
+
+        // Part B: While stdin is STILL OPEN (no EOF), waking `stopFD` terminates runStdio immediately.
+        var wake: UInt8 = 1
+        _ = Darwin.write(stopFDs[1], &wake, 1)
+        #expect(done.wait(timeout: .now() + .seconds(2)) == .success)
+        Darwin.close(inFDs[1])
+    }
+}

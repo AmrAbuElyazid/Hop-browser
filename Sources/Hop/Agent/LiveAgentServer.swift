@@ -382,6 +382,7 @@ final class LiveAgentServer {
                 Task { @MainActor [weak webView] in
                     guard let webView else { return }
                     await AgentPageDriver.disableDebugObserverNow(on: webView)
+                    await AgentPageDriver.disableWebMCPShimNow(on: webView)
                 }
             }
         }
@@ -748,7 +749,7 @@ final class LiveAgentServer {
 
     private func isMutatingMethod(_ method: String, params: [String: JSONValue]) -> Bool {
         switch method {
-        case "ping", "status", "disconnect", "tabs", "spaces", "snapshot", "text", "screenshot", "wait":
+        case "ping", "status", "disconnect", "tabs", "spaces", "snapshot", "text", "screenshot", "wait", "list_tools":
             return false
         case "pdf":
             return (params["mode"]?.stringValue?.lowercased() ?? "text") == "save"
@@ -1106,6 +1107,10 @@ final class LiveAgentServer {
             return try await handleNetwork(params: params, session: session)
         case "eval":
             return try await handleEval(params: params, session: session)
+        case "list_tools":
+            return try await handleListTools(params: params, session: session)
+        case "call_tool":
+            return try await handleCallTool(params: params, session: session)
         case "cookies":
             return try await handleCookies(params: params, session: session)
         case "viewport":
@@ -1301,15 +1306,22 @@ final class LiveAgentServer {
 
     private func enableDebugObserver(for key: LiveTabKey, webView: WKWebView, session: LiveSessionState, injectImmediately: Bool) async {
         session.debugTabKeys.insert(key)
-        Blocker.shared.setAgentScripts([AgentPageDriver.makeDebugObserverUserScript()], on: webView.configuration.userContentController)
+        Blocker.shared.setAgentScripts(
+            [AgentPageDriver.makeDebugObserverUserScript(), AgentPageDriver.makeWebMCPShimUserScript()],
+            on: webView.configuration.userContentController
+        )
         if injectImmediately {
             await AgentPageDriver.injectDebugObserverNow(on: webView)
+            await AgentPageDriver.injectWebMCPShimNow(on: webView)
         }
     }
 
     private func enableDebugObserverSync(for key: LiveTabKey, webView: WKWebView, session: LiveSessionState) {
         session.debugTabKeys.insert(key)
-        Blocker.shared.setAgentScripts([AgentPageDriver.makeDebugObserverUserScript()], on: webView.configuration.userContentController)
+        Blocker.shared.setAgentScripts(
+            [AgentPageDriver.makeDebugObserverUserScript(), AgentPageDriver.makeWebMCPShimUserScript()],
+            on: webView.configuration.userContentController
+        )
     }
 
     private func tabInfo(for resolved: ResolvedTab, session: LiveSessionState, titleOverride: String? = nil) -> TabInfo {
@@ -1435,9 +1447,17 @@ final class LiveAgentServer {
             if !stillDebugged {
                 Blocker.shared.setAgentScripts([], on: webView.configuration.userContentController)
                 await AgentPageDriver.disableDebugObserverNow(on: webView)
+                await AgentPageDriver.disableWebMCPShimNow(on: webView)
             }
         }
-        return .object(["debug": .bool(enabled), "tabId": .string(resolved.tab.id.uuidString)])
+        var payload: [String: JSONValue] = [
+            "debug": .bool(enabled),
+            "tabId": .string(resolved.tab.id.uuidString),
+        ]
+        if enabled {
+            payload["note"] = .string("Console/network capture and WebMCP shim enabled; reload the tab to capture earlier page-load logs or startup WebMCP tool registrations.")
+        }
+        return .object(payload)
     }
 
     // MARK: - Tabs & Navigation
@@ -1674,7 +1694,14 @@ final class LiveAgentServer {
         let webView = try await ensureAwakeWebView(for: resolved, session: session)
         let outURL: URL
         if let raw = params["path"]?.stringValue, !raw.isEmpty {
-            outURL = try validatedOutputURL(raw, requiredExtension: "png", restrictToTempNoOverwrite: session.readOnly)
+            switch session.policy.validateOutputFile(
+                raw,
+                requiredExtension: "png",
+                restrictToTempNoOverwrite: session.readOnly
+            ) {
+            case .success(let validated): outURL = validated
+            case .failure(let err): throw err
+            }
         } else {
             outURL = FileManager.default.temporaryDirectory
                 .appendingPathComponent("hop-live-screenshot-\(UUID().uuidString.prefix(8)).png")
@@ -1683,7 +1710,8 @@ final class LiveAgentServer {
             on: webView,
             to: outURL,
             fullPage: params["fullPage"]?.boolValue ?? false,
-            target: params["element"]?.stringValue
+            target: params["element"]?.stringValue,
+            allowOverwrite: !session.readOnly
         )
     }
 
@@ -1694,12 +1722,25 @@ final class LiveAgentServer {
         let mode = params["mode"]?.stringValue ?? "text"
         let outURL: URL?
         if let raw = params["path"]?.stringValue, !raw.isEmpty {
-            outURL = try validatedOutputURL(raw, requiredExtension: "pdf", restrictToTempNoOverwrite: session.readOnly)
+            switch session.policy.validateOutputFile(
+                raw,
+                requiredExtension: "pdf",
+                restrictToTempNoOverwrite: session.readOnly
+            ) {
+            case .success(let validated): outURL = validated
+            case .failure(let err): throw err
+            }
         } else {
             outURL = nil
         }
         let cachedData = resolved.tab.pdfViewer?.currentData()
-        return try await driver.pdf(on: webView, mode: mode, outputURL: outURL, cachedPDFData: cachedData)
+        return try await driver.pdf(
+            on: webView,
+            mode: mode,
+            outputURL: outURL,
+            cachedPDFData: cachedData,
+            allowOverwrite: !session.readOnly
+        )
     }
 
     private func handleClick(params: [String: JSONValue], session: LiveSessionState) async throws -> JSONValue {
@@ -1756,7 +1797,14 @@ final class LiveAgentServer {
         let resolved = try resolveTab(params: params, session: session)
         markTabControlled(resolved, by: session)
         let webView = try await ensureAwakeWebView(for: resolved, session: session)
-        return try await driver.press(on: webView, key: key)
+        // Live mode blocks trusted Cmd/Ctrl/Option chords so unhandled keys can never trigger
+        // Hop menu key equivalents (Cmd+W / Cmd+Q / Cmd+Shift+W) across Space scopes.
+        return try await driver.press(
+            on: webView,
+            key: key,
+            trusted: params["trusted"]?.boolValue ?? false,
+            allowCommandShortcuts: false
+        )
     }
 
     private func handleSelect(params: [String: JSONValue], session: LiveSessionState) async throws -> JSONValue {
@@ -1899,6 +1947,26 @@ final class LiveAgentServer {
         return .object(["value": val])
     }
 
+    private func handleListTools(params: [String: JSONValue], session: LiveSessionState) async throws -> JSONValue {
+        let resolved = try resolveTab(params: params, session: session)
+        markTabControlled(resolved, by: session)
+        let webView = try await ensureAwakeWebView(for: resolved, session: session)
+        let tools = try await driver.listWebMCPTools(on: webView)
+        return .object(["tools": try JSONValue.fromEncodable(tools)])
+    }
+
+    private func handleCallTool(params: [String: JSONValue], session: LiveSessionState) async throws -> JSONValue {
+        guard let name = params["name"]?.stringValue, !name.isEmpty else {
+            throw AgentError.invalidParams("call_tool requires 'name'")
+        }
+        let resolved = try resolveTab(params: params, session: session)
+        markTabControlled(resolved, by: session)
+        let webView = try await ensureAwakeWebView(for: resolved, session: session)
+        let args = params["arguments"]?.objectValue ?? [:]
+        let timeout = params["timeout"]?.doubleValue ?? 15.0
+        return try await driver.callWebMCPTool(on: webView, name: name, arguments: args, timeoutSeconds: timeout)
+    }
+
     /// Inspects or clears cookies strictly scoped to the active tab's host in its profile store.
     /// Never exposes raw cookie values (especially `HttpOnly` session cookies).
     private func handleCookies(params: [String: JSONValue], session: LiveSessionState) async throws -> JSONValue {
@@ -1948,35 +2016,5 @@ final class LiveAgentServer {
     private func normalizedDeniedDomains(_ raw: [String]) -> [String] {
         raw.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
             .filter { !$0.isEmpty }
-    }
-
-    private func validatedOutputURL(_ rawPath: String, requiredExtension: String, restrictToTempNoOverwrite: Bool) throws -> URL {
-        let expanded = (rawPath as NSString).expandingTildeInPath
-        let url = URL(fileURLWithPath: expanded).standardizedFileURL
-        guard url.pathExtension.lowercased() == requiredExtension else {
-            throw AgentError.policyBlocked("Output path must end with '.\(requiredExtension)'")
-        }
-        var st = stat()
-        if lstat(url.path, &st) == 0, (st.st_mode & S_IFMT) == S_IFLNK {
-            throw AgentError.policyBlocked("Refusing to write through symlink: \(url.path)")
-        }
-        if restrictToTempNoOverwrite {
-            let canonicalParent = url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path
-            let tempRoots = [
-                FileManager.default.temporaryDirectory.resolvingSymlinksInPath().standardizedFileURL.path,
-                URL(fileURLWithPath: "/tmp").resolvingSymlinksInPath().standardizedFileURL.path,
-            ]
-            let inTemp = tempRoots.contains { root in
-                let norm = root.hasSuffix("/") ? String(root.dropLast()) : root
-                return canonicalParent == norm || canonicalParent.hasPrefix(norm + "/")
-            }
-            guard inTemp else {
-                throw AgentError.policyBlocked("Read-only sessions may only write output files inside the temporary directory")
-            }
-            if FileManager.default.fileExists(atPath: url.path) {
-                throw AgentError.policyBlocked("Read-only sessions cannot overwrite an existing file: \(url.path)")
-            }
-        }
-        return url
     }
 }
