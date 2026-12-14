@@ -53,12 +53,15 @@ HARDENED=false
 [[ "$MODE" == "dist" || "$MODE" == "install" || ( "$CONFIG" == "debug" && "${HOP_HARDENED:-}" == 1 ) ]] && HARDENED=true
 
 swift build -c "$CONFIG"
-BIN="$(swift build -c "$CONFIG" --show-bin-path)/Hop"
+BIN_DIR="$(swift build -c "$CONFIG" --show-bin-path)"
+BIN="$BIN_DIR/Hop"
+CLI_BIN="$BIN_DIR/hop-cli"
 
 APP=build/Hop.app
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
 cp "$BIN" "$APP/Contents/MacOS/Hop"
+cp "$CLI_BIN" "$APP/Contents/Helpers/hop"
 # SwiftPM's binary looks for frameworks beside itself; in the app they're in Frameworks.
 install_name_tool -add_rpath @executable_path/../Frameworks "$APP/Contents/MacOS/Hop"
 VERSION="$(tr -d '[:space:]' < VERSION)"
@@ -181,6 +184,7 @@ if [[ "$MODE" == "dist" ]]; then SIGN+=(--timestamp); else SIGN+=(--timestamp=no
 codesign "${SIGN[@]}" "$FRAMEWORK/Versions/B/Autoupdate"
 codesign "${SIGN[@]}" "$FRAMEWORK/Versions/B/Updater.app"
 codesign "${SIGN[@]}" "$FRAMEWORK"
+codesign "${SIGN[@]}" --identifier "$BUNDLE_ID.cli" "$APP/Contents/Helpers/hop"
 if [[ -n "$KEYS" ]]; then
   plist="build/Hop.entitlements"
   printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \

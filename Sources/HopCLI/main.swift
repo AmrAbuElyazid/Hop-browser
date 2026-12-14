@@ -1,0 +1,755 @@
+import AppKit
+import Darwin
+import Foundation
+import HopAgent
+
+// MARK: - Executable Resolution
+
+private nonisolated func currentExecutableURL() -> URL {
+    var size: UInt32 = 0
+    _ = _NSGetExecutablePath(nil, &size)
+    var buf = [CChar](repeating: 0, count: Int(size) + 1)
+    if _NSGetExecutablePath(&buf, &size) == 0 {
+        let raw = String(cString: buf)
+        return URL(fileURLWithPath: raw).resolvingSymlinksInPath()
+    }
+    return URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
+}
+
+private nonisolated func printError(_ message: String) {
+    FileHandle.standardError.write(Data("hop: \(message)\n".utf8))
+}
+
+private nonisolated func printUsage() {
+    let text = """
+    Hop Browser Agent CLI
+
+    Usage:
+      hop [global-options] <command> [args...]
+
+    Global options (pass before <command>):
+      --session <name>        Named headless session (default: "default")
+      --live                  Target running Hop.app (Milestone 2)
+      --tab <id>              Target a specific tab ID
+      --json                  Print raw JSON response
+      --timeout <sec>         Request timeout in seconds (0.5–300, default: 35)
+      --socket <path>         Explicit Unix socket path (must be in a 0700 dir)
+      --headed                Show a visible window for a new session
+      --viewport <WxH>        Initial viewport for a new session (default: 1280x800)
+      --allow-file <dir>      Allow file:// URLs & uploads inside <dir> (repeatable)
+      --allow-domain <host>   Restrict navigation/iframes to <host> (repeatable)
+      --deny-domain <host>    Block navigation/iframes to <host> (repeatable)
+      --no-eval               Disable JavaScript eval for a new session
+      --idle-timeout <sec>    Headless daemon idle shutdown (default: 900; 0 disables)
+
+    Commands:
+      open <url> [--new-tab]             Open URL (auto-starts headless session)
+      goto <url>                         Navigate current tab to URL
+      back | forward | reload            History and reload
+      tabs | tab <id> | close [id]       List, switch, or close tabs
+      snapshot [-i] [-c] [--selector s] [--depth N] [--max-chars N]
+                                         Compact ARIA snapshot with @e1 refs
+      text [--reader] [--selector s] [--max-chars N]
+                                         Extract article or page text
+      screenshot [path] [--full] [--element <@ref|css>]
+                                         Capture PNG screenshot
+      pdf [text|outline|fields|save <path>]
+                                         Read or export PDF content
+      click <@ref|css> [--double|--right|--middle] [--trusted]
+      hover <@ref|css>
+      fill <@ref|css> <value>
+      type <text>
+      press <key>                        e.g. Enter, Tab, Escape, Cmd+K
+      select <@ref|css> <value>
+      check <@ref|css> [--off]
+      scroll <up|down|left|right|top|bottom|to <@ref|css>> [px]
+      upload <@ref|css> <file>
+      dialog [accept|dismiss] [text]     Arm next JS dialog response or list history
+      wait [--load|--idle|--selector s|--text s|--url glob|--ms N]
+      console [--level error|warn|all] [--clear]
+      network [--failed] [--clear]
+      eval <expression>
+      cookies [list|clear]
+      viewport <WxH>
+      show                               Show the headless session window
+      status | sessions | close-session [name]
+      skill [install [claude|codex|agy|all]]
+                                         Print or install SKILL.md for coding agents
+      help                               Show this help
+    """
+    print(text)
+}
+
+// MARK: - Daemon Runner
+
+private func runDaemon(globals: CLIGlobalOptions) -> Int32 {
+    // Detach into our own session so parent shell termination doesn't kill the daemon.
+    _ = Darwin.setsid()
+    Darwin.signal(SIGPIPE, SIG_IGN)
+    Darwin.signal(SIGTERM, SIG_IGN)
+    Darwin.signal(SIGINT, SIG_IGN)
+
+    let socketURL: URL
+    do {
+        socketURL = try globals.socketURL()
+    } catch let err as AgentError {
+        printError(err.message)
+        return 1
+    } catch {
+        printError(error.localizedDescription)
+        return 1
+    }
+
+    let app = NSApplication.shared
+    app.setActivationPolicy(globals.headed ? .regular : .prohibited)
+
+    let policy = AgentPolicy(
+        allowedFileRoots: globals.allowFiles,
+        allowedDomains: globals.allowDomains,
+        deniedDomains: globals.denyDomains,
+        allowEval: globals.allowEval,
+        idleTimeoutSeconds: globals.idleTimeout
+    )
+
+    var serverRef: AgentSocketServer?
+    var sessionRef: HeadlessSession?
+
+    let shutdown: @MainActor () -> Void = {
+        serverRef?.stop()
+        sessionRef?.stop()
+        app.terminate(nil)
+    }
+
+    let session = HeadlessSession(
+        sessionName: globals.session,
+        policy: policy,
+        viewport: globals.viewport ?? ViewportSize(width: 1280, height: 800),
+        headed: globals.headed,
+        onShutdownRequested: shutdown
+    )
+    sessionRef = session
+
+    let server = AgentSocketServer(
+        socketURL: socketURL,
+        maxFrameBytes: policy.maxFrameBytes,
+        handler: { request, peer in
+            await session.handle(request, peer: peer)
+        },
+        afterResponseWritten: { request, response in
+            if request.method == "close_session", response.ok {
+                Task { @MainActor in shutdown() }
+            }
+        }
+    )
+    serverRef = server
+
+    do {
+        try server.start()
+    } catch let err as AgentError {
+        printError(err.message)
+        session.stop()
+        return 1
+    } catch {
+        printError(error.localizedDescription)
+        session.stop()
+        return 1
+    }
+
+    let termSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+    termSource.setEventHandler { MainActor.assumeIsolated { shutdown() } }
+    termSource.resume()
+
+    let intSource = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
+    intSource.setEventHandler { MainActor.assumeIsolated { shutdown() } }
+    intSource.resume()
+
+    withExtendedLifetime((termSource, intSource, server, session)) {
+        app.run()
+    }
+    return 0
+}
+
+/// Ensures a headless daemon is listening on `socketURL`, using an advisory spawn lock so
+/// concurrent `hop open` calls never spawn duplicate daemons or unlink each other's sockets.
+private nonisolated func ensureDaemonRunning(globals: CLIGlobalOptions, socketURL: URL) throws {
+    if AgentSocketProbe.isListening(at: socketURL) {
+        if globals.hasSessionStartupFlags {
+            printError("warning: session '\(globals.session)' is already running; startup flags (--allow-file/--headed/--viewport/etc.) only apply when starting a new session")
+        }
+        return
+    }
+
+    try AgentPaths.ensureSecureDirectory(socketURL.deletingLastPathComponent())
+    let spawnLockURL = AgentPaths.spawnLockURL(for: socketURL)
+    guard let spawnLock = try AdvisoryFileLock.acquire(at: spawnLockURL) else {
+        throw AgentError.internalError("Failed to acquire daemon startup lock")
+    }
+    defer { spawnLock.unlock() }
+
+    // Re-check under the startup lock: another concurrent `hop open` may have just spawned it.
+    if AgentSocketProbe.isListening(at: socketURL) {
+        return
+    }
+
+    let process = Process()
+    process.executableURL = currentExecutableURL()
+    process.arguments = globals.daemonArguments(socketURL: socketURL)
+    process.standardInput = FileHandle.nullDevice
+
+    if let logPath = ProcessInfo.processInfo.environment["HOP_DAEMON_LOG"], !logPath.isEmpty {
+        let logURL = URL(fileURLWithPath: logPath)
+        FileManager.default.createFile(atPath: logPath, contents: nil)
+        if let fh = try? FileHandle(forWritingTo: logURL) {
+            fh.seekToEndOfFile()
+            process.standardOutput = fh
+            process.standardError = fh
+        }
+    } else {
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+    }
+
+    try process.run()
+
+    let deadline = ContinuousClock.now + .seconds(8)
+    while ContinuousClock.now < deadline {
+        if AgentSocketProbe.isListening(at: socketURL) {
+            return
+        }
+        if !process.isRunning {
+            if AgentSocketProbe.isListening(at: socketURL) {
+                return
+            }
+            throw AgentError.internalError("Headless Hop daemon exited early (status \(process.terminationStatus))")
+        }
+        usleep(25_000)
+    }
+    throw AgentError.timeout("Timed out waiting for headless Hop daemon to start")
+}
+
+// MARK: - Skill Installer
+
+private nonisolated func runSkillCommand(_ args: [String]) throws {
+    if args.isEmpty || args[0] == "print" {
+        print(AgentSkill.markdown)
+        return
+    }
+    guard args[0] == "install" else {
+        throw AgentError.invalidParams("Usage: hop skill [install [claude|codex|agy|all]]")
+    }
+    let home = FileManager.default.homeDirectoryForCurrentUser
+    let targets: [(String, URL)] = [
+        ("claude", home.appendingPathComponent(".claude/skills/hop/SKILL.md")),
+        ("codex", home.appendingPathComponent(".codex/skills/hop/SKILL.md")),
+        ("agy", home.appendingPathComponent(".gemini/antigravity/skills/hop/SKILL.md")),
+    ]
+    let requested = args.count > 1 ? args[1].lowercased() : "all"
+    let selected: [(String, URL)]
+    if requested == "all" {
+        selected = targets
+    } else if let found = targets.first(where: { $0.0 == requested }) {
+        selected = [found]
+    } else {
+        throw AgentError.invalidParams("Unknown skill target '\(requested)' (use claude, codex, agy, or all)")
+    }
+    for (name, url) in selected {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try AgentSkill.markdown.write(to: url, atomically: true, encoding: .utf8)
+        print("Installed \(name) skill -> \(url.path)")
+    }
+}
+
+// MARK: - Request Builder & Output Formatter
+
+private nonisolated func buildRequest(command: String, args: [String], globals: CLIGlobalOptions) throws -> (AgentRequest, Bool) {
+    var params: [String: JSONValue] = [:]
+    if let tab = globals.tab { params["tab"] = .string(tab) }
+    var autoStart = false
+
+    func requireArg(_ idx: Int, usage: String) throws -> String {
+        guard idx < args.count else { throw AgentError.invalidParams("Usage: \(usage)") }
+        return args[idx]
+    }
+
+    switch command {
+    case "open":
+        autoStart = true
+        var url: String?
+        var newTab = false
+        for arg in args {
+            if arg == "--new-tab" { newTab = true }
+            else if url == nil { url = arg }
+            else { throw AgentError.invalidParams("Unexpected argument '\(arg)' for open") }
+        }
+        guard let url else { throw AgentError.invalidParams("Usage: hop open <url> [--new-tab]") }
+        params["url"] = .string(url)
+        params["newTab"] = .bool(newTab)
+        params["timeout"] = .double(max(1, globals.timeout - 2))
+        return (AgentRequest(method: "open", params: params), autoStart)
+
+    case "goto":
+        params["url"] = .string(try requireArg(0, usage: "hop goto <url>"))
+        params["timeout"] = .double(max(1, globals.timeout - 2))
+        return (AgentRequest(method: "goto", params: params), false)
+
+    case "back", "forward", "reload", "status", "tabs", "show":
+        params["timeout"] = .double(max(1, globals.timeout - 2))
+        return (AgentRequest(method: command, params: params), false)
+
+    case "tab":
+        params["id"] = .string(try requireArg(0, usage: "hop tab <id>"))
+        return (AgentRequest(method: "tab", params: params), false)
+
+    case "close":
+        if let id = args.first { params["id"] = .string(id) }
+        return (AgentRequest(method: "close", params: params), false)
+
+    case "snapshot":
+        var i = 0
+        while i < args.count {
+            switch args[i] {
+            case "-i", "--interactive": params["interactiveOnly"] = .bool(true)
+            case "-c", "--compact": params["compact"] = .bool(true)
+            case "--selector":
+                guard i + 1 < args.count else { throw AgentError.invalidParams("--selector requires a value") }
+                i += 1; params["selector"] = .string(args[i])
+            case "--depth":
+                guard i + 1 < args.count, let n = Int(args[i + 1]) else { throw AgentError.invalidParams("--depth requires an integer") }
+                i += 1; params["maxDepth"] = .int(n)
+            case "--max-chars":
+                guard i + 1 < args.count, let n = Int(args[i + 1]) else { throw AgentError.invalidParams("--max-chars requires an integer") }
+                i += 1; params["maxChars"] = .int(n)
+            default:
+                throw AgentError.invalidParams("Unknown snapshot option '\(args[i])'")
+            }
+            i += 1
+        }
+        return (AgentRequest(method: "snapshot", params: params), false)
+
+    case "text":
+        var i = 0
+        while i < args.count {
+            switch args[i] {
+            case "--reader": params["reader"] = .bool(true)
+            case "--selector":
+                guard i + 1 < args.count else { throw AgentError.invalidParams("--selector requires a value") }
+                i += 1; params["selector"] = .string(args[i])
+            case "--max-chars":
+                guard i + 1 < args.count, let n = Int(args[i + 1]) else { throw AgentError.invalidParams("--max-chars requires an integer") }
+                i += 1; params["maxChars"] = .int(n)
+            default:
+                throw AgentError.invalidParams("Unknown text option '\(args[i])'")
+            }
+            i += 1
+        }
+        return (AgentRequest(method: "text", params: params), false)
+
+    case "screenshot":
+        var i = 0
+        while i < args.count {
+            switch args[i] {
+            case "--full": params["fullPage"] = .bool(true)
+            case "--element":
+                guard i + 1 < args.count else { throw AgentError.invalidParams("--element requires a target") }
+                i += 1; params["element"] = .string(args[i])
+            default:
+                if params["path"] == nil {
+                    let absPath = URL(fileURLWithPath: (args[i] as NSString).expandingTildeInPath).path
+                    params["path"] = .string(absPath)
+                } else {
+                    throw AgentError.invalidParams("Unexpected screenshot argument '\(args[i])'")
+                }
+            }
+            i += 1
+        }
+        return (AgentRequest(method: "screenshot", params: params), false)
+
+    case "pdf":
+        let mode = args.first ?? "text"
+        params["mode"] = .string(mode)
+        if mode == "save" {
+            let raw = try requireArg(1, usage: "hop pdf save <path.pdf>")
+            params["path"] = .string(URL(fileURLWithPath: (raw as NSString).expandingTildeInPath).path)
+        }
+        return (AgentRequest(method: "pdf", params: params), false)
+
+    case "click":
+        var target: String?
+        for arg in args {
+            switch arg {
+            case "--double": params["clickCount"] = .int(2)
+            case "--right": params["button"] = .string("right")
+            case "--middle": params["button"] = .string("middle")
+            case "--trusted": params["trusted"] = .bool(true)
+            default:
+                if target == nil { target = arg }
+                else { throw AgentError.invalidParams("Unexpected click argument '\(arg)'") }
+            }
+        }
+        guard let target else { throw AgentError.invalidParams("Usage: hop click <@ref|css> [--double|--right|--trusted]") }
+        params["target"] = .string(target)
+        return (AgentRequest(method: "click", params: params), false)
+
+    case "hover":
+        params["target"] = .string(try requireArg(0, usage: "hop hover <@ref|css>"))
+        return (AgentRequest(method: "hover", params: params), false)
+
+    case "fill":
+        params["target"] = .string(try requireArg(0, usage: "hop fill <@ref|css> <value>"))
+        params["value"] = .string(try requireArg(1, usage: "hop fill <@ref|css> <value>"))
+        return (AgentRequest(method: "fill", params: params), false)
+
+    case "type":
+        guard !args.isEmpty else { throw AgentError.invalidParams("Usage: hop type <text>") }
+        params["text"] = .string(args.joined(separator: " "))
+        return (AgentRequest(method: "type", params: params), false)
+
+    case "press":
+        params["key"] = .string(try requireArg(0, usage: "hop press <key>"))
+        return (AgentRequest(method: "press", params: params), false)
+
+    case "select":
+        params["target"] = .string(try requireArg(0, usage: "hop select <@ref|css> <value>"))
+        params["value"] = .string(try requireArg(1, usage: "hop select <@ref|css> <value>"))
+        return (AgentRequest(method: "select", params: params), false)
+
+    case "check":
+        var target: String?
+        var checked = true
+        for arg in args {
+            if arg == "--off" { checked = false }
+            else if target == nil { target = arg }
+            else { throw AgentError.invalidParams("Unexpected check argument '\(arg)'") }
+        }
+        guard let target else { throw AgentError.invalidParams("Usage: hop check <@ref|css> [--off]") }
+        params["target"] = .string(target)
+        params["checked"] = .bool(checked)
+        return (AgentRequest(method: "check", params: params), false)
+
+    case "scroll":
+        let first = try requireArg(0, usage: "hop scroll <up|down|left|right|top|bottom|to <@ref|css>> [px]")
+        if first == "to" {
+            params["target"] = .string(try requireArg(1, usage: "hop scroll to <@ref|css>"))
+        } else {
+            params["direction"] = .string(first)
+            if args.count > 1, let px = Int(args[1]) { params["amount"] = .int(px) }
+        }
+        return (AgentRequest(method: "scroll", params: params), false)
+
+    case "upload":
+        params["target"] = .string(try requireArg(0, usage: "hop upload <@ref|css> <file>"))
+        let rawPath = try requireArg(1, usage: "hop upload <@ref|css> <file>")
+        params["path"] = .string(URL(fileURLWithPath: (rawPath as NSString).expandingTildeInPath).path)
+        return (AgentRequest(method: "upload", params: params), false)
+
+    case "dialog":
+        if let action = args.first {
+            params["action"] = .string(action)
+            if args.count > 1 { params["text"] = .string(args.dropFirst().joined(separator: " ")) }
+        }
+        return (AgentRequest(method: "dialog", params: params), false)
+
+    case "wait":
+        var kind = "load"
+        var value: String?
+        var i = 0
+        while i < args.count {
+            switch args[i] {
+            case "--load": kind = "load"
+            case "--idle": kind = "idle"
+            case "--selector":
+                guard i + 1 < args.count else { throw AgentError.invalidParams("--selector requires a value") }
+                i += 1; kind = "selector"; value = args[i]
+            case "--text":
+                guard i + 1 < args.count else { throw AgentError.invalidParams("--text requires a value") }
+                i += 1; kind = "text"; value = args[i]
+            case "--url":
+                guard i + 1 < args.count else { throw AgentError.invalidParams("--url requires a pattern") }
+                i += 1; kind = "url"; value = args[i]
+            case "--ms":
+                guard i + 1 < args.count else { throw AgentError.invalidParams("--ms requires milliseconds") }
+                i += 1; kind = "ms"; value = args[i]
+            default:
+                throw AgentError.invalidParams("Unknown wait option '\(args[i])'")
+            }
+            i += 1
+        }
+        params["kind"] = .string(kind)
+        if let value { params["value"] = .string(value) }
+        params["timeout"] = .double(max(1, globals.timeout - 2))
+        return (AgentRequest(method: "wait", params: params), false)
+
+    case "console":
+        var i = 0
+        while i < args.count {
+            switch args[i] {
+            case "--clear": params["clear"] = .bool(true)
+            case "--level":
+                guard i + 1 < args.count else { throw AgentError.invalidParams("--level requires a value") }
+                i += 1; params["level"] = .string(args[i])
+            default:
+                throw AgentError.invalidParams("Unknown console option '\(args[i])'")
+            }
+            i += 1
+        }
+        return (AgentRequest(method: "console", params: params), false)
+
+    case "network":
+        for arg in args {
+            switch arg {
+            case "--failed": params["failedOnly"] = .bool(true)
+            case "--clear": params["clear"] = .bool(true)
+            default: throw AgentError.invalidParams("Unknown network option '\(arg)'")
+            }
+        }
+        return (AgentRequest(method: "network", params: params), false)
+
+    case "eval":
+        guard !args.isEmpty else { throw AgentError.invalidParams("Usage: hop eval <expression>") }
+        params["expression"] = .string(args.joined(separator: " "))
+        return (AgentRequest(method: "eval", params: params), false)
+
+    case "cookies":
+        params["action"] = .string(args.first ?? "list")
+        return (AgentRequest(method: "cookies", params: params), false)
+
+    case "viewport":
+        let raw = try requireArg(0, usage: "hop viewport <WxH>")
+        guard let vp = ViewportSize.parse(raw) else {
+            throw AgentError.invalidParams("Invalid viewport '\(raw)' (expected WxH like 390x844)")
+        }
+        params["width"] = .int(vp.width)
+        params["height"] = .int(vp.height)
+        return (AgentRequest(method: "viewport", params: params), false)
+
+    case "close-session":
+        return (AgentRequest(method: "close_session", params: params), false)
+
+    default:
+        throw AgentError.invalidParams("Unknown command '\(command)'. Run 'hop help' for usage.")
+    }
+}
+
+private nonisolated func printFormatted(command: String, response: AgentResponse, asJSON: Bool) {
+    if asJSON {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        if let data = try? encoder.encode(response), let text = String(data: data, encoding: .utf8) {
+            print(text)
+        }
+        return
+    }
+
+    guard let result = response.result else {
+        print("ok")
+        return
+    }
+
+    switch command {
+    case "open", "goto":
+        let tab = result["tab"]
+        let id = tab?["id"]?.stringValue ?? ""
+        let title = tab?["title"]?.stringValue ?? ""
+        let url = tab?["url"]?.stringValue ?? ""
+        let status = result["status"]?.intValue.map { " [\($0)]" } ?? ""
+        print("\(id)\(status) \(title.isEmpty ? url : "\(title) — \(url)")")
+
+    case "tabs":
+        let tabs = result["tabs"]?.arrayValue ?? []
+        if tabs.isEmpty {
+            print("(no tabs)")
+        } else {
+            for t in tabs {
+                let marker = t["active"]?.boolValue == true ? "*" : " "
+                let id = t["id"]?.stringValue ?? ""
+                let title = t["title"]?.stringValue ?? ""
+                let url = t["url"]?.stringValue ?? ""
+                print("\(marker) \(id)  \(title.isEmpty ? "(untitled)" : title)  \(url)")
+            }
+        }
+
+    case "snapshot":
+        let title = result["title"]?.stringValue ?? ""
+        let url = result["url"]?.stringValue ?? ""
+        let tree = result["tree"]?.stringValue ?? ""
+        print("# \(title.isEmpty ? "(untitled)" : title) — \(url)")
+        if !tree.isEmpty { print(tree) }
+
+    case "text":
+        print(result["text"]?.stringValue ?? "")
+
+    case "screenshot":
+        let path = result["path"]?.stringValue ?? ""
+        let w = result["width"]?.intValue ?? 0
+        let h = result["height"]?.intValue ?? 0
+        print("\(path) (\(w)x\(h))")
+
+    case "pdf":
+        if let path = result["path"]?.stringValue {
+            print(path)
+        } else if let text = result["text"]?.stringValue {
+            print(text)
+        } else {
+            print(result.prettyString())
+        }
+
+    case "console":
+        let entries = result["entries"]?.arrayValue ?? []
+        if entries.isEmpty {
+            print("(no console messages)")
+        } else {
+            for e in entries {
+                let lvl = (e["level"]?.stringValue ?? "log").uppercased()
+                let txt = e["text"]?.stringValue ?? ""
+                print("[\(lvl)] \(txt)")
+            }
+        }
+
+    case "network":
+        let entries = result["entries"]?.arrayValue ?? []
+        if entries.isEmpty {
+            print("(no network requests)")
+        } else {
+            for e in entries {
+                let method = e["method"]?.stringValue ?? "GET"
+                let status = e["status"]?.intValue.map(String.init) ?? (e["error"]?.stringValue ?? "ERR")
+                let ms = e["durationMs"]?.intValue ?? 0
+                let url = e["url"]?.stringValue ?? ""
+                print("\(method) \(status) \(ms)ms \(url)")
+            }
+        }
+
+    case "eval":
+        print((result["value"] ?? .null).compactString())
+
+    case "dialog":
+        if let armed = result["armed"]?.stringValue {
+            print("armed next dialog: \(armed)")
+        } else {
+            let dialogs = result["dialogs"]?.arrayValue ?? []
+            if dialogs.isEmpty {
+                print("(no dialogs)")
+            } else {
+                for d in dialogs {
+                    print("[\(d["kind"]?.stringValue ?? "dialog") -> \(d["handled"]?.stringValue ?? "")] \(d["message"]?.stringValue ?? "")")
+                }
+            }
+        }
+
+    case "status":
+        print(result.prettyString())
+
+    default:
+        print("ok")
+    }
+}
+
+// MARK: - Main Entrypoint
+
+private func runMain() -> Int32 {
+    Darwin.signal(SIGPIPE, SIG_IGN)
+
+    let rawArgs = Array(CommandLine.arguments.dropFirst())
+    let globals: CLIGlobalOptions
+    let command: String
+    let cmdArgs: [String]
+    do {
+        (globals, command, cmdArgs) = try AgentCLIParser.parse(rawArgs)
+    } catch let err as AgentError {
+        printError(err.message)
+        return 2
+    } catch {
+        printError(error.localizedDescription)
+        return 2
+    }
+
+    if command == "help" || command == "-h" || command == "--help" {
+        printUsage()
+        return 0
+    }
+
+    if command == "skill" {
+        do {
+            try runSkillCommand(cmdArgs)
+            return 0
+        } catch let err as AgentError {
+            printError(err.message)
+            return 1
+        } catch {
+            printError(error.localizedDescription)
+            return 1
+        }
+    }
+
+    if command == "sessions" {
+        let active = AgentSocketProbe.activeSessions()
+        if globals.json {
+            let val: JSONValue = .object(["sessions": .array(active.map { .string($0) })])
+            print(val.prettyString())
+        } else if active.isEmpty {
+            print("(no active headless sessions)")
+        } else {
+            for s in active { print(s) }
+        }
+        return 0
+    }
+
+    if command == "daemon" {
+        return runDaemon(globals: globals)
+    }
+
+    if globals.live {
+        printError("Live Hop attachment (--live) is scheduled for Milestone 2. Omit --live to run in an isolated headless Hop session.")
+        return 2
+    }
+
+    var effectiveGlobals = globals
+    var effectiveArgs = cmdArgs
+    if command == "close-session", let explicitName = cmdArgs.first {
+        effectiveGlobals.session = explicitName
+        effectiveArgs = Array(cmdArgs.dropFirst())
+    }
+
+    do {
+        let socketURL = try effectiveGlobals.socketURL()
+        let (request, autoStart) = try buildRequest(command: command, args: effectiveArgs, globals: effectiveGlobals)
+
+        if autoStart {
+            try ensureDaemonRunning(globals: effectiveGlobals, socketURL: socketURL)
+        } else if !AgentSocketProbe.isListening(at: socketURL) {
+            if command == "close-session" {
+                print("session '\(effectiveGlobals.session)' is not running")
+                return 0
+            }
+            throw AgentError.notFound("Session '\(effectiveGlobals.session)' is not running. Start one with: hop open <url>")
+        }
+
+        let client = AgentSocketClient(socketURL: socketURL)
+        let response = try client.send(request, timeout: effectiveGlobals.timeout)
+        if !response.ok {
+            if effectiveGlobals.json {
+                printFormatted(command: command, response: response, asJSON: true)
+            } else {
+                let code = response.error?.code ?? "error"
+                let msg = response.error?.message ?? "Request failed"
+                printError("[\(code)] \(msg)")
+            }
+            return 1
+        }
+        printFormatted(command: command, response: response, asJSON: effectiveGlobals.json)
+        return 0
+    } catch let err as AgentError {
+        if effectiveGlobals.json {
+            let resp = AgentResponse.failure(id: "", error: err)
+            printFormatted(command: command, response: resp, asJSON: true)
+        } else {
+            printError("[\(err.code)] \(err.message)")
+        }
+        return 1
+    } catch {
+        printError(error.localizedDescription)
+        return 1
+    }
+}
+
+exit(runMain())

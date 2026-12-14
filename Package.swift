@@ -10,12 +10,34 @@ let package = Package(
         .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1"),
     ],
     targets: [
+        .target(
+            name: "HopAgent",
+            path: "Sources/HopAgent",
+            swiftSettings: [
+                .defaultIsolation(MainActor.self),
+                .swiftLanguageMode(.v5),
+            ]
+        ),
         .executableTarget(
             name: "Hop",
-            dependencies: [.product(name: "Sparkle", package: "Sparkle")],
+            dependencies: [
+                .product(name: "Sparkle", package: "Sparkle"),
+                "HopAgent",
+            ],
             path: "Sources/Hop",
             swiftSettings: [
                 // The whole app is interface and WebKit, both main-thread by nature.
+                .defaultIsolation(MainActor.self),
+                .swiftLanguageMode(.v5),
+            ]
+        ),
+        .executableTarget(
+            // Named `hop-cli` so it never collides with `Hop` on case-insensitive macOS APFS;
+            // build.sh bundles it at Hop.app/Contents/Helpers/hop.
+            name: "hop-cli",
+            dependencies: ["HopAgent"],
+            path: "Sources/HopCLI",
+            swiftSettings: [
                 .defaultIsolation(MainActor.self),
                 .swiftLanguageMode(.v5),
             ]
@@ -26,6 +48,15 @@ let package = Package(
             name: "HopTests",
             dependencies: ["Hop"],
             path: "Tests/HopTests",
+            swiftSettings: [
+                .defaultIsolation(MainActor.self),
+                .swiftLanguageMode(.v5),
+            ]
+        ),
+        .testTarget(
+            name: "HopAgentTests",
+            dependencies: ["HopAgent"],
+            path: "Tests/HopAgentTests",
             swiftSettings: [
                 .defaultIsolation(MainActor.self),
                 .swiftLanguageMode(.v5),

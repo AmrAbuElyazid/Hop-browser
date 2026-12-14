@@ -1,0 +1,194 @@
+import Foundation
+
+/// Parsed global options for the `hop` CLI.
+public nonisolated struct CLIGlobalOptions: Equatable, Sendable {
+    public var session = "default"
+    public var live = false
+    public var json = false
+    public var tab: String?
+    public var socketOverride: String?
+    public var timeout: TimeInterval = 35.0
+    public var headed = false
+    public var viewport: ViewportSize?
+    public var allowFiles: [String] = []
+    public var allowDomains: [String] = []
+    public var denyDomains: [String] = []
+    public var allowEval = true
+    public var idleTimeout: TimeInterval = 900
+
+    public init() {}
+
+    public var hasSessionStartupFlags: Bool {
+        headed || viewport != nil || !allowFiles.isEmpty || !allowDomains.isEmpty || !denyDomains.isEmpty || !allowEval
+    }
+
+    public func socketURL() throws -> URL {
+        if let override = socketOverride ?? ProcessInfo.processInfo.environment["HOP_AGENT_SOCKET"], !override.isEmpty {
+            try AgentPaths.validateSocketPath(override)
+            return URL(fileURLWithPath: override)
+        }
+        return try AgentPaths.socketURL(session: session)
+    }
+
+    public func daemonArguments(socketURL: URL) -> [String] {
+        var args = ["daemon", "--session", session, "--socket", socketURL.path]
+        if headed { args.append("--headed") }
+        if let vp = viewport { args += ["--viewport", "\(vp.width)x\(vp.height)"] }
+        for dir in allowFiles { args += ["--allow-file", dir] }
+        for host in allowDomains { args += ["--allow-domain", host] }
+        for host in denyDomains { args += ["--deny-domain", host] }
+        if !allowEval { args.append("--no-eval") }
+        args += ["--idle-timeout", String(idleTimeout)]
+        return args
+    }
+}
+
+/// Strict CLI parser:
+/// - Global flags are parsed BEFORE the subcommand.
+/// - Once the subcommand is seen, global flags are NOT swallowed (so `hop type --json`,
+///   `hop fill @e1 --headed`, `hop eval "--timeout"` preserve their literal arguments),
+///   except on `open` / `daemon` (which accept session-startup flags) and `--json` on
+///   structured/read-only commands.
+public nonisolated enum AgentCLIParser {
+    private static let freeTextCommands: Set<String> = [
+        "type", "fill", "eval", "press", "dialog", "select",
+    ]
+
+    private static let startupFlagCommands: Set<String> = [
+        "open", "daemon",
+    ]
+
+    public static func parse(_ rawArgs: [String]) throws -> (CLIGlobalOptions, String, [String]) {
+        var globals = CLIGlobalOptions()
+        var remaining: [String] = []
+        var command: String?
+        var i = 0
+
+        func nextValue(_ flag: String) throws -> String {
+            guard i + 1 < rawArgs.count else {
+                throw AgentError.invalidParams("Option \(flag) requires a value")
+            }
+            i += 1
+            return rawArgs[i]
+        }
+
+        while i < rawArgs.count {
+            let arg = rawArgs[i]
+            if arg == "--" {
+                if command == nil {
+                    // Nothing left to parse as flags; treat next token as command if present.
+                    if i + 1 < rawArgs.count {
+                        command = rawArgs[i + 1]
+                        remaining.append(contentsOf: rawArgs[(i + 2)...])
+                    }
+                } else {
+                    remaining.append(contentsOf: rawArgs[(i + 1)...])
+                }
+                break
+            }
+
+            if let cmd = command {
+                // After the command: never swallow arguments of free-text commands.
+                if freeTextCommands.contains(cmd) {
+                    remaining.append(arg)
+                    i += 1
+                    continue
+                }
+                // Allow `--json` anywhere on non-free-text commands for convenience.
+                if arg == "--json" {
+                    globals.json = true
+                    i += 1
+                    continue
+                }
+                // Allow session startup flags directly on `hop open ...` and `hop daemon ...`.
+                if startupFlagCommands.contains(cmd) {
+                    if try consumeGlobalFlag(arg, globals: &globals, nextValue: nextValue) {
+                        i += 1
+                        continue
+                    }
+                }
+                remaining.append(arg)
+                i += 1
+                continue
+            }
+
+            // Before the subcommand: parse all global options.
+            if try consumeGlobalFlag(arg, globals: &globals, nextValue: nextValue) {
+                i += 1
+                continue
+            }
+            if arg.hasPrefix("-"), arg != "-h", arg != "--help" {
+                throw AgentError.invalidParams("Unknown global option '\(arg)'. Run 'hop help' for usage.")
+            }
+            command = arg
+            i += 1
+        }
+
+        guard let cmd = command else {
+            return (globals, "help", [])
+        }
+        return (globals, cmd, remaining)
+    }
+
+    private static func consumeGlobalFlag(
+        _ arg: String,
+        globals: inout CLIGlobalOptions,
+        nextValue: (String) throws -> String
+    ) throws -> Bool {
+        switch arg {
+        case "--session":
+            globals.session = try nextValue(arg)
+            return true
+        case "--live":
+            globals.live = true
+            return true
+        case "--json":
+            globals.json = true
+            return true
+        case "--tab":
+            globals.tab = try nextValue(arg)
+            return true
+        case "--socket":
+            globals.socketOverride = try nextValue(arg)
+            return true
+        case "--timeout":
+            let v = try nextValue(arg)
+            guard let secs = Double(v), secs.isFinite, secs > 0 else {
+                throw AgentError.invalidParams("--timeout must be a finite positive number")
+            }
+            globals.timeout = max(0.5, min(300.0, secs))
+            return true
+        case "--headed":
+            globals.headed = true
+            return true
+        case "--viewport":
+            let v = try nextValue(arg)
+            guard let vp = ViewportSize.parse(v) else {
+                throw AgentError.invalidParams("Invalid --viewport '\(v)' (expected WxH like 1280x800)")
+            }
+            globals.viewport = vp
+            return true
+        case "--allow-file":
+            globals.allowFiles.append(try nextValue(arg))
+            return true
+        case "--allow-domain":
+            globals.allowDomains.append(try nextValue(arg))
+            return true
+        case "--deny-domain":
+            globals.denyDomains.append(try nextValue(arg))
+            return true
+        case "--no-eval":
+            globals.allowEval = false
+            return true
+        case "--idle-timeout":
+            let v = try nextValue(arg)
+            guard let secs = Double(v), secs.isFinite, secs >= 0 else {
+                throw AgentError.invalidParams("--idle-timeout must be a finite number >= 0")
+            }
+            globals.idleTimeout = min(86_400.0, secs)
+            return true
+        default:
+            return false
+        }
+    }
+}

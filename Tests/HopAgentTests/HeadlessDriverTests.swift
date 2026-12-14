@@ -1,0 +1,565 @@
+import AppKit
+import Darwin
+import Foundation
+import PDFKit
+import Testing
+@testable import HopAgent
+
+// MARK: - Minimal Loopback HTTP Test Server
+
+private nonisolated final class LoopbackHTTPServer: @unchecked Sendable {
+    struct Response: Sendable {
+        let status: Int
+        let contentType: String
+        let extraHeaders: [String: String]
+        let delayMs: Int
+        let body: Data
+
+        static func html(_ text: String, status: Int = 200, headers: [String: String] = [:], delayMs: Int = 0) -> Response {
+            Response(status: status, contentType: "text/html; charset=utf-8", extraHeaders: headers, delayMs: delayMs, body: Data(text.utf8))
+        }
+
+        static func json(_ text: String, status: Int = 200) -> Response {
+            Response(status: status, contentType: "application/json; charset=utf-8", extraHeaders: [:], delayMs: 0, body: Data(text.utf8))
+        }
+
+        static func redirect(to location: String) -> Response {
+            Response(status: 302, contentType: "text/plain", extraHeaders: ["Location": location], delayMs: 0, body: Data())
+        }
+    }
+
+    private let listenFD: Int32
+    let port: UInt16
+    private let queue = DispatchQueue(label: "sh.amr.hop.test.http", attributes: .concurrent)
+    private let routes: @Sendable (String) -> Response
+    private var source: DispatchSourceRead?
+
+    init(routes: @escaping @Sendable (String) -> Response) throws {
+        self.routes = routes
+        let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { throw AgentError.internalError("test http socket failed") }
+        var one: Int32 = 1
+        _ = setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, socklen_t(MemoryLayout<Int32>.size))
+        _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = 0
+        addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+
+        let bound = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard bound == 0 else {
+            Darwin.close(fd)
+            throw AgentError.internalError("test http bind failed")
+        }
+
+        var assigned = sockaddr_in()
+        var assignedLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+        _ = withUnsafeMutablePointer(to: &assigned) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                getsockname(fd, $0, &assignedLen)
+            }
+        }
+        self.port = UInt16(bigEndian: assigned.sin_port)
+        self.listenFD = fd
+
+        let flags = fcntl(fd, F_GETFL, 0)
+        if flags >= 0 { _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK) }
+        guard Darwin.listen(fd, 16) == 0 else {
+            Darwin.close(fd)
+            throw AgentError.internalError("test http listen failed")
+        }
+
+        let src = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+        src.setEventHandler { [weak self] in self?.acceptAll() }
+        src.setCancelHandler { Darwin.close(fd) }
+        self.source = src
+        src.resume()
+    }
+
+    var baseURL: String { "http://127.0.0.1:\(port)" }
+
+    func stop() {
+        source?.cancel()
+        source = nil
+    }
+
+    private func acceptAll() {
+        while true {
+            var peer = sockaddr_in()
+            var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+            let cfd = withUnsafeMutablePointer(to: &peer) { ptr in
+                ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.accept(listenFD, $0, &len) }
+            }
+            if cfd < 0 { break }
+            // On macOS, accept() inherits O_NONBLOCK from listenFD; clear it for blocking HTTP read/write.
+            let cflags = fcntl(cfd, F_GETFL, 0)
+            if cflags >= 0 { _ = fcntl(cfd, F_SETFL, cflags & ~O_NONBLOCK) }
+            var one: Int32 = 1
+            _ = setsockopt(cfd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+            queue.async { [routes] in
+                defer { Darwin.close(cfd) }
+                var buf = [UInt8](repeating: 0, count: 8192)
+                let n = Darwin.read(cfd, &buf, buf.count)
+                guard n > 0 else { return }
+                let req = String(decoding: buf[0..<n], as: UTF8.self)
+                let firstLine = req.split(separator: "\r\n", maxSplits: 1).first ?? ""
+                let parts = firstLine.split(separator: " ")
+                let path = parts.count >= 2 ? String(parts[1]) : "/"
+                let resp = routes(path)
+                if resp.delayMs > 0 {
+                    usleep(useconds_t(resp.delayMs * 1000))
+                }
+                let reason = resp.status == 200 ? "OK" : (resp.status == 302 ? "Found" : (resp.status == 500 ? "Internal Server Error" : "Status"))
+                var header = "HTTP/1.1 \(resp.status) \(reason)\r\n"
+                header += "Content-Type: \(resp.contentType)\r\n"
+                for (k, v) in resp.extraHeaders {
+                    header += "\(k): \(v)\r\n"
+                }
+                header += "Content-Length: \(resp.body.count)\r\n"
+                header += "Connection: close\r\n\r\n"
+                var payload = Data(header.utf8)
+                payload.append(resp.body)
+                payload.withUnsafeBytes { raw in
+                    guard let base = raw.baseAddress else { return }
+                    var sent = 0
+                    while sent < raw.count {
+                        let w = Darwin.write(cfd, base.advanced(by: sent), raw.count - sent)
+                        if w <= 0 { break }
+                        sent += w
+                    }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - End-to-End Headless WebKit Tests
+
+@MainActor @Suite(.serialized)
+struct HeadlessDriverTests {
+    private static func makeFixtureServer() throws -> LoopbackHTTPServer {
+        try LoopbackHTTPServer { path in
+            switch path {
+            case "/":
+                return .html("""
+                <!doctype html>
+                <html>
+                <head><title>Hop Fixture Home</title></head>
+                <body>
+                  <h1>Welcome to Hop Agent</h1>
+                  <form id="login-form">
+                    <label for="email">Email</label>
+                    <input id="email" type="email" placeholder="you@example.com">
+                    <label for="pw">Password</label>
+                    <input id="pw" type="password" value="topsecret">
+                    <label for="plan">Plan</label>
+                    <select id="plan">
+                      <option value="free">Free</option>
+                      <option value="pro">Pro Plan</option>
+                    </select>
+                    <label><input id="agree" type="checkbox"> Agree to terms</label>
+                    <button id="submit-btn" type="button">Sign In</button>
+                  </form>
+                  <div id="shadow-host"></div>
+                  <iframe id="child-frame" src="/frame"></iframe>
+                  <div id="status">idle</div>
+                  <input id="file-input" type="file">
+                  <div id="file-status">no-file</div>
+                  <a id="next-link" href="/next">Go Next</a>
+                  <button id="alert-btn" type="button">Trigger Alert</button>
+                  <button id="confirm-btn" type="button">Trigger Confirm</button>
+                  <button id="prompt-btn" type="button">Trigger Prompt</button>
+                  <button id="fetch-btn" type="button">Run Fetches</button>
+                  <div id="dialog-result">none</div>
+                  <script>
+                    console.log('fixture-loaded');
+                    console.warn('fixture-warning');
+                    console.error('fixture-error');
+
+                    const status = document.getElementById('status');
+                    let inputEvents = 0, changeEvents = 0;
+                    const email = document.getElementById('email');
+                    email.addEventListener('input', () => { inputEvents++; });
+                    email.addEventListener('change', () => { changeEvents++; });
+                    document.getElementById('submit-btn').addEventListener('click', () => {
+                      const plan = document.getElementById('plan').value;
+                      const agree = document.getElementById('agree').checked;
+                      status.textContent = `submitted:${email.value}:${plan}:${agree}:in=${inputEvents}:ch=${changeEvents}`;
+                    });
+
+                    // Open Shadow DOM button
+                    const host = document.getElementById('shadow-host');
+                    const sr = host.attachShadow({ mode: 'open' });
+                    sr.innerHTML = '<button id="shadow-btn">Shadow Action</button>';
+                    sr.getElementById('shadow-btn').addEventListener('click', () => {
+                      status.textContent = 'shadow-clicked';
+                    });
+
+                    // File upload
+                    document.getElementById('file-input').addEventListener('change', (e) => {
+                      const f = e.target.files && e.target.files[0];
+                      document.getElementById('file-status').textContent = f ? f.name : 'empty';
+                    });
+
+                    // Dialogs
+                    const dr = document.getElementById('dialog-result');
+                    document.getElementById('alert-btn').addEventListener('click', () => {
+                      alert('hello-alert');
+                      dr.textContent = 'alert-done';
+                    });
+                    document.getElementById('confirm-btn').addEventListener('click', () => {
+                      dr.textContent = 'confirm:' + String(confirm('are-you-sure'));
+                    });
+                    document.getElementById('prompt-btn').addEventListener('click', () => {
+                      dr.textContent = 'prompt:' + String(prompt('your-name', 'anon'));
+                    });
+
+                    // Fetch traffic
+                    document.getElementById('fetch-btn').addEventListener('click', async () => {
+                      await fetch('/api/ok');
+                      await fetch('/api/fail');
+                      status.textContent = 'fetches-done';
+                    });
+                  </script>
+                </body>
+                </html>
+                """)
+
+            case "/frame":
+                return .html("""
+                <!doctype html>
+                <html><body><button id="frame-btn">Inside Iframe</button></body></html>
+                """)
+
+            case "/next":
+                return .html("""
+                <!doctype html>
+                <html>
+                <head><title>Second Page</title></head>
+                <body>
+                  <article>
+                    <h1>Long Reader Article</h1>
+                    <p>First detailed paragraph with plenty of commas, clauses, and rich prose so Hop's Reader heuristic recognizes it cleanly as an article worth extracting for an agent.</p>
+                    <p>Second detailed paragraph with even more structured content, examples, and commentary that mirrors real technical documentation and news articles on the web today.</p>
+                    <p>Third detailed paragraph concluding the discussion, verifying that navigation chrome, boilerplate, and unrelated widgets are stripped when Reader mode runs cleanly.</p>
+                    <p>Fourth detailed paragraph providing additional length above the article threshold so the extractor scores this container highest without ambiguity.</p>
+                  </article>
+                </body>
+                </html>
+                """)
+
+            case "/api/ok":
+                return .json("{\"ok\":true}", status: 200)
+
+            case "/api/fail":
+                return .json("{\"error\":\"boom\"}", status: 500)
+
+            case "/csp":
+                return .html(
+                    "<!doctype html><html><head><title>Strict CSP</title></head><body><div id='v'>csp-ok</div></body></html>",
+                    headers: ["Content-Security-Policy": "script-src 'none'"]
+                )
+
+            case "/redirect-denied":
+                return .redirect(to: "https://blocked.test/secret")
+
+            case "/slow":
+                return .html("<!doctype html><html><head><title>Slow Page</title></head><body>slow</body></html>", delayMs: 600)
+
+            case "/subframe-denied":
+                return .html("<!doctype html><html><head><title>Frame Host</title></head><body><iframe id='bad' src='https://blocked.test/'></iframe></body></html>")
+
+            default:
+                return .html("<h1>Not Found</h1>", status: 404)
+            }
+        }
+    }
+
+    @Test func snapshotInteractionsStaleRefsAndPageWorldCleanliness() async throws {
+        let server = try Self.makeFixtureServer()
+        defer { server.stop() }
+
+        let session = HeadlessSession(sessionName: "unit-interact", policy: .headlessDefault)
+        defer { session.stop() }
+
+        // Open fixture page.
+        let openResp = await session.handle(AgentRequest(method: "open", params: ["url": .string(server.baseURL + "/")]))
+        #expect(openResp.ok)
+        #expect(openResp.result?["status"]?.intValue == 200)
+        #expect(openResp.result?["tab"]?["title"]?.stringValue == "Hop Fixture Home")
+
+        // Verify zero WKScriptMessageHandler / window.webkit footprint in .page world.
+        let webkitCheck = await session.handle(AgentRequest(method: "eval", params: ["expression": .string("typeof window.webkit")]))
+        #expect(webkitCheck.ok)
+        #expect(webkitCheck.result?["value"]?.stringValue == "undefined")
+
+        // Snapshot (interactive only) should see light DOM, Shadow DOM, and same-origin iframe, and mask password!
+        let snapResp = await session.handle(AgentRequest(method: "snapshot", params: ["interactiveOnly": .bool(true)]))
+        #expect(snapResp.ok)
+        let tree = snapResp.result?["tree"]?.stringValue ?? ""
+        #expect(tree.contains("textbox \"Email\""))
+        #expect(tree.contains("value=\"••••\""))
+        #expect(!tree.contains("topsecret"))
+        #expect(tree.contains("button \"Shadow Action\""))
+        #expect(tree.contains("button \"Inside Iframe\""))
+
+        // Helper to extract @eN ref for a line containing a substring.
+        func refFor(_ needle: String) -> String? {
+            for line in tree.split(separator: "\n") where line.contains(needle) {
+                if let start = line.range(of: "[@e"), let end = line[start.upperBound...].firstIndex(of: "]") {
+                    return "@e" + String(line[start.upperBound..<end])
+                }
+            }
+            return nil
+        }
+
+        let emailRef = try #require(refFor("textbox \"Email\""))
+        let planRef = try #require(refFor("combobox \"Plan\""))
+        let agreeRef = try #require(refFor("checkbox \"Agree to terms\""))
+        let submitRef = try #require(refFor("button \"Sign In\""))
+        let shadowRef = try #require(refFor("button \"Shadow Action\""))
+
+        #expect((await session.handle(AgentRequest(method: "fill", params: ["target": .string(emailRef), "value": .string("amr@hop.sh")]))).ok)
+        #expect((await session.handle(AgentRequest(method: "select", params: ["target": .string(planRef), "value": .string("Pro Plan")]))).ok)
+        #expect((await session.handle(AgentRequest(method: "check", params: ["target": .string(agreeRef), "checked": .bool(true)]))).ok)
+        #expect((await session.handle(AgentRequest(method: "click", params: ["target": .string(submitRef)]))).ok)
+
+        let statusVal = await session.handle(AgentRequest(method: "eval", params: ["expression": .string("document.getElementById('status').textContent")]))
+        #expect(statusVal.result?["value"]?.stringValue == "submitted:amr@hop.sh:pro:true:in=1:ch=1")
+
+        // Click inside open Shadow DOM using its @ref!
+        #expect((await session.handle(AgentRequest(method: "click", params: ["target": .string(shadowRef)]))).ok)
+        let afterShadow = await session.handle(AgentRequest(method: "eval", params: ["expression": .string("document.getElementById('status').textContent")]))
+        #expect(afterShadow.result?["value"]?.stringValue == "shadow-clicked")
+
+        // Navigate to /next and verify old @ref cleanly fails with stale_ref.
+        let gotoResp = await session.handle(AgentRequest(method: "goto", params: ["url": .string(server.baseURL + "/next")]))
+        #expect(gotoResp.ok)
+        let staleClick = await session.handle(AgentRequest(method: "click", params: ["target": .string(submitRef)]))
+        #expect(!staleClick.ok)
+        #expect(staleClick.error?.code == "stale_ref")
+
+        // Reader text extraction on /next article.
+        let readerResp = await session.handle(AgentRequest(method: "text", params: ["reader": .bool(true)]))
+        #expect(readerResp.ok)
+        #expect(readerResp.result?["mode"]?.stringValue == "reader")
+        let readerText = readerResp.result?["text"]?.stringValue ?? ""
+        #expect(readerText.contains("Long Reader Article"))
+    }
+
+    @Test func consoleNetworkDialogsUploadScreenshotAndPDF() async throws {
+        let server = try Self.makeFixtureServer()
+        defer { server.stop() }
+
+        let session = HeadlessSession(sessionName: "unit-media", policy: .headlessDefault)
+        defer { session.stop() }
+
+        #expect((await session.handle(AgentRequest(method: "open", params: ["url": .string(server.baseURL + "/")]))).ok)
+
+        // Console capture
+        let errOnly = await session.handle(AgentRequest(method: "console", params: ["level": .string("error")]))
+        #expect(errOnly.ok)
+        let errEntries = errOnly.result?["entries"]?.arrayValue ?? []
+        #expect(errEntries.contains { ($0["text"]?.stringValue ?? "").contains("fixture-error") })
+        #expect(!errEntries.contains { ($0["text"]?.stringValue ?? "").contains("fixture-loaded") })
+
+        // Network capture
+        #expect((await session.handle(AgentRequest(method: "click", params: ["target": .string("#fetch-btn")]))).ok)
+        #expect((await session.handle(AgentRequest(method: "wait", params: ["kind": .string("text"), "value": .string("fetches-done"), "timeout": .double(5)]))).ok)
+        let failedNet = await session.handle(AgentRequest(method: "network", params: ["failedOnly": .bool(true)]))
+        #expect(failedNet.ok)
+        let netEntries = failedNet.result?["entries"]?.arrayValue ?? []
+        #expect(netEntries.contains { ($0["url"]?.stringValue ?? "").contains("/api/fail") && $0["status"]?.intValue == 500 })
+
+        // Non-blocking JS dialogs (alert, confirm dismiss, confirm accept, prompt with text)
+        #expect((await session.handle(AgentRequest(method: "click", params: ["target": .string("#alert-btn")]))).ok)
+        #expect((await session.handle(AgentRequest(method: "click", params: ["target": .string("#confirm-btn")]))).ok)
+        let dismissed = await session.handle(AgentRequest(method: "eval", params: ["expression": .string("document.getElementById('dialog-result').textContent")]))
+        #expect(dismissed.result?["value"]?.stringValue == "confirm:false")
+
+        #expect((await session.handle(AgentRequest(method: "dialog", params: ["action": .string("accept"), "text": .string("Amr")]))).ok)
+        #expect((await session.handle(AgentRequest(method: "click", params: ["target": .string("#prompt-btn")]))).ok)
+        let prompted = await session.handle(AgentRequest(method: "eval", params: ["expression": .string("document.getElementById('dialog-result').textContent")]))
+        #expect(prompted.result?["value"]?.stringValue == "prompt:Amr")
+
+        // File upload via WKUIDelegate
+        let tmpUpload = FileManager.default.temporaryDirectory.appendingPathComponent("hop-upload-\(UUID().uuidString.prefix(6)).txt")
+        try Data("hello-hop".utf8).write(to: tmpUpload)
+        defer { try? FileManager.default.removeItem(at: tmpUpload) }
+        let upResp = await session.handle(AgentRequest(method: "upload", params: ["target": .string("#file-input"), "path": .string(tmpUpload.path)]))
+        #expect(upResp.ok)
+        let fileStatus = await session.handle(AgentRequest(method: "eval", params: ["expression": .string("document.getElementById('file-status').textContent")]))
+        #expect(fileStatus.result?["value"]?.stringValue == tmpUpload.lastPathComponent)
+
+        // Screenshot writes valid PNG with non-transparent rendered pixels (even with alphaValue=0 offscreen window).
+        let pngURL = FileManager.default.temporaryDirectory.appendingPathComponent("hop-shot-\(UUID().uuidString.prefix(6)).png")
+        defer { try? FileManager.default.removeItem(at: pngURL) }
+        let shotResp = await session.handle(AgentRequest(method: "screenshot", params: ["path": .string(pngURL.path)]))
+        #expect(shotResp.ok)
+        let pngData = try Data(contentsOf: pngURL)
+        #expect(pngData.starts(with: [0x89, 0x50, 0x4E, 0x47])) // PNG magic bytes
+        #expect((shotResp.result?["width"]?.intValue ?? 0) > 0)
+        let rep = try #require(NSBitmapImageRep(data: pngData))
+        let midColor = try #require(rep.colorAt(x: rep.pixelsWide / 2, y: rep.pixelsHigh / 2))
+        #expect(midColor.alphaComponent > 0.9)
+
+        // Headless page sees visibilityState === "visible" and runs requestAnimationFrame.
+        let vis = await session.handle(AgentRequest(method: "eval", params: ["expression": .string("document.visibilityState")]))
+        #expect(vis.result?["value"]?.stringValue == "visible")
+        let rafFired = await session.handle(AgentRequest(method: "eval", params: ["expression": .string("await new Promise(r => requestAnimationFrame(() => r(true)))")]))
+        #expect(rafFired.result?["value"]?.boolValue == true)
+
+        // PDF text extraction
+        let pdfResp = await session.handle(AgentRequest(method: "pdf", params: ["mode": .string("text")]))
+        #expect(pdfResp.ok)
+        let pdfText = pdfResp.result?["text"]?.stringValue ?? ""
+        #expect(pdfText.contains("Welcome to Hop Agent"))
+    }
+
+    @Test func policyBlocksFileURLAndEvalWhenDisabled() async throws {
+        let server = try Self.makeFixtureServer()
+        defer { server.stop() }
+
+        let strictPolicy = AgentPolicy(deniedDomains: ["blocked.test"], allowEval: false)
+        let session = HeadlessSession(sessionName: "unit-policy", policy: strictPolicy)
+        defer { session.stop() }
+
+        // file:// blocked by default
+        let fileResp = await session.handle(AgentRequest(method: "open", params: ["url": .string("file:///etc/hosts")]))
+        #expect(!fileResp.ok)
+        #expect(fileResp.error?.code == "policy_blocked")
+
+        // Denied domain blocked
+        let deniedResp = await session.handle(AgentRequest(method: "open", params: ["url": .string("https://blocked.test/")]))
+        #expect(!deniedResp.ok)
+        #expect(deniedResp.error?.code == "policy_blocked")
+
+        // Allowed localhost succeeds, but eval is blocked by policy
+        let okResp = await session.handle(AgentRequest(method: "open", params: ["url": .string(server.baseURL + "/")]))
+        #expect(okResp.ok)
+        let evalResp = await session.handle(AgentRequest(method: "eval", params: ["expression": .string("1 + 1")]))
+        #expect(!evalResp.ok)
+        #expect(evalResp.error?.code == "policy_blocked")
+
+        // Redirect from allowed host to denied domain must be blocked by WKNavigationDelegate.
+        let redirResp = await session.handle(AgentRequest(method: "goto", params: ["url": .string(server.baseURL + "/redirect-denied")]))
+        #expect(!redirResp.ok)
+        #expect(redirResp.error?.code == "policy_blocked")
+
+        // Denied subframe must not load; host page still loads cleanly without polluting main-frame policy error.
+        let subframeResp = await session.handle(AgentRequest(method: "goto", params: ["url": .string(server.baseURL + "/subframe-denied")]))
+        #expect(subframeResp.ok)
+        #expect(subframeResp.result?["tab"]?["title"]?.stringValue == "Frame Host")
+    }
+
+    @Test func evalStatementsDoubleExecGuardCSPAndErrorMessages() async throws {
+        let server = try Self.makeFixtureServer()
+        defer { server.stop() }
+
+        let session = HeadlessSession(sessionName: "unit-eval", policy: .headlessDefault)
+        defer { session.stop() }
+
+        // Bare host:port without scheme (`127.0.0.1:<port>/csp`) must work!
+        let bareURL = "127.0.0.1:\(server.port)/csp"
+        let openResp = await session.handle(AgentRequest(method: "open", params: ["url": .string(bareURL)]))
+        #expect(openResp.ok)
+        #expect(openResp.result?["tab"]?["title"]?.stringValue == "Strict CSP")
+
+        // Single-expression and multi-statement eval both work under `script-src 'none'`.
+        let exprResp = await session.handle(AgentRequest(method: "eval", params: ["expression": .string("document.getElementById('v').textContent")]))
+        #expect(exprResp.ok)
+        #expect(exprResp.result?["value"]?.stringValue == "csp-ok")
+
+        let stmtResp = await session.handle(AgentRequest(method: "eval", params: ["expression": .string("const a = 20; const b = 22; return a + b;")]))
+        #expect(stmtResp.ok)
+        #expect(stmtResp.result?["value"]?.intValue == 42)
+
+        // Trailing line comment in a single expression must still evaluate cleanly.
+        let commentResp = await session.handle(AgentRequest(method: "eval", params: ["expression": .string("21 + 21 // answer")]))
+        #expect(commentResp.ok)
+        #expect(commentResp.result?["value"]?.intValue == 42)
+
+        // A runtime SyntaxError inside an expression must NOT execute twice AND must report the real JS error text!
+        _ = await session.handle(AgentRequest(method: "eval", params: ["expression": .string("window.__hits = 0;")]))
+        let runtimeErr = await session.handle(AgentRequest(method: "eval", params: ["expression": .string("(window.__hits++, JSON.parse('<bad>'))")]))
+        #expect(!runtimeErr.ok)
+        let errMsg = runtimeErr.error?.message ?? ""
+        #expect(errMsg.contains("JSON") || errMsg.contains("Unexpected") || errMsg.contains("SyntaxError"))
+        let hits = await session.handle(AgentRequest(method: "eval", params: ["expression": .string("window.__hits")]))
+        #expect(hits.result?["value"]?.intValue == 1)
+    }
+
+    @Test func supersededNavigationFragmentJumpXHRThrowAndNonFileUpload() async throws {
+        let server = try Self.makeFixtureServer()
+        defer { server.stop() }
+
+        let session = HeadlessSession(sessionName: "unit-nav", policy: .headlessDefault)
+        defer { session.stop() }
+
+        // Start a slow navigation, then immediately supersede it with `/next`:
+        // the second navigation must succeed cleanly without the first one's `-999 cancelled` corrupting it.
+        let slowTask = Task { @MainActor in
+            await session.handle(AgentRequest(method: "open", params: ["url": .string(server.baseURL + "/slow")]))
+        }
+        try await Task.sleep(for: .milliseconds(80))
+        let fastResp = await session.handle(AgentRequest(method: "goto", params: ["url": .string(server.baseURL + "/next")]))
+        _ = await slowTask.value
+        #expect(fastResp.ok)
+        #expect(fastResp.result?["tab"]?["title"]?.stringValue == "Second Page")
+
+        // Same-document fragment navigation (different fragment AND same fragment) must return promptly without hanging.
+        let fragResp = await session.handle(AgentRequest(method: "goto", params: ["url": .string(server.baseURL + "/next#section-2"), "timeout": .double(3)]))
+        #expect(fragResp.ok)
+        let sameFragResp = await session.handle(AgentRequest(method: "goto", params: ["url": .string(server.baseURL + "/next#section-2"), "timeout": .double(3)]))
+        #expect(sameFragResp.ok)
+        // Stripping the fragment (`page#section-2` -> `page`) performs a full reload and completes cleanly.
+        let stripFragResp = await session.handle(AgentRequest(method: "goto", params: ["url": .string(server.baseURL + "/next"), "timeout": .double(3)]))
+        #expect(stripFragResp.ok)
+
+        // XHR throwing in send() before open() must not leak inflight count (wait --idle succeeds quickly).
+        _ = await session.handle(AgentRequest(method: "eval", params: ["expression": .string("try { new XMLHttpRequest().send(); } catch (_) {} return 'ok';")]))
+        let idleResp = await session.handle(AgentRequest(method: "wait", params: ["kind": .string("idle"), "timeout": .double(3)]))
+        #expect(idleResp.ok)
+
+        // Upload targeting a non-file element must fail rather than falsely reporting ok.
+        let tmpUpload = FileManager.default.temporaryDirectory.appendingPathComponent("hop-nonfile-\(UUID().uuidString.prefix(6)).txt")
+        try Data("x".utf8).write(to: tmpUpload)
+        defer { try? FileManager.default.removeItem(at: tmpUpload) }
+        let badUpload = await session.handle(AgentRequest(method: "upload", params: ["target": .string("h1"), "path": .string(tmpUpload.path)]))
+        #expect(!badUpload.ok)
+    }
+
+    @Test func fileSymlinkEscapeBlockedThroughWebKit() async throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("hop-wk-file-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        let allowed = base.appendingPathComponent("allowed", isDirectory: true)
+        let secret = base.appendingPathComponent("secret", isDirectory: true)
+        try fm.createDirectory(at: allowed, withIntermediateDirectories: true)
+        try fm.createDirectory(at: secret, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+
+        let okHTML = allowed.appendingPathComponent("ok.html")
+        let secretHTML = secret.appendingPathComponent("secret.html")
+        let escapeLink = allowed.appendingPathComponent("link.html")
+        try Data("<!doctype html><html><head><title>Allowed File</title></head><body>ok</body></html>".utf8).write(to: okHTML)
+        try Data("<!doctype html><html><head><title>Secret File</title></head><body>secret</body></html>".utf8).write(to: secretHTML)
+        try fm.createSymbolicLink(at: escapeLink, withDestinationURL: secretHTML)
+
+        let session = HeadlessSession(sessionName: "unit-file", policy: AgentPolicy(allowedFileRoots: [allowed.path]))
+        defer { session.stop() }
+
+        let okResp = await session.handle(AgentRequest(method: "open", params: ["url": .string(okHTML.absoluteString)]))
+        #expect(okResp.ok)
+        #expect(okResp.result?["tab"]?["title"]?.stringValue == "Allowed File")
+
+        let escapeResp = await session.handle(AgentRequest(method: "goto", params: ["url": .string(escapeLink.absoluteString)]))
+        #expect(!escapeResp.ok)
+        #expect(escapeResp.error?.code == "policy_blocked")
+    }
+}
