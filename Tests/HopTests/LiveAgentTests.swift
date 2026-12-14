@@ -1,0 +1,635 @@
+import Darwin
+import Foundation
+import HopAgent
+import Testing
+import WebKit
+@testable import Hop
+
+/// Minimal loopback HTTP server for testing live Hop tab navigation and DOM actions.
+private nonisolated final class LiveTestHTTPServer: @unchecked Sendable {
+    let port: UInt16
+    private let listenFD: Int32
+    private let queue = DispatchQueue(label: "sh.amr.hop.tests.live-http", attributes: .concurrent)
+    private let lock = NSLock()
+    private var stopped = false
+    private let routes: [String: (status: Int, contentType: String, body: Data, delayMs: Int)]
+
+    init(routes: [String: (status: Int, contentType: String, body: Data, delayMs: Int)]) throws {
+        self.routes = routes
+        let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { throw NSError(domain: "LiveTestHTTPServer", code: Int(errno)) }
+        var one: Int32 = 1
+        _ = setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, socklen_t(MemoryLayout<Int32>.size))
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = 0
+        addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+        let bound = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                Darwin.bind(fd, sa, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard bound == 0, Darwin.listen(fd, 16) == 0 else {
+            Darwin.close(fd)
+            throw NSError(domain: "LiveTestHTTPServer", code: Int(errno))
+        }
+        var actual = sockaddr_in()
+        var actualLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+        _ = withUnsafeMutablePointer(to: &actual) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                getsockname(fd, sa, &actualLen)
+            }
+        }
+        self.port = UInt16(bigEndian: actual.sin_port)
+        self.listenFD = fd
+        self.startAcceptLoop()
+    }
+
+    var baseURL: String { "http://127.0.0.1:\(port)" }
+
+    func stop() {
+        lock.withLock {
+            guard !stopped else { return }
+            stopped = true
+            Darwin.close(listenFD)
+        }
+    }
+
+    private func startAcceptLoop() {
+        queue.async { [weak self] in
+            while let self {
+                var clientAddr = sockaddr_in()
+                var clientLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+                let cfd = withUnsafeMutablePointer(to: &clientAddr) { ptr in
+                    ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                        Darwin.accept(self.listenFD, sa, &clientLen)
+                    }
+                }
+                if cfd < 0 {
+                    if self.lock.withLock({ self.stopped }) { break }
+                    continue
+                }
+                self.queue.async { [weak self] in
+                    self?.serve(cfd)
+                }
+            }
+        }
+    }
+
+    private func serve(_ cfd: Int32) {
+        defer { Darwin.close(cfd) }
+        var buf = [UInt8](repeating: 0, count: 4096)
+        let n = Darwin.read(cfd, &buf, buf.count)
+        guard n > 0 else { return }
+        let reqText = String(decoding: buf[0..<n], as: UTF8.self)
+        let firstLine = reqText.split(separator: "\r\n", maxSplits: 1).first ?? ""
+        let parts = firstLine.split(separator: " ")
+        let rawPath = parts.count >= 2 ? String(parts[1]) : "/"
+        let path = rawPath.split(separator: "?", maxSplits: 1).first.map(String.init) ?? "/"
+
+        let response = routes[path] ?? (404, "text/plain; charset=utf-8", Data("Not Found".utf8), 0)
+        if response.delayMs > 0 {
+            usleep(useconds_t(response.delayMs * 1000))
+        }
+        let header = "HTTP/1.1 \(response.status) OK\r\nContent-Type: \(response.contentType)\r\nContent-Length: \(response.body.count)\r\nConnection: close\r\n\r\n"
+        var payload = Data(header.utf8)
+        payload.append(response.body)
+        payload.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            var sent = 0
+            while sent < raw.count {
+                let w = Darwin.write(cfd, base.advanced(by: sent), raw.count - sent)
+                if w <= 0 { break }
+                sent += w
+            }
+        }
+    }
+}
+
+extension AllTests {
+    @MainActor @Suite(.serialized) struct LiveAgentTests {
+        private func makeTempSocket() throws -> (dir: URL, socketURL: URL) {
+            let dir = URL(fileURLWithPath: "/tmp/ha-\(UUID().uuidString.prefix(8))", isDirectory: true)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            _ = chmod(dir.path, 0o700)
+            return (dir, dir.appendingPathComponent("live.sock"))
+        }
+
+        private nonisolated func sendAsync(_ client: AgentSocketClient, _ request: AgentRequest, timeout: TimeInterval = 15) async throws -> AgentResponse {
+            try await Task.detached(priority: .userInitiated) {
+                try client.send(request, timeout: timeout)
+            }.value
+        }
+
+        @Test func disabledByDefaultAndToggleLifecycle() async throws {
+            let browser = Scratch.browser()
+            let (dir, sockURL) = try makeTempSocket()
+            defer {
+                browser.settings.agentEnabled = false
+                try? FileManager.default.removeItem(at: dir)
+            }
+            browser.library.liveAgentSocketOverride = sockURL
+
+            // Off by default: no server, no socket file.
+            #expect(!browser.settings.agentEnabled)
+            #expect(browser.liveAgentServer == nil)
+            #expect(!FileManager.default.fileExists(atPath: sockURL.path))
+
+            // Enable -> starts server & responds to minimal unauthenticated ping.
+            browser.settings.agentEnabled = true
+            #expect(browser.liveAgentServer?.isRunning == true)
+            #expect(AgentSocketProbe.isListening(at: sockURL))
+
+            let client = AgentSocketClient(socketURL: sockURL)
+            let ping = try await sendAsync(client, AgentRequest(method: "ping"))
+            #expect(ping.ok)
+            #expect(ping.result?["mode"]?.stringValue == "live")
+            #expect(ping.result?["requiresAuth"]?.boolValue == true)
+
+            // Disable -> stops cleanly and unlinks socket immediately.
+            browser.settings.agentEnabled = false
+            #expect(browser.liveAgentServer == nil)
+            #expect(!AgentSocketProbe.isListening(at: sockURL))
+            #expect(!FileManager.default.fileExists(atPath: sockURL.path))
+
+            // Re-enable immediately -> no stale-socket race!
+            browser.settings.agentEnabled = true
+            #expect(browser.liveAgentServer?.isRunning == true)
+            #expect(AgentSocketProbe.isListening(at: sockURL))
+        }
+
+        @Test func authRejectionConsentTimeoutAndRevocation() async throws {
+            let browser = Scratch.browser()
+            let (dir, sockURL) = try makeTempSocket()
+            defer {
+                browser.settings.agentEnabled = false
+                try? FileManager.default.removeItem(at: dir)
+            }
+            browser.library.liveAgentSocketOverride = sockURL
+            browser.settings.agentEnabled = true
+            let server = try #require(browser.liveAgentServer)
+            let client = AgentSocketClient(socketURL: sockURL)
+
+            // Unauthenticated or wrong-token requests must be rejected.
+            let unauth = try await sendAsync(client, AgentRequest(method: "tabs"))
+            #expect(!unauth.ok)
+            #expect(unauth.error?.code == "unauthorized")
+
+            let badTok = try await sendAsync(client, AgentRequest(method: "tabs", token: "deadbeef"))
+            #expect(!badTok.ok)
+            #expect(badTok.error?.code == "unauthorized")
+
+            // User clicks Deny -> rejected, and cooldown blocks immediate retry spam.
+            server.approvalRejectCooldownSeconds = 1.0
+            server.approvalHandler = { _ in .denied }
+            let denied = try await sendAsync(client, AgentRequest(method: "request_session"))
+            #expect(!denied.ok)
+            #expect(denied.error?.code == "denied")
+
+            let spammed = try await sendAsync(client, AgentRequest(method: "request_session"))
+            #expect(!spammed.ok)
+            #expect(spammed.error?.code == "policy_blocked")
+
+            // Consent sheet times out when ignored (disable cooldown for deterministic test).
+            server.approvalRejectCooldownSeconds = 0
+            server.approvalHandler = nil
+            server.approvalTimeoutSeconds = 0.25
+            let timedOut = try await sendAsync(client, AgentRequest(method: "request_session"))
+            #expect(!timedOut.ok)
+            #expect(timedOut.error?.code == "timeout")
+            #expect(server.pendingApproval == nil)
+
+            // Relative --allow-file path must be rejected server-side.
+            let relFile = try await sendAsync(client, AgentRequest(method: "request_session", params: ["allowFiles": .array([.string(".")])]))
+            #expect(!relFile.ok)
+            #expect(relFile.error?.code == "invalid_params")
+
+            // Requester requesting escalated scope + eval must NOT pre-escalate consent sheet defaults.
+            var capturedApproval: PendingAgentApproval?
+            server.approvalHandler = { approval in
+                capturedApproval = approval
+                return AgentApprovalDecision(approved: true, scope: approval.initialScope, readOnly: false, allowEval: approval.initialAllowEval, allowFiles: false, debug: false)
+            }
+            let connected = try await sendAsync(client, AgentRequest(
+                method: "request_session",
+                params: ["scope": .string("all_spaces"), "allowEval": .bool(true), "debug": .bool(true)]
+            ))
+            #expect(connected.ok)
+            #expect(capturedApproval?.initialScope == .agentSpace)
+            #expect(capturedApproval?.requestedScope == .allSpaces)
+            #expect(capturedApproval?.initialAllowEval == false)
+            #expect(capturedApproval?.requestedAllowEval == true)
+            let token = try #require(connected.result?["token"]?.stringValue)
+            #expect(token.count == 64)
+            #expect(server.sessions.count == 1)
+
+            let status = try await sendAsync(client, AgentRequest(method: "status", token: token))
+            #expect(status.ok)
+            #expect(status.result?["scope"]?.stringValue == "agent_space")
+
+            let disc = try await sendAsync(client, AgentRequest(method: "disconnect", token: token))
+            #expect(disc.ok)
+            #expect(server.sessions.isEmpty)
+
+            let afterDisc = try await sendAsync(client, AgentRequest(method: "status", token: token))
+            #expect(!afterDisc.ok)
+            #expect(afterDisc.error?.code == "unauthorized")
+        }
+
+        @Test func privateWindowsAreInvisibleAndAgentSpaceIsIsolated() async throws {
+            let browser = Scratch.browser()
+            let (dir, sockURL) = try makeTempSocket()
+            defer {
+                browser.settings.agentEnabled = false
+                try? FileManager.default.removeItem(at: dir)
+            }
+            browser.library.liveAgentSocketOverride = sockURL
+            browser.settings.agentEnabled = true
+            let server = try #require(browser.liveAgentServer)
+            let client = AgentSocketClient(socketURL: sockURL)
+
+            // Open a personal tab and a separate Private window tab.
+            let personalSpaceID = browser.currentSpaceID
+            let personalTab = browser.newTab(URL(string: "https://personal.example/")!)
+
+            let privateBrowser = Browser.makePrivate(settings: browser.settings)
+            defer { privateBrowser.closeEverything() }
+            let privateTab = privateBrowser.newTab(URL(string: "https://secret-private.example/")!)
+            #expect(privateBrowser.liveAgentServer == nil)
+
+            // 1. Agent Space scope: isolated profile & space; cannot see Personal or Private tabs.
+            server.approvalHandler = { _ in
+                AgentApprovalDecision(approved: true, scope: .agentSpace, readOnly: false, allowEval: false, allowFiles: false, debug: false)
+            }
+            let agentConnect = try await sendAsync(client, AgentRequest(method: "request_session"))
+            let agentToken = try #require(agentConnect.result?["token"]?.stringValue)
+
+            // User's active space must NOT have been yanked away from Personal.
+            #expect(browser.currentSpaceID == personalSpaceID)
+            let agentSpace = try #require(browser.spaces.first { $0.source == LiveAgentServer.agentSpaceSource })
+            #expect(agentSpace.profileID != browser.space(personalSpaceID)?.profileID)
+
+            let agentTabs = try await sendAsync(client, AgentRequest(method: "tabs", token: agentToken))
+            #expect(agentTabs.ok)
+            let listedAgentTabs = agentTabs.result?["tabs"]?.arrayValue ?? []
+            #expect(listedAgentTabs.isEmpty)
+
+            // Cross-space tab access returns not_found (never leaks tab existence).
+            let crossSpace = try await sendAsync(client, AgentRequest(method: "tab", params: ["id": .string(personalTab.id.uuidString)], token: agentToken))
+            #expect(!crossSpace.ok)
+            #expect(crossSpace.error?.code == "not_found")
+
+            // Out-of-scope Space switch must return uniform not_found (never leak other Space names).
+            let switchDenied = try await sendAsync(client, AgentRequest(method: "space", params: ["space": .string("Personal")], token: agentToken))
+            #expect(!switchDenied.ok)
+            #expect(switchDenied.error?.code == "not_found")
+            let switchUUIDPrefix = try await sendAsync(client, AgentRequest(method: "space", params: ["space": .string(String(personalSpaceID.uuidString.prefix(8)))], token: agentToken))
+            #expect(!switchUUIDPrefix.ok)
+            #expect(switchUUIDPrefix.error?.code == "not_found")
+            #expect(!(switchUUIDPrefix.error?.message.contains("Personal") ?? false))
+
+            // 2. All non-Private Spaces scope: sees Personal + Agent, STILL never sees Private!
+            server.approvalHandler = { _ in
+                AgentApprovalDecision(approved: true, scope: .allSpaces, readOnly: true, allowEval: false, allowFiles: false, debug: false)
+            }
+            let allConnect = try await sendAsync(client, AgentRequest(method: "request_session"))
+            let allToken = try #require(allConnect.result?["token"]?.stringValue)
+
+            let allTabs = try await sendAsync(client, AgentRequest(method: "tabs", token: allToken))
+            #expect(allTabs.ok)
+            let tabIDs = Set((allTabs.result?["tabs"]?.arrayValue ?? []).compactMap { $0["id"]?.stringValue })
+            #expect(tabIDs.contains(personalTab.id.uuidString))
+            #expect(!tabIDs.contains(privateTab.id.uuidString))
+
+            let privateProbe = try await sendAsync(client, AgentRequest(method: "snapshot", params: ["tab": .string(privateTab.id.uuidString)], token: allToken))
+            #expect(!privateProbe.ok)
+            #expect(privateProbe.error?.code == "not_found")
+        }
+
+        @Test func pauseResumeStopAndReadOnlyAndPolicyGuards() async throws {
+            let browser = Scratch.browser()
+            let (dir, sockURL) = try makeTempSocket()
+            defer {
+                browser.settings.agentEnabled = false
+                try? FileManager.default.removeItem(at: dir)
+            }
+            browser.library.liveAgentSocketOverride = sockURL
+            browser.settings.agentEnabled = true
+            let server = try #require(browser.liveAgentServer)
+            let client = AgentSocketClient(socketURL: sockURL)
+
+            // Read-only session blocks mutations.
+            server.approvalHandler = { _ in
+                AgentApprovalDecision(approved: true, scope: .agentSpace, readOnly: true, allowEval: false, allowFiles: false, debug: false)
+            }
+            let roConnect = try await sendAsync(client, AgentRequest(method: "request_session"))
+            let roToken = try #require(roConnect.result?["token"]?.stringValue)
+
+            let roOpen = try await sendAsync(client, AgentRequest(method: "open", params: ["url": .string("https://example.com")], token: roToken))
+            #expect(!roOpen.ok)
+            #expect(roOpen.error?.code == "read_only")
+
+            // Interactive session without eval + with denied domain.
+            browser.settings.agentDeniedDomains = ["bank.example"]
+            server.approvalHandler = { _ in
+                AgentApprovalDecision(approved: true, scope: .agentSpace, readOnly: false, allowEval: false, allowFiles: false, debug: false)
+            }
+            let rwConnect = try await sendAsync(client, AgentRequest(method: "request_session"))
+            let rwToken = try #require(rwConnect.result?["token"]?.stringValue)
+            let sessionID = try #require(UUID(uuidString: rwConnect.result?["sessionId"]?.stringValue ?? ""))
+
+            let evalBlocked = try await sendAsync(client, AgentRequest(method: "eval", params: ["expression": .string("1+1")], token: rwToken))
+            #expect(!evalBlocked.ok)
+            #expect(evalBlocked.error?.code == "policy_blocked")
+
+            let domainBlocked = try await sendAsync(client, AgentRequest(method: "open", params: ["url": .string("https://login.bank.example/")], token: rwToken))
+            #expect(!domainBlocked.ok)
+            #expect(domainBlocked.error?.code == "policy_blocked")
+
+            let fileBlocked = try await sendAsync(client, AgentRequest(method: "open", params: ["url": .string("file:///etc/hosts")], token: rwToken))
+            #expect(!fileBlocked.ok)
+            #expect(fileBlocked.error?.code == "policy_blocked")
+
+            // Pause -> status still works and reports paused: true; waiting RPC resumes on resume().
+            server.pause(sessionID: sessionID)
+            let pausedStatus = try await sendAsync(client, AgentRequest(method: "status", token: rwToken))
+            #expect(pausedStatus.ok)
+            #expect(pausedStatus.result?["paused"]?.boolValue == true)
+
+            let waitingTask = Task.detached {
+                try client.send(AgentRequest(method: "tabs", token: rwToken), timeout: 10)
+            }
+            try await Task.sleep(for: .milliseconds(120))
+            server.resume(sessionID: sessionID)
+            let resumedTabs = try await waitingTask.value
+            #expect(resumedTabs.ok)
+
+            // Pause timeout returns clean `paused` error.
+            server.pauseWaitTimeoutSeconds = 0.2
+            server.pause(sessionID: sessionID)
+            let pausedErr = try await sendAsync(client, AgentRequest(method: "tabs", token: rwToken))
+            #expect(!pausedErr.ok)
+            #expect(pausedErr.error?.code == "paused")
+
+            // Pause + Stop wakes waiting RPC immediately with `unauthorized`.
+            server.pauseWaitTimeoutSeconds = 10
+            let stopWaitTask = Task.detached {
+                try client.send(AgentRequest(method: "tabs", token: rwToken), timeout: 10)
+            }
+            try await Task.sleep(for: .milliseconds(120))
+            server.stop(sessionID: sessionID)
+            let stoppedResp = try await stopWaitTask.value
+            #expect(!stoppedResp.ok)
+            #expect(stoppedResp.error?.code == "unauthorized")
+        }
+
+        @Test func liveTabOpenSnapshotInteractSplitDebugAndPasswordSuppression() async throws {
+            let html = """
+            <!doctype html>
+            <html><head><title>Live Agent Fixture</title></head>
+            <body>
+              <main>
+                <h1>Live Demo</h1>
+                <label for="name">Name</label>
+                <input id="name" type="text" placeholder="Your name">
+                <input id="secret" type="password" value="hunter2">
+                <button id="go" onclick="document.getElementById('out').textContent = 'Hello ' + document.getElementById('name').value">Greet</button>
+                <button id="ask" onclick="document.getElementById('dlg').textContent = confirm('Proceed?') ? 'yes' : 'no'">Ask</button>
+                <div id="out"></div>
+                <div id="dlg"></div>
+              </main>
+            </body></html>
+            """
+            let secondHTML = "<!doctype html><html><head><title>Second Pane</title></head><body><p>Split pane content</p></body></html>"
+            let http = try LiveTestHTTPServer(routes: [
+                "/": (200, "text/html; charset=utf-8", Data(html.utf8), 0),
+                "/second": (200, "text/html; charset=utf-8", Data(secondHTML.utf8), 0),
+                "/api": (200, "application/json", Data(#"{"ok":true}"#.utf8), 0),
+            ])
+            defer { http.stop() }
+
+            let browser = Scratch.browser()
+            let (dir, sockURL) = try makeTempSocket()
+            defer {
+                browser.settings.agentEnabled = false
+                try? FileManager.default.removeItem(at: dir)
+            }
+            browser.library.liveAgentSocketOverride = sockURL
+            browser.settings.agentEnabled = true
+            let server = try #require(browser.liveAgentServer)
+            server.approvalHandler = { _ in
+                AgentApprovalDecision(approved: true, scope: .agentSpace, readOnly: false, allowEval: true, allowFiles: false, debug: false)
+            }
+
+            let client = AgentSocketClient(socketURL: sockURL)
+            let connect = try await sendAsync(client, AgentRequest(method: "request_session"))
+            let token = try #require(connect.result?["token"]?.stringValue)
+
+            // Open page inside live Hop's Agent Space.
+            let opened = try await sendAsync(client, AgentRequest(method: "open", params: ["url": .string(http.baseURL + "/")], token: token))
+            #expect(opened.ok)
+            let tabIDString = try #require(opened.result?["tab"]?["id"]?.stringValue)
+            let tabUUID = try #require(UUID(uuidString: tabIDString))
+            let liveTab = try #require(browser.tabs[tabUUID])
+            #expect(browser.isAgentControlled(liveTab))
+            #expect(server.shouldSuppressPasswordUI(for: liveTab, in: browser))
+            #expect(server.shouldSuppressPasskeys(for: liveTab, in: browser))
+
+            // Snapshot masks password values and exposes @e1 refs.
+            let snap = try await sendAsync(client, AgentRequest(method: "snapshot", params: ["interactiveOnly": .bool(true)], token: token))
+            #expect(snap.ok)
+            let tree = snap.result?["tree"]?.stringValue ?? ""
+            #expect(!tree.contains("hunter2"))
+            #expect(tree.contains("Greet"))
+
+            // Fill + click + eval.
+            let fill = try await sendAsync(client, AgentRequest(method: "fill", params: ["target": .string("#name"), "value": .string("Amr")], token: token))
+            #expect(fill.ok)
+            let click = try await sendAsync(client, AgentRequest(method: "click", params: ["target": .string("#go")], token: token))
+            #expect(click.ok)
+            let evalOut = try await sendAsync(client, AgentRequest(method: "eval", params: ["expression": .string("document.getElementById('out').textContent")], token: token))
+            #expect(evalOut.ok)
+            #expect(evalOut.result?["value"]?.stringValue == "Hello Amr")
+
+            // Non-blocking JS confirm dialog handled via armed rule.
+            let arm = try await sendAsync(client, AgentRequest(method: "dialog", params: ["action": .string("accept")], token: token))
+            #expect(arm.ok)
+            let askClick = try await sendAsync(client, AgentRequest(method: "click", params: ["target": .string("#ask")], token: token))
+            #expect(askClick.ok)
+            let dlgResult = try await sendAsync(client, AgentRequest(method: "eval", params: ["expression": .string("document.getElementById('dlg').textContent")], token: token))
+            #expect(dlgResult.result?["value"]?.stringValue == "yes")
+
+            // Console capture is off by default on live tabs, then works once `debug on` is called.
+            let consoleBefore = try await sendAsync(client, AgentRequest(method: "console", token: token))
+            #expect(!consoleBefore.ok)
+            #expect(consoleBefore.error?.code == "policy_blocked")
+
+            let dbgOn = try await sendAsync(client, AgentRequest(method: "debug", params: ["enabled": .bool(true)], token: token))
+            #expect(dbgOn.ok)
+            _ = try await sendAsync(client, AgentRequest(
+                method: "eval",
+                params: ["expression": .string("console.warn('live-warn'); await fetch('/api'); true")],
+                token: token
+            ))
+            let consoleAfter = try await sendAsync(client, AgentRequest(method: "console", params: ["level": .string("warn")], token: token))
+            #expect(consoleAfter.ok)
+            let warnTexts = (consoleAfter.result?["entries"]?.arrayValue ?? []).compactMap { $0["text"]?.stringValue }
+            #expect(warnTexts.contains { $0.contains("live-warn") })
+
+            let netAfter = try await sendAsync(client, AgentRequest(method: "network", token: token))
+            #expect(netAfter.ok)
+            let netURLs = (netAfter.result?["entries"]?.arrayValue ?? []).compactMap { $0["url"]?.stringValue }
+            #expect(netURLs.contains { $0.contains("/api") })
+
+            // Turning debug off immediately unhooks the live page observer and removes the symbol.
+            let dbgOff = try await sendAsync(client, AgentRequest(method: "debug", params: ["enabled": .bool(false)], token: token))
+            #expect(dbgOff.ok)
+            let diagAfterOff = try await sendAsync(client, AgentRequest(
+                method: "eval",
+                params: ["expression": .string("typeof window[Symbol.for('sh.amr.hop.agentDiag')]")],
+                token: token
+            ))
+            #expect(diagAfterOff.result?["value"]?.stringValue == "undefined")
+
+            // Screenshot refuses non-.png output path, accepts .png output path.
+            let badShot = try await sendAsync(client, AgentRequest(method: "screenshot", params: ["path": .string("/tmp/nope.zshrc")], token: token))
+            #expect(!badShot.ok)
+            #expect(badShot.error?.code == "policy_blocked")
+
+            // Split View creates a real 2-pane split in Agent Space.
+            let splitResp = try await sendAsync(client, AgentRequest(method: "split", params: ["target": .string(http.baseURL + "/second")], token: token))
+            #expect(splitResp.ok)
+            let splitRecord = browser.split(of: liveTab)
+            #expect(splitRecord?.tabIDs.count == 2)
+
+            // Disconnect cleans up agent control badge.
+            let disc = try await sendAsync(client, AgentRequest(method: "disconnect", token: token))
+            #expect(disc.ok)
+            #expect(!browser.isAgentControlled(liveTab))
+        }
+
+        @Test func agentSpaceNeverHijacksUserNamedAgentSpaceOrProfile() async throws {
+            let browser = Scratch.browser()
+            let (dir, sockURL) = try makeTempSocket()
+            defer {
+                browser.settings.agentEnabled = false
+                try? FileManager.default.removeItem(at: dir)
+            }
+            // User pre-creates their own Profile and Space both named "Agent" with sensitive tabs.
+            let userAgentProfile = browser.createProfile(named: "Agent")
+            let userAgentSpace = browser.createSpace(name: "Agent", tint: .blue, profileID: userAgentProfile.id)
+            let userSecretTab = browser.newTab(URL(string: "https://user-agent-space.example/")!, in: userAgentSpace)
+
+            browser.library.liveAgentSocketOverride = sockURL
+            browser.settings.agentEnabled = true
+            let server = try #require(browser.liveAgentServer)
+            server.approvalHandler = { _ in
+                AgentApprovalDecision(approved: true, scope: .agentSpace, readOnly: false, allowEval: false, allowFiles: false, debug: false)
+            }
+
+            let client = AgentSocketClient(socketURL: sockURL)
+            let conn = try await sendAsync(client, AgentRequest(method: "request_session"))
+            #expect(conn.ok)
+            let token = try #require(conn.result?["token"]?.stringValue)
+
+            // Hop must create a distinct Space (`source == "hop:agent"`) AND distinct Profile UUID.
+            let hopAgentSpace = try #require(browser.spaces.first { $0.source == LiveAgentServer.agentSpaceSource })
+            #expect(hopAgentSpace.id != userAgentSpace.id)
+            #expect(hopAgentSpace.profileID != userAgentProfile.id)
+            #expect(browser.settings.agentProfileID == hopAgentSpace.profileID)
+
+            // Agent must NOT see the user's "Agent" Space tab.
+            let tabs = try await sendAsync(client, AgentRequest(method: "tabs", token: token))
+            let listedIDs = Set((tabs.result?["tabs"]?.arrayValue ?? []).compactMap { $0["id"]?.stringValue })
+            #expect(!listedIDs.contains(userSecretTab.id.uuidString))
+        }
+
+        @Test func supersededNavigationAndStopCancellationAndAbandonedConnect() async throws {
+            let http = try LiveTestHTTPServer(routes: [
+                "/slow": (200, "text/html; charset=utf-8", Data("<html><title>Slow</title><body>slow</body></html>".utf8), 900),
+                "/fast": (200, "text/html; charset=utf-8", Data("<html><title>Fast</title><body>fast</body></html>".utf8), 0),
+            ])
+            defer { http.stop() }
+
+            let browser = Scratch.browser()
+            let (dir, sockURL) = try makeTempSocket()
+            defer {
+                browser.settings.agentEnabled = false
+                try? FileManager.default.removeItem(at: dir)
+            }
+            browser.library.liveAgentSocketOverride = sockURL
+            browser.settings.agentEnabled = true
+            let server = try #require(browser.liveAgentServer)
+
+            // 1. Abandoned `request_session` (client closes socket early) cancels pending approval cleanly.
+            server.approvalHandler = nil
+            server.approvalTimeoutSeconds = 30
+            let rawFD = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+            #expect(rawFD >= 0)
+            var addr = sockaddr_un()
+            addr.sun_family = sa_family_t(AF_UNIX)
+            let pathBytes = Array(sockURL.path.utf8)
+            withUnsafeMutableBytes(of: &addr.sun_path) { raw in
+                raw.copyBytes(from: pathBytes)
+                raw[pathBytes.count] = 0
+            }
+            let pathOffset = MemoryLayout<sockaddr_un>.offset(of: \sockaddr_un.sun_path) ?? 2
+            let addrLen = socklen_t(pathOffset + pathBytes.count + 1)
+            addr.sun_len = UInt8(addrLen)
+            let connectedRC = withUnsafePointer(to: &addr) { ptr in
+                ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                    Darwin.connect(rawFD, sa, addrLen)
+                }
+            }
+            #expect(connectedRC == 0)
+            let reqBytes = Data("{\"id\":\"abandoned\",\"method\":\"request_session\"}\n".utf8)
+            _ = reqBytes.withUnsafeBytes { Darwin.write(rawFD, $0.baseAddress, $0.count) }
+            // Wait until Hop shows the pending approval, then close socket abruptly (simulating Ctrl-C).
+            for _ in 0..<40 where server.pendingApproval == nil {
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            #expect(server.pendingApproval != nil)
+            Darwin.close(rawFD)
+            for _ in 0..<40 where server.pendingApproval != nil {
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            #expect(server.pendingApproval == nil)
+            #expect(server.sessions.isEmpty)
+
+            // 2. Superseded navigation must NOT get a fake timeout from the superseded waiter's cancelled sleep.
+            server.approvalRejectCooldownSeconds = 0
+            server.approvalHandler = { _ in
+                AgentApprovalDecision(approved: true, scope: .agentSpace, readOnly: false, allowEval: false, allowFiles: false, debug: false)
+            }
+            let client = AgentSocketClient(socketURL: sockURL)
+            let conn = try await sendAsync(client, AgentRequest(method: "request_session"))
+            let token = try #require(conn.result?["token"]?.stringValue)
+            let sessionID = try #require(UUID(uuidString: conn.result?["sessionId"]?.stringValue ?? ""))
+
+            let firstOpen = try await sendAsync(client, AgentRequest(method: "open", params: ["url": .string(http.baseURL + "/fast")], token: token))
+            #expect(firstOpen.ok)
+
+            // Start a slow navigation, then immediately supersede it with /fast on the same tab.
+            let slowTask = Task.detached {
+                try client.send(AgentRequest(method: "goto", params: ["url": .string(http.baseURL + "/slow"), "timeout": .double(5.0)], token: token), timeout: 10)
+            }
+            try await Task.sleep(for: .milliseconds(100))
+            let fastSupersede = try await sendAsync(client, AgentRequest(method: "goto", params: ["url": .string(http.baseURL + "/fast"), "timeout": .double(5.0)], token: token))
+            #expect(fastSupersede.ok)
+            #expect(fastSupersede.result?["tab"]?["title"]?.stringValue == "Fast")
+            let slowResp = try await slowTask.value
+            #expect(!slowResp.ok)
+
+            // 3. Stopping a session while a slow navigation is in flight cancels it immediately with `unauthorized`.
+            let slowBeforeStop = Task.detached {
+                try client.send(AgentRequest(method: "goto", params: ["url": .string(http.baseURL + "/slow"), "timeout": .double(5.0)], token: token), timeout: 10)
+            }
+            try await Task.sleep(for: .milliseconds(100))
+            server.stop(sessionID: sessionID)
+            let stoppedNavResp = try await slowBeforeStop.value
+            #expect(!stoppedNavResp.ok)
+            #expect(stoppedNavResp.error?.code == "unauthorized")
+        }
+    }
+}

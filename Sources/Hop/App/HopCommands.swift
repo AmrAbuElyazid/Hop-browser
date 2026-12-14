@@ -32,7 +32,10 @@ struct HopCommands: Commands {
     }
 
     var body: some Commands {
-        CommandGroup(after: .appInfo) { UpdatesMenuItem() }
+        CommandGroup(after: .appInfo) {
+            UpdatesMenuItem()
+            Button("Install Command Line Tool…") { HopCLIInstaller.installInteractive() }
+        }
         CommandGroup(replacing: .newItem) {
             Button("New Tab") { browser.showCommandBar(.newTab) }
                 .shortcut(.newTab)

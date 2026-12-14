@@ -302,7 +302,8 @@ final class PasskeysHandler: NSObject, WKScriptMessageHandlerWithReply {
         if let browser = Browser.owning(webView),
            let tab = browser.allPages.first(where: { $0.webView === webView }) {
             let visible = browser.isShowing(tab) || browser.littleTabs[tab.id] === tab
-            guard visible, !browser.isCovered(tab) else {
+            guard visible, !browser.isCovered(tab),
+                  browser.liveAgentServer?.shouldSuppressPasskeys(for: tab, in: browser) != true else {
                 return replyHandler(nil, "NotAllowedError")
             }
         }
@@ -328,7 +329,8 @@ final class PasskeysHandler: NSObject, WKScriptMessageHandlerWithReply {
             }
             if let browser = Browser.owning(webView),
                let tab = browser.allPages.first(where: { $0.webView === webView }),
-               !(browser.isShowing(tab) || browser.littleTabs[tab.id] === tab) || browser.isCovered(tab) {
+               !(browser.isShowing(tab) || browser.littleTabs[tab.id] === tab) || browser.isCovered(tab)
+                || browser.liveAgentServer?.shouldSuppressPasskeys(for: tab, in: browser) == true {
                 if self?.pending[key] === request { self?.pending[key] = nil }
                 return request.answer(nil, "NotAllowedError")
             }

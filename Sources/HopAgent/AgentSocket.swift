@@ -183,6 +183,7 @@ public nonisolated final class AgentSocketServer: @unchecked Sendable {
     private let handler: Handler
     private let afterResponseWritten: PostWriteHook?
 
+    private static let acceptQueueKey = DispatchSpecificKey<UInt8>()
     private let acceptQueue = DispatchQueue(label: "sh.amr.hop.agent.accept", qos: .userInitiated)
     private let clientQueue = DispatchQueue(label: "sh.amr.hop.agent.clients", qos: .userInitiated, attributes: .concurrent)
     private let stateLock = NSLock()
@@ -209,6 +210,7 @@ public nonisolated final class AgentSocketServer: @unchecked Sendable {
         self.maxRequestTimeoutSeconds = max(clampedDefault, min(310.0, maxRequestTimeoutSeconds))
         self.handler = handler
         self.afterResponseWritten = afterResponseWritten
+        self.acceptQueue.setSpecific(key: Self.acceptQueueKey, value: 1)
     }
 
     deinit {
@@ -326,6 +328,9 @@ public nonisolated final class AgentSocketServer: @unchecked Sendable {
 
         if wasSuspended { source?.resume() }
         source?.cancel()
+        if source != nil, DispatchQueue.getSpecific(key: Self.acceptQueueKey) == nil {
+            acceptQueue.sync {}
+        }
     }
 
     private func acceptPending(listenFD: Int32) {
@@ -435,7 +440,10 @@ public nonisolated final class AgentSocketServer: @unchecked Sendable {
             }
 
             let reqTimeout = effectiveTimeout(for: request)
-            let response = awaitWithTimeout(handler: handler, request: request, peer: peer, timeoutSeconds: reqTimeout)
+            guard let response = awaitWithTimeout(fd: fd, handler: handler, request: request, peer: peer, timeoutSeconds: reqTimeout) else {
+                // Client disconnected while handler was running; handler task was cancelled cleanly.
+                return
+            }
             do {
                 defer { afterResponseWritten?(request, response) }
                 var encoded = try encoder.encode(response)
@@ -454,10 +462,13 @@ public nonisolated final class AgentSocketServer: @unchecked Sendable {
         return defaultRequestTimeoutSeconds
     }
 
-    /// Runs the async handler with a hard server-side deadline so a hung page or unresolved
-    /// JS promise cannot pin a client slot or worker thread forever.
-    private func awaitWithTimeout(handler: @escaping Handler, request: AgentRequest, peer: PeerIdentity,
-                                  timeoutSeconds: TimeInterval) -> AgentResponse {
+    /// Runs the async handler with a hard server-side deadline AND peer-disconnect detection
+    /// so a hung page or an abandoned client (e.g. Ctrl-C during `hop connect`) cancels the
+    /// handler immediately instead of leaving orphan consent sheets or pinned slots behind.
+    /// Note: clients must keep the Unix socket open (without half-closing via `shutdown(SHUT_WR)`)
+    /// until the NDJSON response line has been received.
+    private func awaitWithTimeout(fd: Int32, handler: @escaping Handler, request: AgentRequest, peer: PeerIdentity,
+                                  timeoutSeconds: TimeInterval) -> AgentResponse? {
         final class Box: @unchecked Sendable {
             let lock = NSLock()
             var value: AgentResponse?
@@ -469,13 +480,28 @@ public nonisolated final class AgentSocketServer: @unchecked Sendable {
             box.lock.withLock { box.value = result }
             sem.signal()
         }
-        let ms = clampedMilliseconds(timeoutSeconds)
-        if sem.wait(timeout: .now() + .milliseconds(ms)) == .timedOut {
-            task.cancel()
-            return .failure(id: request.id, error: .timeout("Server timed out handling '\(request.method)' after \(Int(timeoutSeconds))s"))
+        let deadline = ContinuousClock.now + .milliseconds(clampedMilliseconds(timeoutSeconds))
+        while true {
+            let remaining = ContinuousClock.now.duration(to: deadline)
+            let (sec, atto) = remaining.components
+            let remainingMs = Double(sec) * 1000.0 + Double(atto) / 1e15
+            if remainingMs <= 0 {
+                task.cancel()
+                return .failure(id: request.id, error: .timeout("Server timed out handling '\(request.method)' after \(Int(timeoutSeconds))s"))
+            }
+            let sliceMs = Int(min(remainingMs, 150.0))
+            if sem.wait(timeout: .now() + .milliseconds(max(1, sliceMs))) == .success {
+                let response = box.lock.withLock { box.value }
+                return response ?? .failure(id: request.id, error: .internalError("Empty handler response"))
+            }
+            // Non-blocking peek: 0 means peer closed the connection (EOF).
+            var peekByte: UInt8 = 0
+            let rc = Darwin.recv(fd, &peekByte, 1, MSG_PEEK | MSG_DONTWAIT)
+            if rc == 0 || (rc < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+                task.cancel()
+                return nil
+            }
         }
-        let response = box.lock.withLock { box.value }
-        return response ?? .failure(id: request.id, error: .internalError("Empty handler response"))
     }
 }
 

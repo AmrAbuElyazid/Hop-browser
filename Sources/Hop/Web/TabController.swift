@@ -162,6 +162,11 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     private func decidePolicy(for action: WKNavigationAction, in webView: WKWebView) async -> WKNavigationActionPolicy {
         if action.shouldPerformDownload { return .download }
         guard let url = action.request.url else { return .allow }
+        let isMainFrame = action.targetFrame?.isMainFrame ?? true
+        if let tab, let browser,
+           let verdict = browser.liveAgentServer?.policyForNavigation(url: url, isMainFrame: isMainFrame, tab: tab, in: browser) {
+            if case .failure = verdict { return .cancel }
+        }
         let scheme = url.scheme?.lowercased() ?? ""
         let clicked = action.navigationType == .linkActivated
 
@@ -185,10 +190,11 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
                 return .cancel
             case .peek, .plain:
                 // ⇧-click, or a pinned tab's link to another site: Peek.
-                // Not from a frame, a peek or a Little Hop window.
+                // Not from a frame, a peek or a Little Hop window, nor while an unpaused agent drives this tab.
+                let suppressPinPeek = browser.liveAgentServer?.shouldSuppressPinPeek(for: tab, in: browser) == true
                 if action.targetFrame?.isMainFrame ?? true, browser.peek !== tab,
                    !browser.littleTabs.values.contains(where: { $0 === tab }),
-                   click == .peek || browser.peeksFromPin(url, in: tab, on: webView.url) {
+                   click == .peek || (!suppressPinPeek && browser.peeksFromPin(url, in: tab, on: webView.url)) {
                     browser.peek(url, from: tab)
                     return .cancel
                 }
@@ -198,8 +204,9 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
             return .allow
         }
 
-        // A link to another app. Only the page itself may ask, never a frame inside it.
-        if action.targetFrame?.isMainFrame ?? true {
+        // A link to another app. Only the page itself may ask, never a frame inside it,
+        // and never while an unpaused agent drives this tab.
+        if isMainFrame, !(tab.flatMap({ t in browser.flatMap { $0.liveAgentServer?.shouldSuppressPinPeek(for: t, in: $0) } }) ?? false) {
             ExternalLinks.offer(url, from: webView, clicked: clicked && Self.madeByYou(action))
         }
         return .cancel
@@ -214,6 +221,9 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
+        if response.isForMainFrame, let http = response.response as? HTTPURLResponse, let tab, let browser {
+            browser.liveAgentServer?.didReceiveHTTPStatus(http.statusCode, tab: tab, in: browser)
+        }
         if response.isForMainFrame, let url = response.response.url.map(Self.withoutFragment) {
             if responseNames.count > 50 { responseNames = [:] }
             responseNames[url] = response.response.suggestedFilename
@@ -325,11 +335,17 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     /// A page that couldn't open says why, instead of staying blank.
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        if let tab, let browser { browser.liveAgentServer?.didFailNavigation(tab: tab, in: browser, navigation: navigation, error: error) }
         guard PageError.shouldShow(error) else { return }
         PageError.show(.failed(error), for: PageError.failingURL(error) ?? webView.url ?? tab?.url, in: webView)
     }
 
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        if let tab, let browser { browser.liveAgentServer?.didFailNavigation(tab: tab, in: browser, navigation: navigation, error: error) }
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if let tab, let browser { browser.liveAgentServer?.didFinishNavigation(tab: tab, in: browser, navigation: navigation) }
         // The card for a page that couldn't open isn't a visit.
         if (webView as? PageView)?.failedURL != nil { return }
         // A page that loads: its process isn't one that keeps crashing.
@@ -436,6 +452,10 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         guard let tab, let browser else { return nil }
         let url = action.request.url
+        if browser.liveAgentServer?.allowPopup(url: url, opener: tab, in: browser) == false {
+            return nil
+        }
+        let agentDriven = browser.liveAgentServer?.shouldSuppressPinPeek(for: tab, in: browser) == true
         // With javaScriptCanOpenWindowsAutomatically off (WebFactory), WebKit
         // only asks for a window after a click, so this is someone's choice.
         // It opens as a tab, unless the right-click menu said otherwise (see PageView).
@@ -453,7 +473,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
             return nil
         }
         // A pinned tab's link that opens a window, to another site: Peek, as a plain link would.
-        if picked == nil, let url, browser.peeksFromPin(url, in: tab, on: webView.url) {
+        if !agentDriven, picked == nil, let url, browser.peeksFromPin(url, in: tab, on: webView.url) {
             return browser.peekPopup(configuration, from: tab, url: url)
         }
         // Its own scripts and blocker, so tuning it for its site leaves its opener's alone.
@@ -461,11 +481,15 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         Blocker.shared.tune(configuration.userContentController, on: browser.blocksAds(on: url))
         let popup = WebFactory.prepare(PageView(frame: .zero, configuration: configuration))
         if picked == .split, browser.littleTabs[tab.id] == nil {
-            browser.adoptInSplit(popup, openedBy: tab, url: url)
+            let adopted = browser.adoptInSplit(popup, openedBy: tab, url: url)
+            browser.liveAgentServer?.didAdoptPopup(adopted, opener: tab, in: browser)
             return popup
         }
-        browser.adopt(popup, openedBy: tab, url: url,
-                      background: picked == .backgroundTab || action.modifierFlags.contains(.command))
+        let openInBackground = picked == .backgroundTab
+            || action.modifierFlags.contains(.command)
+            || (agentDriven && tab.spaceID != browser.currentSpaceID)
+        let adopted = browser.adopt(popup, openedBy: tab, url: url, background: openInBackground)
+        browser.liveAgentServer?.didAdoptPopup(adopted, opener: tab, in: browser)
         return popup
     }
 
@@ -475,6 +499,10 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo) async {
+        if let tab, let browser,
+           browser.liveAgentServer?.handleDialog(kind: "alert", message: message, defaultText: nil, tab: tab, in: browser) != nil {
+            return
+        }
         let alert = Self.alert(from: frame, message)
         alert.addButton(withTitle: "OK")
         _ = await present(alert, over: webView)
@@ -482,6 +510,10 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo) async -> Bool {
+        if let tab, let browser,
+           let reply = browser.liveAgentServer?.handleDialog(kind: "confirm", message: message, defaultText: nil, tab: tab, in: browser) {
+            return reply.accepted
+        }
         let alert = Self.alert(from: frame, message)
         alert.addButton(withTitle: "OK")
         alert.addButton(withTitle: "Cancel")
@@ -490,6 +522,10 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String,
                  defaultText: String?, initiatedByFrame frame: WKFrameInfo) async -> String? {
+        if let tab, let browser,
+           let reply = browser.liveAgentServer?.handleDialog(kind: "prompt", message: prompt, defaultText: defaultText, tab: tab, in: browser) {
+            return reply.accepted ? reply.text : nil
+        }
         let alert = Self.alert(from: frame, prompt)
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
         field.stringValue = defaultText ?? ""
@@ -502,6 +538,9 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
                  initiatedByFrame frame: WKFrameInfo) async -> [URL]? {
+        if let tab, let browser, let urls = browser.liveAgentServer?.consumePendingUpload(for: tab, in: browser) {
+            return urls
+        }
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = parameters.allowsDirectories
@@ -557,6 +596,11 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     @objc(_webView:runBeforeUnloadConfirmPanelWithMessage:initiatedByFrame:completionHandler:)
     func askBeforeLeaving(_ webView: WKWebView, message: String, frame: WKFrameInfo,
                           completionHandler: @escaping (Bool) -> Void) {
+        if let tab, let browser,
+           let reply = browser.liveAgentServer?.handleDialog(kind: "beforeunload", message: message, defaultText: nil, tab: tab, in: browser) {
+            completionHandler(reply.accepted)
+            return
+        }
         guard !dialogsStopped, let window = Self.windowToAsk(over: webView) else { return completionHandler(true) }
         let alert = NSAlert()
         alert.messageText = "Leave this page?"

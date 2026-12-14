@@ -27,6 +27,8 @@ final class Blocker {
     /// Per-tab one-shot wake scripts (KeptSession / KeptPlace) preserved across
     /// `removeAllUserScripts()` until cleared on `didCommit`.
     private let wakeScripts = NSMapTable<WKUserContentController, NSArray>.weakToStrongObjects()
+    /// Per-tab opt-in live agent scripts (only attached when an agent tab enables `--debug`).
+    private let agentScripts = NSMapTable<WKUserContentController, NSArray>.weakToStrongObjects()
 
     final class WeakController {
         weak var value: WKUserContentController?
@@ -42,6 +44,15 @@ final class Blocker {
         rebuildScripts(on: controller, on: holding.object(forKey: controller)?.boolValue)
     }
 
+    func setAgentScripts(_ scripts: [WKUserScript], on controller: WKUserContentController) {
+        if scripts.isEmpty {
+            agentScripts.removeObject(forKey: controller)
+        } else {
+            agentScripts.setObject(scripts as NSArray, forKey: controller)
+        }
+        rebuildScripts(on: controller, on: holding.object(forKey: controller)?.boolValue)
+    }
+
     private func rebuildScripts(on controller: WKUserContentController, on: Bool?) {
         controller.removeAllUserScripts()
         WebFactory.standardScripts.forEach(controller.addUserScript)
@@ -49,6 +60,9 @@ final class Blocker {
             controller.addUserScript(Self.youTubeSkipper)
         }
         if let extra = wakeScripts.object(forKey: controller) as? [WKUserScript] {
+            extra.forEach(controller.addUserScript)
+        }
+        if let extra = agentScripts.object(forKey: controller) as? [WKUserScript] {
             extra.forEach(controller.addUserScript)
         }
     }

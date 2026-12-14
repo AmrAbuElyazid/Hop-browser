@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import Security
 
 /// Session and path conventions for HopAgent Unix domain sockets.
 public nonisolated enum AgentPaths {
@@ -34,14 +35,40 @@ public nonisolated enum AgentPaths {
             .appendingPathComponent("agent", isDirectory: true)
     }
 
+    /// Default Unix socket path for live Hop.app attachment.
+    /// Uses `HOP_LIVE_SOCKET` if set, else `<HOP_DATA_DIR>/agent/live.sock` in DEBUG builds,
+    /// else `~/Library/Application Support/Hop/agent/live.sock` (matching `Store.folder`).
+    public static func defaultLiveSocketURL() -> URL {
+        if let override = ProcessInfo.processInfo.environment["HOP_LIVE_SOCKET"], !override.isEmpty {
+            return URL(fileURLWithPath: override)
+        }
+        let base: URL
+        #if DEBUG
+        if let dataDir = ProcessInfo.processInfo.environment["HOP_DATA_DIR"], !dataDir.isEmpty {
+            base = URL(fileURLWithPath: dataDir, isDirectory: true)
+        } else {
+            base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("Hop", isDirectory: true)
+        }
+        #else
+        base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Hop", isDirectory: true)
+        #endif
+        return base
+            .appendingPathComponent("agent", isDirectory: true)
+            .appendingPathComponent("live.sock")
+    }
+
     /// Ensures the socket directory exists, is not a symlink, is owned by this user, and has mode `0700`.
     /// Never silently `chmod`s an arbitrary pre-existing directory (such as `$HOME`): only tightens
-    /// permissions on directories it creates itself or on the dedicated default sessions directory.
+    /// permissions on directories it creates itself or on Hop's dedicated default agent directories.
     public static func ensureSecureDirectory(_ dir: URL) throws {
         let fm = FileManager.default
         let path = dir.path
+        let candidatePath = dir.standardizedFileURL.path
         let defaultDirPath = defaultSessionsDirectory().standardizedFileURL.path
-        let isDedicatedDefault = dir.standardizedFileURL.path == defaultDirPath
+        let defaultLiveDirPath = defaultLiveSocketURL().deletingLastPathComponent().standardizedFileURL.path
+        let isDedicatedDefault = candidatePath == defaultDirPath || candidatePath == defaultLiveDirPath
 
         var st = stat()
         if lstat(path, &st) == 0 {
@@ -219,6 +246,23 @@ public nonisolated struct AgentPolicy: Codable, Equatable, Sendable {
 
     public static let headlessDefault = AgentPolicy()
 
+    public static func liveDefault(
+        allowEval: Bool = false,
+        deniedDomains: [String] = [],
+        allowedFileRoots: [String] = []
+    ) -> AgentPolicy {
+        AgentPolicy(
+            allowedFileRoots: allowedFileRoots,
+            allowedUploadRoots: allowedFileRoots,
+            allowedDomains: [],
+            deniedDomains: deniedDomains,
+            allowEval: allowEval,
+            maxTabs: 100,
+            maxFrameBytes: 16 * 1024 * 1024,
+            idleTimeoutSeconds: 0
+        )
+    }
+
     /// Validates whether the session is allowed to navigate to `url`.
     public func validateNavigation(_ url: URL) -> Result<Void, AgentError> {
         let scheme = (url.scheme ?? "").lowercased()
@@ -324,20 +368,97 @@ public nonisolated struct AgentPolicy: Codable, Equatable, Sendable {
     }
 }
 
+// MARK: - Cryptographic Session Tokens
+
+public nonisolated enum AgentToken {
+    /// Generates a cryptographically random 256-bit hex token (64 lowercase hex characters).
+    public static func generate() -> String {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        let status = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        if status != errSecSuccess {
+            // Fallback to Swift's SystemRandomNumberGenerator (backed by arc4random_buf on macOS).
+            var rng = SystemRandomNumberGenerator()
+            for idx in bytes.indices {
+                bytes[idx] = UInt8.random(in: 0...255, using: &rng)
+            }
+        }
+        return bytes.map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Constant-time comparison for bearer session tokens.
+    public static func constantTimeEquals(_ a: String, _ b: String) -> Bool {
+        let ab = Array(a.utf8)
+        let bb = Array(b.utf8)
+        guard ab.count == bb.count, !ab.isEmpty else { return false }
+        var diff: UInt8 = 0
+        for i in 0..<ab.count {
+            diff |= ab[i] ^ bb[i]
+        }
+        return diff == 0
+    }
+}
+
 // MARK: - Peer Verification (macOS LOCAL_PEERCRED / LOCAL_PEERPID)
+
+public nonisolated struct PeerProcess: Equatable, Sendable {
+    public let pid: pid_t
+    public let name: String
+    public let executablePath: String?
+
+    public init(pid: pid_t, name: String, executablePath: String?) {
+        self.pid = pid
+        self.name = name
+        self.executablePath = executablePath
+    }
+}
 
 public nonisolated struct PeerIdentity: Equatable, Sendable {
     public let uid: uid_t
     public let pid: pid_t?
     public let executablePath: String?
+    public let ancestors: [PeerProcess]
 
-    public init(uid: uid_t, pid: pid_t?, executablePath: String?) {
+    public init(uid: uid_t, pid: pid_t?, executablePath: String?, ancestors: [PeerProcess] = []) {
         self.uid = uid
         self.pid = pid
         self.executablePath = executablePath
+        self.ancestors = ancestors
     }
 
-    /// Reads kernel-verified peer UID and PID from an accepted Unix domain socket fd.
+    /// Best-effort human-readable caller label derived from kernel-verified peer PID + process ancestry.
+    public var displayName: String {
+        let directName = Self.cleanName(path: executablePath, fallback: pid.map { "pid \($0)" } ?? "unknown")
+        let lowerDirect = directName.lowercased()
+        let viaHop = lowerDirect == "hop" || lowerDirect == "hop-cli"
+
+        if let caller = Self.pickCaller(from: ancestors, skipSelfHop: viaHop) {
+            if viaHop {
+                return "\(caller) (via hop)"
+            }
+            return directName
+        }
+
+        if viaHop {
+            if let pid { return "hop (detached, pid \(pid))" }
+            return "hop"
+        }
+        return directName
+    }
+
+    /// Short process chain string (e.g. `hop ← zsh ← claude`) for consent dialogs.
+    public var ancestrySummary: String {
+        var parts: [String] = []
+        if let pid {
+            let direct = Self.cleanName(path: executablePath, fallback: "pid \(pid)")
+            parts.append("\(direct) (\(pid))")
+        }
+        for anc in ancestors.prefix(5) {
+            parts.append(anc.name)
+        }
+        return parts.isEmpty ? "Local process (UID \(uid))" : parts.joined(separator: " ← ")
+    }
+
+    /// Reads kernel-verified peer UID, PID, executable path, and parent process ancestry from an accepted Unix socket fd.
     public static func inspect(fd: Int32) -> PeerIdentity? {
         var cred = xucred()
         var credLen = socklen_t(MemoryLayout<xucred>.size)
@@ -349,15 +470,126 @@ public nonisolated struct PeerIdentity: Equatable, Sendable {
         var pidLen = socklen_t(MemoryLayout<pid_t>.size)
         let resolvedPID: pid_t? = (getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &pidLen) == 0 && pid > 0) ? pid : nil
 
-        var execPath: String?
-        if let p = resolvedPID {
-            var buf = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
-            let len = proc_pidpath(p, &buf, UInt32(buf.count))
-            if len > 0 {
-                execPath = String(cString: buf)
+        let execPath = resolvedPID.flatMap(executablePathForPID)
+        let ancestors = resolvedPID.map(inspectAncestors(of:)) ?? []
+        return PeerIdentity(uid: cred.cr_uid, pid: resolvedPID, executablePath: execPath, ancestors: ancestors)
+    }
+
+    private static let wrapperProcessNames: Set<String> = [
+        "sh", "bash", "zsh", "fish", "dash", "csh", "tcsh", "ksh",
+        "env", "timeout", "xargs", "script", "login", "sudo", "hop", "hop-cli",
+    ]
+
+    private static let knownAgentNames: [(token: String, display: String)] = [
+        ("claude", "Claude"),
+        ("codex", "Codex"),
+        ("antigravity", "Antigravity"),
+        ("agy", "Antigravity"),
+        ("cursor", "Cursor"),
+        ("windsurf", "Windsurf"),
+        ("opencode", "OpenCode"),
+        ("aider", "Aider"),
+        ("t3 code", "T3 Code"),
+        ("t3-code", "T3 Code"),
+    ]
+
+    private static func matchesKnownAgent(_ anc: PeerProcess) -> String? {
+        let base = anc.name.lowercased()
+        let pathComponents = (anc.executablePath ?? "").lowercased().split(separator: "/").map(String.init)
+        for (token, display) in knownAgentNames {
+            if base == token || base.hasPrefix(token + "-") || base.hasPrefix(token + "_") || base.hasPrefix(token + " ") {
+                return display
+            }
+            if pathComponents.contains(where: { comp in
+                comp == token || comp == "\(token).app" || comp.hasPrefix("\(token)-") || comp.hasPrefix("\(token) ")
+            }) {
+                return display
             }
         }
-        return PeerIdentity(uid: cred.cr_uid, pid: resolvedPID, executablePath: execPath)
+        return nil
+    }
+
+    private static func pickCaller(from ancestors: [PeerProcess], skipSelfHop: Bool) -> String? {
+        // First pass: look for recognized AI agents or macOS .app bundles in the chain.
+        for anc in ancestors {
+            if let match = matchesKnownAgent(anc) {
+                return match
+            }
+            if let appName = appBundleName(from: anc.executablePath) {
+                return appName
+            }
+        }
+        // Second pass: first non-shell ancestor process.
+        for anc in ancestors {
+            let lower = anc.name.lowercased()
+            if wrapperProcessNames.contains(lower) { continue }
+            if !anc.name.isEmpty { return anc.name }
+        }
+        if !skipSelfHop, let first = ancestors.first, !first.name.isEmpty {
+            return first.name
+        }
+        return nil
+    }
+
+    private static func appBundleName(from path: String?) -> String? {
+        guard let path else { return nil }
+        for component in path.split(separator: "/") where component.hasSuffix(".app") {
+            let trimmed = String(component.dropLast(4))
+            if !trimmed.isEmpty, !trimmed.hasSuffix(" Helper") {
+                return trimmed
+            }
+        }
+        return nil
+    }
+
+    private static func cleanName(path: String?, fallback: String) -> String {
+        if let app = appBundleName(from: path) { return app }
+        if let path, !path.isEmpty {
+            let base = URL(fileURLWithPath: path).lastPathComponent
+            if !base.isEmpty { return base }
+        }
+        return fallback
+    }
+
+    private static func executablePathForPID(_ pid: pid_t) -> String? {
+        var buf = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
+        let len = proc_pidpath(pid, &buf, UInt32(buf.count))
+        guard len > 0 else { return nil }
+        return String(cString: buf)
+    }
+
+    private static func inspectAncestors(of pid: pid_t) -> [PeerProcess] {
+        var result: [PeerProcess] = []
+        var seen: Set<pid_t> = [pid]
+        var current = pid
+        for _ in 0..<12 {
+            var bsd = proc_bsdinfo()
+            let expected = Int32(MemoryLayout<proc_bsdinfo>.size)
+            let got = proc_pidinfo(current, PROC_PIDTBSDINFO, 0, &bsd, expected)
+            guard got == expected else { break }
+            let parent = pid_t(bsd.pbi_ppid)
+            guard parent > 1, seen.insert(parent).inserted else { break }
+
+            let path = executablePathForPID(parent)
+            var parentBSD = proc_bsdinfo()
+            var fallbackName = ""
+            if proc_pidinfo(parent, PROC_PIDTBSDINFO, 0, &parentBSD, expected) == expected {
+                fallbackName = withUnsafeBytes(of: parentBSD.pbi_name) { raw in
+                    let bytes = raw.prefix { $0 != 0 }
+                    return String(decoding: bytes, as: UTF8.self)
+                }
+                if fallbackName.isEmpty {
+                    fallbackName = withUnsafeBytes(of: parentBSD.pbi_comm) { raw in
+                        let bytes = raw.prefix { $0 != 0 }
+                        return String(decoding: bytes, as: UTF8.self)
+                    }
+                }
+            }
+            let name = cleanName(path: path, fallback: fallbackName.isEmpty ? "pid \(parent)" : fallbackName)
+            result.append(PeerProcess(pid: parent, name: name, executablePath: path))
+            current = parent
+        }
+        return result
     }
 }
 

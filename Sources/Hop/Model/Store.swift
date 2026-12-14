@@ -11,7 +11,7 @@ enum Store {
         var base = realFolder
         #if DEBUG
         // Test runs keep their state somewhere else, never in your real folder.
-        if let other = ProcessInfo.processInfo.environment["HOP_DATA_DIR"] {
+        if let other = ProcessInfo.processInfo.environment["HOP_DATA_DIR"], !other.isEmpty {
             base = URL(fileURLWithPath: other, isDirectory: true)
         }
         #endif

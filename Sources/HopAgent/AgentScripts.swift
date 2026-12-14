@@ -892,41 +892,57 @@ nonisolated enum AgentScripts {
         if (buf.length > MAX_ENTRIES) arrayShift.call(buf);
       }
 
+      let enabled = true;
+      const origConsole = {};
+      const wrappedConsole = {};
       for (const level of ['log', 'info', 'warn', 'error', 'debug']) {
         const orig = console[level];
         if (typeof orig !== 'function') continue;
-        console[level] = function (...args) {
-          try {
-            const formatted = [];
-            for (let i = 0; i < args.length; i++) arrayPush.call(formatted, formatArg(args[i]));
-            pushCapped(consoleBuf, {
-              ts: Date.now() / 1000,
-              level,
-              text: clip(formatted.join(' '))
-            });
-          } catch (_) {}
+        origConsole[level] = orig;
+        const wrapped = function (...args) {
+          if (enabled) {
+            try {
+              const formatted = [];
+              for (let i = 0; i < args.length; i++) arrayPush.call(formatted, formatArg(args[i]));
+              pushCapped(consoleBuf, {
+                ts: Date.now() / 1000,
+                level,
+                text: clip(formatted.join(' '))
+              });
+            } catch (_) {}
+          }
           return orig.apply(this, args);
         };
+        wrappedConsole[level] = wrapped;
+        console[level] = wrapped;
       }
 
-      window.addEventListener('error', (ev) => {
+      const onError = (ev) => {
+        if (!enabled) return;
         try {
           const msg = ev.error && (ev.error.stack || ev.error.message) ? (ev.error.stack || ev.error.message) : (ev.message || 'Uncaught error');
           pushCapped(consoleBuf, { ts: Date.now() / 1000, level: 'error', text: clip(msg) });
         } catch (_) {}
-      });
+      };
+      window.addEventListener('error', onError);
 
-      window.addEventListener('unhandledrejection', (ev) => {
+      const onRejection = (ev) => {
+        if (!enabled) return;
         try {
           const r = ev.reason;
           const msg = r instanceof Error ? (r.stack || r.message) : formatArg(r);
           pushCapped(consoleBuf, { ts: Date.now() / 1000, level: 'error', text: clip('UnhandledRejection: ' + msg) });
         } catch (_) {}
-      });
+      };
+      window.addEventListener('unhandledrejection', onRejection);
 
+      let origFetchRaw = null;
+      let wrappedFetch = null;
       if (typeof window.fetch === 'function') {
-        const origFetch = window.fetch.bind(window);
-        window.fetch = function (input, init) {
+        origFetchRaw = window.fetch;
+        const origFetch = origFetchRaw.bind(window);
+        wrappedFetch = function (input, init) {
+          if (!enabled) return origFetch(input, init);
           const started = performance.now();
           const ts = Date.now() / 1000;
           const method = ((init && init.method) || (input && input.method) || 'GET').toUpperCase();
@@ -935,51 +951,63 @@ nonisolated enum AgentScripts {
           return origFetch(input, init).then(
             (res) => {
               inflight = Math.max(0, inflight - 1);
-              try {
-                pushCapped(networkBuf, {
-                  ts,
-                  kind: 'fetch',
-                  method,
-                  url: clip(res.url || rawURL),
-                  status: res.status,
-                  ok: Boolean(res.ok),
-                  durationMs: Math.round(performance.now() - started),
-                  error: null
-                });
-              } catch (_) {}
+              if (enabled) {
+                try {
+                  pushCapped(networkBuf, {
+                    ts,
+                    kind: 'fetch',
+                    method,
+                    url: clip(res.url || rawURL),
+                    status: res.status,
+                    ok: Boolean(res.ok),
+                    durationMs: Math.round(performance.now() - started),
+                    error: null
+                  });
+                } catch (_) {}
+              }
               return res;
             },
             (err) => {
               inflight = Math.max(0, inflight - 1);
-              try {
-                pushCapped(networkBuf, {
-                  ts,
-                  kind: 'fetch',
-                  method,
-                  url: clip(rawURL),
-                  status: null,
-                  ok: false,
-                  durationMs: Math.round(performance.now() - started),
-                  error: clip(err && err.message ? err.message : String(err))
-                });
-              } catch (_) {}
+              if (enabled) {
+                try {
+                  pushCapped(networkBuf, {
+                    ts,
+                    kind: 'fetch',
+                    method,
+                    url: clip(rawURL),
+                    status: null,
+                    ok: false,
+                    durationMs: Math.round(performance.now() - started),
+                    error: clip(err && err.message ? err.message : String(err))
+                  });
+                } catch (_) {}
+              }
               throw err;
             }
           );
         };
+        window.fetch = wrappedFetch;
       }
 
+      let origOpen = null;
+      let origSend = null;
+      let wrappedOpen = null;
+      let wrappedSend = null;
       if (typeof XMLHttpRequest === 'function') {
-        const origOpen = XMLHttpRequest.prototype.open;
-        const origSend = XMLHttpRequest.prototype.send;
-        XMLHttpRequest.prototype.open = function (method, url) {
-          xhrMeta.set(this, {
-            method: String(method || 'GET').toUpperCase(),
-            url: String(url || '')
-          });
+        origOpen = XMLHttpRequest.prototype.open;
+        origSend = XMLHttpRequest.prototype.send;
+        wrappedOpen = function (method, url) {
+          if (enabled) {
+            xhrMeta.set(this, {
+              method: String(method || 'GET').toUpperCase(),
+              url: String(url || '')
+            });
+          }
           return origOpen.apply(this, arguments);
         };
-        XMLHttpRequest.prototype.send = function () {
+        wrappedSend = function () {
+          if (!enabled) return origSend.apply(this, arguments);
           const started = performance.now();
           const ts = Date.now() / 1000;
           const meta = xhrMeta.get(this) || { method: 'GET', url: '' };
@@ -989,6 +1017,7 @@ nonisolated enum AgentScripts {
             if (done) return;
             done = true;
             inflight = Math.max(0, inflight - 1);
+            if (!enabled) return;
             try {
               const status = typeof this.status === 'number' && this.status > 0 ? this.status : null;
               pushCapped(networkBuf, {
@@ -1015,11 +1044,13 @@ nonisolated enum AgentScripts {
             throw err;
           }
         };
+        XMLHttpRequest.prototype.open = wrappedOpen;
+        XMLHttpRequest.prototype.send = wrappedSend;
       }
 
       Object.defineProperty(window, KEY, {
         enumerable: false,
-        configurable: false,
+        configurable: true,
         value: Object.freeze({
           readConsole(clear) {
             const copy = arraySlice.call(consoleBuf, 0);
@@ -1033,10 +1064,35 @@ nonisolated enum AgentScripts {
           },
           inflightCount() {
             return inflight;
+          },
+          disable() {
+            enabled = false;
+            consoleBuf.length = 0;
+            networkBuf.length = 0;
+            inflight = 0;
+            try { window.removeEventListener('error', onError); } catch (_) {}
+            try { window.removeEventListener('unhandledrejection', onRejection); } catch (_) {}
+            for (const level of objKeys(origConsole)) {
+              if (console[level] === wrappedConsole[level]) console[level] = origConsole[level];
+            }
+            if (origFetchRaw && window.fetch === wrappedFetch) window.fetch = origFetchRaw;
+            if (origOpen && typeof XMLHttpRequest === 'function' && XMLHttpRequest.prototype.open === wrappedOpen) {
+              XMLHttpRequest.prototype.open = origOpen;
+            }
+            if (origSend && typeof XMLHttpRequest === 'function' && XMLHttpRequest.prototype.send === wrappedSend) {
+              XMLHttpRequest.prototype.send = origSend;
+            }
+            try { delete window[KEY]; } catch (_) {}
           }
         })
       });
     })();
+    """#
+
+    static let disableDebugObserverScript = #"""
+    const diag = window[Symbol.for('sh.amr.hop.agentDiag')];
+    if (diag && typeof diag.disable === 'function') diag.disable();
+    return true;
     """#
 
     static let readDebugScript = #"""

@@ -90,6 +90,30 @@ description: Drive Hop's native macOS WebKit browser from the command line to op
 
 Add `--json` to any command for structured JSON output, and `--tab <id>` to target a specific tab.
 
+## Live Hop Attachment (`--live`)
+
+When the user asks you to work inside their running Hop browser (signed-in tabs, Spaces, Split View):
+
+1. Hop must have **Settings → Agents → Allow local AI agents to control Hop** enabled (off by default).
+2. Request a scoped in-memory session token (Hop displays a consent prompt for the user to approve):
+   ```bash
+   eval "$(hop connect --live --export)"
+   ```
+   Optional flags: `--scope agent|current|all`, `--space <name>`, `--readonly`, `--allow-eval`, `--debug`.
+3. Run normal commands with `--live` (reads `HOP_AGENT_TOKEN` automatically):
+   ```bash
+   hop --live tabs
+   hop --live spaces
+   hop --live open https://example.com --new-tab
+   hop --live snapshot -i
+   hop --live split <tab-id-or-url>
+   ```
+4. If the user clicks **Pause for me** (e.g. for 2FA or CAPTCHA), wait for them to resume. Disconnect when finished:
+   ```bash
+   hop disconnect --live
+   ```
+- Private windows, saved passwords, and passkeys are **never** accessible in `--live` mode.
+
 ## Guardrails
 
 - `file://` URLs are blocked by default; pass `--allow-file <dir>` when starting a session if local HTML fixtures are needed.

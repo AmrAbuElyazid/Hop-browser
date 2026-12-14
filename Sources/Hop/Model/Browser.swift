@@ -79,6 +79,16 @@ final class Browser {
         set { library.importedProfiles = newValue }
     }
     var downloads: DownloadManager { library.downloads }
+    /// Non-private live agent server (always `nil` in Private windows or when disabled).
+    var liveAgentServer: LiveAgentServer? { isPrivate ? nil : library.liveAgentServer }
+
+    func controllingAgentSession(for tab: BrowserTab) -> LiveSessionRecord? {
+        liveAgentServer?.controllingSession(for: tab, in: self)
+    }
+
+    func isAgentControlled(_ tab: BrowserTab) -> Bool {
+        liveAgentServer?.isTabControlled(tab, in: self) ?? false
+    }
 
     // On screen right now; never saved.
     var commandBar: CommandBarMode? {
@@ -303,6 +313,7 @@ final class Browser {
     /// but isn't counted on). The first window's pages are kept for when it
     /// opens again, and fall silent.
     func windowWillClose() {
+        liveAgentServer?.windowClosed(windowID)
         if isPrivate {
             closeEverything()
         } else if library.main !== self {
@@ -320,6 +331,7 @@ final class Browser {
     /// where they can be found again; at quit they stay for next time.
     func closeWindow() {
         guard library.main !== self, !library.terminating else { return }
+        liveAgentServer?.windowClosed(windowID)
         closePeek()
         closePageViews()
         sleepDrainTask?.cancel()
@@ -647,7 +659,7 @@ final class Browser {
     private func performGracefulSleep(_ tab: BrowserTab, checkDrafts: Bool, capturePicture: Bool, byHand: Bool) async {
         guard tabs[tab.id] === tab, let webView = tab.webView, !shownTabs(in: currentSpace).contains(tab.id),
               webView.fullscreenState == .notInFullscreen else { return }
-        if !byHand, tab.keepsPage || downloads.isDownloading(in: webView) { return }
+        if !byHand, tab.keepsPage || isAgentControlled(tab) || downloads.isDownloading(in: webView) { return }
         let expectedURL = tab.url
         if checkDrafts, let space = space(tab.spaceID), await splitHasDraft(tab, in: space) { return }
         let picture = capturePicture ? await KeptPicture.capture(from: webView, inMemory: isPrivate) : nil
@@ -907,6 +919,7 @@ final class Browser {
             KeptPlace.clear(for: tab.id, in: windowID)
             teardown(tab)
             tabs[tab.id] = nil
+            liveAgentServer?.tabClosed(tab.id, in: windowID)
         }
         if wasSelected { reselect(otherHalf ?? previousTab(in: space), in: space) }
         let after = shownTabs(in: currentSpace)
@@ -1068,6 +1081,7 @@ final class Browser {
         KeptPlace.clear(for: tab.id, in: windowID)
         teardown(tab)
         tabs[tab.id] = nil
+        liveAgentServer?.tabClosed(tab.id, in: windowID)
         if wasSelected { reselect(otherHalf ?? previousTab(in: space), in: space) }
         GlassPanes.unsettle(window)
         scheduleSave()
@@ -1116,6 +1130,7 @@ final class Browser {
         KeptPlace.clear(for: tab.id, in: windowID)
         teardown(tab)
         tabs[tab.id] = nil
+        liveAgentServer?.tabClosed(tab.id, in: windowID)
         if wasSelected, reselecting { reselect(otherHalf ?? previousTab(in: space), in: space) }
         if wasSelected { GlassPanes.unsettle(window) }
         if save { scheduleSave() }
@@ -1376,8 +1391,10 @@ final class Browser {
                 teardown(tab)
             }
             tabs[id] = nil
+            liveAgentServer?.tabClosed(id, in: windowID)
         }
         spaces.removeAll { $0.id == space.id }
+        liveAgentServer?.spaceDeleted(space.id)
         if currentSpaceID == space.id {
             currentSpaceID = spaces[0].id
             // Everything now on screen, a split's every pane.
@@ -2022,7 +2039,9 @@ final class Browser {
     private func splitHasActiveCapture(_ tab: BrowserTab, in space: Space) -> Bool {
         let ids = split(containing: tab.id, in: space)?.tabIDs ?? [tab.id]
         return ids.contains { id in
-            guard let member = tabs[id], let webView = member.webView else { return false }
+            guard let member = tabs[id] else { return false }
+            if isAgentControlled(member) { return true }
+            guard let webView = member.webView else { return false }
             return webView.cameraCaptureState == .active || webView.microphoneCaptureState == .active
                 || downloads.isDownloading(in: webView) || member.showingDialog
         }

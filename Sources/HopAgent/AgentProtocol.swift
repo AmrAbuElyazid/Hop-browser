@@ -162,6 +162,9 @@ public nonisolated struct AgentError: Error, Codable, Equatable, Sendable {
     public static func navigationFailed(_ msg: String) -> AgentError { .init(code: "navigation_failed", message: msg) }
     public static func jsError(_ msg: String) -> AgentError { .init(code: "js_error", message: msg) }
     public static func unauthorized(_ msg: String) -> AgentError { .init(code: "unauthorized", message: msg) }
+    public static func denied(_ msg: String) -> AgentError { .init(code: "denied", message: msg) }
+    public static func paused(_ msg: String) -> AgentError { .init(code: "paused", message: msg) }
+    public static func readOnly(_ msg: String) -> AgentError { .init(code: "read_only", message: msg) }
     public static func internalError(_ msg: String) -> AgentError { .init(code: "internal_error", message: msg) }
 }
 
@@ -210,14 +213,88 @@ public nonisolated struct TabInfo: Codable, Equatable, Sendable {
     public let active: Bool
     public let isLoading: Bool
     public let httpStatus: Int?
+    public let spaceId: String?
+    public let spaceName: String?
 
-    public init(id: String, url: String, title: String, active: Bool, isLoading: Bool, httpStatus: Int? = nil) {
+    public init(id: String, url: String, title: String, active: Bool, isLoading: Bool,
+                httpStatus: Int? = nil, spaceId: String? = nil, spaceName: String? = nil) {
         self.id = id
         self.url = url
         self.title = title
         self.active = active
         self.isLoading = isLoading
         self.httpStatus = httpStatus
+        self.spaceId = spaceId
+        self.spaceName = spaceName
+    }
+}
+
+/// Access scope granted to an agent attached to live Hop.app.
+public nonisolated enum AgentLiveScope: String, Codable, CaseIterable, Identifiable, Equatable, Sendable {
+    case agentSpace = "agent_space"
+    case currentSpace = "current_space"
+    case allSpaces = "all_spaces"
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .agentSpace: "Agent Space"
+        case .currentSpace: "Current Space"
+        case .allSpaces: "All non-Private Spaces"
+        }
+    }
+
+    public static func parseCLI(_ raw: String) -> AgentLiveScope? {
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "agent", "agent_space", "agentspace": return .agentSpace
+        case "current", "current_space", "currentspace", "space": return .currentSpace
+        case "all", "all_spaces", "allspaces": return .allSpaces
+        default: return nil
+        }
+    }
+}
+
+public nonisolated struct SpaceInfo: Codable, Equatable, Sendable {
+    public let id: String
+    public let name: String
+    public let tint: String
+    public let active: Bool
+    public let tabCount: Int
+
+    public init(id: String, name: String, tint: String, active: Bool, tabCount: Int) {
+        self.id = id
+        self.name = name
+        self.tint = tint
+        self.active = active
+        self.tabCount = tabCount
+    }
+}
+
+public nonisolated struct LiveSessionInfo: Codable, Equatable, Sendable {
+    public let sessionId: String
+    public let clientName: String
+    public let scope: AgentLiveScope
+    public let spaceId: String?
+    public let spaceName: String?
+    public let readOnly: Bool
+    public let allowEval: Bool
+    public let debug: Bool
+    public let paused: Bool
+    public let createdAt: Double
+
+    public init(sessionId: String, clientName: String, scope: AgentLiveScope, spaceId: String?,
+                spaceName: String?, readOnly: Bool, allowEval: Bool, debug: Bool, paused: Bool, createdAt: Double) {
+        self.sessionId = sessionId
+        self.clientName = clientName
+        self.scope = scope
+        self.spaceId = spaceId
+        self.spaceName = spaceName
+        self.readOnly = readOnly
+        self.allowEval = allowEval
+        self.debug = debug
+        self.paused = paused
+        self.createdAt = createdAt
     }
 }
 

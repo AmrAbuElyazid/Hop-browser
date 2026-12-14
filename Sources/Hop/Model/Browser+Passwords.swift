@@ -17,7 +17,9 @@ struct FillTarget {
 
 extension Browser {
     func signInFocused(host: String, frame: WKFrameInfo, in webView: WKWebView) {
-        guard webView === pageTab?.webView else { return }
+        guard let tab = pageTab, webView === tab.webView else { return }
+        // Never offer saved passwords on agent-controlled tabs.
+        if liveAgentServer?.shouldSuppressPasswordUI(for: tab, in: self) == true { return }
         let accounts = Passwords.credentials(for: host)
         guard !accounts.isEmpty else { return }
         if case .save = passwordOffer { return }
@@ -59,7 +61,9 @@ extension Browser {
         guard !isPrivate, !prefs(for: URL(string: "https://" + host)).neverSavePasswords else { return }
         // Only from the page you're in: a tab in the background, or one under a
         // peek or another window, doesn't put an offer over the one you're using.
-        guard webView === pageTab?.webView else { return }
+        guard let tab = pageTab, webView === tab.webView else { return }
+        // Never offer to save passwords submitted on agent-controlled tabs.
+        if liveAgentServer?.shouldSuppressPasswordUI(for: tab, in: self) == true { return }
         let credential = Credential(host: host, username: username)
         let saved = Passwords.password(for: credential)
         guard saved != password else { return }

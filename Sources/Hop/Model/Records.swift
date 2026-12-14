@@ -1,4 +1,5 @@
 import Foundation
+import HopAgent
 
 // The plain values Hop keeps on disk. The live objects (Browser, Space,
 // BrowserTab) are built from these at launch and turned back into them to save.
@@ -236,6 +237,16 @@ nonisolated struct AppSettings: Codable, Equatable, Sendable {
     /// Show a compact audio mini-player at the bottom of the sidebar while a
     /// background tab plays sound.
     var showsMiniPlayer = true
+    /// Opt-in live AI agent control over a private local Unix socket (off by default).
+    var agentEnabled = false
+    /// Default access scope offered when a local agent requests a live Hop session.
+    var agentDefaultScope: AgentLiveScope = .agentSpace
+    /// Whether live agent sessions default to permitting arbitrary JS `eval`.
+    var agentAllowEval = false
+    /// Domains that live agents may never navigate to (main frame, iframes, popups).
+    var agentDeniedDomains: [String] = []
+    /// Dedicated Hop-owned profile UUID created for the isolated Agent Space (never matches user profiles by name).
+    var agentProfileID: UUID? = nil
 
     static let narrowestSidebar: Double = 220
     static let widestSidebar: Double = 420
@@ -245,7 +256,8 @@ nonisolated struct AppSettings: Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case searchEngine, archiveAfter, sleepAfter, searchSuggestions, completeAddresses,
              blockAds, sidebarWidth, floatVideos, peekFromPins, readerFontSize, littleHop, pdfViewer,
-             holdToQuit, shortcuts, autoplay, keepsMediaKeys, showsMiniPlayer
+             holdToQuit, shortcuts, autoplay, keepsMediaKeys, showsMiniPlayer,
+             agentEnabled, agentDefaultScope, agentAllowEval, agentDeniedDomains, agentProfileID
     }
 
     /// Key used before the internal rename from Ark to Hop, still read from older state.json files.
@@ -275,6 +287,11 @@ nonisolated struct AppSettings: Codable, Equatable, Sendable {
         autoplay = (try? c.decode(AutoplayPolicy.self, forKey: .autoplay)) ?? .stopWithSound
         keepsMediaKeys = (try? c.decode(Bool.self, forKey: .keepsMediaKeys)) ?? false
         showsMiniPlayer = (try? c.decode(Bool.self, forKey: .showsMiniPlayer)) ?? true
+        agentEnabled = (try? c.decode(Bool.self, forKey: .agentEnabled)) ?? false
+        agentDefaultScope = (try? c.decode(AgentLiveScope.self, forKey: .agentDefaultScope)) ?? .agentSpace
+        agentAllowEval = (try? c.decode(Bool.self, forKey: .agentAllowEval)) ?? false
+        agentDeniedDomains = (try? c.decode([String].self, forKey: .agentDeniedDomains)) ?? []
+        agentProfileID = try? c.decode(UUID.self, forKey: .agentProfileID)
         sidebarWidth = min(AppSettings.widestSidebar, max(AppSettings.narrowestSidebar,
                            (try? c.decode(Double.self, forKey: .sidebarWidth)) ?? 256))
     }

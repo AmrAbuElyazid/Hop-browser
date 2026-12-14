@@ -9,16 +9,41 @@ public final class AgentPageDriver {
 
     public init() {}
 
-    /// Installs the opt-in `.page`-world console/network ring buffer onto a `WKUserContentController`.
+    /// Builds the opt-in `.page`-world console/network ring-buffer `WKUserScript`.
     /// Never registers any `WKScriptMessageHandler` in `.page` world.
-    public static func installDebugObserver(on controller: WKUserContentController) {
-        let script = WKUserScript(
+    public static func makeDebugObserverUserScript() -> WKUserScript {
+        WKUserScript(
             source: AgentScripts.debugObserverScript,
             injectionTime: .atDocumentStart,
             forMainFrameOnly: true,
             in: .page
         )
-        controller.addUserScript(script)
+    }
+
+    /// Installs the opt-in `.page`-world console/network ring buffer onto a `WKUserContentController`.
+    /// Never registers any `WKScriptMessageHandler` in `.page` world.
+    public static func installDebugObserver(on controller: WKUserContentController) {
+        controller.addUserScript(makeDebugObserverUserScript())
+    }
+
+    /// Injects the opt-in `.page`-world console/network ring buffer into an already-loaded document.
+    public static func injectDebugObserverNow(on webView: WKWebView) async {
+        _ = try? await webView.callAsyncJavaScript(
+            AgentScripts.debugObserverScript,
+            arguments: [:],
+            in: nil,
+            contentWorld: .page
+        )
+    }
+
+    /// Disables and cleans up the `.page`-world debug observer in the currently loaded document.
+    public static func disableDebugObserverNow(on webView: WKWebView) async {
+        _ = try? await webView.callAsyncJavaScript(
+            AgentScripts.disableDebugObserverScript,
+            arguments: [:],
+            in: nil,
+            contentWorld: .page
+        )
     }
 
     // MARK: - Observation

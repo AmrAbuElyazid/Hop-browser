@@ -21,6 +21,14 @@ struct TabRow: View {
                 .lineLimit(1)
                 .foregroundStyle(selected || tab.isAwake ? .primary : .secondary)
             Spacer(minLength: 0)
+            if let agentSession = browser.controllingAgentSession(for: tab) {
+                Image(systemName: agentSession.paused ? "pause.circle.fill" : "sparkles")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(agentSession.paused ? .orange : .purple)
+                    .help(agentSession.paused
+                          ? "\(agentSession.clientName) (Paused)"
+                          : "Controlled by \(agentSession.clientName)")
+            }
             if tab.usingCamera || tab.usingMicrophone {
                 Image(systemName: tab.usingCamera ? "video.fill" : "mic.fill")
                     .font(.system(size: 10))
@@ -233,7 +241,12 @@ private struct SplitSegment: View {
         HStack(spacing: 6) {
             Favicon(tab: tab, plated: !lifted)
                 .overlay(alignment: .topTrailing) {
-                    if tab.usingCamera || tab.usingMicrophone {
+                    if let agentSession = browser.controllingAgentSession(for: tab) {
+                        Circle()
+                            .fill(agentSession.paused ? Color.orange : Color.purple)
+                            .frame(width: 6, height: 6)
+                            .offset(x: 2, y: -2)
+                    } else if tab.usingCamera || tab.usingMicrophone {
                         Circle().fill(.red).frame(width: 5, height: 5).offset(x: 2, y: -2)
                     } else if !showTitle, tab.isPlayingAudio || tab.isMuted {
                         Image(systemName: tab.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")

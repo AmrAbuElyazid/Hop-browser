@@ -84,12 +84,35 @@ struct MainView: View {
         .sheet(isPresented: $browser.importing) { ImportSheet() }
         .sheet(isPresented: $browser.showingLibrary) { LibraryView() }
         .sheet(item: editingSpace) { SpaceEditor(space: $0) }
+        .sheet(item: pendingAgentApproval) { approval in
+            AgentConsentSheet(approval: approval) { decision in
+                browser.liveAgentServer?.approvePending(decision)
+            }
+        }
         .environment(dragSession)
     }
 
     private var editingSpace: Binding<Space?> {
         Binding(get: { browser.editingSpaceID.flatMap(browser.space) },
                 set: { browser.editingSpaceID = $0?.id })
+    }
+
+    private var pendingAgentApproval: Binding<PendingAgentApproval?> {
+        Binding(
+            get: {
+                guard !browser.isPrivate,
+                      let approval = browser.liveAgentServer?.pendingApproval,
+                      approval.targetWindowID == browser.windowID else { return nil }
+                return approval
+            },
+            set: { next in
+                if next == nil,
+                   let current = browser.liveAgentServer?.pendingApproval,
+                   current.targetWindowID == browser.windowID {
+                    browser.liveAgentServer?.denyPending()
+                }
+            }
+        )
     }
 }
 

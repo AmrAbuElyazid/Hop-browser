@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The panes of Settings, down its sidebar.
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general, browsing, tabs, shortcuts, passwords, profiles
+    case general, browsing, tabs, shortcuts, passwords, profiles, agents
 
     // Itself, so the sidebar's selection is a pane.
     var id: Self { self }
@@ -15,6 +15,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .shortcuts: "Shortcuts"
         case .passwords: "Passwords"
         case .profiles: "Profiles"
+        case .agents: "Agents"
         }
     }
 
@@ -26,6 +27,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .shortcuts: "command"
         case .passwords: "key.fill"
         case .profiles: "person.2.fill"
+        case .agents: "sparkles"
         }
     }
 
@@ -37,6 +39,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .shortcuts: .indigo
         case .passwords: .yellow
         case .profiles: .teal
+        case .agents: .purple
         }
     }
 }
@@ -69,6 +72,7 @@ struct SettingsView: View {
                 case .shortcuts: ShortcutsSettings()
                 case .passwords: PasswordsSettings()
                 case .profiles: ProfilesSettings()
+                case .agents: AgentsSettings()
                 }
             }
             .navigationTitle(navigation.pane.title)

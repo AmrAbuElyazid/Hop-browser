@@ -189,5 +189,67 @@ struct AgentPolicyTests {
         #expect(g4.headed)
         let daemonArgs = g4.daemonArguments(socketURL: URL(fileURLWithPath: "/tmp/x.sock"))
         #expect(daemonArgs.contains("0.5"))
+
+        // Live-mode flags work before or after non-free-text commands, but free-text commands preserve them.
+        let (g5, c5, a5) = try AgentCLIParser.parse(["connect", "--live", "--scope", "agent", "--readonly", "--debug", "--export"])
+        #expect(g5.live)
+        #expect(g5.debug)
+        #expect(c5 == "connect")
+        #expect(a5 == ["--scope", "agent", "--readonly", "--export"])
+
+        let (g6, c6, a6) = try AgentCLIParser.parse(["fill", "@e1", "--live"])
+        #expect(!g6.live)
+        #expect(c6 == "fill")
+        #expect(a6 == ["@e1", "--live"])
+
+        let (g7, c7, a7) = try AgentCLIParser.parse(["tabs", "--live", "--token", "abc123", "--json"])
+        #expect(g7.live)
+        #expect(g7.token == "abc123")
+        #expect(g7.json)
+        #expect(c7 == "tabs")
+        #expect(a7.isEmpty)
+    }
+
+    @Test func tokensAndPeerIdentityAncestry() {
+        let t1 = AgentToken.generate()
+        let t2 = AgentToken.generate()
+        #expect(t1.count == 64)
+        #expect(t2.count == 64)
+        #expect(t1 != t2)
+        #expect(AgentToken.constantTimeEquals(t1, t1))
+        #expect(!AgentToken.constantTimeEquals(t1, t2))
+        #expect(!AgentToken.constantTimeEquals("", ""))
+
+        let claudePeer = PeerIdentity(
+            uid: 501,
+            pid: 4200,
+            executablePath: "/Applications/Hop.app/Contents/Helpers/hop",
+            ancestors: [
+                PeerProcess(pid: 4199, name: "zsh", executablePath: "/bin/zsh"),
+                PeerProcess(pid: 4100, name: "claude", executablePath: "/Users/amr/.local/bin/claude"),
+            ]
+        )
+        #expect(claudePeer.displayName == "Claude (via hop)")
+        #expect(claudePeer.ancestrySummary.contains("claude"))
+
+        // Substring trap: "strategy" must NOT falsely identify as "Antigravity" ("agy").
+        let strategyPeer = PeerIdentity(
+            uid: 501,
+            pid: 4201,
+            executablePath: "/Applications/Hop.app/Contents/Helpers/hop",
+            ancestors: [
+                PeerProcess(pid: 4101, name: "strategy-runner", executablePath: "/tmp/strategy/strategy-runner"),
+            ]
+        )
+        #expect(strategyPeer.displayName == "strategy-runner (via hop)")
+
+        // Detached hop binary (ppid == 1 -> no ancestors) is visibly labeled detached.
+        let detachedPeer = PeerIdentity(
+            uid: 501,
+            pid: 4202,
+            executablePath: "/Applications/Hop.app/Contents/Helpers/hop",
+            ancestors: []
+        )
+        #expect(detachedPeer.displayName == "hop (detached, pid 4202)")
     }
 }

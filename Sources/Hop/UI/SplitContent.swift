@@ -193,7 +193,7 @@ struct PaneStage: View {
         for tab in browser.tabs.values where !keep.contains(tab.id) {
             guard let webView = tab.webView else { continue }
             if tab.awaitsFloat || tab.isFullscreen || webView.fullscreenState != .notInFullscreen
-                || tab.usingCamera || tab.usingMicrophone || Self.hasVisibleInspector(tab) {
+                || tab.usingCamera || tab.usingMicrophone || browser.isAgentControlled(tab) || Self.hasVisibleInspector(tab) {
                 keep.insert(tab.id)
                 result.append(tab)
             }
@@ -316,6 +316,7 @@ struct PaneView: View {
             }
             // A page whose video floats is in the floating window, not here.
             let keepAlive = tab.usingCamera || tab.usingMicrophone || tab.isFullscreen
+                || browser.isAgentControlled(tab)
                 || (tab.webView?.fullscreenState ?? .notInFullscreen) != .notInFullscreen
             WebContent(webView: tab.videoFloating ? nil : tab.webView, isFocused: visible && focused && !covered,
                        visible: visible, keepAliveHidden: keepAlive)
@@ -349,9 +350,16 @@ struct PaneView: View {
                 if let offer = browser.passwordOffer, overlays.password == tab.id {
                     PasswordBar(offer: offer)
                 }
+                if let agentSession = browser.controllingAgentSession(for: tab), !covered {
+                    AgentTakeoverBanner(session: agentSession)
+                        .padding(.top, tab.pdfViewer != nil ? PDFViewerModel.barHeight : 0)
+                }
                 if overlays.find == tab.id {
+                    let hasAgentBanner = browser.controllingAgentSession(for: tab) != nil && !covered
+                    let topOffset: CGFloat = (tab.pdfViewer != nil && !covered ? PDFViewerModel.barHeight : 0)
+                        + (hasAgentBanner ? 52 : 0) + 10
                     FindBar()
-                        .padding(.top, tab.pdfViewer != nil && !covered ? PDFViewerModel.barHeight + 10 : 10)
+                        .padding(.top, topOffset)
                         .padding(.horizontal, 10)
                         .frame(maxWidth: .infinity, alignment: .trailing)
                 }
@@ -359,6 +367,13 @@ struct PaneView: View {
         }
         .opacity(visible ? 1 : 0)
         .allowsHitTesting(visible)
+        .overlay {
+            if visible, let agentSession = browser.controllingAgentSession(for: tab), !agentSession.paused {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Color.purple.opacity(0.65), lineWidth: 1.5)
+                    .allowsHitTesting(false)
+            }
+        }
         .overlay {
             // Outside the card, in the gap: never covers the page or the divider.
             // Boosted in dark mode and kept legible when inactive so the focused

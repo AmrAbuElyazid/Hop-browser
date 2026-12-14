@@ -29,7 +29,9 @@ private nonisolated func printUsage() {
 
     Global options (pass before <command>):
       --session <name>        Named headless session (default: "default")
-      --live                  Target running Hop.app (Milestone 2)
+      --live                  Target running Hop.app (requires Settings -> Agents)
+      --token <token>         Live Hop session token (prefer HOP_AGENT_TOKEN env var; argv is visible to ps)
+      --debug                 Enable opt-in console/network capture on live tab
       --tab <id>              Target a specific tab ID
       --json                  Print raw JSON response
       --timeout <sec>         Request timeout in seconds (0.5–300, default: 35)
@@ -43,7 +45,7 @@ private nonisolated func printUsage() {
       --idle-timeout <sec>    Headless daemon idle shutdown (default: 900; 0 disables)
 
     Commands:
-      open <url> [--new-tab]             Open URL (auto-starts headless session)
+      open <url> [--new-tab] [--debug]   Open URL (auto-starts headless session)
       goto <url>                         Navigate current tab to URL
       back | forward | reload            History and reload
       tabs | tab <id> | close [id]       List, switch, or close tabs
@@ -73,6 +75,18 @@ private nonisolated func printUsage() {
       viewport <WxH>
       show                               Show the headless session window
       status | sessions | close-session [name]
+
+    Live Hop.app commands (--live):
+      connect [--scope agent|current|all] [--space <name>] [--readonly]
+              [--allow-eval] [--allow-file <dir>] [--debug] [--export]
+                                         Request approval in Hop & mint session token
+      disconnect                         Revoke current live Hop session token
+      spaces                             List allowed non-Private Spaces
+      space <name-or-id>                 Switch to an allowed Space
+      split <tab-id-or-url>              Open tab or URL in Split View beside active tab
+      debug [on|off]                     Toggle opt-in console/network capture on tab
+
+    Utilities:
       skill [install [claude|codex|agy|all]]
                                          Print or install SKILL.md for coding agents
       help                               Show this help
@@ -261,10 +275,26 @@ private nonisolated func runSkillCommand(_ args: [String]) throws {
 
 // MARK: - Request Builder & Output Formatter
 
-private nonisolated func buildRequest(command: String, args: [String], globals: CLIGlobalOptions) throws -> (AgentRequest, Bool) {
+private nonisolated struct BuiltCLIRequest {
+    let request: AgentRequest
+    let autoStart: Bool
+    let exportTokenShell: Bool
+}
+
+private nonisolated func buildRequest(command: String, args: [String], globals: CLIGlobalOptions) throws -> BuiltCLIRequest {
     var params: [String: JSONValue] = [:]
     if let tab = globals.tab { params["tab"] = .string(tab) }
+    let token = globals.live ? globals.resolvedToken() : nil
     var autoStart = false
+    var exportTokenShell = false
+
+    func make(_ method: String, autoStart: Bool = false, exportTokenShell: Bool = false, includeToken: Bool = true) -> BuiltCLIRequest {
+        BuiltCLIRequest(
+            request: AgentRequest(method: method, params: params, token: includeToken ? token : nil),
+            autoStart: autoStart,
+            exportTokenShell: exportTokenShell
+        )
+    }
 
     func requireArg(_ idx: Int, usage: String) throws -> String {
         guard idx < args.count else { throw AgentError.invalidParams("Usage: \(usage)") }
@@ -272,8 +302,75 @@ private nonisolated func buildRequest(command: String, args: [String], globals: 
     }
 
     switch command {
+    case "connect":
+        var i = 0
+        while i < args.count {
+            switch args[i] {
+            case "--scope":
+                guard i + 1 < args.count else { throw AgentError.invalidParams("--scope requires agent, current, or all") }
+                i += 1
+                guard let parsed = AgentLiveScope.parseCLI(args[i]) else {
+                    throw AgentError.invalidParams("Invalid --scope '\(args[i])' (expected agent, current, or all)")
+                }
+                params["scope"] = .string(parsed.rawValue)
+            case "--space":
+                guard i + 1 < args.count else { throw AgentError.invalidParams("--space requires a Space name") }
+                i += 1
+                params["spaceName"] = .string(args[i])
+            case "--readonly", "--read-only":
+                params["readOnly"] = .bool(true)
+            case "--allow-eval":
+                params["allowEval"] = .bool(true)
+            case "--name":
+                guard i + 1 < args.count else { throw AgentError.invalidParams("--name requires a value") }
+                i += 1
+                params["clientName"] = .string(args[i])
+            case "--export":
+                exportTokenShell = true
+            default:
+                throw AgentError.invalidParams("Unknown connect option '\(args[i])'")
+            }
+            i += 1
+        }
+        if !globals.allowFiles.isEmpty {
+            // Resolve relative paths against the CLI's working directory (never Hop.app's `/`).
+            let resolvedPaths = globals.allowFiles.map { raw in
+                URL(fileURLWithPath: (raw as NSString).expandingTildeInPath).standardizedFileURL.path
+            }
+            params["allowFiles"] = .array(resolvedPaths.map { .string($0) })
+        }
+        if globals.debug {
+            params["debug"] = .bool(true)
+        }
+        params["timeout"] = .double(max(65, globals.timeout))
+        return make("request_session", exportTokenShell: exportTokenShell, includeToken: false)
+
+    case "disconnect":
+        return make("disconnect")
+
+    case "spaces":
+        return make("spaces")
+
+    case "space":
+        params["space"] = .string(try requireArg(0, usage: "hop space <name-or-id> --live"))
+        return make("space")
+
+    case "split":
+        let target = try requireArg(0, usage: "hop split <tab-id-or-url> --live")
+        params["target"] = .string(target)
+        params["timeout"] = .double(max(1, globals.timeout - 2))
+        return make("split")
+
+    case "debug":
+        let mode = args.first?.lowercased() ?? "on"
+        guard mode == "on" || mode == "off" else {
+            throw AgentError.invalidParams("Usage: hop debug [on|off] --live")
+        }
+        params["enabled"] = .bool(mode == "on")
+        return make("debug")
+
     case "open":
-        autoStart = true
+        autoStart = !globals.live
         var url: String?
         var newTab = false
         for arg in args {
@@ -284,25 +381,27 @@ private nonisolated func buildRequest(command: String, args: [String], globals: 
         guard let url else { throw AgentError.invalidParams("Usage: hop open <url> [--new-tab]") }
         params["url"] = .string(url)
         params["newTab"] = .bool(newTab)
+        if globals.debug { params["debug"] = .bool(true) }
         params["timeout"] = .double(max(1, globals.timeout - 2))
-        return (AgentRequest(method: "open", params: params), autoStart)
+        return make("open", autoStart: autoStart)
 
     case "goto":
         params["url"] = .string(try requireArg(0, usage: "hop goto <url>"))
+        if globals.debug { params["debug"] = .bool(true) }
         params["timeout"] = .double(max(1, globals.timeout - 2))
-        return (AgentRequest(method: "goto", params: params), false)
+        return make("goto")
 
     case "back", "forward", "reload", "status", "tabs", "show":
         params["timeout"] = .double(max(1, globals.timeout - 2))
-        return (AgentRequest(method: command, params: params), false)
+        return make(command)
 
     case "tab":
         params["id"] = .string(try requireArg(0, usage: "hop tab <id>"))
-        return (AgentRequest(method: "tab", params: params), false)
+        return make("tab")
 
     case "close":
         if let id = args.first { params["id"] = .string(id) }
-        return (AgentRequest(method: "close", params: params), false)
+        return make("close")
 
     case "snapshot":
         var i = 0
@@ -324,7 +423,7 @@ private nonisolated func buildRequest(command: String, args: [String], globals: 
             }
             i += 1
         }
-        return (AgentRequest(method: "snapshot", params: params), false)
+        return make("snapshot")
 
     case "text":
         var i = 0
@@ -342,7 +441,7 @@ private nonisolated func buildRequest(command: String, args: [String], globals: 
             }
             i += 1
         }
-        return (AgentRequest(method: "text", params: params), false)
+        return make("text")
 
     case "screenshot":
         var i = 0
@@ -362,7 +461,7 @@ private nonisolated func buildRequest(command: String, args: [String], globals: 
             }
             i += 1
         }
-        return (AgentRequest(method: "screenshot", params: params), false)
+        return make("screenshot")
 
     case "pdf":
         let mode = args.first ?? "text"
@@ -371,7 +470,7 @@ private nonisolated func buildRequest(command: String, args: [String], globals: 
             let raw = try requireArg(1, usage: "hop pdf save <path.pdf>")
             params["path"] = .string(URL(fileURLWithPath: (raw as NSString).expandingTildeInPath).path)
         }
-        return (AgentRequest(method: "pdf", params: params), false)
+        return make("pdf")
 
     case "click":
         var target: String?
@@ -388,30 +487,30 @@ private nonisolated func buildRequest(command: String, args: [String], globals: 
         }
         guard let target else { throw AgentError.invalidParams("Usage: hop click <@ref|css> [--double|--right|--trusted]") }
         params["target"] = .string(target)
-        return (AgentRequest(method: "click", params: params), false)
+        return make("click")
 
     case "hover":
         params["target"] = .string(try requireArg(0, usage: "hop hover <@ref|css>"))
-        return (AgentRequest(method: "hover", params: params), false)
+        return make("hover")
 
     case "fill":
         params["target"] = .string(try requireArg(0, usage: "hop fill <@ref|css> <value>"))
         params["value"] = .string(try requireArg(1, usage: "hop fill <@ref|css> <value>"))
-        return (AgentRequest(method: "fill", params: params), false)
+        return make("fill")
 
     case "type":
         guard !args.isEmpty else { throw AgentError.invalidParams("Usage: hop type <text>") }
         params["text"] = .string(args.joined(separator: " "))
-        return (AgentRequest(method: "type", params: params), false)
+        return make("type")
 
     case "press":
         params["key"] = .string(try requireArg(0, usage: "hop press <key>"))
-        return (AgentRequest(method: "press", params: params), false)
+        return make("press")
 
     case "select":
         params["target"] = .string(try requireArg(0, usage: "hop select <@ref|css> <value>"))
         params["value"] = .string(try requireArg(1, usage: "hop select <@ref|css> <value>"))
-        return (AgentRequest(method: "select", params: params), false)
+        return make("select")
 
     case "check":
         var target: String?
@@ -424,7 +523,7 @@ private nonisolated func buildRequest(command: String, args: [String], globals: 
         guard let target else { throw AgentError.invalidParams("Usage: hop check <@ref|css> [--off]") }
         params["target"] = .string(target)
         params["checked"] = .bool(checked)
-        return (AgentRequest(method: "check", params: params), false)
+        return make("check")
 
     case "scroll":
         let first = try requireArg(0, usage: "hop scroll <up|down|left|right|top|bottom|to <@ref|css>> [px]")
@@ -434,20 +533,20 @@ private nonisolated func buildRequest(command: String, args: [String], globals: 
             params["direction"] = .string(first)
             if args.count > 1, let px = Int(args[1]) { params["amount"] = .int(px) }
         }
-        return (AgentRequest(method: "scroll", params: params), false)
+        return make("scroll")
 
     case "upload":
         params["target"] = .string(try requireArg(0, usage: "hop upload <@ref|css> <file>"))
         let rawPath = try requireArg(1, usage: "hop upload <@ref|css> <file>")
         params["path"] = .string(URL(fileURLWithPath: (rawPath as NSString).expandingTildeInPath).path)
-        return (AgentRequest(method: "upload", params: params), false)
+        return make("upload")
 
     case "dialog":
         if let action = args.first {
             params["action"] = .string(action)
             if args.count > 1 { params["text"] = .string(args.dropFirst().joined(separator: " ")) }
         }
-        return (AgentRequest(method: "dialog", params: params), false)
+        return make("dialog")
 
     case "wait":
         var kind = "load"
@@ -477,7 +576,7 @@ private nonisolated func buildRequest(command: String, args: [String], globals: 
         params["kind"] = .string(kind)
         if let value { params["value"] = .string(value) }
         params["timeout"] = .double(max(1, globals.timeout - 2))
-        return (AgentRequest(method: "wait", params: params), false)
+        return make("wait")
 
     case "console":
         var i = 0
@@ -492,7 +591,7 @@ private nonisolated func buildRequest(command: String, args: [String], globals: 
             }
             i += 1
         }
-        return (AgentRequest(method: "console", params: params), false)
+        return make("console")
 
     case "network":
         for arg in args {
@@ -502,16 +601,16 @@ private nonisolated func buildRequest(command: String, args: [String], globals: 
             default: throw AgentError.invalidParams("Unknown network option '\(arg)'")
             }
         }
-        return (AgentRequest(method: "network", params: params), false)
+        return make("network")
 
     case "eval":
         guard !args.isEmpty else { throw AgentError.invalidParams("Usage: hop eval <expression>") }
         params["expression"] = .string(args.joined(separator: " "))
-        return (AgentRequest(method: "eval", params: params), false)
+        return make("eval")
 
     case "cookies":
         params["action"] = .string(args.first ?? "list")
-        return (AgentRequest(method: "cookies", params: params), false)
+        return make("cookies")
 
     case "viewport":
         let raw = try requireArg(0, usage: "hop viewport <WxH>")
@@ -520,17 +619,17 @@ private nonisolated func buildRequest(command: String, args: [String], globals: 
         }
         params["width"] = .int(vp.width)
         params["height"] = .int(vp.height)
-        return (AgentRequest(method: "viewport", params: params), false)
+        return make("viewport")
 
     case "close-session":
-        return (AgentRequest(method: "close_session", params: params), false)
+        return make(globals.live ? "disconnect" : "close_session")
 
     default:
         throw AgentError.invalidParams("Unknown command '\(command)'. Run 'hop help' for usage.")
     }
 }
 
-private nonisolated func printFormatted(command: String, response: AgentResponse, asJSON: Bool) {
+private nonisolated func printFormatted(command: String, response: AgentResponse, asJSON: Bool, exportTokenShell: Bool = false) {
     if asJSON {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
@@ -546,6 +645,52 @@ private nonisolated func printFormatted(command: String, response: AgentResponse
     }
 
     switch command {
+    case "connect":
+        let token = result["token"]?.stringValue ?? ""
+        if exportTokenShell {
+            let escaped = token.replacingOccurrences(of: "'", with: "'\\''")
+            print("export HOP_AGENT_TOKEN='\(escaped)'")
+            return
+        }
+        let scope = result["scope"]?.stringValue ?? ""
+        let space = result["spaceName"]?.stringValue.map { " (\($0))" } ?? ""
+        let mode = result["readOnly"]?.boolValue == true ? " read-only" : ""
+        print("Connected to live Hop [\(scope)\(space)\(mode)]")
+        print("export HOP_AGENT_TOKEN='\(token)'")
+
+    case "disconnect":
+        print("disconnected")
+
+    case "spaces":
+        let spaces = result["spaces"]?.arrayValue ?? []
+        if spaces.isEmpty {
+            print("(no spaces)")
+        } else {
+            for s in spaces {
+                let marker = s["active"]?.boolValue == true ? "*" : " "
+                let id = s["id"]?.stringValue ?? ""
+                let name = s["name"]?.stringValue ?? ""
+                let count = s["tabCount"]?.intValue ?? 0
+                print("\(marker) \(id)  \(name)  (\(count) tabs)")
+            }
+        }
+
+    case "space":
+        let name = result["name"]?.stringValue ?? ""
+        let id = result["id"]?.stringValue ?? ""
+        print("space \(name) (\(id))")
+
+    case "split":
+        let tab = result["tab"]
+        let id = tab?["id"]?.stringValue ?? ""
+        let title = tab?["title"]?.stringValue ?? ""
+        let url = tab?["url"]?.stringValue ?? ""
+        print("split \(id) \(title.isEmpty ? url : "\(title) — \(url)")")
+
+    case "debug":
+        let enabled = result["debug"]?.boolValue == true
+        print("debug \(enabled ? "on" : "off")")
+
     case "open", "goto":
         let tab = result["tab"]
         let id = tab?["id"]?.stringValue ?? ""
@@ -698,23 +843,32 @@ private func runMain() -> Int32 {
         return runDaemon(globals: globals)
     }
 
-    if globals.live {
-        printError("Live Hop attachment (--live) is scheduled for Milestone 2. Omit --live to run in an isolated headless Hop session.")
-        return 2
-    }
-
+    let liveOnlyCommands: Set<String> = ["connect", "disconnect", "spaces", "space", "split", "debug"]
     var effectiveGlobals = globals
     var effectiveArgs = cmdArgs
-    if command == "close-session", let explicitName = cmdArgs.first {
+
+    if liveOnlyCommands.contains(command) {
+        if effectiveGlobals.sessionExplicit && !effectiveGlobals.live {
+            printError("Command '\(command)' targets live Hop.app (--live) and cannot be combined with --session.")
+            return 2
+        }
+        effectiveGlobals.live = true
+    }
+
+    if command == "close-session", !effectiveGlobals.live, let explicitName = cmdArgs.first {
         effectiveGlobals.session = explicitName
         effectiveArgs = Array(cmdArgs.dropFirst())
     }
 
     do {
         let socketURL = try effectiveGlobals.socketURL()
-        let (request, autoStart) = try buildRequest(command: command, args: effectiveArgs, globals: effectiveGlobals)
+        let built = try buildRequest(command: command, args: effectiveArgs, globals: effectiveGlobals)
 
-        if autoStart {
+        if effectiveGlobals.live {
+            if !AgentSocketProbe.isListening(at: socketURL) {
+                throw AgentError.notFound("Live Hop agent server is not running. Open Hop and enable Settings → Agents → Allow local AI agents to control Hop.")
+            }
+        } else if built.autoStart {
             try ensureDaemonRunning(globals: effectiveGlobals, socketURL: socketURL)
         } else if !AgentSocketProbe.isListening(at: socketURL) {
             if command == "close-session" {
@@ -725,7 +879,8 @@ private func runMain() -> Int32 {
         }
 
         let client = AgentSocketClient(socketURL: socketURL)
-        let response = try client.send(request, timeout: effectiveGlobals.timeout)
+        let requestTimeout = command == "connect" ? max(effectiveGlobals.timeout, 70.0) : effectiveGlobals.timeout
+        let response = try client.send(built.request, timeout: requestTimeout)
         if !response.ok {
             if effectiveGlobals.json {
                 printFormatted(command: command, response: response, asJSON: true)
@@ -736,7 +891,7 @@ private func runMain() -> Int32 {
             }
             return 1
         }
-        printFormatted(command: command, response: response, asJSON: effectiveGlobals.json)
+        printFormatted(command: command, response: response, asJSON: effectiveGlobals.json, exportTokenShell: built.exportTokenShell)
         return 0
     } catch let err as AgentError {
         if effectiveGlobals.json {

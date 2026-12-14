@@ -3,7 +3,10 @@ import Foundation
 /// Parsed global options for the `hop` CLI.
 public nonisolated struct CLIGlobalOptions: Equatable, Sendable {
     public var session = "default"
+    public var sessionExplicit = false
     public var live = false
+    public var token: String?
+    public var debug = false
     public var json = false
     public var tab: String?
     public var socketOverride: String?
@@ -23,11 +26,30 @@ public nonisolated struct CLIGlobalOptions: Equatable, Sendable {
     }
 
     public func socketURL() throws -> URL {
+        if live {
+            return try liveSocketURL()
+        }
         if let override = socketOverride ?? ProcessInfo.processInfo.environment["HOP_AGENT_SOCKET"], !override.isEmpty {
             try AgentPaths.validateSocketPath(override)
             return URL(fileURLWithPath: override)
         }
         return try AgentPaths.socketURL(session: session)
+    }
+
+    public func liveSocketURL() throws -> URL {
+        if let override = socketOverride, !override.isEmpty {
+            try AgentPaths.validateSocketPath(override)
+            return URL(fileURLWithPath: override)
+        }
+        let url = AgentPaths.defaultLiveSocketURL()
+        try AgentPaths.validateSocketPath(url.path)
+        return url
+    }
+
+    public func resolvedToken() -> String? {
+        if let token, !token.isEmpty { return token }
+        if let env = ProcessInfo.processInfo.environment["HOP_AGENT_TOKEN"], !env.isEmpty { return env }
+        return nil
     }
 
     public func daemonArguments(socketURL: URL) -> [String] {
@@ -55,7 +77,7 @@ public nonisolated enum AgentCLIParser {
     ]
 
     private static let startupFlagCommands: Set<String> = [
-        "open", "daemon",
+        "open", "daemon", "connect",
     ]
 
     public static func parse(_ rawArgs: [String]) throws -> (CLIGlobalOptions, String, [String]) {
@@ -94,13 +116,12 @@ public nonisolated enum AgentCLIParser {
                     i += 1
                     continue
                 }
-                // Allow `--json` anywhere on non-free-text commands for convenience.
-                if arg == "--json" {
-                    globals.json = true
+                // Allow common transport/targeting flags anywhere on non-free-text commands for ergonomics.
+                if try consumeTrailingCommonFlag(arg, globals: &globals, nextValue: nextValue) {
                     i += 1
                     continue
                 }
-                // Allow session startup flags directly on `hop open ...` and `hop daemon ...`.
+                // Allow session startup flags directly on `hop open ...`, `hop connect ...`, and `hop daemon ...`.
                 if startupFlagCommands.contains(cmd) {
                     if try consumeGlobalFlag(arg, globals: &globals, nextValue: nextValue) {
                         i += 1
@@ -130,17 +151,20 @@ public nonisolated enum AgentCLIParser {
         return (globals, cmd, remaining)
     }
 
-    private static func consumeGlobalFlag(
+    private static func consumeTrailingCommonFlag(
         _ arg: String,
         globals: inout CLIGlobalOptions,
         nextValue: (String) throws -> String
     ) throws -> Bool {
         switch arg {
-        case "--session":
-            globals.session = try nextValue(arg)
-            return true
         case "--live":
             globals.live = true
+            return true
+        case "--token":
+            globals.token = try nextValue(arg)
+            return true
+        case "--debug":
+            globals.debug = true
             return true
         case "--json":
             globals.json = true
@@ -157,6 +181,24 @@ public nonisolated enum AgentCLIParser {
                 throw AgentError.invalidParams("--timeout must be a finite positive number")
             }
             globals.timeout = max(0.5, min(300.0, secs))
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func consumeGlobalFlag(
+        _ arg: String,
+        globals: inout CLIGlobalOptions,
+        nextValue: (String) throws -> String
+    ) throws -> Bool {
+        if try consumeTrailingCommonFlag(arg, globals: &globals, nextValue: nextValue) {
+            return true
+        }
+        switch arg {
+        case "--session":
+            globals.session = try nextValue(arg)
+            globals.sessionExplicit = true
             return true
         case "--headed":
             globals.headed = true

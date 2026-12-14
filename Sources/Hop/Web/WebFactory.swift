@@ -98,11 +98,12 @@ enum WebFactory {
         webView.setValue(ignores, forKey: "ignoresMouseMoveEvents")
     }
 
-    static func load(_ url: URL, in webView: WKWebView) {
+    @discardableResult
+    static func load(_ url: URL, in webView: WKWebView) -> WKNavigation? {
         if url.isFileURL {
-            webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+            return webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
         } else {
-            webView.load(URLRequest(url: url))
+            return webView.load(URLRequest(url: url))
         }
     }
 

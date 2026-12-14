@@ -29,6 +29,13 @@ final class Library {
             if !isPrivate, settings.shortcuts != oldValue.shortcuts || settings.holdToQuit != oldValue.holdToQuit {
                 applyAppWide()
             }
+            if !isPrivate, settings.agentEnabled != oldValue.agentEnabled {
+                syncLiveAgentServer()
+            } else if !isPrivate,
+                      settings.agentDeniedDomains != oldValue.agentDeniedDomains
+                        || settings.agentAllowEval != oldValue.agentAllowEval {
+                liveAgentServer?.settingsChanged()
+            }
             scheduleSave()
         }
     }
@@ -41,6 +48,10 @@ final class Library {
     @ObservationIgnored var pendingRemovals: Set<UUID>
     let downloads = DownloadManager()
     let isPrivate: Bool
+    /// Live AI agent server for this non-private library (nil when disabled or private).
+    private(set) var liveAgentServer: LiveAgentServer?
+    /// Optional socket override for tests (`nil` uses `LiveAgentServer.defaultSocketURL()`).
+    @ObservationIgnored var liveAgentSocketOverride: URL?
 
     /// Every main window's browser, the first window's first.
     @ObservationIgnored private(set) var browsers: [Browser] = []
@@ -91,7 +102,29 @@ final class Library {
     /// The first window's browser: it holds the spaces, Little Hop and links from other apps.
     var main: Browser? { browsers.first }
 
-    func add(_ browser: Browser) { browsers.append(browser) }
+    func add(_ browser: Browser) {
+        browsers.append(browser)
+        if !isPrivate, browsers.count == 1, settings.agentEnabled {
+            syncLiveAgentServer()
+        }
+    }
+
+    func syncLiveAgentServer() {
+        guard !isPrivate else { return }
+        if settings.agentEnabled {
+            if let existing = liveAgentServer {
+                if !existing.isRunning { existing.start() }
+                existing.settingsChanged()
+            } else {
+                let server = LiveAgentServer(library: self, socketURL: liveAgentSocketOverride)
+                liveAgentServer = server
+                server.start()
+            }
+        } else if let existing = liveAgentServer {
+            existing.stop()
+            liveAgentServer = nil
+        }
+    }
 
     /// A window's browser let go: another main window's, or a private one's
     /// (which is its library's only one), so nothing of it stays in memory.
@@ -240,6 +273,8 @@ final class Library {
     private func willTerminate() {
         // Windows closing as the app quits keep their tabs for next time.
         terminating = true
+        liveAgentServer?.stop()
+        liveAgentServer = nil
         for browser in browsers { browser.selectedTab?.lastActive = .now }
         saveNow()
         for history in histories.values { history.saveNow() }
