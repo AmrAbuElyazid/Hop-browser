@@ -47,6 +47,8 @@ final class BrowserTab: Identifiable {
     /// Counts the tab's comings and goings, so a float decided on the way
     /// out is called back if the tab has come back meanwhile.
     @ObservationIgnored var floatGeneration = 0
+    /// The link under the pointer on its page, for the status pill.
+    var hoveredLink: HoveredLink?
     /// The page has the camera or microphone on right now.
     var usingCamera = false
     var usingMicrophone = false

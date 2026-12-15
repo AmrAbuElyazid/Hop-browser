@@ -341,28 +341,23 @@ struct PaneView: View {
                     PDFChrome(tab: tab, pdf: pdf)
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
+                if !covered {
+                    LinkStatus(tab: tab)
+                }
                 if let page = browser.reader, overlays.reader == tab.id {
                     ReaderCard(page: page)
                 }
                 if let page = browser.source, overlays.source == tab.id {
                     SourceCard(page: page)
                 }
-                if let offer = browser.passwordOffer, overlays.password == tab.id {
-                    PasswordBar(offer: offer)
-                }
-                if let agentSession = browser.controllingAgentSession(for: tab), !covered {
+                let agentSession = covered ? nil : browser.controllingAgentSession(for: tab)
+                if let agentSession {
                     AgentTakeoverBanner(session: agentSession)
                         .padding(.top, tab.pdfViewer != nil ? PDFViewerModel.barHeight : 0)
                 }
-                if overlays.find == tab.id {
-                    let hasAgentBanner = browser.controllingAgentSession(for: tab) != nil && !covered
-                    let topOffset: CGFloat = (tab.pdfViewer != nil && !covered ? PDFViewerModel.barHeight : 0)
-                        + (hasAgentBanner ? 52 : 0) + 10
-                    FindBar()
-                        .padding(.top, topOffset)
-                        .padding(.horizontal, 10)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                }
+                PageNotices(tab: tab, find: overlays.find == tab.id, password: overlays.password == tab.id,
+                            top: (tab.pdfViewer != nil && !covered ? PDFViewerModel.barHeight : 0)
+                                + (agentSession != nil ? AgentTakeoverBanner.height + 10 : 0))
             }
         }
         .opacity(visible ? 1 : 0)

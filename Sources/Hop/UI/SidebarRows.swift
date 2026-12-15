@@ -16,11 +16,8 @@ struct TabRow: View {
         let hovered = hovering && !dragging
         HStack(spacing: 8) {
             Favicon(tab: tab, plated: !lifted)
-            Text(tab.displayTitle)
-                .font(.system(size: 13))
-                .lineLimit(1)
+            SweepingTitle(text: tab.displayTitle, hovering: hovered && !lifted)
                 .foregroundStyle(selected || tab.isAwake ? .primary : .secondary)
-            Spacer(minLength: 0)
             if let agentSession = browser.controllingAgentSession(for: tab) {
                 Image(systemName: agentSession.paused ? "pause.circle.fill" : "sparkles")
                     .font(.system(size: 10, weight: .semibold))
@@ -235,6 +232,7 @@ private struct SplitSegment: View {
     let closable: Bool
     let lifted: Bool
     let onHoverChanged: (Bool) -> Void
+    @State private var hovering = false
 
     var body: some View {
         let dark = scheme == .dark
@@ -256,13 +254,9 @@ private struct SplitSegment: View {
                     }
                 }
             if showTitle {
-                Text(tab.displayTitle)
-                    .font(.system(size: 13))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                SweepingTitle(text: tab.displayTitle, hovering: hovering && !lifted)
                     .foregroundStyle(focused || tab.isAwake ? .primary : .secondary)
                     .layoutPriority(-1)
-                Spacer(minLength: 0)
             }
             if showTitle, tab.isPlayingAudio || tab.isMuted {
                 Button { browser.toggleMute(tab) } label: {
@@ -303,9 +297,14 @@ private struct SplitSegment: View {
         }
         .contentShape(Rectangle())
         .onTapGesture { browser.select(tab) }
-        .onHover { onHoverChanged($0) }
+        .onHover { inside in
+            hovering = inside
+            onHoverChanged(inside)
+        }
         .contextMenu { SplitRowMenu(split: split, tab: tab) }
-        .help(tab.displayTitle)
+        // Its title slides along to show itself (see SweepingTitle); a
+        // segment showing only its icon says it here.
+        .help(showTitle ? "" : tab.displayTitle)
         .testLabel(lifted ? "lifted-seg" : "tab:" + tab.displayTitle)
     }
 }

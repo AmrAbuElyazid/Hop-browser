@@ -1,61 +1,94 @@
 import SwiftUI
 
-/// The bar over the page that offers a saved password, or to save one.
-struct PasswordBar: View {
+/// The card over the page that offers a saved password, or to save one.
+struct PasswordCard: View {
     @Environment(Browser.self) private var browser
     let offer: PasswordOffer
 
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "key.fill").foregroundStyle(.secondary)
-            switch offer {
-            case .fill(let host, let accounts):
-                Text("Sign in to \(host) as").lineLimit(1)
-                ForEach(accounts.prefix(3)) { account in
-                    Button(account.username.isEmpty ? "(no name)" : account.username) { browser.fill(account) }
-                        .buttonStyle(.glass)
-                        .testLabel("fill:" + account.username)
-                }
-                if accounts.count > 3 {
-                    Menu("More") {
-                        ForEach(accounts.dropFirst(3)) { account in
-                            Button(account.username.isEmpty ? "(no name)" : account.username) { browser.fill(account) }
-                        }
+        let tint = browser.currentSpace.tint.color
+        switch offer {
+        case .fill(let host, let accounts):
+            NoticeCard(icon: .symbol("key.fill", tint), title: "Sign in to \(host)",
+                       detail: accounts.count == 1 ? "With your saved password" : "Choose a saved account",
+                       onClose: { browser.dismissPasswordOffer() }) {
+                VStack(spacing: 2) {
+                    ForEach(accounts.prefix(4)) { account in
+                        AccountRow(account: account, tint: tint) { browser.fill(account) }
                     }
-                    .fixedSize()
+                    if accounts.count > 4 {
+                        Menu("\(accounts.count - 4) More") {
+                            ForEach(accounts.dropFirst(4)) { account in
+                                Button(account.username.isEmpty ? "(no name)" : account.username) { browser.fill(account) }
+                            }
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.leading, 8)
+                        .padding(.top, 2)
+                    }
                 }
-                Spacer(minLength: 0)
-                RowButton(symbol: "xmark", help: "Not Now") { browser.dismissPasswordOffer() }
-            case .save(let credential, _, let update):
-                if browser.passwordSaveFailed {
-                    Text("Couldn’t save it to the Keychain. Try again?")
-                        .foregroundStyle(.red)
-                        .lineLimit(1)
-                } else {
-                    Text(update ? "Update the saved password for \(credential.host)?" : "Save your password for \(credential.host)?")
-                        .lineLimit(1)
+            }
+        case .save(let credential, _, let update):
+            let failed = browser.passwordSaveFailed
+            let who = credential.username.isEmpty ? credential.host : "\(credential.username) · \(credential.host)"
+            NoticeCard(icon: .symbol("key.fill", tint), title: update ? "Update saved password?" : "Save password?",
+                       detail: failed ? "Couldn’t save it to the Keychain." : who, failed: failed) {
+                HStack(spacing: 8) {
+                    if !update {
+                        Button("Never for This Site") { browser.neverSavePasswords() }
+                            .buttonStyle(.borderless)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                    Button("Not Now") { browser.dismissPasswordOffer() }
+                        .buttonStyle(.glass)
+                    Button(failed ? "Try Again" : update ? "Update" : "Save") { browser.savePassword() }
+                        .buttonStyle(.glassProminent)
+                        .testLabel("save-password")
                 }
-                if !credential.username.isEmpty {
-                    Text(credential.username).foregroundStyle(.secondary).lineLimit(1)
-                }
-                Spacer(minLength: 0)
-                if !update {
-                    Button("Never for This Site") { browser.neverSavePasswords() }
-                        .buttonStyle(.borderless)
-                }
-                Button("Not Now") { browser.dismissPasswordOffer() }
-                    .buttonStyle(.borderless)
-                Button(update ? "Update" : "Save") { browser.savePassword() }
-                    .buttonStyle(.glassProminent)
-                    .testLabel("save-password")
             }
         }
-        .font(.system(size: 12.5))
-        .padding(.horizontal, 14)
-        .frame(height: 40)
-        .glassEffect(.regular, in: .rect(cornerRadius: 12))
-        .padding(10)
-        .transition(.move(edge: .top).combined(with: .opacity))
+    }
+}
+
+/// A saved account in the fill card: click to fill the form with it.
+private struct AccountRow: View {
+    let account: Credential
+    let tint: Color
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        let name = account.username.isEmpty ? "(no name)" : account.username
+        Button(action: action) {
+            HStack(spacing: 9) {
+                Text(String(name.first.map { String($0).uppercased() } ?? "?"))
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(tint)
+                    .frame(width: 22, height: 22)
+                    .background(tint.opacity(0.16), in: .circle)
+                Text(name)
+                    .font(.system(size: 13))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 0)
+                Image(systemName: "arrow.right")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .opacity(hovering ? 1 : 0)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 32)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.primary.opacity(hovering ? 0.08 : 0)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressableIconStyle(scale: Motion.Give.row))
+        .onHover { hovering = $0 }
+        .help("Fill in \(name)")
+        .testLabel("fill:" + account.username)
     }
 }
 

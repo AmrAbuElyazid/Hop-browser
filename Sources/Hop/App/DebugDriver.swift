@@ -897,6 +897,17 @@ enum DebugDriver {
         case .save(let credential, _, let update)?: (update ? "update:" : "save:") + "\(credential.host):\(credential.username)"
         case nil: "none"
         }
+        out["pageQuestion"] = browser.pageQuestion.map { question in
+            let kind = switch question.kind {
+            case .capture(.camera): "camera"
+            case .capture(.microphone): "microphone"
+            case .capture: "camera+microphone"
+            case .location: "location"
+            case .openApp(let name, _): "open:" + name
+            }
+            return "\(kind):\(question.site)"
+        } ?? "none"
+        out["hoveredLink"] = browser.pageTab?.hoveredLink?.url.absoluteString ?? "none"
         out["savedPasswords"] = Passwords.all().map { "\($0.host):\($0.username)" }.joined(separator: " | ")
         out["blocking"] = browser.tabs.values.compactMap { tab in
             tab.webView.map { "\(tab.displayTitle)=\(Blocker.shared.isOn($0.configuration.userContentController))" }

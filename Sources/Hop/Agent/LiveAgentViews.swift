@@ -9,19 +9,26 @@ import SwiftUI
 enum HopCLIInstaller {
     enum Status: Equatable {
         case installed(path: String)
+        case translocated
         case unbundled
         case notInstalled
 
         var label: String {
             switch self {
             case .installed(let path): "Installed at \(path)"
+            case .translocated: "Move Hop.app to Applications first"
             case .unbundled: "Available when running from Hop.app"
             case .notInstalled: "Not installed"
             }
         }
     }
 
+    static var isTranslocated: Bool {
+        Bundle.main.bundleURL.path.contains("/AppTranslocation/")
+    }
+
     static var bundledHelperURL: URL? {
+        guard !isTranslocated else { return nil }
         let candidate = Bundle.main.bundleURL
             .appendingPathComponent("Contents/Helpers/hop", isDirectory: false)
         return FileManager.default.isExecutableFile(atPath: candidate.path) ? candidate : nil
@@ -32,12 +39,14 @@ enum HopCLIInstaller {
             .appendingPathComponent(".local/bin/hop", isDirectory: false)
     }
 
+    static let homebrewBinURL = URL(fileURLWithPath: "/opt/homebrew/bin/hop", isDirectory: false)
     static let usrLocalBinURL = URL(fileURLWithPath: "/usr/local/bin/hop", isDirectory: false)
 
     static func status() -> Status {
+        if isTranslocated { return .translocated }
         guard let helper = bundledHelperURL else { return .unbundled }
         let expected = helper.resolvingSymlinksInPath().path
-        for link in [usrLocalBinURL, localBinURL] {
+        for link in [homebrewBinURL, usrLocalBinURL, localBinURL] {
             if let dest = try? FileManager.default.destinationOfSymbolicLink(atPath: link.path) {
                 let resolved = URL(fileURLWithPath: dest, relativeTo: link.deletingLastPathComponent())
                     .resolvingSymlinksInPath().path
@@ -50,6 +59,14 @@ enum HopCLIInstaller {
     }
 
     static func installInteractive() {
+        if isTranslocated {
+            let alert = NSAlert()
+            alert.messageText = "Move Hop to Applications First"
+            alert.informativeText = "Hop is currently running from a temporary App Translocation folder (Downloads). Quit Hop, drag Hop.app into your Applications folder, reopen it from there, and install the command line tool again."
+            alert.addButton(withTitle: "OK")
+            alert.runModal()
+            return
+        }
         guard let helper = bundledHelperURL else {
             let alert = NSAlert()
             alert.messageText = "Command Line Tool Unavailable"
@@ -396,7 +413,7 @@ struct AgentsSettings: View {
                         HopCLIInstaller.installInteractive()
                         cliStatus = HopCLIInstaller.status()
                     }
-                    .disabled(cliStatus == .unbundled)
+                    .disabled(cliStatus == .unbundled || cliStatus == .translocated)
                 }
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
@@ -609,46 +626,58 @@ struct AgentConsentSheet: View {
 struct AgentTakeoverBanner: View {
     @Environment(Browser.self) private var browser
     let session: LiveSessionRecord
+    /// How tall it is, for what goes under it.
+    static let height: CGFloat = 36
 
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: session.paused ? "pause.circle.fill" : "sparkles")
-                .foregroundStyle(session.paused ? .orange : .purple)
+        let tint = session.paused ? Color.orange : Color.purple
+        HStack(spacing: 8) {
+            Image(systemName: session.paused ? "pause.fill" : "sparkles")
+                .font(.system(size: 10.5, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 22, height: 22)
+                .background(tint.gradient, in: .circle)
             Text(session.paused
                  ? "\(session.clientName) is paused — you have control"
                  : "\(session.clientName) is controlling this tab")
+                .font(.system(size: 12.5, weight: .medium))
                 .lineLimit(1)
+                .truncationMode(.middle)
             if session.readOnly {
                 Text("Read-only")
-                    .font(.caption2.weight(.medium))
+                    .font(.system(size: 10.5, weight: .medium))
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
                     .background(.secondary.opacity(0.16), in: .capsule)
                     .foregroundStyle(.secondary)
             }
-            Spacer(minLength: 0)
-            if session.paused {
-                Button("Resume") {
-                    browser.liveAgentServer?.resume(sessionID: session.id)
+            Group {
+                if session.paused {
+                    Button("Resume") {
+                        browser.liveAgentServer?.resume(sessionID: session.id)
+                    }
+                    .buttonStyle(.glassProminent)
+                } else {
+                    Button("Pause for me") {
+                        browser.liveAgentServer?.pause(sessionID: session.id)
+                    }
+                    .buttonStyle(.glass)
                 }
-                .buttonStyle(.glassProminent)
-            } else {
-                Button("Pause for me") {
-                    browser.liveAgentServer?.pause(sessionID: session.id)
+                Button("Stop") {
+                    browser.liveAgentServer?.stop(sessionID: session.id)
                 }
                 .buttonStyle(.glass)
+                .foregroundStyle(.red)
             }
-            Button("Stop") {
-                browser.liveAgentServer?.stop(sessionID: session.id)
-            }
-            .buttonStyle(.borderless)
-            .foregroundStyle(.red)
+            .controlSize(.small)
         }
-        .font(.system(size: 12.5))
-        .padding(.horizontal, 14)
-        .frame(height: 38)
-        .glassEffect(.regular, in: .rect(cornerRadius: 12))
-        .padding(10)
-        .transition(.move(edge: .top).combined(with: .opacity))
+        .padding(.leading, 7)
+        .padding(.trailing, 6)
+        .frame(height: Self.height)
+        .glassEffect(.regular.tint(Color(nsColor: .windowBackgroundColor).opacity(0.72)), in: .capsule)
+        .shadow(color: .black.opacity(0.14), radius: 14, y: 4)
+        .padding(.horizontal, 10)
+        .padding(.top, 10)
+        .transition(Motion.reduced ? .opacity : .move(edge: .top).combined(with: .opacity))
     }
 }

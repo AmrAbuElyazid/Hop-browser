@@ -28,6 +28,26 @@ final class PageView: WKWebView {
         super.init(frame: frame, configuration: configuration)
         initialized = true
         Self.all.add(self)
+        addTrackingArea(exitWatch)
+    }
+
+    /// Told as the pointer leaves the page, so its link pill goes with it:
+    /// WebKit only says what's under the pointer while it moves over the page.
+    var pointerLeft: (@MainActor () -> Void)?
+    private lazy var exitWatchOwner = ExitWatch(page: self)
+    private lazy var exitWatch = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                                owner: exitWatchOwner, userInfo: nil)
+
+    private final class ExitWatch: NSResponder {
+        weak var page: PageView?
+        init(page: PageView) {
+            self.page = page
+            super.init()
+        }
+
+        required init?(coder: NSCoder) { fatalError("made in code") }
+
+        override func mouseExited(with event: NSEvent) { page?.pointerLeft?() }
     }
 
     /// Runs `work` once this page is attached to a window with non-zero bounds

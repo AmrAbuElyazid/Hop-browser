@@ -146,12 +146,16 @@ final class Browser {
     @ObservationIgnored var translatingTabID: UUID?
     /// Counts Reader and Source requests: only the last one asked for shows.
     @ObservationIgnored var pageViewRequest = 0
-    /// The password bar over the page, if it's offering something.
+    /// The password card over the page, if it's offering something.
     var passwordOffer: PasswordOffer? {
         didSet { if passwordOffer == nil { passwordSaveFailed = false } }
     }
-    /// The Keychain refused the last save; the bar says so.
+    /// The Keychain refused the last save; the card says so.
     var passwordSaveFailed = false
+    /// A page's question on a card over it (camera, location, another app).
+    var pageQuestion: PageQuestion?
+    /// Waiting for that question's answer.
+    @ObservationIgnored var questionReply: CheckedContinuation<PageAnswer, Never>?
     @ObservationIgnored var fillTarget: FillTarget?
     /// Reader's and View Page Source's own views, for Find and Print.
     @ObservationIgnored weak var readerWebView: WKWebView?
@@ -314,6 +318,7 @@ final class Browser {
     /// opens again, and fall silent.
     func windowWillClose() {
         liveAgentServer?.windowClosed(windowID)
+        answerQuestion(.unanswered)
         if isPrivate {
             closeEverything()
         } else if library.main !== self {
@@ -678,6 +683,7 @@ final class Browser {
     }
 
     func teardown(_ tab: BrowserTab) {
+        dropQuestion(for: tab)
         tab.controller?.detach()
         tab.controller = nil
         if let webView = tab.webView {
@@ -744,6 +750,7 @@ final class Browser {
         // Wake all companions if it's in a split.
         if let split = split(of: tab) { split.tabIDs.compactMap { tabs[$0] }.forEach(wake) }
         let after = shownTabs(in: space)
+        if let question = pageQuestion, !after.contains(question.tabID) { answerQuestion(.unanswered) }
         for id in before.subtracting(after) { tabs[id]?.lastActive = now }
         for id in after {
             if let shown = tabs[id] {
@@ -1294,9 +1301,10 @@ final class Browser {
         guard space.id != currentSpaceID else { return }
         closePeek()
         closePageViews()
-        // The password bar was for a page in the space left.
+        // The password card and any question were for a page in the space left.
         passwordOffer = nil
         fillTarget = nil
+        answerQuestion(.unanswered)
         let before = shownTabs(in: currentSpace)
         let focusedBefore = selectedTab?.id
         let now = Date.now
@@ -1744,35 +1752,20 @@ final class Browser {
         }
         if answers.contains(false) { return .deny }
         if answers.allSatisfy({ $0 == true }) { return .grant }
-        guard isShowing(tab), !askingForCapture, let window = TabController.windowToAsk(over: webView) else { return .deny }
+        guard isShowing(tab), !askingForCapture, TabController.windowToAsk(over: webView) != nil else { return .deny }
         if selectedTab !== tab, tabs[tab.id] === tab { select(tab) }
 
         askingForCapture = true
         defer { askingForCapture = false }
-        let wants = switch type {
-        case .camera: "your camera"
-        case .microphone: "your microphone"
-        default: "your camera and microphone"
-        }
-        let alert = NSAlert()
-        alert.messageText = "Allow “\(key)” to use \(wants)?"
-        alert.informativeText = "You can change this later from the lock in the address bar."
-        alert.addButton(withTitle: "Allow")
-        alert.addButton(withTitle: "Don’t Allow")
-        // A private window remembers nothing.
-        if !isPrivate {
-            alert.showsSuppressionButton = true
-            alert.suppressionButton?.title = "Remember for this site"
-            alert.suppressionButton?.state = .on
-        }
-        let allowed = await alert.beginSheetModal(for: window) == .alertFirstButtonReturn
-        if alert.suppressionButton?.state == .on {
+        // On a card over the page; a private window remembers nothing.
+        let answer = await ask(.capture(type), site: key, tab: tab)
+        if answer.remember {
             updateSite(key) { prefs in
-                if type != .microphone { prefs.camera = allowed }
-                if type != .camera { prefs.microphone = allowed }
+                if type != .microphone { prefs.camera = answer.allowed }
+                if type != .camera { prefs.microphone = answer.allowed }
             }
         }
-        return allowed ? .grant : .deny
+        return answer.allowed ? .grant : .deny
     }
 
     /// The site panel's location answer. Blocking reloads the site's open
@@ -1791,23 +1784,13 @@ final class Browser {
     func askForLocation(host: String, tab: BrowserTab, in webView: WKWebView) async -> WKPermissionDecision {
         guard let key = Self.siteKey(URL(string: "https://" + host)) else { return .deny }
         if let remembered = sites[key]?.location, !isPrivate { return remembered ? .grant : .deny }
-        guard isShowing(tab), !askingForCapture, let window = TabController.windowToAsk(over: webView) else { return .deny }
+        guard isShowing(tab), !askingForCapture, TabController.windowToAsk(over: webView) != nil else { return .deny }
         if selectedTab !== tab, tabs[tab.id] === tab { select(tab) }
         askingForCapture = true
         defer { askingForCapture = false }
-        let alert = NSAlert()
-        alert.messageText = "Allow “\(key)” to know your location?"
-        alert.informativeText = "You can change this later from the lock in the address bar."
-        alert.addButton(withTitle: "Allow")
-        alert.addButton(withTitle: "Don’t Allow")
-        if !isPrivate {
-            alert.showsSuppressionButton = true
-            alert.suppressionButton?.title = "Remember for this site"
-            alert.suppressionButton?.state = .on
-        }
-        let allowed = await alert.beginSheetModal(for: window) == .alertFirstButtonReturn
-        if !isPrivate, alert.suppressionButton?.state == .on { updateSite(key) { $0.location = allowed } }
-        return allowed ? .grant : .deny
+        let answer = await ask(.location, site: key, tab: tab)
+        if !isPrivate, answer.remember { updateSite(key) { $0.location = answer.allowed } }
+        return answer.allowed ? .grant : .deny
     }
 
     /// Clears a site's cookies, storage and cache in the current space's profile.

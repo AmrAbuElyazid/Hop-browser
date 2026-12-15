@@ -40,18 +40,15 @@ struct LittleHopWindow: View {
                     if tab.videoFloating { FloatPlaceholder(tab: tab) } else if let webView = tab.webView { PeekWeb(webView: webView) }
                     ProgressLine(tab: tab, tint: browser.currentSpace.tint.color)
                     if let pdf = tab.pdfViewer { PDFChrome(tab: tab, pdf: pdf) }
-                    // While this window is in front, its page's reader, source, password bar and find bar show here.
-                    if browser.activeLittleID == id {
+                    LinkStatus(tab: tab)
+                    // While this window is in front, its page's reader, source, password card and find bar show here.
+                    let active = browser.activeLittleID == id
+                    if active {
                         if let page = browser.reader, page.tabID == id { ReaderCard(page: page) }
                         if let page = browser.source, page.tabID == id { SourceCard(page: page) }
-                        if let offer = browser.passwordOffer { PasswordBar(offer: offer) }
-                        if browser.findVisible {
-                            FindBar()
-                                .padding(.top, tab.pdfViewer != nil ? PDFViewerModel.barHeight + 10 : 10)
-                                .padding(.horizontal, 10)
-                                .frame(maxWidth: .infinity, alignment: .trailing)
-                        }
                     }
+                    PageNotices(tab: tab, find: active && browser.findVisible, password: active,
+                                top: tab.pdfViewer != nil ? PDFViewerModel.barHeight : 0)
                 }
             }
             .background(SpaceBackdrop(tint: browser.currentSpace.tint))

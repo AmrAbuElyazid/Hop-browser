@@ -71,6 +71,9 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
             guard let self, let tab = self.tab else { return }
             MediaCoordinator.shared.audioChanged(playing, for: tab)
         }
+        (webView as? PageView)?.pointerLeft = { [weak self] in
+            if self?.tab?.hoveredLink != nil { self?.tab?.hoveredLink = nil }
+        }
     }
 
     private func fullscreenStateChanged(in view: WKWebView) {
@@ -104,6 +107,8 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         observations = []
         webView?.navigationDelegate = nil
         webView?.uiDelegate = nil
+        (webView as? PageView)?.pointerLeft = nil
+        tab?.hoveredLink = nil
     }
 
     private func titleChanged(_ title: String) {
@@ -329,6 +334,8 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         MediaCoordinator.shared.pageNavigated(tab)
         if tab.isMuted { PageMuter.set(true, on: webView) }
         browser.closePageViews(of: tab)
+        browser.dropQuestion(for: tab)
+        if tab.hoveredLink != nil { tab.hoveredLink = nil }
         tab.translation = nil
         Task { await PageTranslation.restore(webView) }
     }
@@ -373,6 +380,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         let now = Date.now
         crashes = crashes.filter { now.timeIntervalSince($0) < 60 } + [now]
         guard let tab, let browser else { return }
+        browser.dropQuestion(for: tab)
         guard browser.visiblePageIDs.contains(tab.id) || FloatWindow.shared.holds(webView) else {
             // Not from inside WebKit's own call.
             DispatchQueue.main.async { [weak browser, weak tab] in
@@ -394,6 +402,31 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
                  initiatedBy frame: WKFrameInfo, type: WKMediaCaptureType) async -> WKPermissionDecision {
         guard let tab, let browser else { return .deny }
         return await browser.askForCapture(type, host: origin.host, tab: tab, in: webView)
+    }
+
+    // MARK: - The link under the pointer
+
+    /// WebKit saying what's under the pointer as it moves over the page:
+    /// a link's address goes in the status pill (see LinkStatus). Outside
+    /// WebKit's public interface on the Mac; unanswered, no pill shows.
+    @objc(_webView:mouseDidMoveOverElement:withFlags:userInfo:)
+    func pointerMoved(_ webView: WKWebView, over element: NSObject?, flags: NSEvent.ModifierFlags, userInfo: Any?) {
+        guard let tab else { return }
+        let key = "absoluteLinkURL"
+        var link: HoveredLink?
+        if let element, element.responds(to: NSSelectorFromString(key)), let url = element.value(forKey: key) as? URL,
+           url.scheme?.lowercased() != "javascript" {
+            link = HoveredLink(url: url, trailing: Self.pointerInStatusCorner(of: webView))
+        }
+        if tab.hoveredLink != link { tab.hoveredLink = link }
+    }
+
+    /// The pointer is where the pill would sit, in the page's bottom left.
+    private static func pointerInStatusCorner(of webView: WKWebView) -> Bool {
+        guard let window = webView.window else { return false }
+        let point = webView.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        let fromBottom = webView.isFlipped ? webView.bounds.height - point.y : point.y
+        return fromBottom >= 0 && fromBottom < 44 && point.x >= 0 && point.x < max(webView.bounds.width * 0.6, 120)
     }
 
     // MARK: - Location
@@ -692,20 +725,21 @@ enum ExternalLinks {
     static func offer(_ url: URL, from webView: WKWebView, clicked: Bool) {
         let scheme = url.scheme?.lowercased() ?? ""
         // Only for a page you're looking at, one question at a time.
-        guard !refused.contains(scheme), let window = TabController.windowToAsk(over: webView) else { return }
+        guard !refused.contains(scheme), TabController.windowToAsk(over: webView) != nil else { return }
         if clicked, scheme == "mailto" || scheme == "tel" {
             NSWorkspace.shared.open(url)
             return
         }
-        guard let app = NSWorkspace.shared.urlForApplication(toOpen: url) else { return }
+        guard let app = NSWorkspace.shared.urlForApplication(toOpen: url),
+              let (browser, tab) = Browser.owner(of: webView), browser.pageQuestion == nil else { return }
         let name = FileManager.default.displayName(atPath: app.path)
-        let alert = NSAlert()
-        alert.messageText = "Open \(name)?"
-        alert.informativeText = "\(webView.url.map { URLInput.display($0, hostOnly: true) } ?? "This page") wants to open \(name)."
-        alert.addButton(withTitle: "Open")
-        alert.addButton(withTitle: "Cancel")
+        let site = webView.url.map { URLInput.display($0, hostOnly: true) } ?? ""
+        // On a card over the page, as its other questions are.
         Task {
-            if await alert.beginSheetModal(for: window) == .alertFirstButtonReturn { NSWorkspace.shared.open(url) }
+            guard let (ownerBrowser, ownerTab) = Browser.owner(of: webView),
+                  ownerBrowser === browser, ownerTab === tab,
+                  browser.pageQuestion == nil else { return }
+            if await browser.ask(.openApp(name: name, app: app), site: site, tab: tab).allowed { NSWorkspace.shared.open(url) }
         }
     }
 }

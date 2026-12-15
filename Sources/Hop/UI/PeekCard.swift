@@ -5,6 +5,10 @@ import WebKit
 struct PeekCard: View {
     @Environment(Browser.self) private var browser
     let tab: BrowserTab
+    /// Where the card sits in the page area, and its header's height, for
+    /// what goes over its page (see PageNotices).
+    static let inset = (top: CGFloat(26), horizontal: CGFloat(44))
+    static let headerHeight: CGFloat = 40
 
     var body: some View {
         ZStack {
@@ -43,7 +47,7 @@ struct PeekCard: View {
                         .testLabel("peek-close")
                 }
                 .padding(.horizontal, 12)
-                .frame(height: 40)
+                .frame(height: Self.headerHeight)
                 ZStack(alignment: .top) {
                     Color(nsColor: .textBackgroundColor)
                     if tab.videoFloating { FloatPlaceholder(tab: tab) } else if let webView = tab.webView { PeekWeb(webView: webView) }
@@ -51,13 +55,14 @@ struct PeekCard: View {
                     if let pdf = tab.pdfViewer {
                         PDFChrome(tab: tab, pdf: pdf)
                     }
+                    LinkStatus(tab: tab)
                 }
             }
             .background(.regularMaterial)
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .shadow(color: .black.opacity(0.3), radius: 24, y: 8)
-            .padding(.horizontal, 44)
-            .padding(.vertical, 26)
+            .padding(.horizontal, Self.inset.horizontal)
+            .padding(.vertical, Self.inset.top)
         }
         .transition(.scale(scale: 0.97).combined(with: .opacity))
     }

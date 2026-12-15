@@ -37,15 +37,13 @@ struct ContentPane: View {
                 if let page = browser.source, page.tabID == peek.id, browser.activeLittleID == nil {
                     SourceCard(page: page)
                 }
-                if let offer = browser.passwordOffer, browser.activeLittleID == nil {
-                    PasswordBar(offer: offer)
-                }
-                if browser.findVisible, browser.activeLittleID == nil, browser.pageTab?.webView != nil {
-                    FindBar()
-                        .padding(.top, peek.pdfViewer != nil ? PDFViewerModel.barHeight + 10 : 10)
-                        .padding(.horizontal, 10)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                }
+                // In the peek's page, under its header.
+                PageNotices(tab: peek,
+                            find: browser.findVisible && browser.activeLittleID == nil && browser.pageTab?.webView != nil,
+                            password: browser.activeLittleID == nil,
+                            top: peek.pdfViewer != nil ? PDFViewerModel.barHeight : 0)
+                    .padding(.top, PeekCard.inset.top + PeekCard.headerHeight)
+                    .padding(.horizontal, PeekCard.inset.horizontal)
             }
         }
     }

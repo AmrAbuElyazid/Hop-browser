@@ -144,7 +144,7 @@ private struct DownloadCard: View {
         .padding(.leading, 10)
         .padding(.trailing, 6)
         .padding(.vertical, 8)
-        .glassEffect(.regular, in: .rect(cornerRadius: 12))
+        .noticeSurface(cornerRadius: 14)
         .contentShape(Rectangle())
         .onTapGesture {
             guard done, let destination = item.destination else { return }

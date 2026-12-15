@@ -17,6 +17,7 @@ extension Browser {
 
     func peek(_ url: URL, from opener: BrowserTab) {
         closePeek()
+        answerQuestion(.unanswered)
         let tab = BrowserTab(spaceID: opener.spaceID, url: url)
         withAnimation(.snappy(duration: 0.22)) { peek = tab }
         wake(tab)
@@ -27,6 +28,7 @@ extension Browser {
     /// the one that asked keeps it as its opener.
     func peekPopup(_ configuration: WKWebViewConfiguration, from opener: BrowserTab, url: URL?) -> WKWebView {
         closePeek()
+        answerQuestion(.unanswered)
         let tab = BrowserTab(spaceID: opener.spaceID, url: url)
         configuration.userContentController = WebFactory.makeContentController(browser: self)
         Blocker.shared.tune(configuration.userContentController, on: blocksAds(on: url))
@@ -79,9 +81,12 @@ extension Browser {
     /// pages a click doesn't reach.
     func coverPages(_ covered: Bool) {
         if covered {
-            for page in shownTabs(in: currentSpace).compactMap({ tabs[$0]?.webView }) {
-                WebFactory.ignoresPointer(page, true)
-                coveredPages.add(page)
+            for tab in shownTabs(in: currentSpace).compactMap({ tabs[$0] }) {
+                if tab.hoveredLink != nil { tab.hoveredLink = nil }
+                if let page = tab.webView {
+                    WebFactory.ignoresPointer(page, true)
+                    coveredPages.add(page)
+                }
             }
         } else {
             coveredPages.allObjects.forEach { WebFactory.ignoresPointer($0, false) }
