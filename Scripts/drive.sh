@@ -18,6 +18,7 @@
 #   waitfor NAME VALUE [SECONDS]   wait (up to 2s) for the state to become VALUE
 #   expect-has NAME TEXT           check NAME contains TEXT
 #   snapshot OUT.png | dump | show NAME | labels | wait SECONDS | log TEXT | quit (as ⌘Q, saving)
+#   popup LABEL TITLE              pick from a labeled pop-up button's menu
 #   scrollend                      scroll the window in front to its end (Settings' last section)
 #   raise                          put Hop's window on top without taking the keys (for "# background")
 #   screenshot OUT.png [panel]     the window as the screen shows it, pixel for pixel (must be on

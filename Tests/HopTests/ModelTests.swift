@@ -913,6 +913,38 @@ extension AllTests {
             #expect(reloaded.currentSpace.favorites == [tab.id])
         }
 
+        /// A space given no name takes its profile's, numbered only when that's taken.
+        @Test func unnamedSpacesAreNamedAfterTheirProfile() {
+            let browser = Scratch.browser()
+            let personal = browser.currentSpace.profileID
+            let work = browser.createProfile(named: "Work").id
+            for profile in [work, work, personal] {
+                let offered = browser.unnamedSpaceName(profileID: profile)
+                #expect(browser.createSpace(name: "", tint: .green, profileID: profile).name == offered)
+            }
+            #expect(browser.spaces.map(\.name) == ["Personal", "Work", "Work 2", "Personal 2"])
+        }
+
+        /// Deleting a space doesn't make the next unnamed one share another's name.
+        @Test func unnamedSpacesNeverRepeatAName() {
+            let browser = Scratch.browser()
+            let profile = browser.currentSpace.profileID
+            let second = browser.createSpace(name: "", tint: .green, profileID: profile)
+            _ = browser.createSpace(name: "", tint: .teal, profileID: profile)
+            browser.delete(second)
+            _ = browser.createSpace(name: "", tint: .green, profileID: profile)
+            #expect(browser.spaces.map(\.name) == ["Personal", "Personal 3", "Personal 2"])
+        }
+
+        /// Only spaces typed is no name; around one, they're dropped. A name you give may repeat.
+        @Test func newSpaceNamesAreTrimmed() {
+            let browser = Scratch.browser()
+            let profile = browser.currentSpace.profileID
+            #expect(browser.createSpace(name: "  \n", tint: .green, profileID: profile).name == "Personal 2")
+            #expect(browser.createSpace(name: " Side ", tint: .teal, profileID: profile).name == "Side")
+            #expect(browser.createSpace(name: "Side", tint: .teal, profileID: profile).name == "Side")
+        }
+
         /// N11: deleting a space lets its Little Hop windows go.
         @Test func deletingASpaceClosesItsLittleHop() {
             let browser = Scratch.browser()

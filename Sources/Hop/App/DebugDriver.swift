@@ -161,7 +161,7 @@ enum DebugDriver {
 
         // Input goes to the window in front, as a person's would. If something
         // else came forward (you clicked another app), Hop comes back first.
-        if ["key", "keydown", "keyup", "type", "typefast", "click", "drag", "dragonto", "dragby", "press", "middleclick", "move", "movefast"].contains(command) {
+        if ["key", "keydown", "keyup", "type", "typefast", "click", "drag", "dragonto", "dragby", "press", "popup", "middleclick", "move", "movefast"].contains(command) {
             await ensureKey()
         }
 
@@ -276,13 +276,24 @@ enum DebugDriver {
         case "menupick":
             // menupick TITLE: picks from the right-click menu on screen, which closes it.
             guard let menu = PageView.openMenu else { throw Failure("no right-click menu open") }
-            guard let index = menu.items.firstIndex(where: { $0.title == (try? arg(0)) }) else {
+            guard let title = args.first else {
                 menu.cancelTracking()
-                throw Failure("the menu has no “\(try arg(0))”")
+                throw Failure("menupick TITLE")
             }
-            menu.performActionForItem(at: index)
-            menu.cancelTracking()
-            try await Task.sleep(for: .milliseconds(400))
+            try await pick(title, from: menu)
+        case "popup":
+            // popup LABEL TITLE: clicks a labeled pop-up button and picks from the menu it opens.
+            let title = try arg(1)
+            let watch = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { note in
+                let menu = note.object as? NSMenu
+                MainActor.assumeIsolated { popUpMenu = menu }
+            }
+            defer { NotificationCenter.default.removeObserver(watch) }
+            popUpMenu = nil
+            // Toward its right end: a picker's frame starts with its title.
+            try await click(at: point(for: arg(0), fx: 0.7), count: 1)
+            guard let menu = popUpMenu else { throw Failure("“\(try arg(0))” opened no menu") }
+            try await pick(title, from: menu)
         case "scrollend":
             // The biggest scroll view in the window in front, to its end (Settings' last section).
             func scrollViews(in view: NSView) -> [NSScrollView] {
@@ -820,6 +831,7 @@ enum DebugDriver {
             let field = editor.delegate as? NSTextField
             out["responder"] = "field:" + (field?.identifier?.rawValue ?? "?")
             out["fieldText"] = editor.string
+            out["fieldPlaceholder"] = field?.placeholderString ?? field?.placeholderAttributedString?.string ?? ""
             out["fieldSelection"] = (editor.string as NSString).substring(with: editor.selectedRange())
         case is HopPDFView:
             out["responder"] = "HopPDFView"
@@ -1296,6 +1308,20 @@ enum DebugDriver {
             event = NSEvent(cgEvent: cg) ?? event
         }
         send(event)
+    }
+
+    /// The menu `popup` opened, while it's open.
+    private static weak var popUpMenu: NSMenu?
+
+    /// Picks an item of an open menu by its title, which closes it.
+    private static func pick(_ title: String, from menu: NSMenu) async throws {
+        guard let index = menu.items.firstIndex(where: { $0.title == title }) else {
+            menu.cancelTracking()
+            throw Failure("the menu has no “\(title)”")
+        }
+        menu.performActionForItem(at: index)
+        menu.cancelTracking()
+        try await Task.sleep(for: .milliseconds(400))
     }
 
     private static func click(at point: NSPoint, count: Int) async throws {

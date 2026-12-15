@@ -292,7 +292,7 @@ extension Browser {
     }
 
     /// `ignoring`: the empty starting space about to be tidied away, whose name is free.
-    private func uniqueSpaceName(_ name: String, ignoring: Space? = nil) -> String {
+    func uniqueSpaceName(_ name: String, ignoring: Space? = nil) -> String {
         let taken = Set(spaces.filter { $0 !== ignoring }.map(\.name))
         guard taken.contains(name) else { return name }
         var n = 2

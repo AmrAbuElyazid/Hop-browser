@@ -1341,9 +1341,16 @@ final class Browser {
         switchToSpace(spaces[n - 1])
     }
 
+    /// What a new space is called when it's given no name: its profile's,
+    /// numbered if a space has that already.
+    func unnamedSpaceName(profileID: UUID) -> String {
+        uniqueSpaceName(profiles.first { $0.id == profileID }?.name ?? "Space")
+    }
+
     @discardableResult
     func createSpace(name: String, tint: SpaceTint, profileID: UUID) -> Space {
-        let space = Space(name: name.isEmpty ? "Space \(spaces.count + 1)" : name, tint: tint, profileID: profileID)
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let space = Space(name: name.isEmpty ? unnamedSpaceName(profileID: profileID) : name, tint: tint, profileID: profileID)
         spaces.append(space)
         switchToSpace(space)
         return space
@@ -1416,10 +1423,15 @@ final class Browser {
         scheduleSave()
     }
 
+    /// What a new profile is called, given what was typed for its name.
+    func newProfileName(_ typed: String) -> String {
+        let name = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? "Profile \(profiles.count + 1)" : name
+    }
+
     @discardableResult
     func createProfile(named name: String) -> Profile {
-        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let profile = Profile(id: UUID(), name: name.isEmpty ? "Profile \(profiles.count + 1)" : name)
+        let profile = Profile(id: UUID(), name: newProfileName(name))
         profiles.append(profile)
         scheduleSave()
         return profile

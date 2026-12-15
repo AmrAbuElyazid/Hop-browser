@@ -17,7 +17,7 @@ struct SpaceEditor: View {
         VStack(alignment: .leading, spacing: 16) {
             Text(space == nil ? "New Space" : "Edit Space")
                 .font(.title3.weight(.semibold))
-            TextField("Name", text: $name)
+            TextField("Name", text: $name, prompt: Text(namePrompt))
                 .textFieldStyle(.roundedBorder)
             HStack(spacing: 10) {
                 ForEach(SpaceTint.allCases) { option in
@@ -37,6 +37,7 @@ struct SpaceEditor: View {
                 Divider()
                 Text("New Profile…").tag(Optional(Self.newProfile))
             }
+            .testLabel("space-profile")
             if profileID == Self.newProfile {
                 TextField("New profile name", text: $newProfileName)
                     .textFieldStyle(.roundedBorder)
@@ -68,6 +69,13 @@ struct SpaceEditor: View {
             tint = space?.tint ?? nextFreeTint
             profileID = space?.profileID ?? browser.currentSpace.profileID
         }
+    }
+
+    /// For a new space, the name it gets if you don't type one.
+    private var namePrompt: String {
+        guard space == nil else { return "Name" }
+        if profileID == Self.newProfile { return browser.uniqueSpaceName(browser.newProfileName(newProfileName)) }
+        return browser.unnamedSpaceName(profileID: profileID ?? browser.currentSpace.profileID)
     }
 
     private var nextFreeTint: SpaceTint {
