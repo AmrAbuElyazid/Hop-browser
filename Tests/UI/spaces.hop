@@ -72,3 +72,22 @@ call acceptsheet
 wait 0.8
 expect-not spaces "Work"
 expect-has archive "Welcome fixture"
+
+# A new space you don't name is called after its profile. The Name field shows
+# that name beforehand, and follows the profile you pick or make.
+key ctrl+cmd+n
+waitfor fieldPlaceholder "Personal 2" 5
+popup space-profile Work
+waitfor fieldPlaceholder "Work"
+popup space-profile "New Profile…"
+waitfor fieldPlaceholder "Profile 3"
+popup space-profile Work
+waitfor fieldPlaceholder "Work"
+key return
+waitfor space "Work" 5
+expect spaceProfile "Work"
+key ctrl+cmd+n
+waitfor fieldPlaceholder "Work 2" 5
+type "   "
+key return
+waitfor space "Work 2" 5
