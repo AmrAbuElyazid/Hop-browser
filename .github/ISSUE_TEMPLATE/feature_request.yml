@@ -1,0 +1,33 @@
+name: Feature request
+description: Something Hop should do, or do differently.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check [PLAN.md](https://github.com/AmrAbuElyazid/Hop-browser/blob/main/PLAN.md) first: it may already be planned, or decided against.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What's hard, slow or missing today, and when you run into it.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you'd like
+      description: How Hop could handle it. Sketches and screenshots welcome.
+    validations:
+      required: true
+  - type: textarea
+    id: elsewhere
+    attributes:
+      label: In other browsers
+      description: How Arc, Dia, Safari or another browser handles it, if one does.
+  - type: checkboxes
+    id: building
+    attributes:
+      label: Building it
+      options:
+        - label: I'd like to build this myself

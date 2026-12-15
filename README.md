@@ -198,6 +198,12 @@ Hop itself makes no connections beyond these. There's no telemetry, no analytics
 
 The ad and tracker blocker's list is built into Hop; it downloads nothing. Imports read Arc's and Dia's files on this Mac and send nothing anywhere. Passwords stay in your Keychain.
 
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md): building without Hop's signing
+certificate, keeping a debug build off your everyday tabs, the tests, and how
+pull requests go.
+
 ## Plan
 
 See [PLAN.md](PLAN.md).
