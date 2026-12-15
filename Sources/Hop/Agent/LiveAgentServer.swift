@@ -116,11 +116,15 @@ final class LiveAgentServer {
     @ObservationIgnored var approvalTimeoutSeconds: TimeInterval = 60
     @ObservationIgnored var pauseWaitTimeoutSeconds: TimeInterval = 25
     @ObservationIgnored var approvalRejectCooldownSeconds: TimeInterval = 5
+    /// Idle expiry for live sessions (default 30 min; 0 disables) so abandoned CLI sessions
+    /// don't pile up against `maxActiveSessions`.
+    @ObservationIgnored var sessionIdleTimeoutSeconds: TimeInterval = 30 * 60
     /// Optional automated approval hook used exclusively by tests (nil in production UI).
     @ObservationIgnored var approvalHandler: ((PendingAgentApproval) async -> AgentApprovalDecision)?
 
     @ObservationIgnored private let driver = AgentPageDriver()
     @ObservationIgnored private var socketServer: AgentSocketServer?
+    @ObservationIgnored private var idleSweepTask: Task<Void, Never>?
     @ObservationIgnored private var activeSessions: [UUID: LiveSessionState] = [:]
 
     @ObservationIgnored private var pendingContinuation: CheckedContinuation<PendingApprovalOutcome, Never>?
@@ -165,6 +169,9 @@ final class LiveAgentServer {
         let allowEval: Bool
         let debugDefault: Bool
         let createdAt: Date
+        var lastActivityAt: Date
+        var inFlightCommands = 0
+        var lastCommandFinishedAt: Date?
         var policy: AgentPolicy
         var paused = false
         var revoked = false
@@ -199,6 +206,7 @@ final class LiveAgentServer {
             self.debugDefault = debugDefault
             self.policy = policy
             self.createdAt = .now
+            self.lastActivityAt = .now
         }
     }
 
@@ -266,6 +274,7 @@ final class LiveAgentServer {
             try server.start()
             socketServer = server
             isRunning = true
+            startIdleSweep()
         } catch let err as AgentError {
             lastError = err.message
             isRunning = false
@@ -276,6 +285,8 @@ final class LiveAgentServer {
     }
 
     func stop() {
+        idleSweepTask?.cancel()
+        idleSweepTask = nil
         resolvePendingApproval(.cancelled)
         stopAll()
         for (_, waiter) in navWaiters {
@@ -318,15 +329,39 @@ final class LiveAgentServer {
         cont?.resume(returning: outcome)
     }
 
+    private func startIdleSweep() {
+        idleSweepTask?.cancel()
+        idleSweepTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(60))
+                guard !Task.isCancelled, let self else { return }
+                self.sweepIdleSessions()
+            }
+        }
+    }
+
+    func sweepIdleSessions(now: Date = .now) {
+        guard sessionIdleTimeoutSeconds > 0 else { return }
+        let expired = activeSessions.values.filter { session in
+            !session.paused && session.inFlightCommands == 0
+                && now.timeIntervalSince(session.lastActivityAt) >= sessionIdleTimeoutSeconds
+        }.map(\.id)
+        for id in expired {
+            stop(sessionID: id)
+        }
+    }
+
     func pause(sessionID: UUID) {
         guard let session = activeSessions[sessionID], !session.revoked else { return }
         session.paused = true
+        session.lastActivityAt = .now
         publishState()
     }
 
     func resume(sessionID: UUID) {
         guard let session = activeSessions[sessionID], !session.revoked else { return }
         session.paused = false
+        session.lastActivityAt = .now
         let waiters = session.pauseWaiters
         session.pauseWaiters.removeAll()
         for (_, entry) in waiters {
@@ -563,9 +598,15 @@ final class LiveAgentServer {
     }
 
     /// Handles JS alert/confirm/prompt/beforeunload without blocking Hop when an unpaused agent drives `tab`.
-    /// Returns `nil` when the tab is user-controlled or paused so Hop shows its normal sheet.
+    /// Returns `nil` when the tab is user-controlled, paused, or (in shared spaces) when no agent
+    /// command is actively running and no dialog rule was armed — preventing silent draft loss on user tabs.
     func handleDialog(kind: String, message: String, defaultText: String?, tab: BrowserTab, in browser: Browser) -> (accepted: Bool, text: String?)? {
         guard let session = activeControllingSessionState(for: tab, in: browser), !session.paused, !session.revoked else {
+            return nil
+        }
+        let recentlyActive = session.inFlightCommands > 0
+            || (session.lastCommandFinishedAt.map { Date().timeIntervalSince($0) < 0.5 } ?? false)
+        if session.scope != .agentSpace && session.dialogRule == nil && !recentlyActive {
             return nil
         }
         let rule = session.dialogRule
@@ -701,9 +742,11 @@ final class LiveAgentServer {
         }
 
         // All other methods require a valid in-memory session token.
+        sweepIdleSessions()
         guard let session = authenticate(token: request.token) else {
             return .failure(id: request.id, error: .unauthorized("Missing or invalid live session token. Run 'hop connect --live' first."))
         }
+        session.lastActivityAt = .now
 
         if request.method == "disconnect" {
             stop(sessionID: session.id)
@@ -712,6 +755,13 @@ final class LiveAgentServer {
 
         if request.method == "status" {
             return handleStatus(requestID: request.id, session: session)
+        }
+
+        session.inFlightCommands += 1
+        defer {
+            session.inFlightCommands = max(0, session.inFlightCommands - 1)
+            session.lastCommandFinishedAt = .now
+            session.lastActivityAt = .now
         }
 
         do {
@@ -749,7 +799,7 @@ final class LiveAgentServer {
 
     private func isMutatingMethod(_ method: String, params: [String: JSONValue]) -> Bool {
         switch method {
-        case "ping", "status", "disconnect", "tabs", "spaces", "snapshot", "text", "screenshot", "wait", "list_tools":
+        case "ping", "status", "disconnect", "tabs", "spaces", "show", "snapshot", "text", "screenshot", "wait", "list_tools":
             return false
         case "pdf":
             return (params["mode"]?.stringValue?.lowercased() ?? "text") == "save"
@@ -803,6 +853,7 @@ final class LiveAgentServer {
     // MARK: - Consent Handshake
 
     private func handleRequestSession(params: [String: JSONValue], peer: PeerIdentity) async throws -> JSONValue {
+        sweepIdleSessions()
         guard let library, !library.isPrivate else {
             throw AgentError.internalError("No non-private Hop window is available")
         }
@@ -1697,7 +1748,9 @@ final class LiveAgentServer {
             switch session.policy.validateOutputFile(
                 raw,
                 requiredExtension: "png",
-                restrictToTempNoOverwrite: session.readOnly
+                restrictToAllowedRoots: true,
+                restrictToTempNoOverwrite: session.readOnly,
+                allowWorkingDirectory: false
             ) {
             case .success(let validated): outURL = validated
             case .failure(let err): throw err
@@ -1725,7 +1778,9 @@ final class LiveAgentServer {
             switch session.policy.validateOutputFile(
                 raw,
                 requiredExtension: "pdf",
-                restrictToTempNoOverwrite: session.readOnly
+                restrictToAllowedRoots: true,
+                restrictToTempNoOverwrite: session.readOnly,
+                allowWorkingDirectory: false
             ) {
             case .success(let validated): outURL = validated
             case .failure(let err): throw err
@@ -1750,12 +1805,18 @@ final class LiveAgentServer {
         let resolved = try resolveTab(params: params, session: session)
         markTabControlled(resolved, by: session)
         let webView = try await ensureAwakeWebView(for: resolved, session: session)
+        let trusted = params["trusted"]?.boolValue ?? false
+        if trusted {
+            guard resolved.browser.isShowing(resolved.tab), !resolved.browser.isCovered(resolved.tab) else {
+                throw AgentError.policyBlocked("Trusted clicks require the tab to be visible and uncovered in Hop (run 'hop show --live' first, or omit --trusted)")
+            }
+        }
         return try await driver.click(
             on: webView,
             target: target,
             button: params["button"]?.stringValue ?? "left",
             clickCount: params["clickCount"]?.intValue ?? 1,
-            trusted: params["trusted"]?.boolValue ?? false
+            trusted: trusted
         )
     }
 
@@ -1797,12 +1858,18 @@ final class LiveAgentServer {
         let resolved = try resolveTab(params: params, session: session)
         markTabControlled(resolved, by: session)
         let webView = try await ensureAwakeWebView(for: resolved, session: session)
+        let trusted = params["trusted"]?.boolValue ?? false
+        if trusted {
+            guard resolved.browser.isShowing(resolved.tab), !resolved.browser.isCovered(resolved.tab) else {
+                throw AgentError.policyBlocked("Trusted key events require the tab to be visible and uncovered in Hop (run 'hop show --live' first, or omit --trusted)")
+            }
+        }
         // Live mode blocks trusted Cmd/Ctrl/Option chords so unhandled keys can never trigger
         // Hop menu key equivalents (Cmd+W / Cmd+Q / Cmd+Shift+W) across Space scopes.
         return try await driver.press(
             on: webView,
             key: key,
-            trusted: params["trusted"]?.boolValue ?? false,
+            trusted: trusted,
             allowCommandShortcuts: false
         )
     }
@@ -1846,7 +1913,7 @@ final class LiveAgentServer {
             throw AgentError.invalidParams("upload requires target and file path")
         }
         let fileURL: URL
-        switch session.policy.validateUploadFile(rawPath, workingDirectory: nil) {
+        switch session.policy.validateUploadFile(rawPath, workingDirectory: nil, allowWorkingDirectory: false) {
         case .success(let validated): fileURL = validated
         case .failure(let err): throw err
         }

@@ -238,7 +238,7 @@ public nonisolated final class AgentSocketServer: @unchecked Sendable {
                 throw AgentError.policyBlocked("Socket at \(socketURL.path) is owned by another user")
             }
             if AgentSocketProbe.isListening(at: socketURL) {
-                throw AgentError.policyBlocked("Another Hop agent daemon is already listening at \(socketURL.path)")
+                throw AgentError.policyBlocked("Another Hop agent server is already listening at \(socketURL.path)")
             }
             if Darwin.unlink(socketURL.path) != 0 && errno != ENOENT {
                 throw AgentError.internalError("Failed to remove stale socket \(socketURL.path): \(String(cString: strerror(errno)))")

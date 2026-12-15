@@ -214,6 +214,7 @@ if [[ "$MODE" == "dist" ]]; then
   rm -f "$ZIP"
   ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
   spctl --assess --type execute "$APP"
+  codesign --verify --strict "$APP/Contents/Helpers/hop"
   echo "Notarized $ZIP ($(du -h "$ZIP" | cut -f1 | tr -d ' '))"
 fi
 

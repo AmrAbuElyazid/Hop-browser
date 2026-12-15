@@ -699,22 +699,55 @@ extension AllTests {
             let out = try await sendAsync(client, AgentRequest(method: "eval", params: ["expression": .string("document.getElementById('res').textContent")], token: token))
             #expect(out.result?["value"]?.stringValue == "got:42")
 
-            // 2. Trusted key safety in live mode:
-            //    - Unattached background tab (`webView.window == nil`) refuses trusted keys (`policy_blocked`).
+            // 2. Trusted event & output-path safety in live mode:
+            //    - Interactive live screenshot and pdf save cannot write outside temp / approved --allow-file roots.
+            let outsideShot = try await sendAsync(client, AgentRequest(method: "screenshot", params: ["path": .string("~/Desktop/hop-blocked-shot.png")], token: token))
+            #expect(!outsideShot.ok)
+            #expect(outsideShot.error?.code == "policy_blocked")
+            let outsidePDF = try await sendAsync(client, AgentRequest(method: "pdf", params: ["mode": .string("save"), "path": .string("~/Documents/hop-blocked-doc.pdf")], token: token))
+            #expect(!outsidePDF.ok)
+            #expect(outsidePDF.error?.code == "policy_blocked")
+
+            //    - Unattached or hidden background tab refuses trusted key & click events (`policy_blocked`).
             let unattachedPress = try await sendAsync(client, AgentRequest(method: "press", params: ["key": .string("Enter"), "trusted": .bool(true)], token: token))
             #expect(!unattachedPress.ok)
             #expect(unattachedPress.error?.code == "policy_blocked")
 
-            //    - Even when attached to an NSWindow, Cmd+W / Cmd+Q / Ctrl+Tab are blocked and close nothing!
             let openedTabID = try #require(opened.result?["tab"]?["id"]?.stringValue)
             let openedUUID = try #require(UUID(uuidString: openedTabID))
             let agentTab = try #require(browser.tabs[openedUUID])
             let liveWV = try #require(agentTab.webView)
-            let hostWin = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 800, height: 600),
+            let container = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+            liveWV.frame = container.bounds
+            container.addSubview(liveWV)
+            let hostWin = NSWindow(contentRect: container.bounds,
                                    styleMask: [.titled], backing: .buffered, defer: false)
-            hostWin.contentView = liveWV
+            hostWin.contentView = container
             defer { hostWin.orderOut(nil); hostWin.contentView = nil }
 
+            //    - Even mounted in an NSWindow, a hidden Agent Space tab (`!browser.isShowing`) blocks trusted click & press.
+            let hiddenTrustedClick = try await sendAsync(client, AgentRequest(method: "click", params: ["target": .string("#res"), "trusted": .bool(true)], token: token))
+            #expect(!hiddenTrustedClick.ok)
+            #expect(hiddenTrustedClick.error?.code == "policy_blocked")
+
+            //    - Reveal the tab so `browser.isShowing(agentTab)` is true.
+            let shown = try await sendAsync(client, AgentRequest(method: "show", token: token))
+            #expect(shown.ok)
+
+            //    - Trusted click covered by an overlay (like a banner/notice card) is blocked by hitTest.
+            let overlay = NSView(frame: container.bounds)
+            container.addSubview(overlay)
+            let coveredClick = try await sendAsync(client, AgentRequest(method: "click", params: ["target": .string("#res"), "trusted": .bool(true)], token: token))
+            #expect(!coveredClick.ok)
+            #expect(coveredClick.error?.code == "policy_blocked")
+            overlay.removeFromSuperview()
+
+            //    - Trusted right-click is blocked so native context menus can't be triggered.
+            let trustedRight = try await sendAsync(client, AgentRequest(method: "click", params: ["target": .string("#res"), "button": .string("right"), "trusted": .bool(true)], token: token))
+            #expect(!trustedRight.ok)
+            #expect(trustedRight.error?.code == "policy_blocked")
+
+            //    - Cmd+W / Cmd+Q / Ctrl+Tab trusted chords are blocked and close nothing!
             for blockedChord in ["Cmd+w", "Cmd+Shift+W", "Cmd+q", "Ctrl+Tab"] {
                 let resp = try await sendAsync(client, AgentRequest(method: "press", params: ["key": .string(blockedChord), "trusted": .bool(true)], token: token))
                 #expect(!resp.ok, "Expected live trusted chord \(blockedChord) to be blocked")
@@ -722,7 +755,7 @@ extension AllTests {
             }
             #expect(browser.spaces.flatMap(\.allTabIDs).count == initialTabs)
 
-            //    - Safe non-command trusted key (Tab) succeeds on attached window.
+            //    - Safe non-command trusted key (Tab) succeeds on a visible, attached window.
             let safeTrusted = try await sendAsync(client, AgentRequest(method: "press", params: ["key": .string("Tab"), "trusted": .bool(true)], token: token))
             #expect(safeTrusted.ok)
 
@@ -748,7 +781,7 @@ extension AllTests {
             let shimAfterOff = try await sendAsync(client, AgentRequest(method: "eval", params: ["expression": .string("typeof navigator.modelContext + ':' + typeof window[Symbol.for('sh.amr.hop.webmcp')]")], token: token))
             #expect(shimAfterOff.result?["value"]?.stringValue == "undefined:undefined")
 
-            // 4. Read-only session can list_tools, but call_tool is blocked with `read_only`.
+            // 4. Read-only session can list_tools and `show`, but call_tool is blocked with `read_only`.
             server.approvalHandler = { _ in
                 AgentApprovalDecision(approved: true, scope: .agentSpace, readOnly: true, allowEval: false, allowFiles: false, debug: false)
             }
@@ -756,14 +789,39 @@ extension AllTests {
             let roToken = try #require(roConn.result?["token"]?.stringValue)
             let roList = try await sendAsync(client, AgentRequest(method: "list_tools", token: roToken))
             #expect(roList.ok)
+            let roShow = try await sendAsync(client, AgentRequest(method: "show", token: roToken))
+            #expect(roShow.ok)
             let roCall = try await sendAsync(client, AgentRequest(method: "call_tool", params: ["name": .string("lookup")], token: roToken))
             #expect(!roCall.ok)
             #expect(roCall.error?.code == "read_only")
 
-            // 5. Disconnect removes both sessions cleanly (mirroring MCP live token cleanup on EOF/SIGTERM).
-            let d1 = try await sendAsync(client, AgentRequest(method: "disconnect", token: token))
-            let d2 = try await sendAsync(client, AgentRequest(method: "disconnect", token: roToken))
-            #expect(d1.ok && d2.ok)
+            // 5. Idle expiry cleans up abandoned sessions automatically.
+            server.sessionIdleTimeoutSeconds = 10
+            server.sweepIdleSessions(now: Date().addingTimeInterval(20))
+            #expect(server.sessions.isEmpty)
+
+            // 6. In shared `currentSpace` scope, dialogs on a user-owned tab are NOT silently swallowed
+            //    once the agent is idle (past the 500ms command window).
+            server.sessionIdleTimeoutSeconds = 30 * 60
+            server.approvalHandler = { _ in
+                AgentApprovalDecision(approved: true, scope: .currentSpace, readOnly: false, allowEval: false, allowFiles: false, debug: false)
+            }
+            let curConn = try await sendAsync(client, AgentRequest(method: "request_session"))
+            let curToken = try #require(curConn.result?["token"]?.stringValue)
+            let snapCur = try await sendAsync(client, AgentRequest(method: "snapshot", params: ["interactiveOnly": .bool(true)], token: curToken))
+            #expect(snapCur.ok)
+            #expect(browser.isAgentControlled(agentTab))
+            try await Task.sleep(for: .milliseconds(600))
+            let idleDialog = server.handleDialog(kind: "beforeunload", message: "Unsaved changes", defaultText: nil, tab: agentTab, in: browser)
+            #expect(idleDialog == nil)
+
+            let armed = try await sendAsync(client, AgentRequest(method: "dialog", params: ["action": .string("accept")], token: curToken))
+            #expect(armed.ok)
+            let armedDialog = server.handleDialog(kind: "confirm", message: "Proceed?", defaultText: nil, tab: agentTab, in: browser)
+            #expect(armedDialog?.accepted == true)
+
+            let dCur = try await sendAsync(client, AgentRequest(method: "disconnect", token: curToken))
+            #expect(dCur.ok)
             #expect(server.sessions.isEmpty)
         }
     }

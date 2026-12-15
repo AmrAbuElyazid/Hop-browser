@@ -54,9 +54,9 @@ private nonisolated func printUsage() {
       text [--reader] [--selector s] [--max-chars N]
                                          Extract article or page text
       screenshot [path] [--full] [--element <@ref|css>]
-                                         Capture PNG screenshot (temp dir, session cwd, or --allow-file roots)
+                                         Capture PNG screenshot (temp dir, --allow-file roots, or headless cwd)
       pdf [text|outline|fields|save <path>]
-                                         Read or export PDF (temp dir, session cwd, or --allow-file roots)
+                                         Read or export PDF (temp dir, --allow-file roots, or headless cwd)
       click <@ref|css> [--double|--right|--middle] [--trusted]
       hover <@ref|css>
       fill <@ref|css> <value>
@@ -253,6 +253,7 @@ private nonisolated final class MCPBackendState: @unchecked Sendable {
     private var _startedDaemonByUs = false
     private var _liveToken: String?
     private var _mintedLiveTokenByUs = false
+    private var _cleanupCompleted = false
 
     init(initialLiveToken: String?) {
         self._liveToken = initialLiveToken
@@ -268,15 +269,15 @@ private nonisolated final class MCPBackendState: @unchecked Sendable {
         set { lock.withLock { _liveToken = newValue } }
     }
 
-    var mintedLiveTokenByUs: Bool {
-        get { lock.withLock { _mintedLiveTokenByUs } }
-        set { lock.withLock { _mintedLiveTokenByUs = newValue } }
-    }
-
-    func setMintedLiveToken(_ token: String) {
+    /// Stores a newly minted live token. Returns `false` if MCP shutdown cleanup already ran
+    /// (in which case the caller should immediately disconnect the late-minted token).
+    @discardableResult
+    func setMintedLiveToken(_ token: String) -> Bool {
         lock.withLock {
+            if _cleanupCompleted { return false }
             _liveToken = token
             _mintedLiveTokenByUs = true
+            return true
         }
     }
 
@@ -287,9 +288,13 @@ private nonisolated final class MCPBackendState: @unchecked Sendable {
         }
     }
 
-    func snapshotForCleanup() -> (startedDaemon: Bool, mintedToken: String?) {
+    func beginCleanupAndSnapshot() -> (startedDaemon: Bool, mintedToken: String?) {
         lock.withLock {
-            (_startedDaemonByUs, _mintedLiveTokenByUs ? _liveToken : nil)
+            _cleanupCompleted = true
+            let tok = _mintedLiveTokenByUs ? _liveToken : nil
+            _liveToken = nil
+            _mintedLiveTokenByUs = false
+            return (_startedDaemonByUs, tok)
         }
     }
 }
@@ -448,7 +453,7 @@ private nonisolated func runMCPCommand(globals: CLIGlobalOptions, args: [String]
         intSource.cancel()
         stopSignaler.closeWriteEnd()
         Darwin.close(stopReadFD)
-        let (startedDaemon, mintedToken) = state.snapshotForCleanup()
+        let (startedDaemon, mintedToken) = state.beginCleanupAndSnapshot()
         if frozenGlobals.live {
             if let tok = mintedToken, AgentSocketProbe.isListening(at: socketURL) {
                 let client = AgentSocketClient(socketURL: socketURL)
@@ -475,14 +480,19 @@ private nonisolated func runMCPCommand(globals: CLIGlobalOptions, args: [String]
                 let client = AgentSocketClient(socketURL: socketURL)
                 if state.liveToken == nil {
                     var handshakeParams = frozenConnectParams
-                    let approvalSecs = max(55.0, frozenGlobals.timeout)
+                    // Keep server request timeout above LiveAgentServer's 60s approval timeout so
+                    // timeouts always report the clear approval message rather than a socket race.
+                    let approvalSecs = max(65.0, frozenGlobals.timeout)
                     handshakeParams["timeout"] = .double(approvalSecs)
                     let req = AgentRequest(method: "request_session", params: handshakeParams)
                     let resp = try client.send(req, timeout: approvalSecs + 5.0)
                     guard resp.ok, let minted = resp.result?["token"]?.stringValue, !minted.isEmpty else {
                         return .failure(id: request.id, error: resp.error ?? .unauthorized("Live Hop connection was not approved"))
                     }
-                    state.setMintedLiveToken(minted)
+                    if !state.setMintedLiveToken(minted) {
+                        _ = try? client.send(AgentRequest(method: "disconnect", token: minted), timeout: 3.0)
+                        return .failure(id: request.id, error: .unauthorized("MCP server is shutting down"))
+                    }
                 }
                 let authed = AgentRequest(id: request.id, method: request.method, params: request.params, token: state.liveToken)
                 let resp = try client.send(authed, timeout: timeoutSeconds)
@@ -995,7 +1005,11 @@ private nonisolated func printFormatted(command: String, response: AgentResponse
 
     case "debug":
         let enabled = result["debug"]?.boolValue == true
-        print("debug \(enabled ? "on" : "off")")
+        if let note = result["note"]?.stringValue, !note.isEmpty {
+            print("debug \(enabled ? "on" : "off") (\(note))")
+        } else {
+            print("debug \(enabled ? "on" : "off")")
+        }
 
     case "open", "goto":
         let tab = result["tab"]

@@ -436,13 +436,15 @@ public final class HeadlessSession {
         return nil
     }
 
+    private var inFlightRequests = 0
+
     private func resetIdleTimer() {
         idleTask?.cancel()
-        guard policy.idleTimeoutSeconds > 0 else { return }
+        guard policy.idleTimeoutSeconds > 0, inFlightRequests == 0 else { return }
         let seconds = policy.idleTimeoutSeconds
         idleTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
-            guard !Task.isCancelled, let self else { return }
+            guard !Task.isCancelled, let self, self.inFlightRequests == 0 else { return }
             self.onShutdownRequested?()
         }
     }
@@ -533,7 +535,12 @@ public final class HeadlessSession {
     // MARK: - RPC Dispatch
 
     public func handle(_ request: AgentRequest, peer: PeerIdentity? = nil) async -> AgentResponse {
-        resetIdleTimer()
+        inFlightRequests += 1
+        idleTask?.cancel()
+        defer {
+            inFlightRequests = max(0, inFlightRequests - 1)
+            resetIdleTimer()
+        }
         let params = request.params ?? [:]
         let tabID = params["tab"]?.stringValue
 

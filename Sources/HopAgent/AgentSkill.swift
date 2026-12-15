@@ -97,30 +97,31 @@ Add `--json` to any command for structured JSON output, and `--tab <id>` to targ
 When the user asks you to work inside their running Hop browser (signed-in tabs, Spaces, Split View):
 
 1. Hop must have **Settings → Agents → Allow local AI agents to control Hop** enabled (off by default).
-2. Request a scoped in-memory session token (Hop displays a consent prompt for the user to approve):
+2. **Preferred (Claude Code, Codex, Antigravity, Cursor):** configure the MCP server with `hop mcp --live` so one in-memory session stays alive for the whole conversation and disconnects automatically on exit.
+3. **CLI workflow:** request a scoped in-memory session token (Hop displays a consent prompt for the user to approve). Note that coding agents that run each shell command in a fresh subshell do **not** persist `eval` exports across separate tool calls — either chain commands in one shell or pass `HOP_AGENT_TOKEN` on each command:
    ```bash
+   # Single shell session:
    eval "$(hop connect --live --export)"
-   ```
-   Optional flags: `--scope agent|current|all`, `--space <name>`, `--readonly`, `--allow-eval`, `--debug`.
-3. Run normal commands with `--live` (reads `HOP_AGENT_TOKEN` automatically):
-   ```bash
    hop --live tabs
-   hop --live spaces
-   hop --live open https://example.com --new-tab
    hop --live snapshot -i
-   hop --live split <tab-id-or-url>
-   ```
-4. If the user clicks **Pause for me** (e.g. for 2FA or CAPTCHA), wait for them to resume. Disconnect when finished:
-   ```bash
    hop disconnect --live
+
+   # Separate shell invocations (pass the minted token per command; never use --token in argv):
+   HOP_AGENT_TOKEN="<token>" hop --live tabs
+   HOP_AGENT_TOKEN="<token>" hop --live open https://example.com --new-tab
+   HOP_AGENT_TOKEN="<token>" hop --live snapshot -i
+   HOP_AGENT_TOKEN="<token>" hop --live split <tab-id-or-url>
+   HOP_AGENT_TOKEN="<token>" hop disconnect --live
    ```
+   Optional `connect` flags: `--scope agent|current|all`, `--space <name>`, `--readonly`, `--allow-eval`, `--allow-file <dir>`, `--debug`.
+4. If the user clicks **Pause for me** (e.g. for 2FA or CAPTCHA), wait for them to resume. Idle live sessions expire automatically after 30 minutes, and `hop disconnect --live` revokes the token immediately.
 - Private windows, saved passwords, and passkeys are **never** accessible in `--live` mode.
 
 ## Guardrails
 
 - `file://` URLs are blocked by default; pass `--allow-file <dir>` when starting a session if local HTML fixtures are needed.
 - `--allow-domain` / `--deny-domain` restrict main-frame, iframe, and popup navigations (not passive subresources).
-- `hop upload`, `hop screenshot <path.png>`, and `hop pdf save <path.pdf>` are restricted to the session's starting working directory (never `$HOME` or `/`), system temp directory, and `--allow-file` roots.
+- `hop upload`, `hop screenshot <path.png>`, and `hop pdf save <path.pdf>` are restricted to the system temp directory, approved `--allow-file` roots, and (in headless mode) the session's starting working directory (never `$HOME` or `/`).
 - Always re-run `hop snapshot` when a command reports `stale_ref`.
 - Prefer `hop snapshot -i` over full DOM dumps or screenshots to conserve context.
 - Pass global flags (`--session`, `--tab`, `--timeout`, `--json`) **before** the subcommand (`hop --session s fill @e1 "--text"`).

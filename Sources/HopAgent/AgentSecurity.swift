@@ -307,7 +307,11 @@ public nonisolated struct AgentPolicy: Codable, Equatable, Sendable {
     /// Validates a local file path for `<input type="file">` upload.
     /// Restricts uploads to configured upload/file roots (or cwd + temp dir by default) so a
     /// prompt-injected page cannot coerce an agent into uploading sensitive dotfiles like `~/.ssh/id_rsa`.
-    public func validateUploadFile(_ path: String, workingDirectory: String? = nil) -> Result<URL, AgentError> {
+    public func validateUploadFile(
+        _ path: String,
+        workingDirectory: String? = nil,
+        allowWorkingDirectory: Bool = true
+    ) -> Result<URL, AgentError> {
         guard !path.isEmpty else {
             return .failure(.invalidParams("Upload file path is empty"))
         }
@@ -328,14 +332,20 @@ public nonisolated struct AgentPolicy: Codable, Equatable, Sendable {
         if !allowedUploadRoots.isEmpty {
             roots = allowedUploadRoots + allowedFileRoots
         } else {
-            let cwd = workingDirectory ?? FileManager.default.currentDirectoryPath
-            let canonicalCWD = Self.canonicalPath(URL(fileURLWithPath: cwd, isDirectory: true))
-            let canonicalHome = Self.canonicalPath(FileManager.default.homeDirectoryForCurrentUser)
-            // Never implicitly allow `$HOME` or `/` (or ancestors of `$HOME`) as a default upload root,
-            // preventing `~/.ssh/id_rsa` uploads when a daemon happened to start in `$HOME`.
-            let cwdIsSafeDefault = canonicalCWD != "/" && !Self.isPath(canonicalHome, insideRoot: canonicalCWD)
             let tmp = FileManager.default.temporaryDirectory.path
-            roots = allowedFileRoots + (cwdIsSafeDefault ? [cwd] : []) + [tmp, "/tmp"]
+            var defaultRoots = allowedFileRoots + [tmp, "/tmp"]
+            if allowWorkingDirectory {
+                let cwd = workingDirectory ?? FileManager.default.currentDirectoryPath
+                let canonicalCWD = Self.canonicalPath(URL(fileURLWithPath: cwd, isDirectory: true))
+                let canonicalHome = Self.canonicalPath(FileManager.default.homeDirectoryForCurrentUser)
+                // Never implicitly allow `$HOME` or `/` (or ancestors of `$HOME`) as a default upload root,
+                // preventing `~/.ssh/id_rsa` uploads when a daemon happened to start in `$HOME`.
+                let cwdIsSafeDefault = canonicalCWD != "/" && !Self.isPath(canonicalHome, insideRoot: canonicalCWD)
+                if cwdIsSafeDefault {
+                    defaultRoots.append(cwd)
+                }
+            }
+            roots = defaultRoots
         }
 
         let targetPath = url.path
@@ -358,7 +368,8 @@ public nonisolated struct AgentPolicy: Codable, Equatable, Sendable {
         requiredExtension: String,
         restrictToAllowedRoots: Bool = false,
         restrictToTempNoOverwrite: Bool = false,
-        workingDirectory: String? = nil
+        workingDirectory: String? = nil,
+        allowWorkingDirectory: Bool = true
     ) -> Result<URL, AgentError> {
         let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
@@ -419,16 +430,23 @@ public nonisolated struct AgentPolicy: Codable, Equatable, Sendable {
         }
 
         if restrictToAllowedRoots {
-            let cwd = workingDirectory ?? FileManager.default.currentDirectoryPath
-            let canonicalCWD = Self.canonicalPath(URL(fileURLWithPath: cwd, isDirectory: true))
-            let canonicalHome = Self.canonicalPath(FileManager.default.homeDirectoryForCurrentUser)
-            let cwdIsSafeDefault = canonicalCWD != "/" && !Self.isPath(canonicalHome, insideRoot: canonicalCWD)
-            let roots = tempRoots
+            var roots = tempRoots
                 + allowedFileRoots.map { Self.canonicalPath(URL(fileURLWithPath: $0, isDirectory: true)) }
-                + (cwdIsSafeDefault ? [canonicalCWD] : [])
+            if allowWorkingDirectory {
+                let cwd = workingDirectory ?? FileManager.default.currentDirectoryPath
+                let canonicalCWD = Self.canonicalPath(URL(fileURLWithPath: cwd, isDirectory: true))
+                let canonicalHome = Self.canonicalPath(FileManager.default.homeDirectoryForCurrentUser)
+                let cwdIsSafeDefault = canonicalCWD != "/" && !Self.isPath(canonicalHome, insideRoot: canonicalCWD)
+                if cwdIsSafeDefault {
+                    roots.append(canonicalCWD)
+                }
+            }
             let inAllowedRoot = roots.contains { Self.isPath(canonicalParent, insideRoot: $0) }
             guard inAllowedRoot else {
-                return .failure(.policyBlocked("Output path '\(finalURL.path)' is outside allowed directories (write inside the temp directory, project working directory, or pass --allow-file <dir>)"))
+                let hint = allowWorkingDirectory
+                    ? "write inside the temp directory, project working directory, or pass --allow-file <dir>"
+                    : "write inside the temp directory or pass --allow-file <dir>"
+                return .failure(.policyBlocked("Output path '\(finalURL.path)' is outside allowed directories (\(hint))"))
             }
         }
 

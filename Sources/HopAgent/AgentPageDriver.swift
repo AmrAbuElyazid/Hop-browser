@@ -657,25 +657,36 @@ public final class AgentPageDriver {
 
     private func dispatchTrustedClick(on webView: WKWebView, viewportX: Double, viewportY: Double,
                                       button: String, clickCount: Int) async throws {
-        guard let window = webView.window else {
-            throw AgentError.internalError("WebView has no window for trusted event dispatch")
+        guard button == "left" else {
+            throw AgentError.policyBlocked("Trusted clicks only support the primary (left) mouse button to prevent opening native context menus (omit --trusted for synthetic right/middle click)")
         }
-        let inView = NSPoint(x: viewportX, y: webView.isFlipped ? viewportY : webView.bounds.height - viewportY)
+        guard let window = webView.window, !webView.isHiddenOrHasHiddenAncestor, webView.alphaValue > 0.01 else {
+            throw AgentError.policyBlocked("Trusted click requires a visible WebView attached to a window (reveal the tab first with 'hop show', or omit --trusted)")
+        }
+        // CSS viewport coordinates scale by pageZoom * magnification into WKWebView view points.
+        let scale = Double(webView.pageZoom * webView.magnification)
+        let scaledX = viewportX * scale
+        let scaledY = viewportY * scale
+        let inView = NSPoint(x: scaledX, y: webView.isFlipped ? scaledY : webView.bounds.height - scaledY)
+        guard webView.bounds.contains(inView) else {
+            throw AgentError.policyBlocked("Target point is outside the visible WebView bounds (scroll into view or omit --trusted)")
+        }
         let inWindow = webView.convert(inView, to: nil)
-        let kinds: (NSEvent.EventType, NSEvent.EventType) = switch button {
-        case "right": (.rightMouseDown, .rightMouseUp)
-        case "middle": (.otherMouseDown, .otherMouseUp)
-        default: (.leftMouseDown, .leftMouseUp)
+        // Verify that the target window point actually hits this WebView (and not a hidden tab,
+        // another split pane, sidebar, takeover banner, or notice card sitting on top of it).
+        guard let hit = window.contentView?.hitTest(inWindow),
+              hit === webView || hit.isDescendant(of: webView) else {
+            throw AgentError.policyBlocked("Target point is covered or not visible in Hop's window (reveal the tab first with 'hop show', or omit --trusted)")
         }
         let now = ProcessInfo.processInfo.systemUptime
         for n in 1...max(1, clickCount) {
-            if let down = NSEvent.mouseEvent(with: kinds.0, location: inWindow, modifierFlags: [], timestamp: now,
+            if let down = NSEvent.mouseEvent(with: .leftMouseDown, location: inWindow, modifierFlags: [], timestamp: now,
                                              windowNumber: window.windowNumber, context: nil, eventNumber: 0,
                                              clickCount: n, pressure: 1) {
                 window.sendEvent(down)
             }
             try? await Task.sleep(for: .milliseconds(25))
-            if let up = NSEvent.mouseEvent(with: kinds.1, location: inWindow, modifierFlags: [], timestamp: now + 0.025,
+            if let up = NSEvent.mouseEvent(with: .leftMouseUp, location: inWindow, modifierFlags: [], timestamp: now + 0.025,
                                            windowNumber: window.windowNumber, context: nil, eventNumber: 0,
                                            clickCount: n, pressure: 0) {
                 window.sendEvent(up)
