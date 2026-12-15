@@ -1,0 +1,62 @@
+name: Bug report
+description: Something in Hop doesn't work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please search the open issues first; if it's already there, add what you know to that one.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: And what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to make it happen
+      placeholder: |
+        1. Open a new tab (⌘T) and go to …
+        2. Drag the tab onto …
+        3. See …
+    validations:
+      required: true
+  - type: input
+    id: page
+    attributes:
+      label: Page
+      description: The address, if it happens on one site. Leave out anything private in it.
+  - type: input
+    id: hop-version
+    attributes:
+      label: Hop version
+      description: Settings › General, or Hop › About Hop. For your own build, the commit it's from.
+      placeholder: 0.5.2
+    validations:
+      required: true
+  - type: input
+    id: macos-version
+    attributes:
+      label: macOS version
+      description: Apple menu › About This Mac.
+      placeholder: "26.2"
+    validations:
+      required: true
+  - type: dropdown
+    id: source
+    attributes:
+      label: Where your Hop came from
+      options:
+        - Downloaded from amr.sh
+        - Homebrew
+        - Built from source
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Crash report or logs
+      description: For a crash, the report macOS offers to send (or Console › Crash Reports › Hop).
+      render: text

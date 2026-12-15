@@ -1,0 +1,185 @@
+# Contributing to Hop
+
+Thanks for helping. Hop is a small browser with firm ideas about how it should
+feel, so for anything bigger than a bug fix, open an issue (or a discussion)
+first and agree on the approach before writing code. [PLAN.md](PLAN.md) is the
+roadmap and the record of what's been decided; check it before proposing
+something.
+
+## What you need
+
+- A Mac with Apple silicon. The build trims Sparkle to arm64, so an Intel Mac
+  can't run it.
+- macOS 26 and Xcode 26 (Swift 6.2 or later).
+
+Nothing else to install: Sparkle, the one dependency, comes through Swift
+Package Manager.
+
+## Build and run
+
+```
+Scripts/build.sh run      # build build/Hop.app (debug), quit any running copy, open the new one
+```
+
+A debug build is a separate app to macOS ("Hop Debug", `sh.amr.hop.debug`),
+with its own WebKit data (cookies, sign-ins, caches), and it never updates
+itself.
+
+**Your tabs are shared, though.** Opened plainly, a debug build reads and
+writes the same `~/Library/Application Support/Hop` as your everyday Hop:
+spaces, tabs, folders, history. If you browse with Hop, quit it first, or give
+the debug build a folder of its own (quit Hop Debug first, or `open` only
+brings the running one forward):
+
+```
+Scripts/build.sh
+open --env HOP_DATA_DIR="$HOME/Library/Application Support/Hop Dev" build/Hop.app
+```
+
+A run with `HOP_DATA_DIR` counts as a test run: its windows stay on the Mac's
+built-in display, and update checks are off.
+
+### Signing
+
+`build.sh` signs with an Apple Development certificate (a stable signature
+keeps the Keychain from asking again after every build), preferring the one
+for Hop's team. If you aren't on that team:
+
+- **With your own Apple Development certificate** (any Apple ID can make one:
+  Xcode › Settings › Accounts › Manage Certificates › + › Apple Development):
+  if it's the only one in your Keychain, the build uses it. With more than one,
+  name it:
+  `HOP_SIGN_IDENTITY="Apple Development: Your Name (TEAMID)" Scripts/build.sh run`.
+  `security find-identity -v -p codesigning` lists them.
+- **Without one**: `HOP_SIGN_IDENTITY=- Scripts/build.sh run` signs ad hoc.
+  Hop runs as usual, but every build is a new app to the Keychain, so it asks
+  again for saved passwords.
+
+Passkeys need an entitlement from Apple and a provisioning profile; without
+one (the usual case) they're off and pages get WebKit's own WebAuthn, which is
+fine for working on anything else.
+
+`Scripts/build.sh release` is an optimized build anyone can make. `install`,
+`dist` and `Scripts/release.sh` sign and publish Hop as releases are signed,
+with the Developer ID certificate, Apple's notary credentials and the update
+key, so leave them, `VERSION` and `Releases/` to the maintainer.
+
+## Finding your way around
+
+| | |
+|---|---|
+| `Sources/Hop/App` | Launch, menus and commands, shortcuts, updates, default browser; the debug-only test driver |
+| `Sources/Hop/Model` | The browser's state: spaces, tabs, pinned folders, favorites, splits, history, passwords, imports, saving to disk (`Store`) |
+| `Sources/Hop/UI` | The sidebar, command bar, cards, settings, library and the rest of the views |
+| `Sources/Hop/Web` | Everything around WebKit: pages, tab sleep and restore, the blocker, Reader, PDFs, floating video, translation, passkeys |
+| `Sources/Hop/Agent` | Hop Agent's live side: its server in the app and the consent interface |
+| `Sources/HopAgent` | Hop Agent's library: protocol, socket, security policy, MCP server, headless sessions |
+| `Sources/HopCLI` | The `hop` command, bundled as `Hop.app/Contents/Helpers/hop` |
+| `Tests/HopTests`, `Tests/HopAgentTests` | Unit tests (`swift test`) |
+| `Tests/UI` | Scripts that drive the real interface (`Scripts/drive.sh`) |
+| `Tests/Fixtures` | Pages, PDFs, state and history the UI scripts start from, and made-up Arc and Dia data for imports |
+| `Releases` | Release notes, one file per version |
+
+## Ground rules
+
+The [ground rules in PLAN.md](PLAN.md#ground-rules) hold for every change;
+read them before touching page scripts, networking, or anything that talks to
+the outside. The ones that come up most:
+
+- Our scripts in pages run in an isolated content world. Nothing of ours is
+  ever exposed to the page's own world.
+- Native fetches stream with a size cap; never buffer a whole response first.
+- Every network destination Hop itself contacts is listed in the README's
+  "What Hop connects to". No telemetry.
+
+And no new dependencies without agreeing on it first.
+
+## Tests
+
+```
+swift test
+```
+
+runs the unit tests (logic that needs no screen) in about half a minute. It
+must pass before a pull request. The suites run one at a time because they
+share process-wide state, so a new suite in `Tests/HopTests` goes inside
+`AllTests`:
+
+```swift
+extension AllTests {
+    @MainActor @Suite struct ThingTests {
+        @Test func thingHolds() { … }
+    }
+}
+```
+
+Suites in `Tests/HopAgentTests` stand on their own.
+
+Interface behaviour is tested by driving the app:
+
+```
+Scripts/build.sh && Scripts/drive.sh Tests/UI/*.hop
+Scripts/build.sh && Scripts/drive.sh Tests/UI/folders.hop    # just one
+```
+
+Each script presses real keys and clicks and drags in Hop's window, then
+checks what happened, on a throwaway copy of `Tests/Fixtures`; your data is
+never touched. They need an unlocked screen and bring Hop forward for a few
+seconds each, so run the ones covering what you changed, and all of them
+before a pull request that changes the interface broadly. A change in
+interface behaviour comes with a script, new or extended; `Scripts/drive.sh`
+with no arguments lists what a script can do.
+
+When it applies:
+
+- `HOP_REAL_DATA=1 swift test` also reads this Mac's Arc and Dia data, for
+  changes to moving over.
+- `Scripts/test-update.sh` for changes to updates (`Updates.swift`, Sparkle,
+  how `build.sh` signs).
+
+## Code style
+
+There's no formatter or linter: match the code around you.
+
+- Swift 6.2 in language mode 5, with the main actor as the default isolation
+  (see `Package.swift`); the interface and WebKit are main-thread by nature.
+- Four spaces to indent Swift, two for shell scripts (`.editorconfig`).
+- Comments say why, in plain sentences, the way the existing ones do.
+- Test-only code (the driver, snapshots) stays inside `#if DEBUG`, so release
+  builds don't contain it.
+- Words people see (menus, settings, notices) are short and plain, like the
+  rest of Hop.
+
+## Docs
+
+When a change is something people using Hop will notice, update README.md in
+the same pull request:
+
+- a feature or a change in behaviour: "Using it"
+- a shortcut: the shortcut table
+- a new file or folder Hop writes: "Where your data is"
+- a new network destination: "What Hop connects to" (required)
+
+If the work is on PLAN.md, tick it off or add it there.
+
+## Commits and pull requests
+
+- Branch off `main`, one topic per pull request. Small ones get reviewed
+  sooner.
+- Commit summaries say what changed, in the imperative or as "Area: what
+  changed", like the history: `Fix sweeping tab title speed…`,
+  `Floating video: a minimize button…`, `build.sh: sign with…`.
+- Rebase onto `main` rather than merging `main` into your branch.
+- For interface changes, attach a screenshot or a short recording.
+  `Scripts/snapshot.sh /tmp/shot.png` saves a picture of the debug build's
+  window, on throwaway data.
+- Leave `VERSION` and `Releases/` alone; they're written when a release is
+  cut. Put a line for the release notes in the pull request instead.
+- Fill in the pull request template.
+
+## Reporting bugs
+
+Use the issue templates. A useful bug report has Hop's version (Settings ›
+General, or Hop › About Hop), the macOS version, steps to make it happen, and
+the page's address if it's about one site. Questions, and ideas that aren't
+ready to be an issue, go in Discussions.

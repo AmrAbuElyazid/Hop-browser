@@ -1,0 +1,26 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+
+[*.{swift,m}]
+indent_size = 4
+
+[*.{sh,yml,yaml}]
+indent_size = 2
+
+# Trailing spaces can mean something here (line breaks, licence texts quoted as they are).
+[*.md]
+trim_trailing_whitespace = false
+
+# Fixtures are kept byte for byte as the tests expect them.
+[Tests/Fixtures/**]
+charset = unset
+end_of_line = unset
+insert_final_newline = unset
+trim_trailing_whitespace = unset
+indent_style = unset
