@@ -556,7 +556,7 @@ struct AgentConsentSheet: View {
                 Toggle("Read-only (inspect pages without clicking or typing)", isOn: $readOnly)
                 Toggle("Allow JavaScript evaluation (eval)", isOn: $allowEval)
                     .disabled(readOnly)
-                Toggle("Capture console & network logs on agent tabs", isOn: $debug)
+                Toggle("Allow console, network & WebMCP capture on agent tabs", isOn: $debug)
             }
             .formStyle(.grouped)
             .scrollDisabled(true)

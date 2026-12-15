@@ -71,7 +71,7 @@ description: Drive Hop's native macOS WebKit browser from the command line to op
 | `hop tabs` / `tab <id>` / `close [id]` | Manage tabs in the session |
 | `hop snapshot [-i] [-c] [--selector css] [--depth N]` | ARIA tree with `@e1` refs |
 | `hop text [--reader] [--selector css]` | Extract clean article or page text |
-| `hop screenshot [path.png] [--full] [--element @e1]` | Capture PNG screenshot |
+| `hop screenshot [path.png] [--full] [--element @e1] [--retina]` | Capture 1× PNG screenshot (`--retina` for 2×) |
 | `hop pdf [text\|outline\|fields\|save <path>]` | Read or export PDF content |
 | `hop click <@ref\|css> [--double\|--right\|--trusted]` | Click an element |
 | `hop hover <@ref\|css>` | Hover an element |
@@ -80,15 +80,15 @@ description: Drive Hop's native macOS WebKit browser from the command line to op
 | `hop select <@ref\|css> <value>` / `check <@ref\|css> [--off]` | Select option or toggle checkbox |
 | `hop scroll <up\|down\|left\|right\|top\|bottom\|to @ref> [px]` | Scroll page or element into view |
 | `hop upload <@ref\|css> <file>` | Attach a local file to `<input type="file">` |
-| `hop dialog [accept\|dismiss] [text]` | Arm next JS dialog response or list seen dialogs |
-| `hop wait [--load\|--idle\|--selector css\|--text str\|--url glob\|--ms N]` | Wait for page state |
+| `hop dialog [accept\|dismiss [text] \| --clear]` | Arm next JS dialog response, list history, or clear history |
+| `hop wait [--load\|--idle\|--selector css\|--text str\|--url glob\|--ms N]` | Wait for page state (`--url` waits until committed & parsed) |
 | `hop console [--level error\|warn\|all] [--clear]` | Read captured console output |
 | `hop network [--failed] [--clear]` | Read captured fetch/XHR traffic |
 | `hop eval <js>` | Evaluate JavaScript in page context |
 | `hop tools` / `hop call <tool> [json]` | List or call experimental WebMCP (`navigator.modelContext` / `<form toolname>`) tools |
 | `hop cookies [list\|clear]` | Inspect or clear session cookies |
-| `hop mcp [--live \| --session <name>]` | Run stdio JSON-RPC 2.0 MCP server for Claude Desktop, Codex, Antigravity, Cursor |
-| `hop status` / `sessions` / `show` / `close-session` | Manage session lifecycle |
+| `hop mcp [--live \| --session <name>]` | Run stdio JSON-RPC 2.0 MCP server (ephemeral headless session auto-closes on exit; named `--session` stays alive) |
+| `hop status` / `sessions` / `show` / `close-session` | Manage session lifecycle (`show` opens headless window or reveals tab in `--live` mode) |
 
 Add `--json` to any command for structured JSON output, and `--tab <id>` to target a specific tab.
 
@@ -113,7 +113,7 @@ When the user asks you to work inside their running Hop browser (signed-in tabs,
    HOP_AGENT_TOKEN="<token>" hop --live split <tab-id-or-url>
    HOP_AGENT_TOKEN="<token>" hop disconnect --live
    ```
-   Optional `connect` flags: `--scope agent|current|all`, `--space <name>`, `--readonly`, `--allow-eval`, `--allow-file <dir>`, `--debug`.
+   Optional `connect` flags: `--scope agent|current|all` (default: `agent`, an isolated Agent Space), `--space <name>`, `--readonly`, `--allow-eval`, `--allow-file <dir>`, `--debug` (required to enable console/network capture or `hop debug on`). Use `--timeout <sec>` (5–180s, default 60s) to control how long Hop waits for consent approval.
 4. If the user clicks **Pause for me** (e.g. for 2FA or CAPTCHA), wait for them to resume. Idle live sessions expire automatically after 30 minutes, and `hop disconnect --live` revokes the token immediately.
 - Private windows, saved passwords, and passkeys are **never** accessible in `--live` mode.
 

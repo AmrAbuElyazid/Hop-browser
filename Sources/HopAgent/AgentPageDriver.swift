@@ -7,6 +7,8 @@ import WebKit
 public final class AgentPageDriver {
     public static let agentWorld = WKContentWorld.world(name: "hop-agent")
 
+    private static var trustedMouseEventNumber = 1
+
     public init() {}
 
     /// Builds the opt-in `.page`-world console/network ring-buffer `WKUserScript`.
@@ -84,7 +86,7 @@ public final class AgentPageDriver {
 
     // MARK: - Observation
 
-    public func snapshot(on webView: WKWebView, options: SnapshotOptions) async throws -> SnapshotResult {
+    public func snapshot(on webView: WKWebView, options: SnapshotOptions, isPDF: Bool = false) async throws -> SnapshotResult {
         let raw = try await runAgentJS(
             webView,
             body: AgentScripts.snapshotScript,
@@ -92,21 +94,26 @@ public final class AgentPageDriver {
                 "interactiveOnly": options.interactiveOnly,
                 "compact": options.compact,
                 "selector": options.selector ?? NSNull(),
-                "maxDepth": options.maxDepth,
+                "maxDepth": options.maxDepth ?? NSNull(),
                 "maxChars": options.maxChars,
             ]
         )
         let dict = try requireOKObject(raw)
+        var tree = dict["tree"]?.stringValue ?? ""
+        let detectedPDF = isPDF || dict["isPDF"]?.boolValue == true
+        if detectedPDF && tree.isEmpty {
+            tree = "(PDF document — use 'hop pdf text', 'hop pdf outline', or 'hop pdf fields' to inspect it)"
+        }
         return SnapshotResult(
             url: dict["url"]?.stringValue ?? webView.url?.absoluteString ?? "",
             title: dict["title"]?.stringValue ?? webView.title ?? "",
-            tree: dict["tree"]?.stringValue ?? "",
+            tree: tree,
             refsCount: dict["refsCount"]?.intValue ?? 0,
             truncated: dict["truncated"]?.boolValue ?? false
         )
     }
 
-    public func text(on webView: WKWebView, reader: Bool, selector: String?, maxChars: Int = 60_000) async throws -> JSONValue {
+    public func text(on webView: WKWebView, reader: Bool, selector: String?, maxChars: Int = 60_000, isPDF: Bool = false) async throws -> JSONValue {
         let raw = try await runAgentJS(
             webView,
             body: AgentScripts.textScript,
@@ -117,16 +124,23 @@ public final class AgentPageDriver {
             ]
         )
         let dict = try requireOKObject(raw)
+        var extracted = dict["text"]?.stringValue ?? ""
+        var mode = dict["mode"]?.stringValue ?? "plain"
+        let detectedPDF = isPDF || dict["isPDF"]?.boolValue == true
+        if detectedPDF && extracted.isEmpty {
+            mode = "pdf"
+            extracted = "(PDF document — use 'hop pdf text', 'hop pdf outline', or 'hop pdf fields' to inspect it)"
+        }
         return .object([
             "url": dict["url"] ?? .string(webView.url?.absoluteString ?? ""),
             "title": dict["title"] ?? .string(webView.title ?? ""),
-            "mode": dict["mode"] ?? .string("plain"),
-            "text": dict["text"] ?? .string(""),
+            "mode": .string(mode),
+            "text": .string(extracted),
             "truncated": dict["truncated"] ?? .bool(false),
         ])
     }
 
-    public func screenshot(on webView: WKWebView, to outputURL: URL, fullPage: Bool, target: String?, allowOverwrite: Bool = true) async throws -> JSONValue {
+    public func screenshot(on webView: WKWebView, to outputURL: URL, fullPage: Bool, target: String?, allowOverwrite: Bool = true, retina: Bool = false) async throws -> JSONValue {
         let config = WKSnapshotConfiguration()
         config.afterScreenUpdates = true
 
@@ -160,9 +174,53 @@ public final class AgentPageDriver {
             throw AgentError.internalError("Screenshot failed: \(error.localizedDescription)")
         }
 
-        guard let tiff = image.tiffRepresentation,
-              let bitmap = NSBitmapImageRep(data: tiff),
-              let png = bitmap.representation(using: .png, properties: [:]) else {
+        let bitmap: NSBitmapImageRep
+        if !retina,
+           let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+           image.size.width > 0, image.size.height > 0 {
+            let targetW = max(1, Int(round(image.size.width)))
+            let targetH = max(1, Int(round(image.size.height)))
+            if cgImage.width > targetW || cgImage.height > targetH {
+                let sRGB = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+                let preferredSpace = cgImage.colorSpace ?? sRGB
+                let ctx = CGContext(
+                    data: nil,
+                    width: targetW,
+                    height: targetH,
+                    bitsPerComponent: 8,
+                    bytesPerRow: 0,
+                    space: preferredSpace,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                ) ?? CGContext(
+                    data: nil,
+                    width: targetW,
+                    height: targetH,
+                    bitsPerComponent: 8,
+                    bytesPerRow: 0,
+                    space: sRGB,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                )
+                if let ctx {
+                    ctx.interpolationQuality = .high
+                    ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: targetW, height: targetH))
+                    if let scaledCG = ctx.makeImage() {
+                        bitmap = NSBitmapImageRep(cgImage: scaledCG)
+                    } else {
+                        bitmap = NSBitmapImageRep(cgImage: cgImage)
+                    }
+                } else {
+                    bitmap = NSBitmapImageRep(cgImage: cgImage)
+                }
+            } else {
+                bitmap = NSBitmapImageRep(cgImage: cgImage)
+            }
+        } else if let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) {
+            bitmap = rep
+        } else {
+            throw AgentError.internalError("Failed to encode screenshot as PNG")
+        }
+
+        guard let png = bitmap.representation(using: .png, properties: [:]) else {
             throw AgentError.internalError("Failed to encode screenshot as PNG")
         }
 
@@ -640,7 +698,22 @@ public final class AgentPageDriver {
                 }
                 let current = webView.url?.absoluteString ?? ""
                 if Self.globMatches(current, pattern: value) {
-                    return .object(["waited": .bool(true), "kind": .string("url"), "url": .string(current)])
+                    // Confirm the committed document's own `location.href` matches `webView.url`
+                    // and has parsed past `loading`, without stalling on slow images/subresources.
+                    if let docState = (try? await runAgentJS(
+                        webView,
+                        body: "return { href: location.href || '', ready: document.readyState || '' };",
+                        arguments: [:]
+                    ))?.objectValue {
+                        let href = docState["href"]?.stringValue ?? ""
+                        let ready = docState["ready"]?.stringValue ?? ""
+                        if !href.isEmpty, href == current, Self.globMatches(href, pattern: value), ready != "loading" {
+                            return .object(["waited": .bool(true), "kind": .string("url"), "url": .string(href)])
+                        }
+                    } else if !webView.isLoading {
+                        // Fallback for non-scriptable documents where JS evaluation cannot run.
+                        return .object(["waited": .bool(true), "kind": .string("url"), "url": .string(current)])
+                    }
                 }
 
             default:
@@ -672,25 +745,35 @@ public final class AgentPageDriver {
             throw AgentError.policyBlocked("Target point is outside the visible WebView bounds (scroll into view or omit --trusted)")
         }
         let inWindow = webView.convert(inView, to: nil)
+        let hitPoint = window.contentView?.superview?.convert(inWindow, from: nil) ?? inWindow
         // Verify that the target window point actually hits this WebView (and not a hidden tab,
         // another split pane, sidebar, takeover banner, or notice card sitting on top of it).
-        guard let hit = window.contentView?.hitTest(inWindow),
+        guard let hit = window.contentView?.hitTest(hitPoint),
               hit === webView || hit.isDescendant(of: webView) else {
             throw AgentError.policyBlocked("Target point is covered or not visible in Hop's window (reveal the tab first with 'hop show', or omit --trusted)")
         }
+        // Dispatch directly to the hit WebView rather than `window.sendEvent`: AppKit drops
+        // mouseDown sent through `window.sendEvent` when the app/window isn't active (always true
+        // in headless mode and in live mode while Terminal/agent UI has focus), and direct dispatch
+        // guarantees the event can never land on Hop chrome.
         let now = ProcessInfo.processInfo.systemUptime
         for n in 1...max(1, clickCount) {
+            let downNum = Self.trustedMouseEventNumber
+            Self.trustedMouseEventNumber &+= 1
+            let upNum = Self.trustedMouseEventNumber
+            Self.trustedMouseEventNumber &+= 1
             if let down = NSEvent.mouseEvent(with: .leftMouseDown, location: inWindow, modifierFlags: [], timestamp: now,
-                                             windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                             windowNumber: window.windowNumber, context: nil, eventNumber: downNum,
                                              clickCount: n, pressure: 1) {
-                window.sendEvent(down)
+                hit.mouseDown(with: down)
             }
             try? await Task.sleep(for: .milliseconds(25))
             if let up = NSEvent.mouseEvent(with: .leftMouseUp, location: inWindow, modifierFlags: [], timestamp: now + 0.025,
-                                           windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                           windowNumber: window.windowNumber, context: nil, eventNumber: upNum,
                                            clickCount: n, pressure: 0) {
-                window.sendEvent(up)
+                hit.mouseUp(with: up)
             }
+            try? await Task.sleep(for: .milliseconds(25))
         }
     }
 
@@ -866,11 +949,13 @@ public final class AgentPageDriver {
         if let msg = nsErr.userInfo["WKJavaScriptExceptionMessage"] as? String, !msg.isEmpty {
             let line = nsErr.userInfo["WKJavaScriptExceptionLineNumber"] as? Int
             let col = nsErr.userInfo["WKJavaScriptExceptionColumnNumber"] as? Int
-            switch (line, col) {
-            case let (l?, c?): return .jsError("\(msg) (line \(l), col \(c))")
-            case let (l?, nil): return .jsError("\(msg) (line \(l))")
-            default: return .jsError(msg)
+            if let l = line, l > 0 {
+                if let c = col, c > 0 {
+                    return .jsError("\(msg) (line \(l), col \(c))")
+                }
+                return .jsError("\(msg) (line \(l))")
             }
+            return .jsError(msg)
         }
         return .jsError(error.localizedDescription)
     }

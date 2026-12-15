@@ -213,13 +213,15 @@ extension AllTests {
             }
             let connected = try await sendAsync(client, AgentRequest(
                 method: "request_session",
-                params: ["scope": .string("all_spaces"), "allowEval": .bool(true), "debug": .bool(true)]
+                params: ["scope": .string("all_spaces"), "allowEval": .bool(true), "debug": .bool(true), "timeout": .double(120)]
             ))
             #expect(connected.ok)
             #expect(capturedApproval?.initialScope == .agentSpace)
             #expect(capturedApproval?.requestedScope == .allSpaces)
             #expect(capturedApproval?.initialAllowEval == false)
             #expect(capturedApproval?.requestedAllowEval == true)
+            let remainingSecs = capturedApproval?.expiresAt.timeIntervalSinceNow ?? 0
+            #expect(remainingSecs > 90 && remainingSecs <= 125)
             let token = try #require(connected.result?["token"]?.stringValue)
             #expect(token.count == 64)
             #expect(server.sessions.count == 1)
@@ -460,42 +462,80 @@ extension AllTests {
             let dlgResult = try await sendAsync(client, AgentRequest(method: "eval", params: ["expression": .string("document.getElementById('dlg').textContent")], token: token))
             #expect(dlgResult.result?["value"]?.stringValue == "yes")
 
-            // Console capture is off by default on live tabs, then works once `debug on` is called.
+            // Console/debug capture is blocked when the session was NOT approved with debug consent!
             let consoleBefore = try await sendAsync(client, AgentRequest(method: "console", token: token))
             #expect(!consoleBefore.ok)
             #expect(consoleBefore.error?.code == "policy_blocked")
 
-            let dbgOn = try await sendAsync(client, AgentRequest(method: "debug", params: ["enabled": .bool(true)], token: token))
+            let dbgStatusBlocked = try await sendAsync(client, AgentRequest(method: "debug", params: ["status": .bool(true)], token: token))
+            #expect(dbgStatusBlocked.ok)
+            #expect(dbgStatusBlocked.result?["debug"]?.boolValue == false)
+            #expect(dbgStatusBlocked.result?["allowed"]?.boolValue == false)
+
+            let dbgOnBlocked = try await sendAsync(client, AgentRequest(method: "debug", params: ["enabled": .bool(true)], token: token))
+            #expect(!dbgOnBlocked.ok)
+            #expect(dbgOnBlocked.error?.code == "policy_blocked")
+
+            let openDebugBlocked = try await sendAsync(client, AgentRequest(method: "open", params: ["url": .string(http.baseURL + "/second"), "debug": .bool(true)], token: token))
+            #expect(!openDebugBlocked.ok)
+            #expect(openDebugBlocked.error?.code == "policy_blocked")
+
+            // Dialog history clear works cleanly in live mode.
+            let dlgClear = try await sendAsync(client, AgentRequest(method: "dialog", params: ["clear": .bool(true)], token: token))
+            #expect(dlgClear.ok)
+            #expect((dlgClear.result?["cleared"]?.intValue ?? 0) >= 1)
+            let dlgAfterClear = try await sendAsync(client, AgentRequest(method: "dialog", token: token))
+            let remainingLiveDialogs = dlgAfterClear.result?["dialogs"]?.arrayValue ?? []
+            #expect(remainingLiveDialogs.isEmpty)
+
+            // Separate concurrent session approved WITH debug consent can capture console/network and toggle debug off/on!
+            server.approvalHandler = { _ in
+                AgentApprovalDecision(approved: true, scope: .agentSpace, readOnly: false, allowEval: true, allowFiles: false, debug: true)
+            }
+            let dbgConn = try await sendAsync(client, AgentRequest(method: "request_session", params: ["debug": .bool(true)]))
+            #expect(dbgConn.ok)
+            let dbgToken = try #require(dbgConn.result?["token"]?.stringValue)
+            #expect(server.sessions.count == 2)
+
+            let dbgOn = try await sendAsync(client, AgentRequest(method: "debug", params: ["enabled": .bool(true)], token: dbgToken))
             #expect(dbgOn.ok)
             _ = try await sendAsync(client, AgentRequest(
                 method: "eval",
                 params: ["expression": .string("console.warn('live-warn'); await fetch('/api'); true")],
-                token: token
+                token: dbgToken
             ))
-            let consoleAfter = try await sendAsync(client, AgentRequest(method: "console", params: ["level": .string("warn")], token: token))
+            let consoleAfter = try await sendAsync(client, AgentRequest(method: "console", params: ["level": .string("warn")], token: dbgToken))
             #expect(consoleAfter.ok)
             let warnTexts = (consoleAfter.result?["entries"]?.arrayValue ?? []).compactMap { $0["text"]?.stringValue }
             #expect(warnTexts.contains { $0.contains("live-warn") })
 
-            let netAfter = try await sendAsync(client, AgentRequest(method: "network", token: token))
+            let netAfter = try await sendAsync(client, AgentRequest(method: "network", token: dbgToken))
             #expect(netAfter.ok)
             let netURLs = (netAfter.result?["entries"]?.arrayValue ?? []).compactMap { $0["url"]?.stringValue }
             #expect(netURLs.contains { $0.contains("/api") })
 
             // Turning debug off immediately unhooks the live page observer and removes the symbol.
-            let dbgOff = try await sendAsync(client, AgentRequest(method: "debug", params: ["enabled": .bool(false)], token: token))
+            let dbgOff = try await sendAsync(client, AgentRequest(method: "debug", params: ["enabled": .bool(false)], token: dbgToken))
             #expect(dbgOff.ok)
             let diagAfterOff = try await sendAsync(client, AgentRequest(
                 method: "eval",
                 params: ["expression": .string("typeof window[Symbol.for('sh.amr.hop.agentDiag')]")],
-                token: token
+                token: dbgToken
             ))
             #expect(diagAfterOff.result?["value"]?.stringValue == "undefined")
+            _ = try await sendAsync(client, AgentRequest(method: "disconnect", token: dbgToken))
 
             // Screenshot refuses non-.png output path, accepts .png output path.
             let badShot = try await sendAsync(client, AgentRequest(method: "screenshot", params: ["path": .string("/tmp/nope.zshrc")], token: token))
             #expect(!badShot.ok)
             #expect(badShot.error?.code == "policy_blocked")
+
+            // Split with unknown UUID returns not_found (never parsed as URL and leaves zero stray tabs).
+            let tabCountBeforeBadSplit = browser.spaces.flatMap(\.allTabIDs).count
+            let badSplit = try await sendAsync(client, AgentRequest(method: "split", params: ["target": .string("00000000-0000-0000-0000-000000000000")], token: token))
+            #expect(!badSplit.ok)
+            #expect(badSplit.error?.code == "not_found")
+            #expect(browser.spaces.flatMap(\.allTabIDs).count == tabCountBeforeBadSplit)
 
             // Split View creates a real 2-pane split in Agent Space.
             let splitResp = try await sendAsync(client, AgentRequest(method: "split", params: ["target": .string(http.baseURL + "/second")], token: token))
@@ -640,7 +680,12 @@ extension AllTests {
                 <input name="id" type="text" required>
               </form>
               <div id="res">empty</div>
+              <button id="tclick" type="button" style="padding:10px 20px;">Live Trusted Click</button>
+              <div id="tclick-out">0</div>
               <script>
+                document.getElementById('tclick').addEventListener('click', (e) => {
+                  document.getElementById('tclick-out').textContent = 'trusted:' + String(e.isTrusted);
+                });
                 document.getElementById('f').addEventListener('submit', (e) => {
                   e.preventDefault();
                   document.getElementById('res').textContent = 'got:' + e.target.querySelector('[name="id"]').value;
@@ -734,6 +779,15 @@ extension AllTests {
             let shown = try await sendAsync(client, AgentRequest(method: "show", token: token))
             #expect(shown.ok)
 
+            //    - Ordered-out / non-visible window still blocks trusted click & press (`policy_blocked`).
+            let orderedOutClick = try await sendAsync(client, AgentRequest(method: "click", params: ["target": .string("#tclick"), "trusted": .bool(true)], token: token))
+            #expect(!orderedOutClick.ok)
+            #expect(orderedOutClick.error?.code == "policy_blocked")
+
+            //    - Make the test host window visible off-screen so we can test covered vs uncovered trusted input.
+            hostWin.setFrameOrigin(NSPoint(x: -10_000, y: -10_000))
+            hostWin.orderBack(nil)
+
             //    - Trusted click covered by an overlay (like a banner/notice card) is blocked by hitTest.
             let overlay = NSView(frame: container.bounds)
             container.addSubview(overlay)
@@ -755,31 +809,48 @@ extension AllTests {
             }
             #expect(browser.spaces.flatMap(\.allTabIDs).count == initialTabs)
 
-            //    - Safe non-command trusted key (Tab) succeeds on a visible, attached window.
+            //    - Safe non-command trusted key (Tab) and trusted click succeed on a visible, attached window.
             let safeTrusted = try await sendAsync(client, AgentRequest(method: "press", params: ["key": .string("Tab"), "trusted": .bool(true)], token: token))
             #expect(safeTrusted.ok)
 
-            // 3. `debug on` installs the WebMCP shim (with reload note), reload exposes imperative tool,
-            //    and `debug off` immediately removes the shim (`navigator.modelContext === undefined`).
-            let dbgOn = try await sendAsync(client, AgentRequest(method: "debug", params: ["enabled": .bool(true)], token: token))
+            let trustedClickResp = try await sendAsync(client, AgentRequest(method: "click", params: ["target": .string("#tclick"), "trusted": .bool(true)], token: token))
+            #expect(trustedClickResp.ok)
+            let trustedClickOut = try await sendAsync(client, AgentRequest(method: "eval", params: ["expression": .string("document.getElementById('tclick-out').textContent")], token: token))
+            #expect(trustedClickOut.result?["value"]?.stringValue == "trusted:true")
+
+            // 3. Unapproved session blocks `debug on`; session approved with `debug: true` installs WebMCP shim,
+            //    reload exposes imperative tool, and `debug off` immediately removes the shim.
+            let unapprovedDbgOn = try await sendAsync(client, AgentRequest(method: "debug", params: ["enabled": .bool(true)], token: token))
+            #expect(!unapprovedDbgOn.ok)
+            #expect(unapprovedDbgOn.error?.code == "policy_blocked")
+
+            server.approvalHandler = { _ in
+                AgentApprovalDecision(approved: true, scope: .agentSpace, readOnly: false, allowEval: true, allowFiles: false, debug: true)
+            }
+            let dbgSessionConn = try await sendAsync(client, AgentRequest(method: "request_session", params: ["debug": .bool(true)]))
+            #expect(dbgSessionConn.ok)
+            let dbgSessionToken = try #require(dbgSessionConn.result?["token"]?.stringValue)
+
+            let dbgOn = try await sendAsync(client, AgentRequest(method: "debug", params: ["enabled": .bool(true)], token: dbgSessionToken))
             #expect(dbgOn.ok)
             let dbgNote = dbgOn.result?["note"]?.stringValue ?? ""
             #expect(dbgNote.contains("reload"))
-            let reloaded = try await sendAsync(client, AgentRequest(method: "reload", token: token))
+            let reloaded = try await sendAsync(client, AgentRequest(method: "reload", token: dbgSessionToken))
             #expect(reloaded.ok)
-            let listAfterDebug = try await sendAsync(client, AgentRequest(method: "list_tools", token: token))
+            let listAfterDebug = try await sendAsync(client, AgentRequest(method: "list_tools", token: dbgSessionToken))
             #expect(listAfterDebug.ok)
             let namesAfterDebug = Set((listAfterDebug.result?["tools"]?.arrayValue ?? []).compactMap { $0["name"]?.stringValue })
             #expect(namesAfterDebug.contains("live_ping"))
             #expect(namesAfterDebug.contains("lookup"))
-            let pingCall = try await sendAsync(client, AgentRequest(method: "call_tool", params: ["name": .string("live_ping")], token: token))
+            let pingCall = try await sendAsync(client, AgentRequest(method: "call_tool", params: ["name": .string("live_ping")], token: dbgSessionToken))
             #expect(pingCall.ok)
             #expect(pingCall.result?["result"]?["pong"]?.boolValue == true)
 
-            let dbgOff = try await sendAsync(client, AgentRequest(method: "debug", params: ["enabled": .bool(false)], token: token))
+            let dbgOff = try await sendAsync(client, AgentRequest(method: "debug", params: ["enabled": .bool(false)], token: dbgSessionToken))
             #expect(dbgOff.ok)
-            let shimAfterOff = try await sendAsync(client, AgentRequest(method: "eval", params: ["expression": .string("typeof navigator.modelContext + ':' + typeof window[Symbol.for('sh.amr.hop.webmcp')]")], token: token))
+            let shimAfterOff = try await sendAsync(client, AgentRequest(method: "eval", params: ["expression": .string("typeof navigator.modelContext + ':' + typeof window[Symbol.for('sh.amr.hop.webmcp')]")], token: dbgSessionToken))
             #expect(shimAfterOff.result?["value"]?.stringValue == "undefined:undefined")
+            _ = try await sendAsync(client, AgentRequest(method: "disconnect", token: dbgSessionToken))
 
             // 4. Read-only session can list_tools and `show`, but call_tool is blocked with `read_only`.
             server.approvalHandler = { _ in

@@ -234,8 +234,86 @@ struct HeadlessDriverTests {
             case "/frame":
                 return .html("""
                 <!doctype html>
-                <html><body><button id="frame-btn">Inside Iframe</button></body></html>
+                <html><body><p>Iframe body paragraph</p><button id="frame-btn">Inside Iframe</button></body></html>
                 """)
+
+            case "/frameset":
+                return .html("""
+                <!doctype html>
+                <html><head><title>Frameset Host</title></head>
+                <frameset rows="50%,50%">
+                  <frame name="top-frame" src="/frame-top">
+                  <frame name="bottom-frame" src="/frame-bottom">
+                </frameset>
+                </html>
+                """)
+
+            case "/frame-top":
+                return .html("""
+                <!doctype html><html><body><p>Top frame text</p><button id="top-btn">Top Action</button></body></html>
+                """)
+
+            case "/frame-bottom":
+                return .html("""
+                <!doctype html><html><body><p>Bottom frame text</p></body></html>
+                """)
+
+            case "/hidden-frame":
+                return .html("""
+                <!doctype html><html><body><p>Hidden iframe secret</p><script>const hiddenScriptToken = 'leak-check';</script></body></html>
+                """)
+
+            case "/feedback":
+                return .html("""
+                <!doctype html>
+                <html>
+                <head><title>Feedback Regression Fixture</title></head>
+                <body>
+                  <button id="tbtn" style="padding:12px 24px;">Trusted Button</button>
+                  <span id="tlog">none</span>
+                  <label><input id="tcb" type="checkbox"> Trusted Box</label>
+                  <input id="kinput" type="text" aria-label="Synthetic Keys">
+                  <div id="klog"></div>
+                  <a id="slow-link" href="/slow-dest">Slow Dest</a>
+                  <div id="shadow-slot-host">
+                    <ul slot="items">
+                      <li>First slotted item</li>
+                      <li>Second slotted item</li>
+                    </ul>
+                  </div>
+                  <ul id="nav-links"><li><a href="/next">Nav Link</a></li></ul>
+                  <iframe id="hidden-frame" src="/hidden-frame" style="display:none"></iframe>
+                  <div id="depth-outer"><div><div><div><button id="deep-btn">Deep Button</button></div></div></div></div>
+                  <button id="shallow-btn">Shallow Button</button>
+                  <button id="throw-btn" type="button">Throw Uncaught</button>
+                  <script>
+                    let tc = 0;
+                    document.getElementById('tbtn').addEventListener('click', (e) => {
+                      tc++;
+                      document.getElementById('tlog').textContent = `clicks=${tc}:trusted=${e.isTrusted}`;
+                    });
+                    const klog = document.getElementById('klog');
+                    for (const t of ['keydown', 'keypress', 'keyup']) {
+                      document.getElementById('kinput').addEventListener(t, (e) => {
+                        klog.textContent += `${t}:${e.key}:${e.code}:${e.keyCode}:${e.which}|`;
+                      });
+                    }
+                    const slotHost = document.getElementById('shadow-slot-host');
+                    const sr = slotHost.attachShadow({ mode: 'open' });
+                    sr.innerHTML = '<div class="wrap"><slot name="items"><p>Unrendered slot fallback</p></slot></div>';
+                    document.getElementById('throw-btn').addEventListener('click', () => {
+                      setTimeout(() => { throw new Error('uncaught-boom-42'); }, 0);
+                    });
+                  </script>
+                </body>
+                </html>
+                """)
+
+            case "/slow-dest":
+                return .html(
+                    "<!doctype html><html><head><title>Slow Destination</title></head><body><div id='dest-banner'>Arrived cleanly</div></body></html>",
+                    delayMs: 350
+                )
 
             case "/next":
                 return .html("""
@@ -812,5 +890,151 @@ struct HeadlessDriverTests {
         #expect(declCall.result?["result"]?["submitted"]?.boolValue == true)
         let formOut = await session.handle(AgentRequest(method: "eval", params: ["expression": .string("document.getElementById('form-out').textContent")]))
         #expect(formOut.result?["value"]?.stringValue == "searched:webkit:api:exact:false:secret-csrf-token")
+    }
+
+    @Test func trustedClickWaitUrlSyntheticKeysSlotsFramesDepthAnd1xScreenshots() async throws {
+        let server = try Self.makeFixtureServer()
+        defer { server.stop() }
+
+        let session = HeadlessSession(
+            sessionName: "test-feedback",
+            viewport: ViewportSize(width: 800, height: 600)
+        )
+        defer { session.stop() }
+
+        let openResp = await session.handle(AgentRequest(method: "open", params: ["url": .string(server.baseURL + "/feedback")]))
+        #expect(openResp.ok)
+
+        // 1. `click --trusted` delivers a genuine `isTrusted === true` click and toggles checkboxes.
+        let trustedBtn = await session.handle(AgentRequest(method: "click", params: ["target": .string("#tbtn"), "trusted": .bool(true)]))
+        #expect(trustedBtn.ok)
+        let tlog = await session.handle(AgentRequest(method: "text", params: ["selector": .string("#tlog")]))
+        #expect(tlog.result?["text"]?.stringValue == "clicks=1:trusted=true")
+
+        let trustedCB = await session.handle(AgentRequest(method: "click", params: ["target": .string("#tcb"), "trusted": .bool(true)]))
+        #expect(trustedCB.ok)
+        let cbChecked = await session.handle(AgentRequest(method: "eval", params: ["expression": .string("document.getElementById('tcb').checked")]))
+        #expect(cbChecked.result?["value"]?.boolValue == true)
+
+        // 2. Synthetic `press` and `type` populate code, keyCode, which, and dispatch keypress.
+        _ = await session.handle(AgentRequest(method: "click", params: ["target": .string("#kinput")]))
+        _ = await session.handle(AgentRequest(method: "press", params: ["key": .string("Enter")]))
+        _ = await session.handle(AgentRequest(method: "type", params: ["text": .string("a")]))
+        let klog = await session.handle(AgentRequest(method: "text", params: ["selector": .string("#klog")]))
+        let klogText = klog.result?["text"]?.stringValue ?? ""
+        #expect(klogText.contains("keydown:Enter:Enter:13:13"))
+        #expect(klogText.contains("keypress:Enter:Enter:13:13"))
+        #expect(klogText.contains("keydown:a:KeyA:65:65"))
+        #expect(klogText.contains("keypress:a:KeyA:97:97"))
+
+        // 3. Shadow DOM `<slot>` omits unrendered fallback text when slotted, plain-text `<li>` elements appear,
+        //    link-only `<li><a>...</a></li>` doesn't double up with an extra `listitem` line, and hidden iframes stay out of `text`.
+        let fullSnap = await session.handle(AgentRequest(method: "snapshot"))
+        #expect(fullSnap.ok)
+        let fullTree = fullSnap.result?["tree"]?.stringValue ?? ""
+        #expect(fullTree.contains("First slotted item"))
+        #expect(fullTree.contains("Second slotted item"))
+        #expect(!fullTree.contains("Unrendered slot fallback"))
+        #expect(fullTree.contains("link \"Nav Link\""))
+        let hasBareListItem = fullTree.split(separator: "\n").contains {
+            $0.trimmingCharacters(in: .whitespaces) == "- listitem"
+        }
+        #expect(!hasBareListItem)
+
+        // Full (non-interactive) snapshot `--depth` limits emitted semantic depth, not raw DOM wrapper depth.
+        let fullDepth0 = await session.handle(AgentRequest(method: "snapshot", params: ["maxDepth": .int(0)]))
+        #expect(fullDepth0.ok)
+        let depth0Tree = fullDepth0.result?["tree"]?.stringValue ?? ""
+        #expect(depth0Tree.contains("Deep Button"))
+        #expect(!depth0Tree.contains("Nav Link"))
+
+        let feedbackText = await session.handle(AgentRequest(method: "text"))
+        #expect(feedbackText.ok)
+        let fbTextStr = feedbackText.result?["text"]?.stringValue ?? ""
+        #expect(!fbTextStr.contains("Hidden iframe secret"))
+        #expect(!fbTextStr.contains("hiddenScriptToken"))
+
+        // 4. `snapshot -i --depth N` respects maxDepth instead of ignoring it under `-i`.
+        let shallowSnap = await session.handle(AgentRequest(method: "snapshot", params: ["interactiveOnly": .bool(true), "maxDepth": .int(1)]))
+        #expect(shallowSnap.ok)
+        let shallowTree = shallowSnap.result?["tree"]?.stringValue ?? ""
+        #expect(shallowTree.contains("Shallow Button"))
+        #expect(!shallowTree.contains("Deep Button"))
+
+        let deepSnap = await session.handle(AgentRequest(method: "snapshot", params: ["interactiveOnly": .bool(true)]))
+        #expect(deepSnap.ok)
+        let deepTree = deepSnap.result?["tree"]?.stringValue ?? ""
+        #expect(deepTree.contains("Deep Button"))
+
+        // 5. Uncaught exceptions preserve `Error: message` in console capture (not just JSC stack frames).
+        _ = await session.handle(AgentRequest(method: "click", params: ["target": .string("#throw-btn")]))
+        try await Task.sleep(for: .milliseconds(80))
+        let consoleResp = await session.handle(AgentRequest(method: "console", params: ["level": .string("error")]))
+        #expect(consoleResp.ok)
+        let errTexts = (consoleResp.result?["entries"]?.arrayValue ?? []).compactMap { $0["text"]?.stringValue }
+        #expect(errTexts.contains { $0.contains("uncaught-boom-42") })
+
+        // 6. `eval` errors omit bogus `(line 0, col 0)`.
+        let evalErr = await session.handle(AgentRequest(method: "eval", params: ["expression": .string("throw new Error('clean-err')")]))
+        #expect(!evalErr.ok)
+        let errMsg = evalErr.error?.message ?? ""
+        #expect(errMsg.contains("clean-err"))
+        #expect(!errMsg.contains("line 0, col 0"))
+
+        // 7. Screenshots default to 1x logical pixels (800x600 matching viewport) to save agent context.
+        let shot1x = await session.handle(AgentRequest(method: "screenshot"))
+        #expect(shot1x.ok)
+        #expect(shot1x.result?["width"]?.intValue == 800)
+        #expect(shot1x.result?["height"]?.intValue == 600)
+        if let p = shot1x.result?["path"]?.stringValue { try? FileManager.default.removeItem(atPath: p) }
+
+        // 8. `wait --url` waits until slow destination actually commits & parses so immediate `text` succeeds,
+        //    and `back` returns cleanly to `/feedback` (never skipping it!).
+        let clickLink = await session.handle(AgentRequest(method: "click", params: ["target": .string("#slow-link")]))
+        #expect(clickLink.ok)
+        let waitDest = await session.handle(AgentRequest(method: "wait", params: ["kind": .string("url"), "value": .string("*slow-dest*"), "timeout": .double(5.0)]))
+        #expect(waitDest.ok)
+        let destText = await session.handle(AgentRequest(method: "text", params: ["selector": .string("#dest-banner")]))
+        #expect(destText.ok)
+        #expect(destText.result?["text"]?.stringValue == "Arrived cleanly")
+
+        let backResp = await session.handle(AgentRequest(method: "back"))
+        #expect(backResp.ok)
+        let backURL = backResp.result?["url"]?.stringValue ?? ""
+        #expect(backURL.contains("/feedback"))
+
+        // 9. `text` includes same-origin `<iframe>` content, and `<frameset>`/`<frame>` pages work in both `snapshot` & `text`.
+        let homeOpen = await session.handle(AgentRequest(method: "goto", params: ["url": .string(server.baseURL + "/")]))
+        #expect(homeOpen.ok)
+        let homeText = await session.handle(AgentRequest(method: "text"))
+        #expect(homeText.ok)
+        let homeTextStr = homeText.result?["text"]?.stringValue ?? ""
+        #expect(homeTextStr.contains("Iframe body paragraph"))
+
+        let framesetOpen = await session.handle(AgentRequest(method: "goto", params: ["url": .string(server.baseURL + "/frameset")]))
+        #expect(framesetOpen.ok)
+        let framesetSnap = await session.handle(AgentRequest(method: "snapshot"))
+        #expect(framesetSnap.ok)
+        let fsTree = framesetSnap.result?["tree"]?.stringValue ?? ""
+        #expect(fsTree.contains("Top Action"))
+        #expect(fsTree.contains("Bottom frame text"))
+        let framesetText = await session.handle(AgentRequest(method: "text"))
+        #expect(framesetText.ok)
+        let fsText = framesetText.result?["text"]?.stringValue ?? ""
+        #expect(fsText.contains("Top frame text"))
+        #expect(fsText.contains("Bottom frame text"))
+
+        // 10. `dialog --clear` clears recorded dialog history.
+        let backHome = await session.handle(AgentRequest(method: "goto", params: ["url": .string(server.baseURL + "/")]))
+        #expect(backHome.ok)
+        _ = await session.handle(AgentRequest(method: "click", params: ["target": .string("#alert-btn")]))
+        let beforeClear = await session.handle(AgentRequest(method: "dialog"))
+        #expect((beforeClear.result?["dialogs"]?.arrayValue?.count ?? 0) >= 1)
+        let cleared = await session.handle(AgentRequest(method: "dialog", params: ["clear": .bool(true)]))
+        #expect(cleared.ok)
+        #expect((cleared.result?["cleared"]?.intValue ?? 0) >= 1)
+        let afterClear = await session.handle(AgentRequest(method: "dialog"))
+        let remainingDialogs = afterClear.result?["dialogs"]?.arrayValue ?? []
+        #expect(remainingDialogs.isEmpty)
     }
 }

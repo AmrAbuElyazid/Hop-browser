@@ -415,8 +415,13 @@ public nonisolated final class AgentMCPServer: @unchecked Sendable {
                 if let tabID = arguments["tab"]?.stringValue, !tabID.isEmpty {
                     rpcParams["id"] = .string(tabID)
                 }
+            case "show":
+                method = "show"
+                if let tabID = arguments["tab"]?.stringValue, !tabID.isEmpty {
+                    rpcParams["tab"] = .string(tabID)
+                }
             default:
-                return makeToolError(id: id, message: "[invalid_params] Unknown browser_tabs action '\(action)' (expected list, select, or close)")
+                return makeToolError(id: id, message: "[invalid_params] Unknown browser_tabs action '\(action)' (expected list, select, close, or show)")
             }
 
         case "browser_navigate":
@@ -450,6 +455,77 @@ public nonisolated final class AgentMCPServer: @unchecked Sendable {
             if let v = arguments["button"]?.stringValue { rpcParams["button"] = .string(v) }
             if let v = arguments["clickCount"]?.intValue { rpcParams["clickCount"] = .int(v) }
             if let v = arguments["trusted"]?.boolValue { rpcParams["trusted"] = .bool(v) }
+
+        case "browser_hover":
+            guard let target = arguments["target"]?.stringValue, !target.isEmpty else {
+                return makeToolError(id: id, message: "[invalid_params] browser_hover requires 'target'")
+            }
+            method = "hover"
+            rpcParams["target"] = .string(target)
+
+        case "browser_check":
+            guard let target = arguments["target"]?.stringValue, !target.isEmpty else {
+                return makeToolError(id: id, message: "[invalid_params] browser_check requires 'target'")
+            }
+            method = "check"
+            rpcParams["target"] = .string(target)
+            rpcParams["checked"] = .bool(arguments["checked"]?.boolValue ?? true)
+
+        case "browser_upload":
+            guard let target = arguments["target"]?.stringValue, !target.isEmpty,
+                  let rawPath = arguments["path"]?.stringValue, !rawPath.isEmpty else {
+                return makeToolError(id: id, message: "[invalid_params] browser_upload requires 'target' and 'path'")
+            }
+            method = "upload"
+            rpcParams["target"] = .string(target)
+            rpcParams["path"] = .string(URL(fileURLWithPath: (rawPath as NSString).expandingTildeInPath).path)
+
+        case "browser_dialog":
+            let action = (arguments["action"]?.stringValue ?? "list").lowercased()
+            method = "dialog"
+            switch action {
+            case "list":
+                break
+            case "clear":
+                rpcParams["clear"] = .bool(true)
+            case "accept", "dismiss":
+                rpcParams["action"] = .string(action)
+                if let text = arguments["text"]?.stringValue {
+                    rpcParams["text"] = .string(text)
+                }
+            default:
+                return makeToolError(id: id, message: "[invalid_params] Unknown browser_dialog action '\(action)' (expected list, accept, dismiss, or clear)")
+            }
+
+        case "browser_pdf":
+            let mode = (arguments["mode"]?.stringValue ?? "text").lowercased()
+            guard ["text", "outline", "fields"].contains(mode) else {
+                return makeToolError(id: id, message: "[invalid_params] browser_pdf mode must be 'text', 'outline', or 'fields'")
+            }
+            method = "pdf"
+            rpcParams["mode"] = .string(mode)
+
+        case "browser_cookies":
+            let action = (arguments["action"]?.stringValue ?? "list").lowercased()
+            guard action == "list" || action == "clear" else {
+                return makeToolError(id: id, message: "[invalid_params] Unknown browser_cookies action '\(action)' (expected list or clear)")
+            }
+            method = "cookies"
+            rpcParams["action"] = .string(action)
+
+        case "browser_debug":
+            let action = (arguments["action"]?.stringValue ?? "status").lowercased()
+            method = "debug"
+            switch action {
+            case "status":
+                rpcParams["status"] = .bool(true)
+            case "on":
+                rpcParams["enabled"] = .bool(true)
+            case "off":
+                rpcParams["enabled"] = .bool(false)
+            default:
+                return makeToolError(id: id, message: "[invalid_params] Unknown browser_debug action '\(action)' (expected status, on, or off)")
+            }
 
         case "browser_fill":
             guard let target = arguments["target"]?.stringValue, !target.isEmpty,
@@ -508,6 +584,7 @@ public nonisolated final class AgentMCPServer: @unchecked Sendable {
             method = "screenshot"
             if let full = arguments["fullPage"]?.boolValue { rpcParams["fullPage"] = .bool(full) }
             if let element = arguments["element"]?.stringValue { rpcParams["element"] = .string(element) }
+            if let retina = arguments["retina"]?.boolValue { rpcParams["retina"] = .bool(retina) }
 
         case "browser_console":
             method = "console"
@@ -555,7 +632,7 @@ public nonisolated final class AgentMCPServer: @unchecked Sendable {
         let response = backend(rpcReq, autoStart, requestTimeout)
         if !response.ok {
             let code = response.error?.code ?? "error"
-            let msg = response.error?.message ?? "Request failed"
+            let msg = Self.adaptTextForMCP(response.error?.message ?? "Request failed")
             return makeToolError(id: id, message: "[\(code)] \(msg)")
         }
 
@@ -564,6 +641,17 @@ public nonisolated final class AgentMCPServer: @unchecked Sendable {
             toolName: name,
             result: response.result ?? .object(["ok": .bool(true)])
         )
+    }
+
+    private static func adaptTextForMCP(_ text: String) -> String {
+        text
+            .replacingOccurrences(of: "run 'hop snapshot'", with: "call browser_snapshot")
+            .replacingOccurrences(of: "Run 'hop debug on --live'", with: "Call browser_debug(action: 'on')")
+            .replacingOccurrences(of: "run 'hop show --live' first", with: "call browser_tabs(action: 'show') first")
+            .replacingOccurrences(of: "reveal the tab first with 'hop show'", with: "reveal the tab first with browser_tabs(action: 'show')")
+            .replacingOccurrences(of: "Open one with 'hop open <url> --live'.", with: "Call browser_open first.")
+            .replacingOccurrences(of: "Run 'hop connect --live' first.", with: "Reconnect the Hop MCP server to re-approve access in Hop.")
+            .replacingOccurrences(of: "use 'hop pdf text', 'hop pdf outline', or 'hop pdf fields'", with: "call browser_pdf(mode: 'text' | 'outline' | 'fields')")
     }
 
     private func formatToolSuccess(
@@ -577,14 +665,21 @@ public nonisolated final class AgentMCPServer: @unchecked Sendable {
         case "browser_snapshot":
             let title = result["title"]?.stringValue ?? ""
             let url = result["url"]?.stringValue ?? ""
-            let tree = result["tree"]?.stringValue ?? ""
+            let tree = Self.adaptTextForMCP(result["tree"]?.stringValue ?? "")
             let header = "# \(title.isEmpty ? "(untitled)" : title) — \(url)"
             let body = tree.isEmpty ? header : "\(header)\n\(tree)"
             content.append(.object(["type": .string("text"), "text": .string(body)]))
 
         case "browser_text":
-            let text = result["text"]?.stringValue ?? ""
+            let text = Self.adaptTextForMCP(result["text"]?.stringValue ?? "")
             content.append(.object(["type": .string("text"), "text": .string(text)]))
+
+        case "browser_pdf":
+            if let text = result["text"]?.stringValue {
+                content.append(.object(["type": .string("text"), "text": .string(text)]))
+            } else {
+                content.append(.object(["type": .string("text"), "text": .string(result.prettyString())]))
+            }
 
         case "browser_screenshot":
             let path = result["path"]?.stringValue ?? ""
@@ -726,10 +821,10 @@ public nonisolated final class AgentMCPServer: @unchecked Sendable {
         ),
         tool(
             name: "browser_tabs",
-            description: "List, select, or close browser tabs in the current session.",
+            description: "List, select, close, or reveal (show) browser tabs in the current session.",
             inputSchema: schema(properties: [
-                "action": prop("string", "Tab action", enumValues: ["list", "select", "close"]),
-                "tab": prop("string", "Tab ID for select or close"),
+                "action": prop("string", "Tab action", enumValues: ["list", "select", "close", "show"]),
+                "tab": prop("string", "Tab ID for select, close, or show"),
             ])
         ),
         tool(
@@ -747,7 +842,7 @@ public nonisolated final class AgentMCPServer: @unchecked Sendable {
                 "interactiveOnly": prop("boolean", "Include only interactive controls (lowest token usage)"),
                 "compact": prop("boolean", "Omit empty structural wrappers"),
                 "selector": prop("string", "Optional CSS selector scoping the snapshot subtree"),
-                "maxDepth": prop("integer", "Maximum tree depth (1–64, default 24)"),
+                "maxDepth": prop("integer", "Maximum depth (0–64; emitted tree depth for full snapshots [default 24], or DOM depth when interactiveOnly is true)"),
                 "maxChars": prop("integer", "Maximum output characters (500–250000, default 40000)"),
                 "tab": prop("string", "Optional target tab ID"),
             ]),
@@ -774,6 +869,41 @@ public nonisolated final class AgentMCPServer: @unchecked Sendable {
                 "trusted": prop("boolean", "Dispatch a native macOS NSEvent click (isTrusted=true)"),
                 "tab": prop("string", "Optional target tab ID"),
             ], required: ["target"])
+        ),
+        tool(
+            name: "browser_hover",
+            description: "Move pointer over an element by @e1 ref or CSS selector (fires pointerover/mouseover/mouseenter/mousemove).",
+            inputSchema: schema(properties: [
+                "target": prop("string", "Element @ref (from browser_snapshot) or CSS selector"),
+                "tab": prop("string", "Optional target tab ID"),
+            ], required: ["target"])
+        ),
+        tool(
+            name: "browser_check",
+            description: "Set a checkbox, radio button, or ARIA switch to checked or unchecked.",
+            inputSchema: schema(properties: [
+                "target": prop("string", "Checkbox/radio/switch @ref or CSS selector"),
+                "checked": prop("boolean", "Desired checked state (default true)"),
+                "tab": prop("string", "Optional target tab ID"),
+            ], required: ["target"])
+        ),
+        tool(
+            name: "browser_upload",
+            description: "Attach a local file (inside temp dir, approved --allow-file roots, or headless cwd) to an <input type='file'>.",
+            inputSchema: schema(properties: [
+                "target": prop("string", "File input @ref or CSS selector"),
+                "path": prop("string", "Local file path to upload"),
+                "tab": prop("string", "Optional target tab ID"),
+            ], required: ["target", "path"])
+        ),
+        tool(
+            name: "browser_dialog",
+            description: "Arm the response for the next JavaScript alert/confirm/prompt dialog, list handled dialog history, or clear history.",
+            inputSchema: schema(properties: [
+                "action": prop("string", "Dialog action (default 'list')", enumValues: ["list", "accept", "dismiss", "clear"]),
+                "text": prop("string", "Optional prompt response text when action is 'accept'"),
+                "tab": prop("string", "Optional target tab ID"),
+            ])
         ),
         tool(
             name: "browser_fill",
@@ -833,13 +963,39 @@ public nonisolated final class AgentMCPServer: @unchecked Sendable {
         ),
         tool(
             name: "browser_screenshot",
-            description: "Capture a PNG screenshot of the viewport, full page, or a specific element and return it inline.",
+            description: "Capture a 1x logical-pixel PNG screenshot (or 2x with retina: true) of the viewport, full page, or a specific element and return it inline.",
             inputSchema: schema(properties: [
                 "fullPage": prop("boolean", "Capture the full scrollable page"),
                 "element": prop("string", "Optional element @ref or CSS selector to crop to"),
+                "retina": prop("boolean", "Capture physical 2x Retina pixels instead of 1x logical pixels (default false)"),
                 "tab": prop("string", "Optional target tab ID"),
             ]),
             readOnly: true
+        ),
+        tool(
+            name: "browser_pdf",
+            description: "Read text, outline (table of contents), or form fields from the current PDF or rendered page.",
+            inputSchema: schema(properties: [
+                "mode": prop("string", "PDF inspection mode (default 'text')", enumValues: ["text", "outline", "fields"]),
+                "tab": prop("string", "Optional target tab ID"),
+            ]),
+            readOnly: true
+        ),
+        tool(
+            name: "browser_cookies",
+            description: "List cookie metadata (names, domains, paths, flags; never raw values) or clear cookies for the active tab's host.",
+            inputSchema: schema(properties: [
+                "action": prop("string", "Cookie action (default 'list')", enumValues: ["list", "clear"]),
+                "tab": prop("string", "Optional target tab ID"),
+            ])
+        ),
+        tool(
+            name: "browser_debug",
+            description: "Check or toggle opt-in console/network capture and WebMCP shim on a tab (requires --debug approval in live mode).",
+            inputSchema: schema(properties: [
+                "action": prop("string", "Debug action (default 'status')", enumValues: ["status", "on", "off"]),
+                "tab": prop("string", "Optional target tab ID"),
+            ])
         ),
         tool(
             name: "browser_console",

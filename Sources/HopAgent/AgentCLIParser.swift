@@ -11,6 +11,7 @@ public nonisolated struct CLIGlobalOptions: Equatable, Sendable {
     public var tab: String?
     public var socketOverride: String?
     public var timeout: TimeInterval = 35.0
+    public var timeoutExplicit = false
     public var headed = false
     public var viewport: ViewportSize?
     public var allowFiles: [String] = []
@@ -18,11 +19,40 @@ public nonisolated struct CLIGlobalOptions: Equatable, Sendable {
     public var denyDomains: [String] = []
     public var allowEval = true
     public var idleTimeout: TimeInterval = 900
+    public var idleTimeoutExplicit = false
 
     public init() {}
 
+    public var sessionPolicyFlagNames: [String] {
+        var flags: [String] = []
+        if !allowFiles.isEmpty { flags.append("--allow-file") }
+        if !allowDomains.isEmpty { flags.append("--allow-domain") }
+        if !denyDomains.isEmpty { flags.append("--deny-domain") }
+        if !allowEval { flags.append("--no-eval") }
+        return flags
+    }
+
+    public var sessionStartupFlagNames: [String] {
+        var flags = sessionPolicyFlagNames
+        if headed { flags.append("--headed") }
+        if viewport != nil { flags.append("--viewport") }
+        if idleTimeoutExplicit { flags.append("--idle-timeout") }
+        return flags
+    }
+
+    public var headlessOnlyLiveFlagNames: [String] {
+        var flags: [String] = []
+        if !allowDomains.isEmpty { flags.append("--allow-domain") }
+        if !denyDomains.isEmpty { flags.append("--deny-domain") }
+        if !allowEval { flags.append("--no-eval") }
+        if headed { flags.append("--headed") }
+        if viewport != nil { flags.append("--viewport") }
+        if idleTimeoutExplicit { flags.append("--idle-timeout") }
+        return flags
+    }
+
     public var hasSessionStartupFlags: Bool {
-        headed || viewport != nil || !allowFiles.isEmpty || !allowDomains.isEmpty || !denyDomains.isEmpty || !allowEval
+        !sessionStartupFlagNames.isEmpty
     }
 
     public func socketURL() throws -> URL {
@@ -177,10 +207,11 @@ public nonisolated enum AgentCLIParser {
             return true
         case "--timeout":
             let v = try nextValue(arg)
-            guard let secs = Double(v), secs.isFinite, secs > 0 else {
-                throw AgentError.invalidParams("--timeout must be a finite positive number")
+            guard let secs = Double(v), secs.isFinite, secs >= 0.5, secs <= 300.0 else {
+                throw AgentError.invalidParams("--timeout must be between 0.5 and 300 seconds")
             }
-            globals.timeout = max(0.5, min(300.0, secs))
+            globals.timeout = secs
+            globals.timeoutExplicit = true
             return true
         default:
             return false
@@ -224,10 +255,11 @@ public nonisolated enum AgentCLIParser {
             return true
         case "--idle-timeout":
             let v = try nextValue(arg)
-            guard let secs = Double(v), secs.isFinite, secs >= 0 else {
-                throw AgentError.invalidParams("--idle-timeout must be a finite number >= 0")
+            guard let secs = Double(v), secs.isFinite, secs >= 0, secs <= 86_400.0 else {
+                throw AgentError.invalidParams("--idle-timeout must be between 0 and 86400 seconds")
             }
-            globals.idleTimeout = min(86_400.0, secs)
+            globals.idleTimeout = secs
+            globals.idleTimeoutExplicit = true
             return true
         default:
             return false

@@ -324,6 +324,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         // source and its translation are gone. Restore any page brought back
         // from WebKit's back/forward cache (a no-op on fresh pages).
         guard let tab, let browser else { return }
+        browser.liveAgentServer?.didCommitNavigation(tab: tab, in: browser, navigation: navigation)
         tab.interactionStateDirty = true
         let clearedSession = KeptSession.committed(for: tab.id, in: browser.windowID, url: webView.url)
         let clearedPlace = KeptPlace.committed(for: tab.id, in: browser.windowID, url: webView.url)
@@ -342,13 +343,13 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     /// A page that couldn't open says why, instead of staying blank.
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        if let tab, let browser { browser.liveAgentServer?.didFailNavigation(tab: tab, in: browser, navigation: navigation, error: error) }
+        if let tab, let browser { browser.liveAgentServer?.didFailNavigation(tab: tab, in: browser, navigation: navigation, error: error, isProvisional: true) }
         guard PageError.shouldShow(error) else { return }
         PageError.show(.failed(error), for: PageError.failingURL(error) ?? webView.url ?? tab?.url, in: webView)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        if let tab, let browser { browser.liveAgentServer?.didFailNavigation(tab: tab, in: browser, navigation: navigation, error: error) }
+        if let tab, let browser { browser.liveAgentServer?.didFailNavigation(tab: tab, in: browser, navigation: navigation, error: error, isProvisional: false) }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

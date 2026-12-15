@@ -39,10 +39,14 @@ nonisolated struct AgentMCPTests {
             if req.method == "wait" {
                 return .success(id: req.id, result: .object(["waited": .bool(true)]))
             }
-            if req.method == "tab" {
-                return .success(id: req.id, result: .object(["ok": .bool(true)]))
+            if req.method == "tab" || req.method == "show" || req.method == "hover" || req.method == "check"
+                || req.method == "dialog" || req.method == "upload" || req.method == "cookies" || req.method == "debug" {
+                return .success(id: req.id, result: .object(["ok": .bool(true), "method": .string(req.method)]))
             }
-            return .failure(id: req.id, error: .notFound("not found"))
+            if req.method == "pdf" {
+                return .success(id: req.id, result: .object(["pageCount": .int(2), "text": .string("PDF body text")]))
+            }
+            return .failure(id: req.id, error: .staleRef("Ref @e99 was not found in the current document; run 'hop snapshot' to refresh."))
         }
 
         // 1. Parse error -> -32700
@@ -102,13 +106,17 @@ nonisolated struct AgentMCPTests {
         #expect(ping["id"]?.stringValue == "p1")
         #expect(ping["result"] == .object([:]))
 
-        // 9. tools/list returns all 17 tools, and browser_screenshot is genuinely read-only (no `path` argument)
+        // 9. tools/list returns all 24 tools; browser_screenshot & browser_pdf are strictly read-only (no filesystem write paths)
         let listResp = try #require(server.handleMessageData(Data(#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#.utf8)))
         let tools = try #require(listResp["result"]?["tools"]?.arrayValue)
-        #expect(tools.count == 17)
+        #expect(tools.count == 24)
         let shotTool = try #require(tools.first { $0["name"]?.stringValue == "browser_screenshot" })
         #expect(shotTool["annotations"]?["readOnlyHint"]?.boolValue == true)
         #expect(shotTool["inputSchema"]?["properties"]?["path"] == nil)
+        #expect(shotTool["inputSchema"]?["properties"]?["retina"] != nil)
+        let pdfTool = try #require(tools.first { $0["name"]?.stringValue == "browser_pdf" })
+        #expect(pdfTool["annotations"]?["readOnlyHint"]?.boolValue == true)
+        #expect(pdfTool["inputSchema"]?["properties"]?["path"] == nil)
 
         // 10. tools/call routes cleanly, extends socket timeout for long browser_wait, and avoids redundant tab/id params
         let openCall = try #require(server.handleMessageData(Data(#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"browser_open","arguments":{"url":"https://example.com"}}}"#.utf8)))
@@ -134,11 +142,36 @@ nonisolated struct AgentMCPTests {
         #expect(calls[3].0.params?["id"]?.stringValue == "tab-9")
         #expect(calls[3].0.params?["tab"] == nil)
 
-        // 11. Backend errors become MCP isError: true tool results
+        // 11. Backend errors become MCP isError: true tool results with MCP-adapted tool hints (no CLI 'hop snapshot' leakage)
         let errCall = try #require(server.handleMessageData(Data(#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"browser_click","arguments":{"target":"@e99"}}}"#.utf8)))
         #expect(errCall["result"]?["isError"]?.boolValue == true)
         let errText = errCall["result"]?["content"]?.arrayValue?.first?["text"]?.stringValue ?? ""
-        #expect(errText.contains("[not_found]"))
+        #expect(errText.contains("[stale_ref]"))
+        #expect(errText.contains("browser_snapshot"))
+        #expect(!errText.contains("hop snapshot"))
+
+        // 11b. Newly added MCP tools route cleanly and enforce validation (e.g. pdf refuses 'save').
+        let hoverCall = try #require(server.handleMessageData(Data(#"{"jsonrpc":"2.0","id":20,"method":"tools/call","params":{"name":"browser_hover","arguments":{"target":"@e1"}}}"#.utf8)))
+        #expect(hoverCall["result"]?["isError"]?.boolValue == false)
+        let checkCall = try #require(server.handleMessageData(Data(##"{"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"browser_check","arguments":{"target":"#cb","checked":false}}}"##.utf8)))
+        #expect(checkCall["result"]?["isError"]?.boolValue == false)
+        let dialogCall = try #require(server.handleMessageData(Data(#"{"jsonrpc":"2.0","id":22,"method":"tools/call","params":{"name":"browser_dialog","arguments":{"action":"accept","text":"ok"}}}"#.utf8)))
+        #expect(dialogCall["result"]?["isError"]?.boolValue == false)
+        let dialogClear = try #require(server.handleMessageData(Data(#"{"jsonrpc":"2.0","id":23,"method":"tools/call","params":{"name":"browser_dialog","arguments":{"action":"clear"}}}"#.utf8)))
+        #expect(dialogClear["result"]?["isError"]?.boolValue == false)
+        let pdfCall = try #require(server.handleMessageData(Data(#"{"jsonrpc":"2.0","id":24,"method":"tools/call","params":{"name":"browser_pdf","arguments":{"mode":"text"}}}"#.utf8)))
+        #expect(pdfCall["result"]?["isError"]?.boolValue == false)
+        #expect(pdfCall["result"]?["content"]?.arrayValue?.first?["text"]?.stringValue == "PDF body text")
+        let pdfSaveBlocked = try #require(server.handleMessageData(Data(#"{"jsonrpc":"2.0","id":25,"method":"tools/call","params":{"name":"browser_pdf","arguments":{"mode":"save"}}}"#.utf8)))
+        #expect(pdfSaveBlocked["result"]?["isError"]?.boolValue == true)
+        let cookiesCall = try #require(server.handleMessageData(Data(#"{"jsonrpc":"2.0","id":26,"method":"tools/call","params":{"name":"browser_cookies","arguments":{"action":"list"}}}"#.utf8)))
+        #expect(cookiesCall["result"]?["isError"]?.boolValue == false)
+        let debugCall = try #require(server.handleMessageData(Data(#"{"jsonrpc":"2.0","id":27,"method":"tools/call","params":{"name":"browser_debug","arguments":{"action":"status"}}}"#.utf8)))
+        #expect(debugCall["result"]?["isError"]?.boolValue == false)
+        let showCall = try #require(server.handleMessageData(Data(#"{"jsonrpc":"2.0","id":28,"method":"tools/call","params":{"name":"browser_tabs","arguments":{"action":"show"}}}"#.utf8)))
+        #expect(showCall["result"]?["isError"]?.boolValue == false)
+        let uploadCall = try #require(server.handleMessageData(Data(##"{"jsonrpc":"2.0","id":29,"method":"tools/call","params":{"name":"browser_upload","arguments":{"target":"#file","path":"/tmp/sample.txt"}}}"##.utf8)))
+        #expect(uploadCall["result"]?["isError"]?.boolValue == false)
 
         // 12. Unknown tool -> -32602; unknown method -> -32601
         let badTool = try #require(server.handleMessageData(Data(#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"nope","arguments":{}}}"#.utf8)))

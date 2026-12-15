@@ -42,7 +42,7 @@ nonisolated enum AgentScripts {
         if (parseFloat(style.opacity) === 0 && el.tagName !== 'INPUT') {
           return false;
         }
-        if (style.display === 'contents') return true;
+        if (style.display === 'contents' || el.tagName === 'FRAMESET' || el.tagName === 'FRAME' || el.tagName === 'SLOT') return true;
         const rect = el.getBoundingClientRect();
         return rect.width > 0 || rect.height > 0;
       }
@@ -61,7 +61,7 @@ nonisolated enum AgentScripts {
             const hit = querySelectorDeep(node.shadowRoot, selector);
             if (hit) return hit;
           }
-          if (node.tagName === 'IFRAME') {
+          if (node.tagName === 'IFRAME' || node.tagName === 'FRAME') {
             try {
               const doc = node.contentDocument;
               if (doc) {
@@ -115,7 +115,7 @@ nonisolated enum AgentScripts {
         while (active) {
           if (active.shadowRoot && active.shadowRoot.activeElement) {
             active = active.shadowRoot.activeElement;
-          } else if (active.tagName === 'IFRAME') {
+          } else if (active.tagName === 'IFRAME' || active.tagName === 'FRAME') {
             try {
               if (active.contentDocument && active.contentDocument.activeElement) {
                 active = active.contentDocument.activeElement;
@@ -128,6 +128,81 @@ nonisolated enum AgentScripts {
           }
         }
         return active;
+      }
+
+      const NAMED_KEYS = {
+        'Enter': { code: 'Enter', keyCode: 13, charCode: 13, keypress: true },
+        'Tab': { code: 'Tab', keyCode: 9 },
+        'Escape': { code: 'Escape', keyCode: 27 },
+        'Backspace': { code: 'Backspace', keyCode: 8 },
+        'Delete': { code: 'Delete', keyCode: 46 },
+        ' ': { code: 'Space', keyCode: 32, charCode: 32, keypress: true },
+        'ArrowLeft': { code: 'ArrowLeft', keyCode: 37 },
+        'ArrowUp': { code: 'ArrowUp', keyCode: 38 },
+        'ArrowRight': { code: 'ArrowRight', keyCode: 39 },
+        'ArrowDown': { code: 'ArrowDown', keyCode: 40 },
+        'Home': { code: 'Home', keyCode: 36 },
+        'End': { code: 'End', keyCode: 35 },
+        'PageUp': { code: 'PageUp', keyCode: 33 },
+        'PageDown': { code: 'PageDown', keyCode: 34 },
+        'Insert': { code: 'Insert', keyCode: 45 },
+      };
+
+      const PUNCT_KEYS = {
+        '-': ['Minus', 189, false], '_': ['Minus', 189, true],
+        '=': ['Equal', 187, false], '+': ['Equal', 187, true],
+        '[': ['BracketLeft', 219, false], '{': ['BracketLeft', 219, true],
+        ']': ['BracketRight', 221, false], '}': ['BracketRight', 221, true],
+        '\\': ['Backslash', 220, false], '|': ['Backslash', 220, true],
+        ';': ['Semicolon', 186, false], ':': ['Semicolon', 186, true],
+        "'": ['Quote', 222, false], '"': ['Quote', 222, true],
+        ',': ['Comma', 188, false], '<': ['Comma', 188, true],
+        '.': ['Period', 190, false], '>': ['Period', 190, true],
+        '/': ['Slash', 191, false], '?': ['Slash', 191, true],
+        '`': ['Backquote', 192, false], '~': ['Backquote', 192, true],
+        '!': ['Digit1', 49, true], '@': ['Digit2', 50, true],
+        '#': ['Digit3', 51, true], '$': ['Digit4', 52, true],
+        '%': ['Digit5', 53, true], '^': ['Digit6', 54, true],
+        '&': ['Digit7', 55, true], '*': ['Digit8', 56, true],
+        '(': ['Digit9', 57, true], ')': ['Digit0', 48, true],
+      };
+
+      function keyEventMeta(key, shiftFlag) {
+        if (NAMED_KEYS[key]) {
+          const m = NAMED_KEYS[key];
+          return {
+            code: m.code,
+            keyCode: m.keyCode,
+            which: m.keyCode,
+            charCode: m.charCode || 0,
+            keypress: Boolean(m.keypress),
+            shiftKey: Boolean(shiftFlag)
+          };
+        }
+        const fMatch = /^F([1-9]|1[0-2])$/i.exec(key);
+        if (fMatch) {
+          const n = Number(fMatch[1]);
+          return { code: 'F' + n, keyCode: 111 + n, which: 111 + n, charCode: 0, keypress: false, shiftKey: Boolean(shiftFlag) };
+        }
+        if (key && key.length === 1) {
+          const cc = key.charCodeAt(0);
+          if (cc >= 97 && cc <= 122) {
+            const upper = cc - 32;
+            return { code: 'Key' + String.fromCharCode(upper), keyCode: upper, which: upper, charCode: cc, keypress: true, shiftKey: Boolean(shiftFlag) };
+          }
+          if (cc >= 65 && cc <= 90) {
+            return { code: 'Key' + key, keyCode: cc, which: cc, charCode: cc, keypress: true, shiftKey: true };
+          }
+          if (cc >= 48 && cc <= 57) {
+            return { code: 'Digit' + key, keyCode: cc, which: cc, charCode: cc, keypress: true, shiftKey: Boolean(shiftFlag) };
+          }
+          if (PUNCT_KEYS[key]) {
+            const [code, kc, impliedShift] = PUNCT_KEYS[key];
+            return { code, keyCode: kc, which: kc, charCode: cc, keypress: true, shiftKey: Boolean(shiftFlag || impliedShift) };
+          }
+          return { code: '', keyCode: cc, which: cc, charCode: cc, keypress: true, shiftKey: Boolean(shiftFlag) };
+        }
+        return { code: '', keyCode: 0, which: 0, charCode: 0, keypress: false, shiftKey: Boolean(shiftFlag) };
       }
 
       function viewportPoint(el) {
@@ -150,19 +225,20 @@ nonisolated enum AgentScripts {
         return [x, y];
       }
 
-      return { normalizeText, isVisible, querySelectorDeep, resolveTarget, deepestActiveElement, viewportPoint };
+      return { normalizeText, isVisible, querySelectorDeep, resolveTarget, deepestActiveElement, keyEventMeta, viewportPoint };
     })();
     """#
 
     /// Builds a compact ARIA/accessibility tree with deterministic `@e1`, `@e2`, … refs.
     static let snapshotScript = helpers + #"""
+    const isPDFDoc = document.contentType === 'application/pdf';
     const rootNode = selector ? __hop.resolveTarget(selector) : { ok: true, element: document.body || document.documentElement };
     if (!rootNode.ok) {
       return { ok: false, code: rootNode.code, message: rootNode.message };
     }
     const root = rootNode.element;
     if (!root) {
-      return { ok: true, url: location.href, title: document.title || '', tree: '', refsCount: 0, truncated: false };
+      return { ok: true, url: location.href, title: document.title || '', tree: '', refsCount: 0, truncated: false, isPDF: isPDFDoc };
     }
 
     globalThis.__hopAgent.clear();
@@ -361,19 +437,78 @@ nonisolated enum AgentScripts {
       totalChars += line.length + 1;
     }
 
-    function walk(node, depth) {
-      if (truncated || depth > maxDepth || !node || node.nodeType !== 1) return;
+    const hasExplicitDepth = typeof maxDepth === 'number' && isFinite(maxDepth);
+    const maxDOMDepth = (interactiveOnly && hasExplicitDepth) ? Math.max(0, Math.floor(maxDepth)) : 100;
+    const maxSemanticDepth = (!interactiveOnly && hasExplicitDepth) ? Math.max(0, Math.floor(maxDepth)) : 24;
+
+    function walk(node, domDepth, indentDepth) {
+      if (truncated || domDepth > maxDOMDepth || (!interactiveOnly && indentDepth > maxSemanticDepth) || !node || node.nodeType !== 1) return;
       const tag = node.tagName;
       if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' || tag === 'TEMPLATE' || tag === 'META' || tag === 'LINK') {
         return;
       }
       if (!__hop.isVisible(node)) return;
 
+      // Shadow DOM <slot>: render assigned light-DOM nodes when slotted, or fallback children when empty.
+      if (tag === 'SLOT') {
+        const assigned = typeof node.assignedNodes === 'function' ? node.assignedNodes({ flatten: true }) : [];
+        if (assigned.length > 0) {
+          for (const item of assigned) {
+            if (item.nodeType === 1) {
+              walk(item, domDepth, indentDepth);
+            } else if (item.nodeType === 3 && !interactiveOnly) {
+              const t = __hop.normalizeText(item.nodeValue, 160);
+              if (t && t.length >= 2) pushLine(indentDepth, `text ${JSON.stringify(t)}`);
+            }
+            if (truncated) return;
+          }
+          return;
+        }
+        for (const child of node.children) {
+          walk(child, domDepth + 1, indentDepth);
+          if (truncated) return;
+        }
+        if (!interactiveOnly && node.children.length === 0) {
+          const own = directOwnText(node);
+          if (own && own.length >= 2) pushLine(indentDepth, `text ${JSON.stringify(own)}`);
+        }
+        return;
+      }
+
+      if (tag === 'IFRAME' || tag === 'FRAME') {
+        try {
+          const doc = node.contentDocument;
+          const frameRoot = doc && (doc.body || doc.documentElement);
+          if (frameRoot) {
+            if (!interactiveOnly) {
+              const title = __hop.normalizeText(node.getAttribute('title') || node.getAttribute('name') || doc.title || '', 80);
+              const label = tag === 'FRAME' ? 'frame' : 'iframe';
+              pushLine(indentDepth, `${label}${title ? ' ' + JSON.stringify(title) : ''}`);
+            }
+            const nextIndent = interactiveOnly ? indentDepth : indentDepth + 1;
+            if (frameRoot.tagName === 'FRAMESET') {
+              walk(frameRoot, domDepth + 1, nextIndent);
+            } else {
+              for (const child of frameRoot.children) {
+                walk(child, domDepth + 1, nextIndent);
+                if (truncated) return;
+              }
+              if (!interactiveOnly && frameRoot.children.length === 0) {
+                const own = directOwnText(frameRoot);
+                if (own && own.length >= 2) pushLine(nextIndent, `text ${JSON.stringify(own)}`);
+              }
+            }
+          }
+        } catch (_) {}
+        return;
+      }
+
       const role = implicitRole(node);
       const interactive = isInteractive(node, role);
       const name = accessibleName(node, role);
 
       let emitted = false;
+      let consumedAllChildren = false;
       if (interactive) {
         refCounter += 1;
         const ref = `@e${refCounter}`;
@@ -382,52 +517,59 @@ nonisolated enum AgentScripts {
         const attrs = elementAnnotations(node, role);
         const namePart = name ? ` ${JSON.stringify(name)}` : '';
         const attrPart = attrs.length ? ` (${attrs.join(', ')})` : '';
-        pushLine(interactiveOnly ? 0 : depth, `${label}${namePart} [${ref}]${attrPart}`);
+        pushLine(interactiveOnly ? 0 : indentDepth, `${label}${namePart} [${ref}]${attrPart}`);
         emitted = true;
       } else if (!interactiveOnly) {
         if (role && LANDMARK_ROLES.has(role)) {
           const attrs = elementAnnotations(node, role);
-          const namePart = name ? ` ${JSON.stringify(name)}` : '';
+          let effectiveName = name;
+          if (!effectiveName && role === 'listitem' && node.children.length === 0 && !node.shadowRoot) {
+            effectiveName = __hop.normalizeText(node.innerText || node.textContent || '', 160);
+            if (effectiveName) consumedAllChildren = true;
+          }
+          const namePart = effectiveName ? ` ${JSON.stringify(effectiveName)}` : '';
           const attrPart = attrs.length ? ` (${attrs.join(', ')})` : '';
-          if (namePart || attrPart || ['navigation', 'main', 'form', 'dialog', 'alertdialog', 'alert', 'table', 'list', 'article'].includes(role)) {
-            pushLine(depth, `${role}${namePart}${attrPart}`);
+          const ownText = (!consumedAllChildren && !effectiveName) ? directOwnText(node) : '';
+          const hasOwnText = ownText && ownText.length >= 2;
+          if (namePart || attrPart || ['navigation', 'main', 'form', 'dialog', 'alertdialog', 'alert', 'table', 'list', 'article'].includes(role) || (role === 'listitem' && hasOwnText)) {
+            if (role === 'listitem' && !namePart && !attrPart && hasOwnText) {
+              pushLine(indentDepth, `listitem ${JSON.stringify(ownText)}`);
+            } else {
+              pushLine(indentDepth, `${role}${namePart}${attrPart}`);
+              if (hasOwnText) {
+                pushLine(indentDepth + 1, `text ${JSON.stringify(ownText)}`);
+              }
+            }
+            emitted = true;
+          } else if (hasOwnText) {
+            pushLine(indentDepth, `text ${JSON.stringify(ownText)}`);
             emitted = true;
           }
         } else {
           const own = directOwnText(node);
           if (own && own.length >= 2) {
-            pushLine(depth, `text ${JSON.stringify(own)}`);
+            pushLine(indentDepth, `text ${JSON.stringify(own)}`);
             emitted = true;
           }
         }
       }
 
+      if (consumedAllChildren) return;
+
       // Leaf interactive controls (buttons/links/headings/inputs) already fold their text into accessibleName,
       // except containers like dialog/form/menu or shadow hosts that may hold nested interactive elements.
-      const nextDepth = emitted ? depth + 1 : depth;
+      const nextDOMDepth = domDepth + 1;
+      const nextIndent = emitted ? indentDepth + 1 : indentDepth;
       const isSimpleLeaf = (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'OPTION' || tag === 'IMG');
       if (isSimpleLeaf) return;
 
       if (node.shadowRoot) {
         for (const child of node.shadowRoot.children) {
-          walk(child, nextDepth);
+          walk(child, nextDOMDepth, nextIndent);
           if (truncated) return;
         }
-      }
-      if (tag === 'IFRAME') {
-        try {
-          const doc = node.contentDocument;
-          if (doc && doc.body) {
-            if (!interactiveOnly) {
-              const title = __hop.normalizeText(node.getAttribute('title') || doc.title || '', 80);
-              pushLine(nextDepth, `iframe${title ? ' ' + JSON.stringify(title) : ''}`);
-            }
-            for (const child of doc.body.children) {
-              walk(child, nextDepth + 1);
-              if (truncated) return;
-            }
-          }
-        } catch (_) {}
+        // Rendered light-DOM children of a shadow host are projected through <slot> above;
+        // unslotted light-DOM children are not rendered by the browser.
         return;
       }
 
@@ -438,12 +580,12 @@ nonisolated enum AgentScripts {
       }
 
       for (const child of node.children) {
-        walk(child, nextDepth);
+        walk(child, nextDOMDepth, nextIndent);
         if (truncated) return;
       }
     }
 
-    walk(root, 0);
+    walk(root, 0, 0);
     if (truncated) {
       lines.push(`... [truncated at ${maxChars} chars; narrow with -i, --selector, or --depth]`);
     }
@@ -454,7 +596,8 @@ nonisolated enum AgentScripts {
       title: document.title || '',
       tree: lines.join('\n'),
       refsCount: refCounter,
-      truncated
+      truncated,
+      isPDF: isPDFDoc
     };
     """#
 
@@ -602,9 +745,37 @@ nonisolated enum AgentScripts {
     const isInput = tag === 'INPUT' || tag === 'TEXTAREA';
 
     for (const ch of Array.from(text)) {
-      const kd = new KeyboardEvent('keydown', { key: ch, bubbles: true, cancelable: true, composed: true, view: win });
+      const meta = __hop.keyEventMeta(ch, false);
+      const kdOpts = {
+        key: ch,
+        code: meta.code,
+        keyCode: meta.keyCode,
+        which: meta.which,
+        shiftKey: meta.shiftKey,
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+        view: win
+      };
+      const kd = new KeyboardEvent('keydown', kdOpts);
       const allowed = el.dispatchEvent(kd);
-      if (allowed) {
+      let kpAllowed = true;
+      if (allowed && meta.keypress) {
+        const kp = new KeyboardEvent('keypress', {
+          key: ch,
+          code: meta.code,
+          keyCode: meta.charCode,
+          charCode: meta.charCode,
+          which: meta.charCode,
+          shiftKey: meta.shiftKey,
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+          view: win
+        });
+        kpAllowed = el.dispatchEvent(kp);
+      }
+      if (allowed && kpAllowed) {
         if (isInput) {
           const proto = tag === 'INPUT' ? win.HTMLInputElement.prototype : win.HTMLTextAreaElement.prototype;
           const desc = Object.getOwnPropertyDescriptor(proto, 'value');
@@ -649,7 +820,7 @@ nonisolated enum AgentScripts {
           }
         }
       }
-      el.dispatchEvent(new KeyboardEvent('keyup', { key: ch, bubbles: true, cancelable: true, composed: true, view: win }));
+      el.dispatchEvent(new KeyboardEvent('keyup', kdOpts));
     }
     return { ok: true, typed: text.length };
     """#
@@ -686,9 +857,33 @@ nonisolated enum AgentScripts {
       'home': 'Home', 'end': 'End', 'pageup': 'PageUp', 'pagedown': 'PageDown'
     };
     const key = aliases[mainKey.toLowerCase()] || mainKey;
-    const opts = { key, ctrlKey, altKey, shiftKey, metaKey, bubbles: true, cancelable: true, composed: true, view: win };
+    const meta = __hop.keyEventMeta(key, shiftKey);
+    const effectiveShift = shiftKey || meta.shiftKey;
+    const opts = {
+      key,
+      code: meta.code,
+      keyCode: meta.keyCode,
+      which: meta.which,
+      ctrlKey,
+      altKey,
+      shiftKey: effectiveShift,
+      metaKey,
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      view: win
+    };
     const allowed = el.dispatchEvent(new KeyboardEvent('keydown', opts));
-    if (allowed && !metaKey && !ctrlKey && !altKey) {
+    let kpAllowed = true;
+    if (allowed && meta.keypress && !metaKey && !ctrlKey && !altKey) {
+      kpAllowed = el.dispatchEvent(new KeyboardEvent('keypress', {
+        ...opts,
+        keyCode: meta.charCode,
+        charCode: meta.charCode,
+        which: meta.charCode
+      }));
+    }
+    if (allowed && kpAllowed && !metaKey && !ctrlKey && !altKey) {
       if (key === 'Enter') {
         if (el.tagName === 'TEXTAREA') {
           if (!el.disabled && !el.readOnly) {
@@ -927,8 +1122,30 @@ nonisolated enum AgentScripts {
       }
     }
 
-    const out = cleanText(document.body ? document.body.innerText : '', maxChars);
-    return { ok: true, mode: 'plain', title: document.title || '', url: location.href, ...out };
+    function extractDocText(doc, depth) {
+      if (!doc || depth > 6) return '';
+      const parts = [];
+      if (doc.body && doc.body.tagName !== 'FRAMESET') {
+        const t = (doc.body.innerText || '').trim();
+        if (t) parts.push(t);
+      }
+      const frames = doc.querySelectorAll ? doc.querySelectorAll('iframe, frame') : [];
+      for (const fr of frames) {
+        if (!__hop.isVisible(fr)) continue;
+        try {
+          const childDoc = fr.contentDocument;
+          if (!childDoc || childDoc === doc) continue;
+          const childText = extractDocText(childDoc, depth + 1);
+          if (childText) parts.push(childText);
+        } catch (_) {}
+      }
+      return parts.join('\n\n');
+    }
+
+    const isPDFDoc = document.contentType === 'application/pdf';
+    const rawText = extractDocText(document, 0);
+    const out = cleanText(rawText, maxChars);
+    return { ok: true, mode: isPDFDoc && !out.text ? 'pdf' : 'plain', isPDF: isPDFDoc, title: document.title || '', url: location.href, ...out };
     """#
 
     /// Wait check script for selector / text / load / idle conditions.
@@ -986,6 +1203,16 @@ nonisolated enum AgentScripts {
         return str.length > MAX_TEXT ? str.slice(0, MAX_TEXT) + '…' : str;
       }
 
+      function formatError(err, fallbackMsg) {
+        if (!err || typeof err !== 'object') return String(fallbackMsg || err || 'Uncaught error');
+        const name = err.name ? String(err.name) : '';
+        const message = err.message ? String(err.message) : '';
+        const header = (name && message) ? (name + ': ' + message) : (message || name || fallbackMsg || 'Uncaught error');
+        const stack = err.stack ? String(err.stack).trim() : '';
+        if (!stack) return header;
+        return stack.indexOf(header) === 0 ? stack : (header + '\n' + stack);
+      }
+
       // Lightweight, side-effect-free formatter (avoids calling arbitrary page `toJSON` traps).
       function formatArg(a) {
         if (a === null) return 'null';
@@ -994,7 +1221,7 @@ nonisolated enum AgentScripts {
         if (t === 'string') return a;
         if (t === 'number' || t === 'boolean' || t === 'bigint' || t === 'symbol') return String(a);
         if (t === 'function') return '[Function ' + (a.name || 'anonymous') + ']';
-        if (a instanceof Error) return a.stack || a.message || String(a);
+        if (a instanceof Error) return formatError(a, String(a));
         try {
           if (Array.isArray(a)) {
             const items = [];
@@ -1058,7 +1285,8 @@ nonisolated enum AgentScripts {
       const onError = (ev) => {
         if (!enabled) return;
         try {
-          const msg = ev.error && (ev.error.stack || ev.error.message) ? (ev.error.stack || ev.error.message) : (ev.message || 'Uncaught error');
+          const fallback = ev.message || 'Uncaught error';
+          const msg = ev.error ? formatError(ev.error, fallback) : fallback;
           pushCapped(consoleBuf, { ts: Date.now() / 1000, level: 'error', text: clip(msg) });
         } catch (_) {}
       };
@@ -1068,7 +1296,7 @@ nonisolated enum AgentScripts {
         if (!enabled) return;
         try {
           const r = ev.reason;
-          const msg = r instanceof Error ? (r.stack || r.message) : formatArg(r);
+          const msg = r instanceof Error ? formatError(r, String(r)) : formatArg(r);
           pushCapped(consoleBuf, { ts: Date.now() / 1000, level: 'error', text: clip('UnhandledRejection: ' + msg) });
         } catch (_) {}
       };

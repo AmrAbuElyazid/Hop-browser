@@ -53,8 +53,8 @@ private nonisolated func printUsage() {
                                          Compact ARIA snapshot with @e1 refs
       text [--reader] [--selector s] [--max-chars N]
                                          Extract article or page text
-      screenshot [path] [--full] [--element <@ref|css>]
-                                         Capture PNG screenshot (temp dir, --allow-file roots, or headless cwd)
+      screenshot [path] [--full] [--element <@ref|css>] [--retina]
+                                         Capture 1x PNG screenshot (--retina for 2x; temp dir, --allow-file roots, or headless cwd)
       pdf [text|outline|fields|save <path>]
                                          Read or export PDF (temp dir, --allow-file roots, or headless cwd)
       click <@ref|css> [--double|--right|--middle] [--trusted]
@@ -66,7 +66,8 @@ private nonisolated func printUsage() {
       check <@ref|css> [--off]
       scroll <up|down|left|right|top|bottom|to <@ref|css>> [px]
       upload <@ref|css> <file>
-      dialog [accept|dismiss] [text]     Arm next JS dialog response or list history
+      dialog [accept|dismiss [text] | --clear]
+                                         Arm next JS dialog response, list history, or clear history
       wait [--load|--idle|--selector s|--text s|--url glob|--ms N]
       console [--level error|warn|all] [--clear]
       network [--failed] [--clear]
@@ -75,23 +76,24 @@ private nonisolated func printUsage() {
       call <tool-name> [json-args]       Invoke a WebMCP tool on page
       cookies [list|clear]
       viewport <WxH>
-      show                               Show the headless session window
+      show                               Show headless window, or switch Hop to tab in --live mode
       status | sessions | close-session [name]
 
     Live Hop.app commands (--live):
       connect [--scope agent|current|all] [--space <name>] [--readonly]
               [--allow-eval] [--allow-file <dir>] [--debug] [--export]
-                                         Request approval in Hop & mint session token
+                                         Request approval in Hop (default scope: agent) & mint token
       disconnect                         Revoke current live Hop session token
       spaces                             List allowed non-Private Spaces
       space <name-or-id>                 Switch to an allowed Space
       split <tab-id-or-url>              Open tab or URL in Split View beside active tab
-      debug [on|off]                     Toggle opt-in console/network capture on tab
+      debug [on|off|status]              Check or toggle opt-in capture on tab (requires --debug approval)
 
     MCP Server & Utilities:
       mcp [--live [--scope agent|current|all] [--space <name>] [--readonly]
            [--allow-eval] [--name <label>]] [--session <name>]
-                                         Run stdio JSON-RPC 2.0 MCP server
+                                         Run stdio JSON-RPC 2.0 MCP server (auto-closes ephemeral headless
+                                         session on exit; pass --session <name> to share a persistent one)
       skill [install [claude|codex|agy|all]]
                                          Print or install SKILL.md for coding agents
       help                               Show this help
@@ -190,12 +192,31 @@ private func runDaemon(globals: CLIGlobalOptions) -> Int32 {
 
 /// Ensures a headless daemon is listening on `socketURL`, using an advisory spawn lock so
 /// concurrent `hop open` calls never spawn duplicate daemons or unlink each other's sockets.
-private nonisolated func ensureDaemonRunning(globals: CLIGlobalOptions, socketURL: URL) throws {
-    if AgentSocketProbe.isListening(at: socketURL) {
-        if globals.hasSessionStartupFlags {
-            printError("warning: session '\(globals.session)' is already running; startup flags (--allow-file/--headed/--viewport/etc.) only apply when starting a new session")
+/// Returns `true` if this call spawned a new daemon, or `false` if one was already running.
+@discardableResult
+private nonisolated func ensureDaemonRunning(
+    globals: CLIGlobalOptions,
+    socketURL: URL,
+    rejectPolicyFlagsIfRunning: Bool = true,
+    warnStartupFlagsIfRunning: Bool = true
+) throws -> Bool {
+    func checkExistingSessionFlags() throws {
+        if rejectPolicyFlagsIfRunning {
+            let policyFlags = globals.sessionPolicyFlagNames
+            if !policyFlags.isEmpty {
+                throw AgentError.policyBlocked(
+                    "Session '\(globals.session)' is already running; policy options (\(policyFlags.joined(separator: ", "))) only apply when starting a new session. Use a fresh --session or run 'hop close-session' first."
+                )
+            }
         }
-        return
+        if warnStartupFlagsIfRunning && globals.hasSessionStartupFlags {
+            printError("warning: session '\(globals.session)' is already running; startup flags (\(globals.sessionStartupFlagNames.joined(separator: ", "))) only apply when starting a new session")
+        }
+    }
+
+    if AgentSocketProbe.isListening(at: socketURL) {
+        try checkExistingSessionFlags()
+        return false
     }
 
     try AgentPaths.ensureSecureDirectory(socketURL.deletingLastPathComponent())
@@ -205,9 +226,10 @@ private nonisolated func ensureDaemonRunning(globals: CLIGlobalOptions, socketUR
     }
     defer { spawnLock.unlock() }
 
-    // Re-check under the startup lock: another concurrent `hop open` may have just spawned it.
+    // Re-check under the startup lock: another concurrent process may have just spawned it.
     if AgentSocketProbe.isListening(at: socketURL) {
-        return
+        try checkExistingSessionFlags()
+        return false
     }
 
     let process = Process()
@@ -233,11 +255,11 @@ private nonisolated func ensureDaemonRunning(globals: CLIGlobalOptions, socketUR
     let deadline = ContinuousClock.now + .seconds(8)
     while ContinuousClock.now < deadline {
         if AgentSocketProbe.isListening(at: socketURL) {
-            return
+            return true
         }
         if !process.isRunning {
             if AgentSocketProbe.isListening(at: socketURL) {
-                return
+                return true
             }
             throw AgentError.internalError("Headless Hop daemon exited early (status \(process.terminationStatus))")
         }
@@ -385,6 +407,13 @@ private nonisolated func runMCPCommand(globals: CLIGlobalOptions, args: [String]
         printError("Options \(liveOnlyFlagsUsed.joined(separator: ", ")) are only supported with 'hop mcp --live'")
         return 2
     }
+    if effectiveGlobals.live {
+        let badLiveFlags = effectiveGlobals.headlessOnlyLiveFlagNames
+        if !badLiveFlags.isEmpty {
+            printError("Options \(badLiveFlags.joined(separator: ", ")) only apply to headless sessions, not 'hop mcp --live' (configure live restrictions in Hop Settings → Agents and the consent prompt)")
+            return 2
+        }
+    }
 
     if !effectiveGlobals.allowFiles.isEmpty {
         let resolvedPaths = effectiveGlobals.allowFiles.map { raw in
@@ -414,6 +443,16 @@ private nonisolated func runMCPCommand(globals: CLIGlobalOptions, args: [String]
     } catch {
         printError(error.localizedDescription)
         return 2
+    }
+
+    // If attaching `hop mcp` to an already-running named headless session, fail upfront if
+    // policy flags were passed so callers never believe those restrictions are active.
+    if !effectiveGlobals.live && !ownsEphemeralHeadless && AgentSocketProbe.isListening(at: socketURL) {
+        let policyFlags = effectiveGlobals.sessionPolicyFlagNames
+        if !policyFlags.isEmpty {
+            printError("Session '\(effectiveGlobals.session)' is already running; policy options (\(policyFlags.joined(separator: ", "))) only apply when starting a new session. Use a fresh --session or run 'hop close-session' first.")
+            return 2
+        }
     }
 
     // Self-pipe + DispatchSource signal delivery avoids async-signal races and works regardless of
@@ -480,10 +519,15 @@ private nonisolated func runMCPCommand(globals: CLIGlobalOptions, args: [String]
                 let client = AgentSocketClient(socketURL: socketURL)
                 if state.liveToken == nil {
                     var handshakeParams = frozenConnectParams
-                    // Keep server request timeout above LiveAgentServer's 60s approval timeout so
+                    // Keep server request timeout above LiveAgentServer's approval timeout so
                     // timeouts always report the clear approval message rather than a socket race.
-                    let approvalSecs = max(65.0, frozenGlobals.timeout)
-                    handshakeParams["timeout"] = .double(approvalSecs)
+                    let approvalSecs: TimeInterval
+                    if frozenGlobals.timeoutExplicit {
+                        approvalSecs = max(5.0, min(180.0, frozenGlobals.timeout))
+                        handshakeParams["timeout"] = .double(approvalSecs)
+                    } else {
+                        approvalSecs = 65.0
+                    }
                     let req = AgentRequest(method: "request_session", params: handshakeParams)
                     let resp = try client.send(req, timeout: approvalSecs + 5.0)
                     guard resp.ok, let minted = resp.result?["token"]?.stringValue, !minted.isEmpty else {
@@ -502,9 +546,14 @@ private nonisolated func runMCPCommand(globals: CLIGlobalOptions, args: [String]
                 return resp
             } else {
                 if autoStart {
-                    let wasRunning = AgentSocketProbe.isListening(at: socketURL)
-                    try ensureDaemonRunning(globals: frozenGlobals, socketURL: socketURL)
-                    if !wasRunning { state.startedDaemonByUs = true }
+                    let startedByUs = state.startedDaemonByUs
+                    let spawned = try ensureDaemonRunning(
+                        globals: frozenGlobals,
+                        socketURL: socketURL,
+                        rejectPolicyFlagsIfRunning: !startedByUs,
+                        warnStartupFlagsIfRunning: !startedByUs
+                    )
+                    if spawned { state.startedDaemonByUs = true }
                 } else if !AgentSocketProbe.isListening(at: socketURL) {
                     return .failure(
                         id: request.id,
@@ -628,7 +677,9 @@ private nonisolated func buildRequest(command: String, args: [String], globals: 
         if globals.debug {
             params["debug"] = .bool(true)
         }
-        params["timeout"] = .double(max(65, globals.timeout))
+        if globals.timeoutExplicit {
+            params["timeout"] = .double(globals.timeout)
+        }
         return make("request_session", exportTokenShell: exportTokenShell, includeToken: false)
 
     case "disconnect":
@@ -648,11 +699,18 @@ private nonisolated func buildRequest(command: String, args: [String], globals: 
         return make("split")
 
     case "debug":
-        let mode = args.first?.lowercased() ?? "on"
-        guard mode == "on" || mode == "off" else {
-            throw AgentError.invalidParams("Usage: hop debug [on|off] --live")
+        if let mode = args.first?.lowercased() {
+            guard mode == "on" || mode == "off" || mode == "status" else {
+                throw AgentError.invalidParams("Usage: hop debug [on|off|status] --live")
+            }
+            if mode == "status" {
+                params["status"] = .bool(true)
+            } else {
+                params["enabled"] = .bool(mode == "on")
+            }
+        } else {
+            params["status"] = .bool(true)
         }
-        params["enabled"] = .bool(mode == "on")
         return make("debug")
 
     case "open":
@@ -672,6 +730,9 @@ private nonisolated func buildRequest(command: String, args: [String], globals: 
         return make("open", autoStart: autoStart)
 
     case "goto":
+        guard args.count <= 1 else {
+            throw AgentError.invalidParams("Unexpected argument '\(args[1])' for goto (pass startup/policy flags before 'hop open' when starting a new session)")
+        }
         params["url"] = .string(try requireArg(0, usage: "hop goto <url>"))
         if globals.debug { params["debug"] = .bool(true) }
         params["timeout"] = .double(max(1, globals.timeout - 2))
@@ -734,6 +795,7 @@ private nonisolated func buildRequest(command: String, args: [String], globals: 
         while i < args.count {
             switch args[i] {
             case "--full": params["fullPage"] = .bool(true)
+            case "--retina": params["retina"] = .bool(true)
             case "--element":
                 guard i + 1 < args.count else { throw AgentError.invalidParams("--element requires a target") }
                 i += 1; params["element"] = .string(args[i])
@@ -841,7 +903,9 @@ private nonisolated func buildRequest(command: String, args: [String], globals: 
         return make("upload")
 
     case "dialog":
-        if let action = args.first {
+        if args.first == "--clear" {
+            params["clear"] = .bool(true)
+        } else if let action = args.first {
             params["action"] = .string(action)
             if args.count > 1 { params["text"] = .string(args.dropFirst().joined(separator: " ")) }
         }
@@ -925,7 +989,14 @@ private nonisolated func buildRequest(command: String, args: [String], globals: 
         return make("call_tool")
 
     case "cookies":
-        params["action"] = .string(args.first ?? "list")
+        guard args.count <= 1 else {
+            throw AgentError.invalidParams("Usage: hop cookies [list|clear]")
+        }
+        let action = (args.first ?? "list").lowercased()
+        guard action == "list" || action == "clear" else {
+            throw AgentError.invalidParams("Unknown cookies action '\(action)' (expected list or clear)")
+        }
+        params["action"] = .string(action)
         return make("cookies")
 
     case "viewport":
@@ -1005,8 +1076,11 @@ private nonisolated func printFormatted(command: String, response: AgentResponse
 
     case "debug":
         let enabled = result["debug"]?.boolValue == true
+        let allowed = result["allowed"]?.boolValue ?? true
         if let note = result["note"]?.stringValue, !note.isEmpty {
             print("debug \(enabled ? "on" : "off") (\(note))")
+        } else if !allowed && !enabled {
+            print("debug off (not enabled for this live session; reconnect with --debug)")
         } else {
             print("debug \(enabled ? "on" : "off")")
         }
@@ -1029,7 +1103,8 @@ private nonisolated func printFormatted(command: String, response: AgentResponse
                 let id = t["id"]?.stringValue ?? ""
                 let title = t["title"]?.stringValue ?? ""
                 let url = t["url"]?.stringValue ?? ""
-                print("\(marker) \(id)  \(title.isEmpty ? "(untitled)" : title)  \(url)")
+                let loading = t["isLoading"]?.boolValue == true ? " [loading]" : ""
+                print("\(marker) \(id)  \(title.isEmpty ? "(untitled)" : title)  \(url)\(loading)")
             }
         }
 
@@ -1054,6 +1129,35 @@ private nonisolated func printFormatted(command: String, response: AgentResponse
             print(path)
         } else if let text = result["text"]?.stringValue {
             print(text)
+        } else if let outline = result["outline"]?.arrayValue {
+            if outline.isEmpty {
+                print("(no PDF outline)")
+            } else {
+                func printOutline(_ items: [JSONValue], depth: Int) {
+                    let indent = String(repeating: "  ", count: min(depth, 10))
+                    for item in items {
+                        let rawTitle = item["title"]?.stringValue ?? ""
+                        let title = rawTitle.isEmpty ? "(untitled)" : rawTitle
+                        let page = item["page"]?.intValue.map { " (p.\($0))" } ?? ""
+                        print("\(indent)- \(title)\(page)")
+                        if let children = item["children"]?.arrayValue, !children.isEmpty {
+                            printOutline(children, depth: depth + 1)
+                        }
+                    }
+                }
+                printOutline(outline, depth: 0)
+            }
+        } else if let fields = result["fields"]?.arrayValue {
+            if fields.isEmpty {
+                print("(no PDF form fields)")
+            } else {
+                for f in fields {
+                    let page = f["page"]?.intValue ?? 0
+                    let name = f["name"]?.stringValue ?? ""
+                    let val = f["value"]?.stringValue ?? ""
+                    print("p.\(page)  \(name.isEmpty ? "(unnamed)" : name)\(val.isEmpty ? "" : " = \(val)")")
+                }
+            }
         } else {
             print(result.prettyString())
         }
@@ -1104,7 +1208,9 @@ private nonisolated func printFormatted(command: String, response: AgentResponse
         print((result["result"] ?? result).prettyString())
 
     case "dialog":
-        if let armed = result["armed"]?.stringValue {
+        if let cleared = result["cleared"]?.intValue {
+            print("cleared \(cleared) dialog(s)")
+        } else if let armed = result["armed"]?.stringValue {
             print("armed next dialog: \(armed)")
         } else {
             let dialogs = result["dialogs"]?.arrayValue ?? []
@@ -1115,6 +1221,35 @@ private nonisolated func printFormatted(command: String, response: AgentResponse
                     print("[\(d["kind"]?.stringValue ?? "dialog") -> \(d["handled"]?.stringValue ?? "")] \(d["message"]?.stringValue ?? "")")
                 }
             }
+        }
+
+    case "cookies":
+        if let cleared = result["cleared"]?.intValue {
+            print("cleared \(cleared) cookie(s)")
+        } else {
+            let cookies = result["cookies"]?.arrayValue ?? []
+            if cookies.isEmpty {
+                print("(no cookies)")
+            } else {
+                for c in cookies {
+                    let name = c["name"]?.stringValue ?? ""
+                    let domain = c["domain"]?.stringValue ?? ""
+                    let path = c["path"]?.stringValue ?? "/"
+                    var flags: [String] = []
+                    if c["secure"]?.boolValue == true { flags.append("secure") }
+                    if c["httpOnly"]?.boolValue == true { flags.append("httpOnly") }
+                    let flagPart = flags.isEmpty ? "" : " [\(flags.joined(separator: ", "))]"
+                    print("\(name)  \(domain)\(path)\(flagPart)")
+                }
+            }
+        }
+
+    case "show":
+        if let tabId = result["tabId"]?.stringValue {
+            let space = result["spaceName"]?.stringValue.map { " in \($0)" } ?? ""
+            print("shown tab \(tabId)\(space)")
+        } else {
+            print("shown headless window")
         }
 
     case "status":
@@ -1201,6 +1336,24 @@ private func runMain() -> Int32 {
     }
 
     do {
+        // Reject session-startup/policy flags passed to commands that never start a session
+        // so callers never believe a domain/eval/file restriction is active when it isn't.
+        if effectiveGlobals.live {
+            let badLiveFlags = command == "connect"
+                ? effectiveGlobals.headlessOnlyLiveFlagNames
+                : effectiveGlobals.sessionStartupFlagNames
+            if !badLiveFlags.isEmpty {
+                throw AgentError.invalidParams(
+                    "Options \(badLiveFlags.joined(separator: ", ")) cannot be used with 'hop \(command) --live'" +
+                    (command == "connect" ? " (configure live restrictions in Hop Settings → Agents and the consent prompt)" : " (pass --allow-file to 'hop connect --live' when starting the session)")
+                )
+            }
+        } else if command != "open" && effectiveGlobals.hasSessionStartupFlags {
+            throw AgentError.invalidParams(
+                "Session startup options (\(effectiveGlobals.sessionStartupFlagNames.joined(separator: ", "))) only apply when starting a new session with 'hop open' (or 'hop mcp')"
+            )
+        }
+
         let socketURL = try effectiveGlobals.socketURL()
         let built = try buildRequest(command: command, args: effectiveArgs, globals: effectiveGlobals)
 
@@ -1219,7 +1372,12 @@ private func runMain() -> Int32 {
         }
 
         let client = AgentSocketClient(socketURL: socketURL)
-        let requestTimeout = command == "connect" ? max(effectiveGlobals.timeout, 70.0) : effectiveGlobals.timeout
+        let requestTimeout: TimeInterval
+        if command == "connect" {
+            requestTimeout = effectiveGlobals.timeoutExplicit ? max(10.0, effectiveGlobals.timeout + 5.0) : 70.0
+        } else {
+            requestTimeout = effectiveGlobals.timeout
+        }
         let response = try client.send(built.request, timeout: requestTimeout)
         if !response.ok {
             if effectiveGlobals.json {

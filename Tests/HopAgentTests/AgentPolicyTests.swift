@@ -180,15 +180,29 @@ struct AgentPolicyTests {
         #expect(a3 == ["--timeout"])
         #expect(g3.timeout == 35.0)
 
-        // Fractional idle timeout must not truncate to 0, and extreme timeout must clamp safely.
-        let (g4, c4, a4) = try AgentCLIParser.parse(["--idle-timeout", "0.5", "--timeout", "1e18", "open", "localhost:3000", "--headed"])
+        // Fractional idle timeout must not truncate to 0, and explicit timeout bounds are enforced upfront.
+        let (g4, c4, a4) = try AgentCLIParser.parse(["--idle-timeout", "0.5", "--timeout", "120", "open", "localhost:3000", "--headed"])
         #expect(c4 == "open")
         #expect(a4 == ["localhost:3000"])
         #expect(g4.idleTimeout == 0.5)
-        #expect(g4.timeout == 300.0)
+        #expect(g4.idleTimeoutExplicit)
+        #expect(g4.timeout == 120.0)
+        #expect(g4.timeoutExplicit)
         #expect(g4.headed)
         let daemonArgs = g4.daemonArguments(socketURL: URL(fileURLWithPath: "/tmp/x.sock"))
         #expect(daemonArgs.contains("0.5"))
+
+        // Out-of-range --timeout and --idle-timeout are rejected upfront with invalid_params.
+        for bad in [["--timeout", "0.1", "status"], ["--timeout", "500", "status"], ["--timeout", "1e18", "status"], ["--idle-timeout", "999999", "status"]] {
+            #expect(throws: AgentError.self) {
+                _ = try AgentCLIParser.parse(bad)
+            }
+        }
+
+        // Session startup/policy flag reporting.
+        let (gPolicy, _, _) = try AgentCLIParser.parse(["--allow-domain", "example.com", "--no-eval", "goto", "https://example.com"])
+        #expect(gPolicy.sessionPolicyFlagNames == ["--allow-domain", "--no-eval"])
+        #expect(gPolicy.headlessOnlyLiveFlagNames == ["--allow-domain", "--no-eval"])
 
         // Live-mode flags work before or after non-free-text commands, but free-text commands preserve them.
         let (g5, c5, a5) = try AgentCLIParser.parse(["connect", "--live", "--scope", "agent", "--readonly", "--debug", "--export"])

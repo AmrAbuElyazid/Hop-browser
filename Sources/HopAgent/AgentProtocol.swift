@@ -319,15 +319,15 @@ public nonisolated struct SnapshotOptions: Codable, Equatable, Sendable {
     public var interactiveOnly: Bool
     public var compact: Bool
     public var selector: String?
-    public var maxDepth: Int
+    public var maxDepth: Int?
     public var maxChars: Int
 
     public init(interactiveOnly: Bool = false, compact: Bool = false, selector: String? = nil,
-                maxDepth: Int = 24, maxChars: Int = 40_000) {
+                maxDepth: Int? = nil, maxChars: Int = 40_000) {
         self.interactiveOnly = interactiveOnly
         self.compact = compact
         self.selector = selector
-        self.maxDepth = max(1, min(64, maxDepth))
+        self.maxDepth = maxDepth.map { max(0, min(64, $0)) }
         self.maxChars = max(500, min(250_000, maxChars))
     }
 }

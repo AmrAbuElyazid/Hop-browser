@@ -212,10 +212,13 @@ final class LiveAgentServer {
 
     private final class LiveNavWaiter {
         let sessionID: UUID
-        let navigation: WKNavigation?
+        var navigation: WKNavigation?
+        var didCommit = false
         private var continuation: CheckedContinuation<Void, Error>?
         var timeoutTask: Task<Void, Never>?
         private var resumed = false
+
+        var isResolved: Bool { resumed }
 
         init(sessionID: UUID, navigation: WKNavigation?, continuation: CheckedContinuation<Void, Error>) {
             self.sessionID = sessionID
@@ -566,6 +569,13 @@ final class LiveAgentServer {
         lastHTTPStatusByTab[LiveTabKey(windowID: browser.windowID, tabID: tab.id)] = status
     }
 
+    func didCommitNavigation(tab: BrowserTab, in browser: Browser, navigation: WKNavigation?) {
+        let key = LiveTabKey(windowID: browser.windowID, tabID: tab.id)
+        if let waiter = navWaiters[key], waiter.matches(navigation) {
+            waiter.didCommit = true
+        }
+    }
+
     func didFinishNavigation(tab: BrowserTab, in browser: Browser, navigation: WKNavigation?) {
         let key = LiveTabKey(windowID: browser.windowID, tabID: tab.id)
         if let waiter = navWaiters[key], waiter.matches(navigation) {
@@ -574,21 +584,26 @@ final class LiveAgentServer {
         }
     }
 
-    func didFailNavigation(tab: BrowserTab, in browser: Browser, navigation: WKNavigation?, error: Error) {
+    func didFailNavigation(tab: BrowserTab, in browser: Browser, navigation: WKNavigation?, error: Error, isProvisional: Bool = true) {
         let key = LiveTabKey(windowID: browser.windowID, tabID: tab.id)
         let nsError = error as NSError
-        if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled {
-            if let policyErr = lastPolicyErrorByTab.removeValue(forKey: key),
-               let waiter = navWaiters[key], waiter.matches(navigation) {
-                navWaiters.removeValue(forKey: key)
-                waiter.resolve(.failure(policyErr))
-            }
-            return
-        }
         if let policyErr = lastPolicyErrorByTab.removeValue(forKey: key),
            let waiter = navWaiters[key], waiter.matches(navigation) {
             navWaiters.removeValue(forKey: key)
             waiter.resolve(.failure(policyErr))
+            return
+        }
+        if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled {
+            if let waiter = navWaiters[key], waiter.matches(navigation) {
+                navWaiters.removeValue(forKey: key)
+                if !isProvisional && waiter.didCommit {
+                    // WebKit can report post-commit NSURLErrorCancelled (-999) without calling
+                    // didFinish on bfcache restores (e.g. goBack/goForward). The page already committed.
+                    waiter.resolve(.success(()))
+                } else {
+                    waiter.resolve(.failure(AgentError.navigationFailed("Navigation cancelled")))
+                }
+            }
             return
         }
         if let waiter = navWaiters[key], waiter.matches(navigation) {
@@ -806,7 +821,9 @@ final class LiveAgentServer {
         case "console", "network":
             return params["clear"]?.boolValue == true
         case "dialog":
-            return params["action"]?.stringValue != nil
+            return params["action"]?.stringValue != nil || params["clear"]?.boolValue == true
+        case "debug":
+            return params["status"]?.boolValue != true
         case "cookies":
             return (params["action"]?.stringValue?.lowercased() ?? "list") != "list"
         default:
@@ -907,7 +924,13 @@ final class LiveAgentServer {
             resolvedCurrentSpace = browser.currentSpace
         }
 
-        let timeoutSecs = max(0.2, approvalTimeoutSeconds)
+        let baseTimeout = max(0.2, approvalTimeoutSeconds)
+        let timeoutSecs: TimeInterval
+        if let requested = params["timeout"]?.doubleValue, requested.isFinite {
+            timeoutSecs = max(5.0, min(180.0, requested))
+        } else {
+            timeoutSecs = baseTimeout
+        }
         let approval = PendingAgentApproval(
             id: UUID(),
             targetWindowID: browser.windowID,
@@ -1346,7 +1369,8 @@ final class LiveAgentServer {
             webView.frame = CGRect(x: 0, y: 0, width: 1280, height: 800)
             webView.layoutSubtreeIfNeeded()
         }
-        let wantDebug = enableDebugIfNeeded || (session.debugDefault && !session.debugDisabledTabKeys.contains(resolved.key))
+        let wantDebug = (enableDebugIfNeeded && session.debugDefault)
+            || (session.debugDefault && !session.debugDisabledTabKeys.contains(resolved.key))
         if wantDebug {
             if !session.debugTabKeys.contains(resolved.key) {
                 await enableDebugObserver(for: resolved.key, webView: webView, session: session, injectImmediately: !willLoadExplicitURL)
@@ -1446,15 +1470,33 @@ final class LiveAgentServer {
         let anchor = try resolveTab(params: params, session: session)
         let timeout = clampedTimeout(params["timeout"]?.doubleValue ?? 30.0)
 
-        let allowedInSpace = allowedTabs(for: session).filter { $0.space.id == anchor.space.id && $0.browser === anchor.browser }
-        let matchedTab: ResolvedTab? = {
-            if let uuid = UUID(uuidString: rawTarget) {
-                return allowedInSpace.first { $0.tab.id == uuid }
+        let allAllowed = allowedTabs(for: session)
+        let allowedInSpace = allAllowed.filter { $0.space.id == anchor.space.id && $0.browser === anchor.browser }
+        let matchedTab: ResolvedTab?
+        if let uuid = UUID(uuidString: rawTarget) {
+            if let inSpace = allowedInSpace.first(where: { $0.tab.id == uuid }) {
+                matchedTab = inSpace
+            } else if allAllowed.contains(where: { $0.tab.id == uuid }) {
+                throw AgentError.invalidParams("Tab '\(rawTarget)' is in another Space; switch to that Space or split with a tab in '\(anchor.space.name)'")
+            } else {
+                throw AgentError.notFound("Tab '\(rawTarget)' not found in allowed scope")
             }
+        } else {
             let lower = rawTarget.lowercased()
-            let prefix = allowedInSpace.filter { $0.tab.id.uuidString.lowercased().hasPrefix(lower) }
-            return prefix.count == 1 ? prefix[0] : nil
-        }()
+            let prefixInSpace = allowedInSpace.filter { $0.tab.id.uuidString.lowercased().hasPrefix(lower) }
+            if prefixInSpace.count == 1 {
+                matchedTab = prefixInSpace[0]
+            } else if prefixInSpace.count > 1 {
+                throw AgentError.invalidParams("Ambiguous tab prefix '\(rawTarget)'; pass more characters of the tab ID")
+            } else if rawTarget.count >= 8 && rawTarget.contains("-") && rawTarget.allSatisfy({ $0.isHexDigit || $0 == "-" }) {
+                if allAllowed.contains(where: { $0.tab.id.uuidString.lowercased().hasPrefix(lower) }) {
+                    throw AgentError.invalidParams("Tab '\(rawTarget)' is in another Space; switch to that Space or split with a tab in '\(anchor.space.name)'")
+                }
+                throw AgentError.notFound("Tab '\(rawTarget)' not found in allowed scope")
+            } else {
+                matchedTab = nil
+            }
+        }
 
         if let existing = matchedTab {
             guard existing.tab.id != anchor.tab.id else {
@@ -1467,6 +1509,11 @@ final class LiveAgentServer {
             ])
         }
 
+        let debugRequested = params["debug"]?.boolValue == true
+        if debugRequested && !session.debugDefault {
+            throw AgentError.policyBlocked("Console/network capture and WebMCP shim were not enabled when this live session was approved. Reconnect with --debug and enable the consent toggle in Hop.")
+        }
+
         let url = try AgentURLParser.parse(rawTarget)
         if case .failure(let err) = session.policy.validateNavigation(url) {
             throw err
@@ -1475,8 +1522,18 @@ final class LiveAgentServer {
         anchor.browser.openInSplit(newTab, beside: anchor.tab, placement: .trailing, focusIncoming: anchor.browser.currentSpaceID == anchor.space.id)
         let resolvedNew = ResolvedTab(browser: anchor.browser, space: anchor.space, tab: newTab)
         markTabControlled(resolvedNew, by: session)
-        _ = try await ensureAwakeWebView(for: resolvedNew, session: session, enableDebugIfNeeded: params["debug"]?.boolValue == true, willLoadExplicitURL: true)
-        try await loadAndWait(url: url, on: resolvedNew, session: session, timeout: timeout)
+        do {
+            _ = try await ensureAwakeWebView(for: resolvedNew, session: session, enableDebugIfNeeded: debugRequested, willLoadExplicitURL: true)
+            try await loadAndWait(url: url, on: resolvedNew, session: session, timeout: timeout)
+        } catch {
+            // Avoid leaving a stray broken split pane behind when initial load fails.
+            let failedID = newTab.id
+            if anchor.browser.tabs[failedID] === newTab {
+                anchor.browser.close(newTab)
+            }
+            session.activeTabKey = anchor.key
+            throw error
+        }
         return .object([
             "tab": try JSONValue.fromEncodable(await resolvedTabInfoAfterNavigation(for: resolvedNew, session: session)),
             "status": lastHTTPStatusByTab[resolvedNew.key].map { .int($0) } ?? .null,
@@ -1484,8 +1541,20 @@ final class LiveAgentServer {
     }
 
     private func handleDebugToggle(params: [String: JSONValue], session: LiveSessionState) async throws -> JSONValue {
-        let enabled = params["enabled"]?.boolValue ?? true
         let resolved = try resolveTab(params: params, session: session)
+        if params["status"]?.boolValue == true {
+            let active = session.debugTabKeys.contains(resolved.key)
+                || (session.debugDefault && !session.debugDisabledTabKeys.contains(resolved.key))
+            return .object([
+                "debug": .bool(active),
+                "allowed": .bool(session.debugDefault),
+                "tabId": .string(resolved.tab.id.uuidString),
+            ])
+        }
+        let enabled = params["enabled"]?.boolValue ?? true
+        if enabled && !session.debugDefault {
+            throw AgentError.policyBlocked("Console/network capture and WebMCP shim were not enabled when this live session was approved. Reconnect with --debug and enable the consent toggle in Hop.")
+        }
         markTabControlled(resolved, by: session)
         let webView = try await ensureAwakeWebView(for: resolved, session: session)
         if enabled {
@@ -1503,6 +1572,7 @@ final class LiveAgentServer {
         }
         var payload: [String: JSONValue] = [
             "debug": .bool(enabled),
+            "allowed": .bool(session.debugDefault),
             "tabId": .string(resolved.tab.id.uuidString),
         ]
         if enabled {
@@ -1544,6 +1614,9 @@ final class LiveAgentServer {
 
         let newTabRequested = params["newTab"]?.boolValue ?? false
         let debugRequested = params["debug"]?.boolValue ?? false
+        if debugRequested && !session.debugDefault {
+            throw AgentError.policyBlocked("Console/network capture and WebMCP shim were not enabled when this live session was approved. Reconnect with --debug and enable the consent toggle in Hop.")
+        }
         let timeout = clampedTimeout(params["timeout"]?.doubleValue ?? 30.0)
 
         let target: ResolvedTab
@@ -1587,9 +1660,13 @@ final class LiveAgentServer {
         if case .failure(let err) = session.policy.validateNavigation(url) {
             throw err
         }
+        let debugRequested = params["debug"]?.boolValue == true
+        if debugRequested && !session.debugDefault {
+            throw AgentError.policyBlocked("Console/network capture and WebMCP shim were not enabled when this live session was approved. Reconnect with --debug and enable the consent toggle in Hop.")
+        }
         let resolved = try resolveTab(params: params, session: session)
         markTabControlled(resolved, by: session)
-        _ = try await ensureAwakeWebView(for: resolved, session: session, enableDebugIfNeeded: params["debug"]?.boolValue == true, willLoadExplicitURL: true)
+        _ = try await ensureAwakeWebView(for: resolved, session: session, enableDebugIfNeeded: debugRequested, willLoadExplicitURL: true)
         let timeout = clampedTimeout(params["timeout"]?.doubleValue ?? 30.0)
         try await loadAndWait(url: url, on: resolved, session: session, timeout: timeout)
         return .object([
@@ -1639,8 +1716,21 @@ final class LiveAgentServer {
 
     private func handleShow(params: [String: JSONValue], session: LiveSessionState) throws -> JSONValue {
         let resolved = try resolveTab(params: params, session: session)
-        resolved.browser.reveal(resolved.tab)
-        return .object(["shown": .bool(true), "tabId": .string(resolved.tab.id.uuidString)])
+        // Switch Hop to this tab/Space and surface its window without stealing keyboard focus.
+        resolved.browser.select(resolved.tab)
+        if !Store.isScratch {
+            if NSApp.isHidden { NSApp.unhideWithoutActivation() }
+            if let window = resolved.browser.window {
+                if window.isMiniaturized { window.deminiaturize(nil) }
+                if !window.isVisible { window.orderFront(nil) }
+            }
+        }
+        return .object([
+            "shown": .bool(true),
+            "tabId": .string(resolved.tab.id.uuidString),
+            "spaceName": .string(resolved.space.name),
+            "title": .string(resolved.tab.title),
+        ])
     }
 
     private func loadAndWait(url: URL, on resolved: ResolvedTab, session: LiveSessionState, timeout: TimeInterval) async throws {
@@ -1686,14 +1776,23 @@ final class LiveAgentServer {
 
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                let nav = start()
-                if nav == nil {
-                    continuation.resume(returning: ())
-                    return
-                }
-                let waiter = LiveNavWaiter(sessionID: session.id, navigation: nav, continuation: continuation)
+                // Register the waiter BEFORE invoking `start()` so a synchronous completion
+                // (e.g. bfcache hit) can never be missed.
+                let waiter = LiveNavWaiter(sessionID: session.id, navigation: nil, continuation: continuation)
                 box.waiter = waiter
                 self.navWaiters[key] = waiter
+                let nav = start()
+                if waiter.isResolved {
+                    return
+                }
+                if nav == nil {
+                    if self.navWaiters[key] === waiter {
+                        self.navWaiters.removeValue(forKey: key)
+                    }
+                    waiter.resolve(.success(()))
+                    return
+                }
+                waiter.navigation = nav
                 waiter.timeoutTask = Task { @MainActor [weak self, weak waiter] in
                     try? await Task.sleep(for: .milliseconds(Int(timeout * 1000)))
                     guard let self, let waiter, self.navWaiters[key] === waiter else { return }
@@ -1720,10 +1819,10 @@ final class LiveAgentServer {
             interactiveOnly: params["interactiveOnly"]?.boolValue ?? false,
             compact: params["compact"]?.boolValue ?? false,
             selector: params["selector"]?.stringValue,
-            maxDepth: params["maxDepth"]?.intValue ?? 24,
+            maxDepth: params["maxDepth"]?.intValue,
             maxChars: params["maxChars"]?.intValue ?? 40_000
         )
-        let snap = try await driver.snapshot(on: webView, options: options)
+        let snap = try await driver.snapshot(on: webView, options: options, isPDF: resolved.tab.pdfName != nil)
         return try JSONValue.fromEncodable(snap)
     }
 
@@ -1735,7 +1834,8 @@ final class LiveAgentServer {
             on: webView,
             reader: params["reader"]?.boolValue ?? false,
             selector: params["selector"]?.stringValue,
-            maxChars: params["maxChars"]?.intValue ?? 60_000
+            maxChars: params["maxChars"]?.intValue ?? 60_000,
+            isPDF: resolved.tab.pdfName != nil
         )
     }
 
@@ -1764,7 +1864,8 @@ final class LiveAgentServer {
             to: outURL,
             fullPage: params["fullPage"]?.boolValue ?? false,
             target: params["element"]?.stringValue,
-            allowOverwrite: !session.readOnly
+            allowOverwrite: !session.readOnly,
+            retina: params["retina"]?.boolValue ?? false
         )
     }
 
@@ -1809,6 +1910,9 @@ final class LiveAgentServer {
         if trusted {
             guard resolved.browser.isShowing(resolved.tab), !resolved.browser.isCovered(resolved.tab) else {
                 throw AgentError.policyBlocked("Trusted clicks require the tab to be visible and uncovered in Hop (run 'hop show --live' first, or omit --trusted)")
+            }
+            guard let win = webView.window, win.isVisible, !win.isMiniaturized else {
+                throw AgentError.policyBlocked("Trusted clicks require Hop's window to be visible on screen (run 'hop show --live' first, or omit --trusted)")
             }
         }
         return try await driver.click(
@@ -1862,6 +1966,9 @@ final class LiveAgentServer {
         if trusted {
             guard resolved.browser.isShowing(resolved.tab), !resolved.browser.isCovered(resolved.tab) else {
                 throw AgentError.policyBlocked("Trusted key events require the tab to be visible and uncovered in Hop (run 'hop show --live' first, or omit --trusted)")
+            }
+            guard let win = webView.window, win.isVisible, !win.isMiniaturized else {
+                throw AgentError.policyBlocked("Trusted key events require Hop's window to be visible on screen (run 'hop show --live' first, or omit --trusted)")
             }
         }
         // Live mode blocks trusted Cmd/Ctrl/Option chords so unhandled keys can never trigger
@@ -1946,6 +2053,11 @@ final class LiveAgentServer {
     }
 
     private func handleDialogRPC(params: [String: JSONValue], session: LiveSessionState) throws -> JSONValue {
+        if params["clear"]?.boolValue == true {
+            let cleared = session.dialogHistory.count
+            session.dialogHistory.removeAll()
+            return .object(["cleared": .int(cleared)])
+        }
         if let rawAction = params["action"]?.stringValue {
             guard let action = DialogAction(rawValue: rawAction.lowercased()) else {
                 throw AgentError.invalidParams("Invalid dialog action '\(rawAction)' (expected accept or dismiss)")
@@ -1969,10 +2081,13 @@ final class LiveAgentServer {
     private func handleConsole(params: [String: JSONValue], session: LiveSessionState) async throws -> JSONValue {
         let resolved = try resolveTab(params: params, session: session)
         markTabControlled(resolved, by: session)
+        guard session.debugDefault else {
+            throw AgentError.policyBlocked("Console capture was not enabled when this live session was approved. Reconnect with --debug and enable the consent toggle in Hop.")
+        }
         let debugEnabled = session.debugTabKeys.contains(resolved.key)
-            || (session.debugDefault && !session.debugDisabledTabKeys.contains(resolved.key))
+            || !session.debugDisabledTabKeys.contains(resolved.key)
         guard debugEnabled else {
-            throw AgentError.policyBlocked("Console capture is off for this tab so normal pages stay untouched. Run 'hop debug on --live' or open with '--debug'.")
+            throw AgentError.policyBlocked("Console capture is off for this tab. Run 'hop debug on --live' to re-enable it.")
         }
         let webView = try await ensureAwakeWebView(for: resolved, session: session)
         let entries = try await driver.consoleEntries(
@@ -1986,10 +2101,13 @@ final class LiveAgentServer {
     private func handleNetwork(params: [String: JSONValue], session: LiveSessionState) async throws -> JSONValue {
         let resolved = try resolveTab(params: params, session: session)
         markTabControlled(resolved, by: session)
+        guard session.debugDefault else {
+            throw AgentError.policyBlocked("Network capture was not enabled when this live session was approved. Reconnect with --debug and enable the consent toggle in Hop.")
+        }
         let debugEnabled = session.debugTabKeys.contains(resolved.key)
-            || (session.debugDefault && !session.debugDisabledTabKeys.contains(resolved.key))
+            || !session.debugDisabledTabKeys.contains(resolved.key)
         guard debugEnabled else {
-            throw AgentError.policyBlocked("Network capture is off for this tab so normal pages stay untouched. Run 'hop debug on --live' or open with '--debug'.")
+            throw AgentError.policyBlocked("Network capture is off for this tab. Run 'hop debug on --live' to re-enable it.")
         }
         let webView = try await ensureAwakeWebView(for: resolved, session: session)
         let entries = try await driver.networkEntries(

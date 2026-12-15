@@ -30,6 +30,7 @@ final class HeadlessTab: NSObject, WKNavigationDelegate, WKUIDelegate {
     var fallbackTitle: String = ""
 
     private var navWaiter: NavWaiter?
+    private var committedNavigation: WKNavigation?
     private var lastURL: String = "about:blank"
 
     private final class NavWaiter {
@@ -111,6 +112,7 @@ final class HeadlessTab: NSObject, WKNavigationDelegate, WKUIDelegate {
         // Cancel any previous in-flight waiter.
         navWaiter?.finish(.failure(.navigationFailed("Superseded by a new navigation")))
         navWaiter = nil
+        committedNavigation = nil
         mainFramePolicyError = nil
         httpStatus = nil
         fallbackTitle = ""
@@ -136,6 +138,7 @@ final class HeadlessTab: NSObject, WKNavigationDelegate, WKUIDelegate {
     func reloadAndWait(timeout: TimeInterval = 30.0) async -> Result<Int?, AgentError> {
         navWaiter?.finish(.failure(.navigationFailed("Superseded by reload")))
         navWaiter = nil
+        committedNavigation = nil
         mainFramePolicyError = nil
         httpStatus = nil
         fallbackTitle = ""
@@ -156,6 +159,7 @@ final class HeadlessTab: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
         navWaiter?.finish(.failure(.navigationFailed("Superseded by back navigation")))
         navWaiter = nil
+        committedNavigation = nil
         mainFramePolicyError = nil
         httpStatus = nil
         fallbackTitle = ""
@@ -176,6 +180,7 @@ final class HeadlessTab: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
         navWaiter?.finish(.failure(.navigationFailed("Superseded by forward navigation")))
         navWaiter = nil
+        committedNavigation = nil
         mainFramePolicyError = nil
         httpStatus = nil
         fallbackTitle = ""
@@ -242,6 +247,11 @@ final class HeadlessTab: NSObject, WKNavigationDelegate, WKUIDelegate {
         return .allow
     }
 
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        committedNavigation = navigation
+        lastURL = webView.url?.absoluteString ?? lastURL
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         lastURL = webView.url?.absoluteString ?? lastURL
         finishNavigation(.success(httpStatus), for: navigation)
@@ -249,9 +259,22 @@ final class HeadlessTab: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         guard let waiter = navWaiter, waiter.matches(navigation) else { return }
-        let err = mainFramePolicyError ?? .navigationFailed(error.localizedDescription)
-        mainFramePolicyError = nil
-        finishNavigation(.failure(err), for: navigation)
+        if let policyErr = mainFramePolicyError {
+            mainFramePolicyError = nil
+            finishNavigation(.failure(policyErr), for: navigation)
+            return
+        }
+        let nsErr = error as NSError
+        // WebKit can report post-commit NSURLErrorCancelled (-999) without calling didFinish
+        // when restoring a page from bfcache (e.g. goBack/goForward with an aborted sub-load).
+        // If this exact navigation already committed and wasn't superseded, treat it as complete.
+        if nsErr.domain == NSURLErrorDomain, nsErr.code == NSURLErrorCancelled,
+           committedNavigation === navigation {
+            lastURL = webView.url?.absoluteString ?? lastURL
+            finishNavigation(.success(httpStatus), for: navigation)
+            return
+        }
+        finishNavigation(.failure(.navigationFailed(error.localizedDescription)), for: navigation)
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
@@ -661,7 +684,7 @@ public final class HeadlessSession {
                 interactiveOnly: params["interactiveOnly"]?.boolValue ?? false,
                 compact: params["compact"]?.boolValue ?? false,
                 selector: params["selector"]?.stringValue,
-                maxDepth: params["maxDepth"]?.intValue ?? 24,
+                maxDepth: params["maxDepth"]?.intValue,
                 maxChars: params["maxChars"]?.intValue ?? 40_000
             )
             let snap = try await driver.snapshot(on: tab.webView, options: opts)
@@ -697,7 +720,8 @@ public final class HeadlessSession {
                 on: tab.webView,
                 to: outURL,
                 fullPage: params["fullPage"]?.boolValue ?? false,
-                target: params["element"]?.stringValue
+                target: params["element"]?.stringValue,
+                retina: params["retina"]?.boolValue ?? false
             )
 
         case "pdf":
@@ -828,6 +852,11 @@ public final class HeadlessSession {
 
         case "dialog":
             let tab = try resolveTab(id: tabID)
+            if params["clear"]?.boolValue == true {
+                let cleared = tab.dialogHistory.count
+                tab.dialogHistory.removeAll()
+                return .object(["cleared": .int(cleared)])
+            }
             if let actionRaw = params["action"]?.stringValue {
                 guard let action = DialogAction(rawValue: actionRaw.lowercased()) else {
                     throw AgentError.invalidParams("dialog action must be 'accept' or 'dismiss'")
@@ -911,6 +940,16 @@ public final class HeadlessSession {
             default:
                 throw AgentError.invalidParams("Unknown cookies action '\(action)' (expected list or clear)")
             }
+
+        case "debug":
+            if params["status"]?.boolValue == true {
+                return .object(["debug": .bool(true), "allowed": .bool(true), "mode": .string("headless")])
+            }
+            let enabled = params["enabled"]?.boolValue ?? true
+            if !enabled {
+                throw AgentError.invalidParams("Headless sessions always capture console/network logs; 'debug off' only applies to live Hop sessions")
+            }
+            return .object(["debug": .bool(true), "allowed": .bool(true), "mode": .string("headless")])
 
         case "close_session":
             // Shutdown is triggered deterministically by `AgentSocketServer.afterResponseWritten`
