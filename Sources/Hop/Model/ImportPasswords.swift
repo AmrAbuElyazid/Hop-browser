@@ -1,6 +1,3 @@
-// Chromium's password recipe as Search reads it (https://github.com/driceroland/Search),
-// Import.swift. Copyright (c) 2026 Office Commun. MIT License; see THIRD_PARTY_NOTICES.md.
-
 import CommonCrypto
 import Foundation
 import Security

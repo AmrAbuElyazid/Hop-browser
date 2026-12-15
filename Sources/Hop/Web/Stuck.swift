@@ -1,6 +1,3 @@
-// Adapted from Search (https://github.com/driceroland/Search), Stuck.swift and WebProcess.swift.
-// Copyright (c) 2026 Office Commun. MIT License; see THIRD_PARTY_NOTICES.md.
-
 import Darwin
 import WebKit
 

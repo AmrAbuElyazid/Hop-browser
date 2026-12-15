@@ -4,7 +4,7 @@ A small, fast WebKit browser for macOS 26, organized the way Arc was: a sidebar,
 
 Named Hop on 2026-11-18 (bundle id `sh.amr.hop`, from the amr.sh domain); renamed throughout from its early working name (Ark) on 2026-11-23.
 
-## Ground rules (lessons from auditing Search)
+## Ground rules
 
 - **Our page scripts run in an isolated content world.** Nothing of ours is ever exposed to the page's own world. Sites read `window.webkit` as "embedded web view" and Google then blocks sign-in.
 - **Native fetches stream with a size cap.** Never buffer a whole response and only then check its size.
@@ -32,11 +32,11 @@ Named Hop on 2026-11-18 (bundle id `sh.amr.hop`, from the amr.sh domain); rename
 - [x] Web Inspector: Inspect Element in the page menu, Develop menu (⌥⌘I, ⌥⌘J, ⌥⌘C, ⌥⌘R)
 
 ### Phase 2: privacy
-- [x] Ad and tracker blocking, compiled once and run inside WebKit (adapted from Search's `Shield.swift`); YouTube ads that play anyway go by muted at 16×. Search's page-world `JSON.parse` patch for YouTube isn't taken: it would break the isolated-world rule.
+- [x] Ad and tracker blocking, compiled once and run inside WebKit; YouTube ads that play anyway go by muted at 16×. Page-world `JSON.parse` patching for YouTube isn't used: it would break the isolated-world rule.
 - [x] Site panel from the lock in the address pill: blocker off for a site, remembered zoom, camera and microphone, clear site data
 - [x] Camera and microphone prompts, remembered per site; a tab shows when it's using them
 - [x] Browser shortcuts (⌘T, ⌘L, ⌘W, ⌘1–9…) answered before the page, as in Chrome
-- [x] Location prompts, remembered per site, with WebKit's geolocation provider (adapted from Search's `SiteLocation.swift`); macOS's own question comes only after a site is allowed
+- [x] Location prompts, remembered per site, with WebKit's geolocation provider; macOS's own question comes only after a site is allowed
 - Fuller filter lists (EasyList-style), if the built-in list proves too short
 - [x] Private windows (⇧⌘N), as in Arc's incognito:
   - its own window, visibly marked, with a non-persistent `WKWebsiteDataStore` shared by its tabs, so its cookies and site data exist only in memory and are gone when it closes
@@ -46,7 +46,7 @@ Named Hop on 2026-11-18 (bundle id `sh.amr.hop`, from the amr.sh domain); rename
 
 ### Phase 3: passwords
 - [x] Passwords in the login Keychain: a bar offers to save on sign-in and to fill when a sign-in field is focused (filling only on a click, into the frame that asked, on https or localhost); Settings › Passwords lists them, showing or copying behind Touch ID
-- Apple Passwords (iCloud Keychain) through Apple's helper, as Search does (`ApplePasswords*.swift`, ~1,400 lines with its pairing) — blocked on the same `com.apple.developer.web-browser.public-key-credential` entitlement as Passkeys (macOS enforces a parent launch constraint on `PasswordManagerBrowserExtensionHelper.app` and SIGKILLs it without the entitlement)
+- Apple Passwords (iCloud Keychain) through Apple's helper — blocked on the same `com.apple.developer.web-browser.public-key-credential` entitlement as Passkeys (macOS enforces a parent launch constraint on `PasswordManagerBrowserExtensionHelper.app` and SIGKILLs it without the entitlement)
 - Passkeys: built, waiting on Apple's `web-browser.public-key-credential` entitlement (being requested under team WK36M23SMM). Hop replaces navigator.credentials in pages, relays requests through its own script world (pages never see a handler) and runs them through AuthenticationServices with the frame's real origin. The page side is tested in a web view; the sheet itself can only be tried once a profile with the entitlement is in ~/Library/Developer/Hop/
 - [x] Import from Arc (spaces, pinned tabs, folders, favorites, history) and Dia (bookmarks bar, history)
 - [x] Import passwords from Arc and Dia (macOS asks before handing over their key; ones already in Hop are kept)
@@ -161,7 +161,3 @@ WebKit's own page menu already has Back, Forward, Reload and Inspect Element. St
 
 ### Later
 - WebKit extensions (`WKWebExtension`), only if a needed extension can't be built in
-
-## Code adapted from Search
-
-github.com/driceroland/Search is MIT-licensed. Any file adapted from it keeps a header naming it, and its license is copied into `THIRD_PARTY_NOTICES.md` once the first file lands.

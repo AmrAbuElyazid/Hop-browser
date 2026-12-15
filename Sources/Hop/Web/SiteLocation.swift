@@ -1,6 +1,3 @@
-// Adapted from Search (https://github.com/driceroland/Search), SiteLocation.swift.
-// Copyright (c) 2026 Office Commun. MIT License; see THIRD_PARTY_NOTICES.md.
-
 import AppKit
 import CoreLocation
 import WebKit

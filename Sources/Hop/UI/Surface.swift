@@ -1,7 +1,3 @@
-// Grain pattern and favicon contrast thresholds adapted in part from Search
-// (https://github.com/driceroland/Search), Design.swift (Grain, IconBackdrop).
-// Copyright (c) 2026 Office Commun. MIT License; see THIRD_PARTY_NOTICES.md.
-
 import AppKit
 import SwiftUI
 

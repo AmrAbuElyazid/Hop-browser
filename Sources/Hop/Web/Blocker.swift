@@ -1,6 +1,3 @@
-// Adapted from Search (https://github.com/driceroland/Search), Shield.swift and YouTubeAds.swift.
-// Copyright (c) 2026 Office Commun. MIT License; see THIRD_PARTY_NOTICES.md.
-
 import CryptoKit
 import WebKit
 

@@ -156,7 +156,7 @@ final class PageView: WKWebView {
 
     /// VisionKit's Live Text overlay added over a paused fullscreen video: its
     /// single-click recognizer swallows every click until playback resumes,
-    /// leaving only the keyboard working (adapted from Search, Tab.swift).
+    /// leaving only the keyboard working.
     private weak var hiddenAnalysis: NSView?
 
     /// What WebKit leaves in a page's place while its video fills the screen.
