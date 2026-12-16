@@ -4,7 +4,7 @@ All notable changes to Hop are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.7.1] - 2026-12-16
 
 ### Added
 - **Pinned tabs:** When you leave a pinned page, a small dot appears on its site icon. Hover
@@ -457,7 +457,7 @@ The first version, developed from 2026-11-17 to 2026-11-20. It has no tag.
 - **Privacy:** A built-in ad and tracker blocker, and settings per site for the blocker, zoom,
   camera, microphone and location.
 
-[Unreleased]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.7.0...HEAD
+[0.7.1]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.6.3...v0.7.0
 [0.6.3]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.6.1...v0.6.2
