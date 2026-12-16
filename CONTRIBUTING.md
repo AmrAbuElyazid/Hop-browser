@@ -149,6 +149,9 @@ There's no formatter or linter: match the code around you.
   builds don't contain it.
 - Words people see (menus, settings, notices) are short and plain, like the
   rest of Hop.
+- Settings' search is opt-out: a new setting gets a case in `SettingsItem` (its
+  name and other words for it) and `.settingsItem(…)` on its row. A test fails
+  until it does, or until you list it there as left out on purpose.
 
 ## Docs
 

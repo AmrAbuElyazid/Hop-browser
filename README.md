@@ -141,6 +141,7 @@ Middle-click a tab to close it. Links open as in other browsers: middle-click or
 - **Favorites**: the icons above the pinned tabs, each space's own (as in Dia). Right-click a tab › Add to Favorites; drag icons to reorder.
 - **Going back**: closing a tab goes back to the one you were on before, and ⌃Tab walks back through the tabs you've used. Neither ever opens a tab you haven't: an imported bookmark stays asleep until you click it.
 - **Default browser**: Settings › General › Make Default (or "default" in the command bar) asks macOS to send Hop the links other apps open, and web pages saved on the Mac.
+- **Finding a setting**: type in the field at the top of Settings' sidebar (`⌘F` goes there). Pick a result, or press Return for the first, and Settings opens its pane with the row marked. It knows other words for things too, like "pip" for floating videos.
 - **Quitting**: hold `⌘Q`, or press it twice. One press on its own only shows a reminder, so a slip doesn't close every tab. Hop › Quit and the Dock quit at once. Off in Settings › General.
 - **Little Hop**: a link from another app opens in a small window; "Open in Hop" (`⌘O`) moves it into the main window. Off in Settings › General.
 - **Command bar**: besides addresses and searches, it runs commands: type "archive", "split", "reader", "library", "private"…

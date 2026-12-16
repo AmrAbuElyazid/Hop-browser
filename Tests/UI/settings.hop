@@ -1,0 +1,78 @@
+# Settings' search: results take the panes' place, and lead to their rows.
+activate
+call open "{web}/article.html"
+waitfor loading false 5
+
+key cmd+,
+wait 1
+# ⌘F is Settings' here, not the page's behind it.
+key cmd+f
+wait 0.3
+type "videos"
+wait 0.4
+expect settingsSearch videos
+click setting-floatVideos
+wait 0.4
+expect settingsPane tabs
+expect settingsFound floatVideos
+
+# ↓ goes through the results.
+key cmd+f
+wait 0.3
+key cmd+a
+type "tab"
+wait 0.4
+key return
+wait 0.3
+expect settingsFound archiveAfter
+key down
+key down
+wait 0.3
+expect settingsFound sleepAfter
+
+# Return opens the first result, in a pane further down.
+key cmd+f
+wait 0.3
+key cmd+a
+type "terminal"
+wait 0.4
+expect settingsFound none
+key return
+wait 0.4
+expect settingsPane agents
+expect settingsFound agentCLI
+
+# Cleared, the panes are back, and the one it opened stays.
+key cmd+a
+key delete
+wait 0.4
+expect settingsFound none
+expect settingsPane agents
+click pane-general
+wait 0.3
+expect settingsPane general
+
+# ⌘F leaves a pane's own search for Settings'.
+click pane-shortcuts
+wait 0.5
+click shortcut-search
+type "copy"
+wait 0.3
+expect settingsSearch ""
+key cmd+f
+wait 0.3
+type "pdf"
+wait 0.3
+expect settingsSearch pdf
+key cmd+a
+key delete
+wait 0.3
+
+# Closed mid-search, Settings opens next time without it.
+key cmd+f
+type "json"
+wait 0.3
+expect settingsSearch json
+key cmd+w
+wait 0.5
+expect settingsSearch ""

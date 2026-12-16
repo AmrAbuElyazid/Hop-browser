@@ -49,35 +49,86 @@ enum SettingsPane: String, CaseIterable, Identifiable {
 final class SettingsNavigation {
     static let shared = SettingsNavigation()
     var pane: SettingsPane = .general
+    /// The search result picked, its row tinted until the search is cleared.
+    private(set) var found: SettingsItem?
+    var search = "" {
+        didSet { if search != oldValue { found = nil } }
+    }
+
+    func open(_ item: SettingsItem) {
+        pane = item.pane
+        found = item
+    }
 }
 
 struct SettingsView: View {
-    private let navigation = SettingsNavigation.shared
+    @Bindable private var navigation = SettingsNavigation.shared
+    @FocusState private var searching: Bool
 
     var body: some View {
         NavigationSplitView {
-            List(SettingsPane.allCases, selection: Binding<SettingsPane?>(
-                get: { navigation.pane }, set: { if let pane = $0 { navigation.pane = pane } })) { pane in
-                Label { Text(pane.title) } icon: { PaneIcon(pane: pane) }
-                    .testLabel("pane-\(pane.rawValue)")
+            Group {
+                if navigation.search.trimmingCharacters(in: .whitespaces).isEmpty { panes } else { results }
             }
             .navigationSplitViewColumnWidth(190)
             .toolbar(removing: .sidebarToggle)
         } detail: {
-            Group {
-                switch navigation.pane {
-                case .general: GeneralSettings()
-                case .browsing: BrowsingSettings()
-                case .tabs: TabsSettings()
-                case .shortcuts: ShortcutsSettings()
-                case .passwords: PasswordsSettings()
-                case .profiles: ProfilesSettings()
-                case .agents: AgentsSettings()
-                }
+            ScrollViewReader { scroll in
+                pane
+                    .task(id: navigation.found) {
+                        if let found = navigation.found { scroll.scrollTo(found, anchor: .center) }
+                    }
             }
             .navigationTitle(navigation.pane.title)
         }
+        // Return opens the first result. It has to come before searchable to run.
+        .onSubmit(of: .search) {
+            if let first = SettingsItem.matching(navigation.search).first { navigation.open(first) }
+        }
+        .searchable(text: $navigation.search, placement: .sidebar)
+        .searchFocused($searching)
+        // Find looks through Settings here, not the page in the window behind.
+        .background {
+            Button("Find") { searching = true }
+                .shortcut(.find)
+                .opacity(0)
+                .accessibilityHidden(true)
+        }
         .frame(width: 760, height: 560)
+        .onDisappear { navigation.search = "" }
+    }
+
+    private var panes: some View {
+        List(SettingsPane.allCases, selection: Binding<SettingsPane?>(
+            get: { navigation.pane }, set: { if let pane = $0 { navigation.pane = pane } })) { pane in
+            Label { Text(pane.title) } icon: { PaneIcon(pane: pane) }
+                .testLabel("pane-\(pane.rawValue)")
+        }
+    }
+
+    @ViewBuilder private var results: some View {
+        let items = SettingsItem.matching(navigation.search)
+        List(items, selection: Binding<SettingsItem?>(
+            get: { navigation.found }, set: { if let item = $0 { navigation.open(item) } })) { item in
+            Label { Text(item.title).lineLimit(3) } icon: { PaneIcon(pane: item.pane) }
+                .accessibilityLabel("\(item.title), \(item.pane.title)")
+                .testLabel("setting-\(item)")
+        }
+        .overlay {
+            if items.isEmpty { Text("No results").foregroundStyle(.secondary) }
+        }
+    }
+
+    @ViewBuilder private var pane: some View {
+        switch navigation.pane {
+        case .general: GeneralSettings()
+        case .browsing: BrowsingSettings()
+        case .tabs: TabsSettings()
+        case .shortcuts: ShortcutsSettings()
+        case .passwords: PasswordsSettings()
+        case .profiles: ProfilesSettings()
+        case .agents: AgentsSettings()
+        }
     }
 }
 
@@ -100,16 +151,18 @@ struct GeneralSettings: View {
     var body: some View {
         @Bindable var browser = browser
         Form {
-            Section { DefaultBrowserRow() }
+            Section { DefaultBrowserRow().settingsItem(.defaultBrowser) }
             Section {
                 Toggle(isOn: $browser.settings.holdToQuit) {
-                    Text("Hold ⌘Q to quit")
+                    Text(SettingsItem.holdToQuit.title)
                     Text("Or press it twice. One press on its own only shows a reminder, so Hop doesn’t close by accident.")
                 }
+                .settingsItem(.holdToQuit)
                 Toggle(isOn: $browser.settings.littleHop) {
-                    Text("Open links from other apps in Little Hop")
+                    Text(SettingsItem.littleHop.title)
                     Text("A small window of their own. ⌘O moves the page into the main window.")
                 }
+                .settingsItem(.littleHop)
             }
             UpdatesSettings()
         }
@@ -161,37 +214,44 @@ struct BrowsingSettings: View {
         let engine = browser.settings.searchEngine
         Form {
             Section("Search") {
-                Picker("Search engine", selection: $browser.settings.searchEngine) {
+                Picker(SettingsItem.searchEngine.title, selection: $browser.settings.searchEngine) {
                     ForEach(SearchEngine.allCases) { Text($0.name).tag($0) }
                 }
+                .settingsItem(.searchEngine)
                 Toggle(isOn: $browser.settings.completeAddresses) {
-                    Text("Complete addresses as you type")
+                    Text(SettingsItem.completeAddresses.title)
                     Text("Typing “g” fills in a site you visit often, like google.com. Keep typing to replace it, or press Return to go there.")
                 }
+                .settingsItem(.completeAddresses)
                 Toggle(isOn: $browser.settings.searchSuggestions) {
-                    Text("Search suggestions")
+                    Text(SettingsItem.searchSuggestions.title)
                     Text(engine.suggestionURL(for: "a") == nil
                          ? "\(engine.name) doesn’t offer them."
                          : "What you type in the command bar is sent to \(engine.name) as you type, without cookies.")
                 }
+                .settingsItem(.searchSuggestions)
             }
             Section("Websites") {
                 Toggle(isOn: $browser.settings.blockAds) {
-                    Text("Block ads and trackers")
+                    Text(SettingsItem.blockAds.title)
                     Text(Blocker.shared.trouble.map { "Not blocking: \($0)" }
                          ?? "A short list built into Hop; nothing is downloaded. Turn it off for one site from the lock in the address bar.")
                 }
+                .settingsItem(.blockAds)
                 Toggle(isOn: $browser.settings.pdfViewer) {
-                    Text("Open PDFs in Hop’s viewer")
+                    Text(SettingsItem.pdfViewer.title)
                     Text("Page numbers, thumbnails, contents and fit to width. Off, PDFs open in Safari’s viewer.")
                 }
+                .settingsItem(.pdfViewer)
                 Toggle(isOn: $browser.settings.jsonViewer) {
-                    Text("Open JSON in Hop’s viewer")
+                    Text(SettingsItem.jsonViewer.title)
                     Text("A tree you can fold, search and copy paths from, for files of any size. Off, JSON shows as text.")
                 }
-                Picker("Auto-Play", selection: $browser.settings.autoplay) {
+                .settingsItem(.jsonViewer)
+                Picker(SettingsItem.autoplay.title, selection: $browser.settings.autoplay) {
                     ForEach(AutoplayPolicy.allCases) { Text($0.label).tag($0) }
                 }
+                .settingsItem(.autoplay)
             }
         }
         .formStyle(.grouped)
@@ -205,36 +265,42 @@ struct TabsSettings: View {
         @Bindable var browser = browser
         Form {
             Section {
-                Picker("Archive unpinned tabs after", selection: $browser.settings.archiveAfter) {
+                Picker(SettingsItem.archiveAfter.title, selection: $browser.settings.archiveAfter) {
                     ForEach(ArchiveAfter.allCases) { Text($0.label).tag($0) }
                 }
-                Picker("Put background tabs to sleep after", selection: $browser.settings.sleepAfter) {
+                .settingsItem(.archiveAfter)
+                Picker(SettingsItem.sleepAfter.title, selection: $browser.settings.sleepAfter) {
                     ForEach(SleepAfter.allCases) { Text($0.label).tag($0) }
                 }
+                .settingsItem(.sleepAfter)
             } footer: {
                 Text("Archived tabs are kept in the Library (\(Shortcuts.shared.glyphs(for: .library))). A sleeping tab frees its memory and loads again when you go back to it.")
                     .foregroundStyle(.secondary)
             }
             Section {
                 Toggle(isOn: $browser.settings.floatVideos) {
-                    Text("Float videos when you switch tabs")
+                    Text(SettingsItem.floatVideos.title)
                     Text("A video playing with sound moves to picture in picture as you leave its tab. Double-click it to go back to the tab."
                          + (Shortcuts.shared.glyphs(for: .floatVideo).isEmpty ? "" : " \(Shortcuts.shared.glyphs(for: .floatVideo)) floats one by hand."))
                 }
+                .settingsItem(.floatVideos)
                 Toggle(isOn: $browser.settings.peekFromPins) {
-                    Text("Open pinned tabs’ links to other sites in Peek")
+                    Text(SettingsItem.peekFromPins.title)
                     Text("The pinned tab stays on its page. ⇧-click any link to peek at it.")
                 }
+                .settingsItem(.peekFromPins)
             }
             Section("Media") {
                 Toggle(isOn: $browser.settings.showsMiniPlayer) {
-                    Text("Show audio player for background tabs")
+                    Text(SettingsItem.showsMiniPlayer.title)
                     Text("A compact control bar at the bottom of the sidebar while a tab plays sound off-screen.")
                 }
+                .settingsItem(.showsMiniPlayer)
                 Toggle(isOn: $browser.settings.keepsMediaKeys) {
-                    Text("Keep AirPods and media keys on a paused tab")
+                    Text(SettingsItem.keepsMediaKeys.title)
                     Text("Off, Hop hands media keys back to other apps once Hop moves to the background.")
                 }
+                .settingsItem(.keepsMediaKeys)
             }
         }
         .formStyle(.grouped)
@@ -298,12 +364,13 @@ struct UpdatesSettings: View {
     private let updates = Updates.shared
 
     var body: some View {
-        Section("Updates") {
+        Section(SettingsItem.updates.title) {
             if updates.isOn {
                 Toggle(isOn: Binding(get: { updates.checksAutomatically }, set: { updates.setChecksAutomatically($0) })) {
                     Text("Check for updates automatically")
                     Text("Hop looks at amr.sh once an hour. Nothing about you or your browsing is sent.")
                 }
+                .settingsItem(.updates)
                 Toggle(isOn: Binding(get: { updates.installsAutomatically }, set: { updates.setInstallsAutomatically($0) })) {
                     Text("Install updates when Hop quits")
                     Text("Otherwise Hop shows each new version and asks first.")
@@ -330,6 +397,7 @@ struct UpdatesSettings: View {
                     Text("This build doesn’t update itself (\(Updates.commit))")
                         .foregroundStyle(.secondary)
                 }
+                .settingsItem(.updates)
             }
         }
         // Sparkle's own update window can change a setting while this was closed.
