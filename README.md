@@ -1,6 +1,5 @@
 <h1 align="center">
-  <img src=".github/assets/hop.png" width="88" alt=""><br>
-  Hop
+  <img src=".github/assets/hop.webp" alt="Hop showing NASA's Earth page, with favorites and nested folders in the Astronomy space">
 </h1>
 
 <p align="center">
@@ -8,30 +7,31 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://amr.sh/hop">Download Hop</a></strong> · macOS 26 or later on Apple silicon
+  <strong><a href="https://amr.sh/hop">Download Hop</a></strong> ·
+  <a href="Docs/Guide.md">Guide</a> ·
+  <a href="Docs/Guide.md#keyboard-shortcuts">Shortcuts</a> ·
+  <a href="Releases/">Releases</a>
 </p>
-
-![Wikipedia open in Hop, with pinned tabs and nested folders in the sidebar](.github/assets/window.png)
-
-Pin your inbox with <kbd>⌘D</kbd>, read a message, then close the tab. The pin stays in the sidebar. Click it again and you're back at your inbox.
-
-Each space has its own pins, folders and favorites. Give your work and personal spaces separate profiles to stay signed in to two accounts on the same site.
-
-By default, Hop archives unpinned tabs you haven't used in 12 hours. Press <kbd>⌘T</kbd> and type part of a title to bring one back.
-
-Shift-click a link to preview it. Option-click to open it beside the current page in Split View.
-
-[User guide](Docs/Guide.md) · [Keyboard shortcuts](Docs/Guide.md#keyboard-shortcuts) · [Release notes](Releases/)
 
 ## Install
 
-[Download Hop](https://amr.sh/hop), unzip it and drag it to Applications. Or use Homebrew.
+Hop requires an Apple silicon Mac running **macOS 26 or later**. Unzip the download and drag Hop to Applications, or use Homebrew.
 
 ```sh
 brew install --cask amrabuelyazid/tap/hop
 ```
 
 **File › Move Over from Dia or Arc…** lets you choose what to import, including your sidebar, history, archived tabs, passwords and sign-ins. Each import adds only what's new and leaves the other browser untouched.
+
+## Tabs and spaces
+
+Pin [NASA's Astronomy Picture of the Day](https://apod.nasa.gov/apod/astropix.html) with <kbd>⌘D</kbd>. Browse past photos, then close the tab. The pin stays in the sidebar. Click it again and you're back at today's picture.
+
+Each space has its own pins, folders and favorites. Give your work and personal spaces separate profiles to stay signed in to two accounts on the same site.
+
+By default, Hop archives unpinned tabs you haven't used in 12 hours. Press <kbd>⌘T</kbd> and type part of a title to bring one back.
+
+Shift-click a link to preview it. Option-click to open it beside the current page in [Split View](Docs/Guide.md#links-and-split-view).
 
 ## Privacy
 

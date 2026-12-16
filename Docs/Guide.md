@@ -31,6 +31,8 @@ After 12 hours of inactivity, Hop moves unpinned tabs to the archive. Change eit
 
 ### Links and Split View
 
+![Hop showing NASA's Earth and Moon pages side by side in a single split](../.github/assets/split-view.webp)
+
 | Gesture | Result |
 | --- | --- |
 | Shift-click a link | Preview it in Peek. Choose **Open in Tab** to keep it. |
