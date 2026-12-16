@@ -141,10 +141,10 @@ swift package resolve >/dev/null
 [[ -x "$BIN/generate_appcast" && -x "$BIN/sign_update" ]] || die "no Sparkle tools in $BIN"
 KEY_IN_BUILD="$(sed -n 's/^UPDATE_KEY=//p' Scripts/build.sh)"
 KEY_IN_KEYCHAIN="$("$BIN/generate_keys" --account "$ACCOUNT" -p 2>/dev/null)" \
-  || die "no update key in your Keychain (Sparkle's generate_keys --account $ACCOUNT; see README › Releasing)"
+  || die "no update key in your Keychain (Sparkle's generate_keys --account $ACCOUNT; see Docs/Releasing.md)"
 [[ "$KEY_IN_BUILD" == "$KEY_IN_KEYCHAIN" ]] || die "the Keychain's update key isn't the one in Scripts/build.sh"
 xcrun notarytool history --keychain-profile "${HOP_NOTARY_PROFILE:-hop-notary}" >/dev/null 2>&1 \
-  || die "notarizing isn't set up (see README › Build and run, dist)"
+  || die "notarizing isn't set up (see Docs/Releasing.md)"
 
 # ── 2. Tests ─────────────────────────────────────────────────────────────────
 step "Unit tests"

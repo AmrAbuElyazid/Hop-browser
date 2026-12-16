@@ -23,7 +23,7 @@ the approach was agreed. See CONTRIBUTING.md.
 
 ## Checklist
 
-- [ ] README.md updated for anything people will notice (Using it, shortcuts, Where your data is, What Hop connects to)
+- [ ] Updated the relevant guide in `Docs/` and listed any new network destinations in `README.md`
 - [ ] Holds to [PLAN.md's ground rules](https://github.com/AmrAbuElyazid/Hop-browser/blob/main/PLAN.md#ground-rules): isolated content world, size-capped fetches, every new network destination listed, no telemetry
 - [ ] No new dependencies, or agreed in an issue first
 - [ ] `VERSION` and `Releases/` untouched

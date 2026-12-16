@@ -63,8 +63,13 @@ fine for working on anything else.
 `dist` and `Scripts/release.sh` sign and publish Hop as releases are signed,
 with the Developer ID certificate, Apple's notary credentials and the update
 key, so leave them, `VERSION` and `Releases/` to the maintainer.
+See [Releasing Hop](Docs/Releasing.md).
 
 ## Finding your way around
+
+See [How Hop is built](Docs/Architecture.md) for the window model and tab lifecycle.
+Open [Resources/AppIcon.icon](Resources/AppIcon.icon/) in Icon Composer to edit
+the app icon. The build compiles it with `actool`.
 
 | | |
 |---|---|
@@ -73,6 +78,7 @@ key, so leave them, `VERSION` and `Releases/` to the maintainer.
 | `Sources/Hop/UI` | The sidebar, command bar, cards, settings, library and the rest of the views |
 | `Sources/Hop/Web` | Everything around WebKit: pages, tab sleep and restore, the blocker, Reader, PDFs, floating video, translation, passkeys |
 | `Sources/Hop/Agent` | Hop Agent's live side: its server in the app and the consent interface |
+| `Sources/HopJSON` | Indexing, folding and searching JSON documents |
 | `Sources/HopAgent` | Hop Agent's library: protocol, socket, security policy, MCP server, headless sessions |
 | `Sources/HopCLI` | The `hop` command, bundled as `Hop.app/Contents/Helpers/hop` |
 | `Tests/HopTests`, `Tests/HopAgentTests` | Unit tests (`swift test`) |
@@ -89,8 +95,8 @@ the outside. The ones that come up most:
 - Our scripts in pages run in an isolated content world. Nothing of ours is
   ever exposed to the page's own world.
 - Native fetches stream with a size cap; never buffer a whole response first.
-- Every network destination Hop itself contacts is listed in the README's
-  "What Hop connects to". No telemetry.
+- List every service Hop contacts in [What Hop connects to](README.md#privacy).
+  No telemetry.
 
 And no new dependencies without agreeing on it first.
 
@@ -155,13 +161,11 @@ There's no formatter or linter: match the code around you.
 
 ## Docs
 
-When a change is something people using Hop will notice, update README.md in
-the same pull request:
+Keep the docs in the same pull request as the change.
 
-- a feature or a change in behaviour: "Using it"
-- a shortcut: the shortcut table
-- a new file or folder Hop writes: "Where your data is"
-- a new network destination: "What Hop connects to" (required)
+- Cover user-facing changes in the [user guide](Docs/Guide.md) or [Hop Agent guide](Docs/HopAgent.md).
+- Update [keyboard shortcuts](Docs/Guide.md#keyboard-shortcuts) and [data locations](Docs/Guide.md#where-your-data-is-stored) when they change.
+- List every new network destination in [What Hop connects to](README.md#privacy).
 
 If the work is on PLAN.md, tick it off or add it there.
 
