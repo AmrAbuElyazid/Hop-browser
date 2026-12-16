@@ -59,6 +59,10 @@ final class SettingsNavigation {
         pane = item.pane
         found = item
     }
+
+    /// Edit › Find while Settings is in front: its search field takes the typing.
+    private(set) var findRequests = 0
+    func find() { findRequests += 1 }
 }
 
 struct SettingsView: View {
@@ -87,13 +91,9 @@ struct SettingsView: View {
         }
         .searchable(text: $navigation.search, placement: .sidebar)
         .searchFocused($searching)
-        // Find looks through Settings here, not the page in the window behind.
-        .background {
-            Button("Find") { searching = true }
-                .shortcut(.find)
-                .opacity(0)
-                .accessibilityHidden(true)
-        }
+        // Edit › Find, and its shortcut, look through Settings here.
+        .focusedSceneValue(\.settingsNavigation, navigation)
+        .onChange(of: navigation.findRequests) { searching = true }
         .frame(width: 760, height: 560)
         .onDisappear { navigation.search = "" }
     }

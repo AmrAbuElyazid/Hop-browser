@@ -282,6 +282,19 @@ enum DebugDriver {
                 throw Failure("menupick TITLE")
             }
             try await pick(title, from: menu)
+        case "mainmenu":
+            // mainmenu MENU ITEM: chooses an item from the menu bar, as a click does.
+            guard args.count == 2, let menu = NSApp.mainMenu?.items.first(where: { $0.title == args[0] })?.submenu else {
+                throw Failure("mainmenu MENU ITEM")
+            }
+            // Opened, as a click opens it: SwiftUI brings its items up to date then.
+            menu.delegate?.menuNeedsUpdate?(menu)
+            menu.delegate?.menuWillOpen?(menu)
+            menu.update()
+            defer { menu.delegate?.menuDidClose?(menu) }
+            guard let index = menu.items.firstIndex(where: { $0.title == args[1] }) else { throw Failure("no \(args[1]) in \(args[0])") }
+            menu.performActionForItem(at: index)
+            try await Task.sleep(for: .milliseconds(200))
         case "popup":
             // popup LABEL TITLE: clicks a labeled pop-up button and picks from the menu it opens.
             let title = try arg(1)
@@ -984,6 +997,7 @@ enum DebugDriver {
         }.sorted().joined(separator: " | ")
         out["peekBlocking"] = browser.peek?.webView.map { "\(Blocker.shared.isOn($0.configuration.userContentController))" } ?? "none"
         out["findMissed"] = "\(browser.findMissed)"
+        out["findBar"] = "\(browser.findVisible)"
         out["library"] = "\(browser.showingLibrary)"
         out["switcher"] = browser.switcher.map { s in s.tabs.compactMap { browser.tabs[$0]?.displayTitle }.enumerated()
             .map { $0.offset == s.index ? "[\($0.element)]" : $0.element }.joined(separator: " | ") } ?? "none"

@@ -3,11 +3,14 @@ import SwiftUI
 extension FocusedValues {
     /// The browser of the window in front: the main one or a private one.
     @Entry var browser: Browser?
+    /// Settings, when it's in front: Find goes to its search field, not the page behind it.
+    @Entry var settingsNavigation: SettingsNavigation?
 }
 
 struct HopCommands: Commands {
     let main: Browser
     @FocusedValue(\.browser) private var focused: Browser?
+    @FocusedValue(\.settingsNavigation) private var settingsNavigation
     @Environment(\.openWindow) private var openWindow
 
     /// Menu commands act on the window in front.
@@ -79,7 +82,7 @@ struct HopCommands: Commands {
 
         CommandGroup(after: .textEditing) {
             Divider()
-            Button("Find…") { browser.showFind() }
+            Button("Find…") { if let settingsNavigation { settingsNavigation.find() } else { browser.showFind() } }
                 .shortcut(.find)
             Button("Find Next") { browser.find(backwards: false) }
                 .shortcut(.findNext)
