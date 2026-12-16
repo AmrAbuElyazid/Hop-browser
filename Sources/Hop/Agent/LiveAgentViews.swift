@@ -286,26 +286,29 @@ struct AgentsSettings: View {
         Form {
             Section("Live Control") {
                 Toggle(isOn: $browser.settings.agentEnabled) {
-                    Text("Allow local AI agents to control Hop")
+                    Text(SettingsItem.agentEnabled.title)
                     Text("Off by default. Lets local tools like Claude Code, Codex, and Antigravity request access over a private Unix socket. Every connection asks for your approval first.")
                 }
+                .settingsItem(.agentEnabled)
                 if let error = server?.lastError {
                     Text("Agent server error: \(error)")
                         .font(.caption)
                         .foregroundStyle(.red)
                 }
-                Picker("Default scope", selection: $browser.settings.agentDefaultScope) {
+                Picker(SettingsItem.agentDefaultScope.title, selection: $browser.settings.agentDefaultScope) {
                     ForEach(AgentLiveScope.allCases) { scope in
                         Text(scope == .agentSpace ? "\(scope.label) (Recommended)" : scope.label)
                             .tag(scope)
                     }
                 }
                 .disabled(!browser.settings.agentEnabled)
+                .settingsItem(.agentDefaultScope)
                 Toggle(isOn: $browser.settings.agentAllowEval) {
-                    Text("Allow JavaScript evaluation by default")
+                    Text(SettingsItem.agentAllowEval.title)
                     Text("Off by default. You can still allow or deny eval per session when an agent connects.")
                 }
                 .disabled(!browser.settings.agentEnabled)
+                .settingsItem(.agentAllowEval)
             }
 
             Section {
@@ -376,6 +379,7 @@ struct AgentsSettings: View {
                     Button("Add") { addBlockedDomain() }
                         .disabled(normalizedDomainInput(newDomain).isEmpty)
                 }
+                .settingsItem(.agentDeniedDomains)
                 if browser.settings.agentDeniedDomains.isEmpty {
                     Text("No custom blocked domains.")
                         .foregroundStyle(.secondary)
@@ -394,13 +398,13 @@ struct AgentsSettings: View {
                     }
                 }
             } header: {
-                Text("Blocked Domains")
+                Text(SettingsItem.agentDeniedDomains.title)
             } footer: {
                 Text("Live agents can never navigate to these domains or their subdomains. Private windows, saved passwords, and passkeys are always inaccessible.")
                     .foregroundStyle(.secondary)
             }
 
-            Section("Command Line Tool") {
+            Section(SettingsItem.agentCLI.title) {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("hop CLI")
@@ -415,9 +419,10 @@ struct AgentsSettings: View {
                     }
                     .disabled(cliStatus == .unbundled || cliStatus == .translocated)
                 }
+                .settingsItem(.agentCLI)
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Agent Skills (SKILL.md)")
+                        Text(SettingsItem.agentSkills.title)
                         Text(skillFeedback ?? "Installs the hop skill for Claude Code, Codex, and Antigravity.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -432,6 +437,7 @@ struct AgentsSettings: View {
                         }
                     }
                 }
+                .settingsItem(.agentSkills)
             }
         }
         .formStyle(.grouped)

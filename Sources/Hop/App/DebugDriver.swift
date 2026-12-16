@@ -950,6 +950,8 @@ enum DebugDriver {
         out["recording"] = ShortcutRecorder.shared.action?.rawValue ?? "none"
         out["recordingProblem"] = ShortcutRecorder.shared.problem ?? "none"
         out["settingsPane"] = SettingsNavigation.shared.pane.rawValue
+        out["settingsSearch"] = SettingsNavigation.shared.search
+        out["settingsFound"] = SettingsNavigation.shared.found.map { "\($0)" } ?? "none"
         out["updateStatus"] = Updates.shared.statusLine()
         out["windows"] = "\(NSApp.windows.filter { $0.isVisible && [.normal, .floating].contains($0.level) && !($0 is NSPanel) && $0.contentView != nil }.count)"
         out["privateTabs"] = Browser.debugPrivate.map { $0.tabs.values.map(\.displayTitle).sorted().joined(separator: " | ") } ?? "none"
