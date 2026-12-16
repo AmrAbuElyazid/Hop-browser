@@ -3,14 +3,32 @@ activate
 call open "{web}/article.html"
 waitfor loading false 5
 
+# In the browser's window, Find is the page's.
+key cmd+f
+wait 0.3
+expect findBar true
+key escape
+wait 0.3
+expect findBar false
+
 key cmd+,
 wait 1
-# ⌘F is Settings' here, not the page's behind it.
+# Edit › Find is Settings' here, chosen from the menu bar or with ⌘F.
+mainmenu Edit "Find…"
+wait 0.3
+type "zoom"
+wait 0.4
+expect settingsSearch zoom
+expect findBar false
+key cmd+a
+key delete
+wait 0.3
 key cmd+f
 wait 0.3
 type "videos"
 wait 0.4
 expect settingsSearch videos
+expect findBar false
 click setting-floatVideos
 wait 0.4
 expect settingsPane tabs
