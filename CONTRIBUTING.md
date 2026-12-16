@@ -113,11 +113,10 @@ see [SECURITY.md](SECURITY.md).
 swift test
 ```
 
-runs the unit tests (logic that needs no screen) in about half a minute. It
-must pass before a pull request; CI runs it on every pull request, along
-with debug and release builds signed ad hoc. The suites run one at a time
-because they share process-wide state, so a new suite in `Tests/HopTests` goes
-inside `AllTests`:
+runs the unit tests and builds Hop and its command-line tool in debug mode.
+Run it before opening a pull request that changes Swift code or fixtures. The suites
+share process-wide state and run one at a time, so a new suite in
+`Tests/HopTests` goes inside `AllTests`.
 
 ```swift
 extension AllTests {
@@ -129,7 +128,19 @@ extension AllTests {
 
 Suites in `Tests/HopAgentTests` stand on their own.
 
-Interface behaviour is tested by driving the app:
+CI waits until a pull request is ready for review. A new push cancels the
+previous run for that pull request. A Linux job checks the full diff before
+starting a Mac.
+
+- If you change only the guides, changelog, screenshots, issue and PR
+  templates or `.hop` UI scripts, CI skips the Mac. Run changed UI scripts locally.
+- Changes to Swift sources, unit tests or fixtures run `swift test`. Source
+  changes also get an optimized build on `main`.
+- Packaging inputs, CI changes and unrecognized paths run the tests and
+  package both debug and optimized apps. You can request the same checks
+  from **Actions › CI › Run workflow**. CI signs ad hoc and never publishes.
+
+The UI tests drive the app on your Mac.
 
 ```
 Scripts/build.sh && Scripts/drive.sh Tests/UI/*.hop

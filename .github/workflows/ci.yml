@@ -1,9 +1,8 @@
-# Unit tests and builds for every pull request and every push to main.
-# The UI scripts (Scripts/drive.sh) need a real screen, so they stay local.
 name: CI
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   push:
     branches: [main]
   workflow_dispatch:
@@ -12,16 +11,58 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Keep the workflow on every PR. A workflow skipped by paths-ignore would
+  # leave the required "Test and build" check pending on documentation PRs.
+  changes:
+    name: Choose checks
+    if: github.event_name != 'workflow_dispatch' && !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      scope: ${{ steps.changes.outputs.scope }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          # The PR merge commit and its parents, or a push and its parent.
+          fetch-depth: 2
+      - id: changes
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # Compare the whole PR against its base. A rename out of Sources
+          # must count as a deletion there. A missing base gets all checks.
+          scope=full
+          if [[ -n "$BASE" ]] && git diff --no-renames --name-only -z "$BASE" HEAD -- > "$RUNNER_TEMP/paths"; then
+            scope=skip
+            while IFS= read -r -d '' path; do
+              case "$path" in
+                README.md|CHANGELOG.md|CONTRIBUTING.md|PLAN.md|SECURITY.md|Docs/*|Releases/*.md) ;;
+                .github/assets/*|.github/ISSUE_TEMPLATE/*|.github/pull_request_template.md|.github/CODEOWNERS) ;;
+                Tests/UI/*.hop) ;;  # The UI driver needs a real screen.
+                Tests/*) if [[ "$scope" == skip ]]; then scope=tests; fi ;;
+                Sources/*) scope=source ;;
+                *) scope=full; break ;;  # Includes packaging, licences, CI and unknown files.
+              esac
+            done < "$RUNNER_TEMP/paths"
+          fi
+          echo "Check scope: $scope"
+          echo "scope=$scope" >> "$GITHUB_OUTPUT"
+
   test:
     name: Test and build
+    needs: changes
+    # Manual runs and classification failures both default to the full build.
+    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.changes.outputs.scope != 'skip' }}
     # Apple silicon, macOS 26: what Hop needs (Sparkle is trimmed to arm64).
     runs-on: macos-26
     timeout-minutes: 45
     env:
+      SCOPE: ${{ needs.changes.outputs.scope || 'full' }}
       # The oldest Xcode Hop supports (it calls macOS 26.4 APIs), so code
       # that needs a newer one fails here rather than for a contributor.
       DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
@@ -35,13 +76,15 @@ jobs:
           xcodebuild -version
           swift --version
 
+      # This also compiles Hop and its CLI in debug mode.
       - name: Unit tests
         run: swift test
 
-      # Signed ad hoc, as anyone without Hop's certificates builds it.
-      - name: Debug build
+      # Both builds are ad hoc. Publishing runs separately on the maintainer's Mac.
+      - name: Package debug app
+        if: env.SCOPE == 'full'
         run: HOP_SIGN_IDENTITY=- Scripts/build.sh
 
-      # Catches code that only compiles with DEBUG set.
-      - name: Release build
+      - name: Check optimized build
+        if: env.SCOPE == 'full' || (github.event_name == 'push' && env.SCOPE == 'source')
         run: HOP_SIGN_IDENTITY=- Scripts/build.sh release

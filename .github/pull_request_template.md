@@ -9,7 +9,7 @@ the approach was agreed. See CONTRIBUTING.md.
 
 ## How it was tested
 
-- [ ] `swift test` passes
+- [ ] `swift test` passes for Swift or fixture changes
 - [ ] UI scripts: <!-- which ones, e.g. `Scripts/drive.sh Tests/UI/folders.hop`; or "not needed" and why -->
 - [ ] Tried by hand in a debug build: <!-- what you did -->
 
