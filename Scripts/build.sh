@@ -42,7 +42,7 @@ else BUNDLE_ID=sh.amr.hop.debug; NAME="Hop Debug"; fi
 # Where released builds look for updates, and the public half of the key
 # their updates are signed with (Sparkle's generate_keys --account hop keeps
 # the private half in your Keychain; see Docs/Releasing.md).
-UPDATE_FEED=https://amr.sh/hop/updates/appcast.xml
+UPDATE_FEED=https://github.com/AmrAbuElyazid/Hop-browser/releases/latest/download/appcast.xml
 UPDATE_KEY=5D6co+JM0ie2l89hsQ9TOHuBafJFkuOaJNE+pT64xr4=
 if [[ "$CONFIG" == "debug" ]]; then
   UPDATE_FEED="${HOP_UPDATE_FEED:-}"

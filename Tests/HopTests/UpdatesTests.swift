@@ -6,7 +6,7 @@ extension AllTests {
     /// Which builds update themselves. The updates themselves are tested end
     /// to end by Scripts/test-update.sh.
     @Suite(.serialized) struct UpdatesTests {
-        let released: [String: Any] = ["SUFeedURL": "https://amr.sh/hop/updates/appcast.xml",
+        let released: [String: Any] = ["SUFeedURL": "https://github.com/AmrAbuElyazid/Hop-browser/releases/latest/download/appcast.xml",
                                        "SUPublicEDKey": "5D6co+JM0ie2l89hsQ9TOHuBafJFkuOaJNE+pT64xr4="]
 
         @Test func onlyABuildWithAFeedAndAKeyUpdates() {

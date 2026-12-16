@@ -1,7 +1,7 @@
 import AppKit
 import Sparkle
 
-/// Hop updating itself from amr.sh, through Sparkle (see THIRD_PARTY_NOTICES).
+/// Hop updating itself from GitHub Releases, through Sparkle (see THIRD_PARTY_NOTICES).
 ///
 /// A released build checks once an hour. A newer version downloads quietly
 /// and is installed when Hop quits: Hop never restarts on its own. Hop takes
