@@ -745,6 +745,21 @@ enum DebugDriver {
         case "jsonforget":
             // As if the tab had let go of a large file's viewer.
             browser.pageTab?.keptJSON = nil
+        case "jsonmark":
+            // jsonmark NAME PATH CHAR [close]: "json-mark:NAME" at that character
+            // boundary on a value's row (or its closing bracket's), to click or drag to.
+            guard args.count >= 3, let offset = Int(args[2]), let json = browser.pageTab?.jsonViewer,
+                  let node = json.node(atPath: args[1]), let tree = json.tree,
+                  tree.mark(args[0], node: node, closing: args.count > 3 && args[3] == "close", offset: offset)
+            else { throw Failure("jsonmark NAME PATH CHAR [close]: no such row in view") }
+        case "jsoncopylimit":
+            // jsoncopylimit BYTES: the most one copy takes (0: as it is).
+            guard args.count == 1, let bytes = Int(args[0]) else { throw Failure("jsoncopylimit BYTES") }
+            JSONViewerModel.copyLimit = bytes > 0 ? bytes : 100 << 20
+        case "jsoncopynow":
+            // jsoncopynow BYTES: up to how much a copy is made at once, not off the main thread (-1: as it is).
+            guard args.count == 1, let bytes = Int(args[0]) else { throw Failure("jsoncopynow BYTES") }
+            JSONViewerModel.copyNowBytes = bytes >= 0 ? bytes : 1 << 20
         case "jsoncap":
             // jsoncap MB: the largest JSON file the viewer takes on (0: as the Mac's memory says).
             guard args.count == 1, let megabytes = Int64(args[0]) else { throw Failure("jsoncap MB") }
@@ -1071,7 +1086,14 @@ enum DebugDriver {
         out["jsonSpoken"] = json.flatMap { j in j.selected.map(j.spokenDescription(of:)) } ?? "none"
         out["jsonError"] = json?.error.map { "\($0.message) at \($0.line):\($0.column)" } ?? "none"
         out["jsonTitle"] = browser.pageTab?.jsonTitle ?? "none"
-        out["jsonCopied"] = JSONViewerModel.lastCopied.map { String($0.prefix(200)) } ?? "none"
+        // Quotes as ' and line breaks as |, as a script can write them.
+        func scripted(_ text: String) -> String {
+            text.replacingOccurrences(of: "\"", with: "'").replacingOccurrences(of: "\n", with: "|")
+        }
+        out["jsonCopied"] = JSONViewerModel.lastCopied.map { scripted(String($0.prefix(200))) } ?? "none"
+        out["jsonText"] = json?.selectedText.map { scripted(String($0.prefix(400))) } ?? "none"
+        out["jsonCopying"] = "\(json?.isCopying ?? false)"
+        out["jsonNotice"] = json?.notice ?? "none"
         out["pdfBar"] = browser.pageTab?.webView.map(PDFPages.barState) ?? "none"
         let activePDF = browser.pageTab?.pdfViewer
         out["pdfViewer"] = activePDF != nil ? "hop" : (browser.pageTab?.pdfName != nil ? "webkit" : "none")

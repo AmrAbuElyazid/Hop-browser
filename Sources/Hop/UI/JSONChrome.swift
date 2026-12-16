@@ -46,6 +46,21 @@ struct JSONChrome: View {
             }
             Color.clear.allowsHitTesting(false)
         }
+        .overlay(alignment: .bottom) {
+            if let notice = json.notice {
+                Text(notice)
+                    .font(.system(size: 12))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .noticeSurface(cornerRadius: 12)
+                    .frame(maxWidth: 440)
+                    .padding(.bottom, 18)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: json.notice)
         .testLabel("json-chrome")
     }
 }
