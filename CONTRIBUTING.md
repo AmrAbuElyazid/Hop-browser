@@ -130,16 +130,27 @@ extension AllTests {
 Suites in `Tests/HopAgentTests` stand on their own.
 
 CI waits until a pull request is ready for review. A new push cancels the
-previous run for that pull request. A Linux job checks the full diff before
-starting a Mac.
+previous run for that pull request. A Linux job compares the proposed merge
+with its first parent, so the check covers the whole pull request even if
+`main` has moved since it opened.
 
 - If you change only the guides, changelog, screenshots, issue and PR
   templates or `.hop` UI scripts, CI skips the Mac. Run changed UI scripts locally.
-- Changes to Swift sources, unit tests or fixtures run `swift test`. Source
-  changes also get an optimized build on `main`.
+- Release metadata alone stays on Linux too. CI checks that `VERSION`
+  increases and has matching, nonempty notes in `Releases/`.
+- Changes to Swift sources, unit tests or fixtures run `swift test`.
 - Packaging inputs, CI changes and unrecognized paths run the tests and
   package both debug and optimized apps. You can request the same checks
   from **Actions › CI › Run workflow**. CI signs ad hoc and never publishes.
+
+On `main`, CI reuses successful PR tests only when the entire Git tree
+matches. If it can't verify that, it runs the tests again. Source and
+packaging changes also get an optimized build. One build can run and one
+can wait. A newer build replaces the waiting one without interrupting tests.
+
+The run summary shows which checks ran, the SwiftPM download cache result
+and the time spent resolving packages, testing and packaging. To test the
+selection rules locally, run `python3 -B -m unittest discover -s .github/ci`.
 
 The UI tests drive the app on your Mac.
 
