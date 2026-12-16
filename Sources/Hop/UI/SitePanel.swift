@@ -38,11 +38,11 @@ struct SitePanel: View {
                     Text("Zoom")
                     Spacer()
                     Button { browser.zoom(by: -0.1) } label: { Image(systemName: "minus") }
-                    Text("\(Int(((prefs.zoom ?? 1) * 100).rounded()))%")
+                    Text("\(Int(((prefs.zoom ?? browser.settings.defaultZoom) * 100).rounded()))%")
                         .monospacedDigit()
                         .frame(width: 44)
                     Button { browser.zoom(by: 0.1) } label: { Image(systemName: "plus") }
-                    Button("Reset") { browser.zoom(to: 1) }
+                    Button("Reset") { browser.zoom(to: nil) }
                         .disabled(prefs.zoom == nil)
                 }
                 .buttonStyle(.borderless)

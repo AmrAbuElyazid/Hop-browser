@@ -103,7 +103,7 @@ struct HopCommands: Commands {
             Button("Cast…") { browser.cast() }
                 .shortcut(.cast)
                 .disabled(browser.pageTab?.webView == nil)
-            Button("Actual Size") { browser.zoom(to: 1) }
+            Button("Actual Size") { browser.zoom(to: nil) }
                 .shortcut(.actualSize)
             Button("Zoom In") { browser.zoom(by: 0.1) }
                 .shortcut(.zoomIn)

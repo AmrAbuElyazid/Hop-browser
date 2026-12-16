@@ -134,7 +134,7 @@ nonisolated struct SpaceRecord: Codable, Sendable {
 nonisolated struct SitePrefs: Codable, Equatable, Sendable {
     /// The ad blocker is off here: a checkout or video it broke.
     var blockerOff = false
-    /// The page zoom, when not 100%.
+    /// The page zoom, when not the default (see AppSettings.defaultZoom).
     var zoom: Double?
     /// Answers to the site asking for these; nil asks.
     var camera: Bool?
@@ -214,6 +214,8 @@ nonisolated struct AppSettings: Codable, Equatable, Sendable {
     /// Fills in a site you visit often as you type its name.
     var completeAddresses = true
     var blockAds = true
+    /// The zoom of every site without one of its own.
+    var defaultZoom: Double = 1
     var sidebarWidth: Double = 256
     /// A playing video floats in picture in picture when you leave its tab.
     var floatVideos = true
@@ -252,12 +254,16 @@ nonisolated struct AppSettings: Codable, Equatable, Sendable {
 
     static let narrowestSidebar: Double = 220
     static let widestSidebar: Double = 420
+    static let zoomRange: ClosedRange<Double> = 0.5...3
+    /// The default zooms Settings offers. Zoom In and Out go by 10 points, so
+    /// only multiples of 10 always pass through 100% and back to the default.
+    static let zoomLevels = [0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.2, 1.3, 1.4, 1.5, 2, 2.5, 3]
 
     init() {}
 
     enum CodingKeys: String, CodingKey {
         case searchEngine, archiveAfter, sleepAfter, searchSuggestions, completeAddresses,
-             blockAds, sidebarWidth, floatVideos, peekFromPins, readerFontSize, littleHop, pdfViewer, jsonViewer,
+             blockAds, defaultZoom, sidebarWidth, floatVideos, peekFromPins, readerFontSize, littleHop, pdfViewer, jsonViewer,
              holdToQuit, shortcuts, autoplay, keepsMediaKeys, showsMiniPlayer,
              agentEnabled, agentDefaultScope, agentAllowEval, agentDeniedDomains, agentProfileID
     }
@@ -277,6 +283,8 @@ nonisolated struct AppSettings: Codable, Equatable, Sendable {
         searchSuggestions = (try? c.decode(Bool.self, forKey: .searchSuggestions)) ?? true
         completeAddresses = (try? c.decode(Bool.self, forKey: .completeAddresses)) ?? true
         blockAds = (try? c.decode(Bool.self, forKey: .blockAds)) ?? true
+        defaultZoom = min(AppSettings.zoomRange.upperBound, max(AppSettings.zoomRange.lowerBound,
+                          (try? c.decode(Double.self, forKey: .defaultZoom)) ?? 1))
         floatVideos = (try? c.decode(Bool.self, forKey: .floatVideos)) ?? true
         peekFromPins = (try? c.decode(Bool.self, forKey: .peekFromPins)) ?? true
         readerFontSize = min(30, max(13, (try? c.decode(Int.self, forKey: .readerFontSize)) ?? 19))
