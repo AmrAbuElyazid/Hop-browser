@@ -69,6 +69,7 @@ Each private window has its own temporary site data. Hop skips history, address 
 - **View › Cast…** opens AirPlay for the page's video or points you to Screen Mirroring. A playing video floats when you switch tabs. Change this in **Settings › Tabs**.
 - **Save Page As** offers a web archive, page source or PDF. **View Page Source** shows the HTML the server returns, before scripts change the page. Press `⌘F` to search it.
 - **Downloads** shows progress and lets you open a file or reveal it in Finder.
+- To copy text without pressing `⌘C`, turn on **Copy text as you select it** in **Settings › Browsing**. Hop then copies what you drag over, double-click or triple-click on web pages and in Reader. It skips text fields and editors. Each selection replaces what's on the clipboard, so it's off by default.
 
 ### PDFs and JSON
 

@@ -437,6 +437,10 @@ extension AllTests {
             #expect(browser.isAgentControlled(liveTab))
             #expect(server.shouldSuppressPasswordUI(for: liveTab, in: browser))
             #expect(server.shouldSuppressPasskeys(for: liveTab, in: browser))
+            // Its clicks don't replace what's on the clipboard.
+            browser.settings.copyOnSelect = true
+            let livePage = try #require(liveTab.webView)
+            #expect(!CopyOnSelect.copies(from: livePage, in: browser))
 
             // Snapshot masks password values and exposes @e1 refs.
             let snap = try await sendAsync(client, AgentRequest(method: "snapshot", params: ["interactiveOnly": .bool(true)], token: token))
@@ -547,6 +551,7 @@ extension AllTests {
             let disc = try await sendAsync(client, AgentRequest(method: "disconnect", token: token))
             #expect(disc.ok)
             #expect(!browser.isAgentControlled(liveTab))
+            #expect(CopyOnSelect.copies(from: livePage, in: browser))
         }
 
         @Test func agentSpaceNeverHijacksUserNamedAgentSpaceOrProfile() async throws {

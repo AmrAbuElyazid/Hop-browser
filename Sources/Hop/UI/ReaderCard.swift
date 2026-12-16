@@ -48,6 +48,9 @@ struct ReaderWeb: NSViewRepresentable {
     func makeNSView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+        // Hop's own script still runs.
+        configuration.userContentController.add(CopyOnSelectHandler(browser: browser), contentWorld: .defaultClient, name: CopyOnSelect.handlerName)
+        configuration.userContentController.addUserScript(CopyOnSelect.script)
         // The article's pictures go through the blocker as its page's did.
         if browser.blocksAds(on: page.baseURL) { Blocker.shared.applyRules(to: configuration.userContentController) }
         if let tab = browser.readerTab(page.tabID), let space = browser.space(tab.spaceID) {

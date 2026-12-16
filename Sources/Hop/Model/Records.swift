@@ -216,6 +216,8 @@ nonisolated struct AppSettings: Codable, Equatable, Sendable {
     var blockAds = true
     /// The zoom of every site without one of its own.
     var defaultZoom: Double = 1
+    /// Text selected on a page with the mouse is copied (see CopyOnSelect).
+    var copyOnSelect = false
     var sidebarWidth: Double = 256
     /// A playing video floats in picture in picture when you leave its tab.
     var floatVideos = true
@@ -263,7 +265,7 @@ nonisolated struct AppSettings: Codable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case searchEngine, archiveAfter, sleepAfter, searchSuggestions, completeAddresses,
-             blockAds, defaultZoom, sidebarWidth, floatVideos, peekFromPins, readerFontSize, littleHop, pdfViewer, jsonViewer,
+             blockAds, defaultZoom, copyOnSelect, sidebarWidth, floatVideos, peekFromPins, readerFontSize, littleHop, pdfViewer, jsonViewer,
              holdToQuit, shortcuts, autoplay, keepsMediaKeys, showsMiniPlayer,
              agentEnabled, agentDefaultScope, agentAllowEval, agentDeniedDomains, agentProfileID
     }
@@ -285,6 +287,7 @@ nonisolated struct AppSettings: Codable, Equatable, Sendable {
         blockAds = (try? c.decode(Bool.self, forKey: .blockAds)) ?? true
         defaultZoom = min(AppSettings.zoomRange.upperBound, max(AppSettings.zoomRange.lowerBound,
                           (try? c.decode(Double.self, forKey: .defaultZoom)) ?? 1))
+        copyOnSelect = (try? c.decode(Bool.self, forKey: .copyOnSelect)) ?? false
         floatVideos = (try? c.decode(Bool.self, forKey: .floatVideos)) ?? true
         peekFromPins = (try? c.decode(Bool.self, forKey: .peekFromPins)) ?? true
         readerFontSize = min(30, max(13, (try? c.decode(Int.self, forKey: .readerFontSize)) ?? 19))
