@@ -167,6 +167,7 @@ Middle-click a tab to close it. Links open as in other browsers: middle-click or
 - **Downloads** go to your Downloads folder. A card in the window's corner shows each one's progress, then lets you open it or show it in Finder; the Downloads button keeps the list.
 - **Passkeys and security keys**, once Hop is built with Apple's entitlement (see [Distribution builds](#distribution-builds)): a site's request opens macOS's passkey sheet. Hop checks the request against the page's real origin. Passkeys in sign-in fields' autofill aren't offered.
 - **Passwords**: Hop offers to save a password when you sign in, and to fill it when you focus that site's sign-in form (it fills only when you choose). They live in your login Keychain; Settings › Passwords lists them.
+- **Page zoom**: Settings › Browsing › Page zoom sets the size every site opens at. `⌘+` and `⌘−` change it for the site you're on, which is remembered; `⌘0` puts that site back to the default.
 - **Site settings**: click the lock in the address pill to turn the blocker off for a site, reset its zoom (remembered per site), allow or block its camera, microphone and location, or clear its cookies and data.
 - **Command bar**: typing a site's first letters fills in one you visit often, with the added part selected; keep typing to replace it, or press Return to go. Turn it off in Settings › Browsing.
 - **Unpinned tabs** sit under New Tab and archive after 12 hours unused (adjustable in Settings › Tabs). Archived tabs come back from the command bar or the Library.

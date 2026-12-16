@@ -39,3 +39,22 @@ expect pageZoom 1.2
 key cmd+0
 wait 0.3
 expect siteZoom none
+
+# A default zoom (Settings › Browsing) is every site's but those with their own.
+call defaultzoom 0.8
+wait 0.3
+expect pageZoom 0.8
+key cmd+=
+wait 0.3
+expect siteZoom 0.9
+call select "Example Domain"
+wait 0.5
+expect pageZoom 0.8
+call select "Wikipedia"
+wait 0.5
+expect pageZoom 0.9
+key cmd+0
+wait 0.3
+expect siteZoom none
+expect pageZoom 0.8
+call defaultzoom 1

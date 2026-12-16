@@ -1909,22 +1909,25 @@ final class Browser {
 
     /// Zoom is remembered per site, as in Safari. A PDF's zoom is its own:
     /// Hop's PDF viewer (or WebKit's) zooms it directly and never saves it
-    /// as the site's zoom.
-    func zoom(to scale: CGFloat) {
+    /// as the site's zoom. Nil is Actual Size: the default zoom for a page,
+    /// 100% for what has its own.
+    func zoom(to scale: CGFloat?) {
         guard let tab = pageTab, let webView = tab.webView else { return }
         if let pdf = tab.pdfViewer, reader?.tabID != tab.id, source?.tabID != tab.id {
-            pdf.zoom(to: scale)
+            pdf.zoom(to: scale ?? 1)
             return
         }
         // The JSON tree's text size is its own too; Raw is WebKit's page.
         if let json = tab.jsonViewer, json.mode == .tree, json.document != nil, reader?.tabID != tab.id, source?.tabID != tab.id {
-            json.zoom(to: scale)
+            json.zoom(to: scale ?? 1)
             return
         }
-        let scale = min(3, max(0.5, (scale * 100).rounded() / 100))
+        let range = AppSettings.zoomRange
+        let wanted = scale ?? CGFloat(tab.pdfName == nil ? settings.defaultZoom : 1)
+        let scale = min(range.upperBound, max(range.lowerBound, (wanted * 100).rounded() / 100))
         webView.pageZoom = scale
         if tab.pdfName == nil, let key = Self.siteKey(tab.url) {
-            updateSite(key) { $0.zoom = abs(scale - 1) < 0.001 ? nil : Double(scale) }
+            updateSite(key) { $0.zoom = abs(scale - settings.defaultZoom) < 0.001 ? nil : Double(scale) }
         }
     }
 
@@ -1942,10 +1945,18 @@ final class Browser {
         zoom(to: webView.pageZoom + step)
     }
 
-    /// A page arriving on a site gets that site's zoom.
+    /// A page arriving on a site gets that site's zoom, or the default.
     func applySiteZoom(_ webView: WKWebView, url: URL?) {
-        let zoom = CGFloat(prefs(for: url).zoom ?? 1)
+        let zoom = CGFloat(prefs(for: url).zoom ?? settings.defaultZoom)
         if abs(webView.pageZoom - zoom) > 0.001 { webView.pageZoom = zoom }
+    }
+
+    /// The default zoom changed: open pages take it, unless their site has its own.
+    func retuneZoom() {
+        for tab in allPages where tab.pdfName == nil {
+            guard let webView = tab.webView else { continue }
+            applySiteZoom(webView, url: webView.url)
+        }
     }
 
     func copySelectedURL() {

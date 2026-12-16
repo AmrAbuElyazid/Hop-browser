@@ -694,6 +694,10 @@ enum DebugDriver {
         case "blockads":
             browser.settings.blockAds = args.first != "off"
             if args.count < 2 { browser.reload() }
+        case "defaultzoom":
+            // defaultzoom 0.9: as Settings › Browsing › Page zoom sets it.
+            guard let zoom = args.first.flatMap(Double.init) else { throw Failure("defaultzoom SCALE") }
+            browser.settings.defaultZoom = zoom
         case "shortcut":
             // shortcut ACTION shift+cmd+e|none|default: as Settings › Shortcuts sets it.
             guard args.count == 2, let action = ShortcutAction(rawValue: args[0]) else { throw Failure("shortcut ACTION KEYS|none|default") }
