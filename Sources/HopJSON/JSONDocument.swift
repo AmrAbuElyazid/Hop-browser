@@ -72,7 +72,7 @@ package nonisolated final class JSONDocument: Sendable {
     }
 
     @inline(__always) package func byte(at offset: Int) -> UInt8 {
-        // Typed: Xcode 26's Swift can't choose between this and Data's
+        // Typed: Swift 6.3 (Xcode 26) can't choose between this and Data's
         // deprecated typed-pointer overload.
         bytes.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in raw[offset] }
     }

@@ -58,7 +58,7 @@ Hop makes only the requests below. The ad and tracker blocker uses a built-in li
 
 [Hop Agent](Docs/HopAgent.md) lets scripts and coding agents control pages through the bundled `hop` command or MCP. It uses local Unix sockets and opens no network port.
 
-To [build from source](CONTRIBUTING.md#build-and-run), install Xcode 26 with Swift 6.2 or later. These commands give Hop Debug its own tabs and history.
+To [build from source](CONTRIBUTING.md#build-and-run), install Xcode 26.4 or later. These commands give Hop Debug its own tabs and history.
 
 ```sh
 git clone https://github.com/AmrAbuElyazid/Hop-browser.git

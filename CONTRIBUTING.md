@@ -10,7 +10,8 @@ something.
 
 - A Mac with Apple silicon. The build trims Sparkle to arm64, so an Intel Mac
   can't run it.
-- macOS 26 and Xcode 26 (Swift 6.2 or later).
+- macOS 26 and Xcode 26.4 or later (Hop calls macOS 26.4 APIs). CI builds
+  with Xcode 26.4.1.
 
 Nothing else to install: Sparkle, the one dependency, comes through Swift
 Package Manager.
