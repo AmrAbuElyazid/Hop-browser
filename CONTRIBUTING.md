@@ -63,7 +63,8 @@ fine for working on anything else.
 `Scripts/build.sh release` is an optimized build anyone can make. `install`,
 `dist` and `Scripts/release.sh` sign and publish Hop as releases are signed,
 with the Developer ID certificate, Apple's notary credentials and the update
-key, so leave them, `VERSION` and `Releases/` to the maintainer.
+key, so leave them, `VERSION`, `Releases/` and `CHANGELOG.md` to the
+maintainer.
 See [Releasing Hop](Docs/Releasing.md).
 
 ## Finding your way around
@@ -199,8 +200,9 @@ If the work is on PLAN.md, tick it off or add it there.
 - For interface changes, attach a screenshot or a short recording.
   `Scripts/snapshot.sh /tmp/shot.png` saves a picture of the debug build's
   window, on throwaway data.
-- Leave `VERSION` and `Releases/` alone; they're written when a release is
-  cut. Put a line for the release notes in the pull request instead.
+- Leave `VERSION`, `Releases/` and `CHANGELOG.md` alone; they're written when
+  a release is cut. Put a line for the release notes in the pull request
+  instead.
 - Fill in the pull request template.
 - Your contribution is released under Hop's [MIT License](LICENSE), like the
   rest of the code. Only send code you wrote or have the right to share.

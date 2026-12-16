@@ -39,7 +39,7 @@ Sparkle's `generate_keys` stores the private key under the `hop` account in the 
 ## Publishing a version
 
 1. Start on `main` with a clean checkout. The site and Homebrew tap must also be clean and on `main`. Their locations default to `~/Development/amr-sh` and `~/Development/homebrew-tap`. Override them with `HOP_SITE` and `HOP_TAP`.
-2. Write [release notes](../Releases/) in `Releases/<version>.md`. Sparkle shows these when someone checks for updates manually. Choose a version newer than the last release.
+2. Write [release notes](../Releases/) in `Releases/<version>.md`. Sparkle shows these when someone checks for updates manually. Choose a version newer than the last release. Add the version to [CHANGELOG.md](../CHANGELOG.md) too, with the date, credit for each pull request and a link to its diff, and commit it: the release script commits only `VERSION` and the notes, and stops if anything else is uncommitted.
 3. Run the relevant [UI tests](../CONTRIBUTING.md#tests) and `Scripts/test-update.sh` for changes to the updater or signing. The release script runs the unit tests only.
 4. Run `Scripts/release.sh <version> --publish`. Omit `--publish` to prepare the release locally. Add `--install` to install the packaged app in `~/Applications`.
 
