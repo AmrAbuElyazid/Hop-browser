@@ -107,6 +107,13 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         audioWatch.syncNow()
     }
 
+    func magnificationSettled() {
+        guard let tab, let webView, tab.pdfViewer == nil else { return }
+        // A pinch magnifies the already zoomed page. WebKit's PDF viewer
+        // folds the same gesture into pageZoom itself.
+        tab.showZoom(tab.pdfName == nil ? webView.pageZoom * webView.magnification : webView.pageZoom)
+    }
+
     func detach() {
         audioWatch.stop()
         observations.forEach { $0.invalidate() }
@@ -394,6 +401,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         browser.closePageViews(of: tab)
         browser.dropQuestion(for: tab)
         if tab.hoveredLink != nil { tab.hoveredLink = nil }
+        if tab.zoomPercent != nil { tab.zoomPercent = nil }
         tab.translation = nil
         Task { await PageTranslation.restore(webView) }
     }

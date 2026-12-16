@@ -126,12 +126,17 @@ extension AllTests {
             #expect(layout.today.map(\.id) == [t1, t2])
             #expect(layout.today[0].splitID == mixed.id)
             #expect(layout.today[0].splitTabIDs == [b, t1])
+            let visible = layout.selectionSlot(in: layout.elements(), selectedTabID: b, visibleSplitID: mixed.id)
+            #expect(visible == SelectionSlot(top: top(2) + SidebarElement.divider.height + SidebarElement.newTab.height,
+                                             height: SidebarLayout.rowHeight - 1))
             // All-pinned split tucked inside a closed folder stays inside it without leaking rows.
             let insideClosed = SplitRecord(tabIDs: [b, c])
             let hiddenLayout = SidebarLayout(pinned: closedTree, today: [t1, t2], splits: [insideClosed])
             #expect(hiddenLayout.pinned.map(\.id) == [a, f])
             #expect(hiddenLayout.today.map(\.id) == [t1, t2])
             #expect(hiddenLayout.today.allSatisfy { !$0.isSplit })
+            let hidden = hiddenLayout.selectionSlot(in: hiddenLayout.elements(), selectedTabID: c, visibleSplitID: insideClosed.id)
+            #expect(hidden == SelectionSlot(top: top(1), height: SidebarLayout.rowHeight - 1, folderID: f))
         }
 
         @Test func compactThreePaneSegmentHitTestingMatchesExpandedLayout() {
@@ -240,40 +245,57 @@ extension AllTests {
 
         // MARK: Selection pill & highlight math
 
-        @Test func selectionSlotTracksRowsSplitsCollapsedFoldersAndDragGaps() {
-            let elements = layout().elements()
+        @Test func selectionSlotTracksRowsSplitsAndDragGaps() {
+            let list = layout()
+            let elements = list.elements()
             // Top-level tab `a` is pinned row 0.
-            let slotA = SidebarLayout.selectionSlot(in: elements, selectedTabID: a, visibleSplitID: nil)
+            let slotA = list.selectionSlot(in: elements, selectedTabID: a, visibleSplitID: nil)
             #expect(slotA == SelectionSlot(top: top(0), height: SidebarLayout.rowHeight - 1))
 
             // Nested tab `b` is pinned row 2 (after a, f).
-            let slotB = SidebarLayout.selectionSlot(in: elements, selectedTabID: b, visibleSplitID: nil)
+            let slotB = list.selectionSlot(in: elements, selectedTabID: b, visibleSplitID: nil)
             #expect(slotB == SelectionSlot(top: top(2), height: SidebarLayout.rowHeight - 1))
 
-            // Folder itself never receives a selection slot.
-            #expect(SidebarLayout.selectionSlot(in: elements, selectedTabID: f, visibleSplitID: nil) == nil)
-
-            // Tab inside collapsed folder returns nil.
-            let closedTree: [PinnedNode] = [.tab(a), .folder(Folder(id: f, name: "F", isOpen: false, children: [.tab(b), .tab(c)]))]
-            let closedElements = SidebarLayout(pinned: closedTree, today: [t1, t2]).elements()
-            #expect(SidebarLayout.selectionSlot(in: closedElements, selectedTabID: b, visibleSplitID: nil) == nil)
+            // A folder ID on its own isn't a selected tab.
+            #expect(list.selectionSlot(in: elements, selectedTabID: f, visibleSplitID: nil) == nil)
 
             // Split row matches by visibleSplitID, never by host tab ID alone when split isn't visible.
             let split = SplitRecord(tabIDs: [t1, t2])
-            let splitElements = SidebarLayout(pinned: tree, today: [t1, t2], splits: [split]).elements()
+            let pair = SidebarLayout(pinned: tree, today: [t1, t2], splits: [split])
             let expectedSplitTop = top(4) + SidebarElement.divider.height + SidebarElement.newTab.height
-            #expect(SidebarLayout.selectionSlot(in: splitElements, selectedTabID: t1, visibleSplitID: nil) == nil)
-            #expect(SidebarLayout.selectionSlot(in: splitElements, selectedTabID: t2, visibleSplitID: split.id)
+            #expect(pair.selectionSlot(in: pair.elements(), selectedTabID: t1, visibleSplitID: nil) == nil)
+            #expect(pair.selectionSlot(in: pair.elements(), selectedTabID: t2, visibleSplitID: split.id)
                     == SelectionSlot(top: expectedSplitTop, height: SidebarLayout.rowHeight - 1))
 
             // Row hidden by an active drag returns nil.
-            let hidingA = layout(hiding: a).elements()
-            #expect(SidebarLayout.selectionSlot(in: hidingA, selectedTabID: a, visibleSplitID: nil) == nil)
+            let hidingA = layout(hiding: a)
+            #expect(hidingA.selectionSlot(in: hidingA.elements(), selectedTabID: a, visibleSplitID: nil) == nil)
 
             // Inserting a drag gap above row `b` shifts its slot down by one rowHeight.
-            let withGap = layout().elements(gap: SidebarGap(section: .pinned, index: 0, depth: 0))
-            let shiftedB = SidebarLayout.selectionSlot(in: withGap, selectedTabID: b, visibleSplitID: nil)
+            let withGap = list.elements(gap: SidebarGap(section: .pinned, index: 0, depth: 0))
+            let shiftedB = list.selectionSlot(in: withGap, selectedTabID: b, visibleSplitID: nil)
             #expect(shiftedB == SelectionSlot(top: top(2) + SidebarLayout.rowHeight, height: SidebarLayout.rowHeight - 1))
+        }
+
+        @Test func selectionFollowsTheVisibleAncestorOfAHiddenTab() {
+            let inner = Folder(name: "Inner", isOpen: false, children: [.tab(b)])
+            var outer = Folder(name: "Outer", children: [.tab(a), .folder(inner)])
+            let open = SidebarLayout(pinned: [.folder(outer)], today: [t1])
+            let gap = SidebarGap(section: .pinned, index: 0, depth: 0)
+            let nested = open.selectionSlot(in: open.elements(gap: gap), selectedTabID: b, visibleSplitID: nil)
+            #expect(nested == SelectionSlot(top: top(3), height: SidebarLayout.rowHeight - 1, folderID: inner.id))
+
+            outer.isOpen = false
+            let closed = SidebarLayout(pinned: [.folder(outer)], today: [t1])
+            let elements = closed.elements()
+            let selected = closed.selectionSlot(in: elements, selectedTabID: b, visibleSplitID: nil)
+            #expect(selected == SelectionSlot(top: top(0), height: SidebarLayout.rowHeight - 1, folderID: outer.id))
+            #expect(closed.selectionSlot(in: elements, selectedTabID: t1, visibleSplitID: nil)?.folderID == nil)
+            #expect(closed.selectionSlot(in: elements, selectedTabID: nil, visibleSplitID: nil) == nil)
+            #expect(closed.selectionSlot(in: elements, selectedTabID: c, visibleSplitID: nil) == nil)
+
+            let lifted = SidebarLayout(pinned: [.folder(outer)], today: [t1], hiding: outer.id)
+            #expect(lifted.selectionSlot(in: lifted.elements(), selectedTabID: b, visibleSplitID: nil) == nil)
         }
 
         @Test func highlightMathOffsetsMatchSwitcherAndCommandBar() {

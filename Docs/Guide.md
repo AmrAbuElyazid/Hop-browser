@@ -14,11 +14,14 @@ If you have several Hop profiles, choose where the browser's main profile should
 
 Click the space name to switch or edit spaces. You can also swipe two fingers across the sidebar or click a space dot. Each space has its own folders, pinned tabs and favorites. Two spaces that use the same profile share cookies, sign-ins and history. Choose different profiles to keep them separate.
 
-- Hover over a tab and click the pin, or drag it above **Today**. Drag it back down to unpin it. Closing a pinned tab resets it to the address you pinned.
+- Hover over a tab and click the pin, or drag it above **Today**. Drag it back down to unpin it.
+- A dot on a pinned tab’s icon means you’ve left the page you pinned. Hover over the icon and click the return arrow, or right-click the tab and choose **Back to Pinned Page**. Closing the tab also resets it to the original address.
 - Right-click a tab and choose **Add to Favorites** to put its icon at the top. Drag the icons to reorder them.
-- Use the folder button beside the space name to create a folder. The chevrons collapse or expand the top level, keeping nested folders as you left them.
+- Use the folder button beside the space name to create a folder. The chevron beside it collapses or expands the top level, keeping nested folders as you left them. When a folder hides the current tab, Hop highlights the folder and shows the tab’s icon beside the item count.
 - Drop a tab on a folder to file it. Hover to open a closed folder. Drag left or right at the end of a folder to change the nesting level. Deleting a folder moves its tabs to Today.
 - Drag a tab, folder, favorite or split onto a space dot to move it. You can also use **Tabs › Move to Space** for the current tab or split.
+
+<img src="../.github/assets/pinned-tabs.webp" width="524" alt="A dot marks the Earth tab after navigating away from its pinned page. With Missions collapsed, the highlight and NASA icon move to the folder.">
 
 Click the link beside the address to copy the URL. The gear at the bottom opens Settings.
 
@@ -79,7 +82,9 @@ To use WebKit's viewer for either format, turn off the corresponding viewer in *
 
 ## Site settings
 
-Click the lock by the address to control the blocker, camera, microphone and location for that site, reset its zoom or clear its cookies and data. Set the default page zoom in **Settings › Browsing**. Hop remembers individual site overrides until you press `⌘0`.
+Click the lock by the address to control the blocker, camera, microphone and location for that site, reset its zoom or clear its cookies and data.
+
+Press `⌘+` or `⌘−` to zoom. The percentage appears briefly at the bottom of the page. Hop remembers each site’s zoom until you press `⌘0` to return to the default set in **Settings › Browsing**. A pinch shows the combined magnification without changing the saved zoom.
 
 Hop offers to save passwords in your login Keychain. Choose a saved login to fill it, or manage logins in **Settings › Passwords**. Hop's passkey and security key sheet requires [Apple's browser entitlement](Releasing.md#passkeys). Other builds use WebKit's WebAuthn support.
 

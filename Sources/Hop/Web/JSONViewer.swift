@@ -100,8 +100,9 @@ final class JSONViewerModel {
         return "Too large to view here. On this Mac, Hop views JSON files up to \(limit)."
     }
     static let fontSizes: [CGFloat] = [9, 10, 11, 12, 13, 14, 16, 18, 20, 24, 28]
+    static let defaultFontSize: CGFloat = 12
     /// The text size last chosen, for every JSON file after it.
-    static var preferredFontSize: CGFloat = 12
+    static var preferredFontSize = defaultFontSize
 
     @ObservationIgnored let originalData: Data
     /// WebKit has the text to show in Raw (it doesn't, for a large file).
@@ -136,6 +137,7 @@ final class JSONViewerModel {
     @ObservationIgnored weak var container: JSONViewerContainer?
     @ObservationIgnored var onOpenLink: ((URL, NSEvent?) -> Void)?
     @ObservationIgnored var onOpenLinkInNewTab: ((URL) -> Void)?
+    @ObservationIgnored var onZoom: ((CGFloat) -> Void)?
 
     @ObservationIgnored private var crumbNode: Int?
     @ObservationIgnored private var topNode = 0
@@ -522,17 +524,18 @@ final class JSONViewerModel {
     // MARK: Text size
 
     func zoom(to scale: CGFloat) {
-        setFontSize(12 * scale)
+        setFontSize(Self.defaultFontSize * scale)
     }
 
     func zoom(byStep up: Bool) {
         let sizes = Self.fontSizes
         let next = up ? sizes.first { $0 > fontSize + 0.1 } : sizes.last { $0 < fontSize - 0.1 }
-        if let next { setFontSize(next) }
+        setFontSize(next ?? fontSize)
     }
 
     private func setFontSize(_ size: CGFloat) {
         let size = min(Self.fontSizes.last!, max(Self.fontSizes.first!, size.rounded()))
+        onZoom?(size / Self.defaultFontSize)
         guard size != fontSize else { return }
         fontSize = size
         Self.preferredFontSize = size

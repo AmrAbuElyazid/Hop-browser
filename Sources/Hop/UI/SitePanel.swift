@@ -34,16 +34,18 @@ struct SitePanel: View {
             }
             // A PDF zooms itself, not as its site does.
             if browser.pageTab?.pdfName == nil {
+                let document = documentZoomPercent
+                let percent = document ?? Int(((prefs.zoom ?? browser.settings.defaultZoom) * 100).rounded())
                 HStack {
                     Text("Zoom")
                     Spacer()
                     Button { browser.zoom(by: -0.1) } label: { Image(systemName: "minus") }
-                    Text("\(Int(((prefs.zoom ?? browser.settings.defaultZoom) * 100).rounded()))%")
+                    Text("\(percent)%")
                         .monospacedDigit()
                         .frame(width: 44)
                     Button { browser.zoom(by: 0.1) } label: { Image(systemName: "plus") }
                     Button("Reset") { browser.zoom(to: nil) }
-                        .disabled(prefs.zoom == nil)
+                        .disabled(document.map { $0 == 100 } ?? (prefs.zoom == nil))
                 }
                 .buttonStyle(.borderless)
             }
@@ -66,6 +68,18 @@ struct SitePanel: View {
         } message: {
             Text("You’ll be signed out of it in this space’s profile, and its page reloads.")
         }
+    }
+
+    /// Reader, Page Source and JSON trees zoom independently of the site.
+    private var documentZoomPercent: Int? {
+        guard let tab = browser.pageTab else { return nil }
+        if let view = browser.frontWebView, view !== tab.webView {
+            return tab.zoomPercent ?? Int((view.pageZoom * 100).rounded())
+        }
+        if let json = tab.jsonViewer, json.mode == .tree, json.document != nil {
+            return Int((json.fontSize / JSONViewerModel.defaultFontSize * 100).rounded())
+        }
+        return nil
     }
 
     private func permission(_ title: String, value: Bool?, set: @escaping (Bool?) -> Void) -> some View {

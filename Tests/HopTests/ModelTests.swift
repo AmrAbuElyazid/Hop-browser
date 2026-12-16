@@ -183,6 +183,51 @@ extension AllTests {
             #expect(browser.spaces.map(\.name) == ["MySpace"])
         }
 
+        @Test func pinnedPageTracksTheWholeAddress() {
+            let home = URL(string: "https://example.com/docs?q=one#start")!
+            let tab = BrowserTab(spaceID: UUID(), url: home, pinnedURL: home)
+            #expect(!tab.hasLeftPinnedHome)
+            for address in ["https://example.com/other?q=one#start", "https://example.com/docs?q=two#start",
+                            "https://example.com/docs?q=one#end", "https://elsewhere.example/docs?q=one#start",
+                            "http://example.com/docs?q=one#start", "https://example.com:8443/docs?q=one#start"] {
+                tab.url = URL(string: address)
+                #expect(tab.hasLeftPinnedHome)
+            }
+            tab.url = home
+            #expect(!tab.hasLeftPinnedHome)
+            // WebKit can add the root slash and normalize the host and default port.
+            tab.pinnedURL = URL(string: "https://EXAMPLE.com:443")
+            tab.url = URL(string: "https://example.com/")
+            #expect(!tab.hasLeftPinnedHome)
+            tab.url = nil
+            #expect(!tab.hasLeftPinnedHome)
+        }
+
+        @Test func navigatingAndRestoringAPinKeepsItsOriginalAddress() throws {
+            let browser = Scratch.browser()
+            let home = URL(string: "https://example.com/docs?q=one#start")!
+            let away = URL(string: "https://example.com/docs?q=two")!
+            let tab = browser.newTab(home)
+            browser.togglePin(tab)
+            browser.open(away, mode: .editCurrent)
+            #expect(tab.hasLeftPinnedHome)
+            #expect(tab.pinnedURL == home)
+            browser.saveNow()
+
+            let restored = Browser.load()
+            let pin = try #require(restored.tabs[tab.id])
+            #expect(pin.url == away)
+            #expect(pin.hasLeftPinnedHome)
+            restored.returnHome(pin)
+            #expect(pin.url == home)
+            #expect(pin.pinnedURL == home)
+            #expect(!pin.hasLeftPinnedHome)
+            restored.load(away, in: pin)
+            restored.togglePin(pin)
+            #expect(!pin.hasLeftPinnedHome)
+            #expect(pin.url == away)
+        }
+
         @Test func favoritesComeAndGo() throws {
             let browser = Scratch.browser()
             let tab = browser.newTab(URL(string: "https://example.com/")!)

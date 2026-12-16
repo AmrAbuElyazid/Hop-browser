@@ -98,8 +98,12 @@ final class PageView: WKWebView {
         // Hop's PDF overlay handles its own magnification if a gesture bubbles up.
         guard !isClosed, allowsMagnification, pdfViewer == nil else { return }
         if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
-            ensureTransientZoomGuard().notePinchEnded()
+            pinchEnded()
         }
+    }
+
+    func pinchEnded() {
+        ensureTransientZoomGuard().notePinchEnded()
     }
 
     override func smartMagnify(with event: NSEvent) {
@@ -123,6 +127,10 @@ final class PageView: WKWebView {
         let zoomGuard = TransientZoomGuard { [weak self] done in
             guard let self, !self.isClosed else { done(); return }
             Self.afterNextPresentationUpdate(on: self, done)
+        }
+        zoomGuard.onSettled = { [weak self] in
+            guard let self, !self.isClosed else { return }
+            (self.navigationDelegate as? TabController)?.magnificationSettled()
         }
         transientZoomGuard = zoomGuard
         return zoomGuard
@@ -409,6 +417,8 @@ final class TransientZoomGuard {
     private var waiters: [(id: UUID, wake: @MainActor () -> Void)] = []
     private var closed = false
     private let flushPresentation: (@escaping @MainActor () -> Void) -> Void
+    /// Read the final scale only once WebKit has finished snapping to it.
+    var onSettled: (() -> Void)?
 
     init(flushPresentation: @escaping (@escaping @MainActor () -> Void) -> Void) {
         self.flushPresentation = flushPresentation
@@ -477,7 +487,10 @@ final class TransientZoomGuard {
                 }
                 continue
             }
-            if settleDeadline == flushedFor && !needsPostCommitPass { return }
+            if settleDeadline == flushedFor && !needsPostCommitPass {
+                onSettled?()
+                return
+            }
         }
     }
 

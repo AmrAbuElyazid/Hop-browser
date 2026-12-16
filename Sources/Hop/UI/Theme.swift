@@ -202,7 +202,7 @@ struct SidebarIconButton: View {
     }
 }
 
-/// The small buttons inside a row (close, back to pinned page, mute).
+/// The small buttons inside a row (pin, close, mute).
 struct RowButton: View {
     let symbol: String
     var help: String = ""

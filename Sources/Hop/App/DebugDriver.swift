@@ -432,6 +432,7 @@ enum DebugDriver {
             // Where a pinch on the trackpad ends: the page magnified about its middle.
             guard let page = Browser.debugShared?.pageTab?.webView else { throw Failure("no page") }
             page.setMagnification(CGFloat(number(0, 1)), centeredAt: NSPoint(x: page.bounds.midX, y: page.bounds.midY))
+            (page as? PageView)?.pinchEnded()
             try await Task.sleep(for: .seconds(1))
         case "hover":
             // The pointer moving over the page at a labeled place, handed to
@@ -1086,6 +1087,11 @@ enum DebugDriver {
         out["loading"] = "\(browser.selectedTab?.isLoading ?? false)"
         out["siteZoom"] = browser.prefs(for: browser.selectedTab?.url).zoom.map { String(format: "%.1f", $0) } ?? "none"
         out["pageZoom"] = browser.selectedTab?.webView.map { String(format: "%.1f", $0.pageZoom) } ?? "none"
+        if let tab = browser.pageTab, let percent = tab.zoomPercent, DebugLabels.frames["zoom:\(tab.id):\(percent)"] != nil {
+            out["zoomIndicator"] = "\(percent)"
+        } else {
+            out["zoomIndicator"] = "none"
+        }
         out["pdfName"] = browser.pageTab?.pdfName ?? "none"
         let json = browser.pageTab?.jsonViewer
         out["json"] = json.map { $0.error != nil ? "error" : "hop" } ?? (browser.pageTab?.jsonLoad != nil ? "loading" : "none")

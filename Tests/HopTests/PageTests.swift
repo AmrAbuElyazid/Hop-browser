@@ -312,6 +312,8 @@ extension AllTests {
             zoomGuard.pinchSettleDelay = .milliseconds(80)
             zoomGuard.flushTimeout = .seconds(1)
             zoomGuard.maxWait = .seconds(2)
+            var settled = 0
+            zoomGuard.onSettled = { settled += 1 }
 
             zoomGuard.noteSmartZoom()
             var waiterDone = false
@@ -332,10 +334,12 @@ extension AllTests {
             #expect(await waitUntil { pendingFlushes.count == 1 })
             #expect(ContinuousClock.now - pass1CompletedAt >= .milliseconds(70))
             #expect(!waiterDone)
+            #expect(settled == 0)
 
             pendingFlushes.removeFirst()()
             await waiter.value
             #expect(waiterDone)
+            #expect(settled == 1)
             #expect(!zoomGuard.isPendingForTesting)
         }
 

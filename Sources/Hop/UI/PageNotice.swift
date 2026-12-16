@@ -121,6 +121,45 @@ struct PageNotices: View {
         .padding(10)
         .padding(.top, top)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+        .overlay(alignment: .bottom) {
+            ZoomIndicator(tab: tab)
+                .padding(.bottom, 36)
+                .allowsHitTesting(false)
+        }
+    }
+}
+
+/// Over the pane that changed, clear of the link address at the bottom.
+private struct ZoomIndicator: View {
+    let tab: BrowserTab
+
+    var body: some View {
+        ZStack {
+            if let percent = tab.zoomPercent {
+                HStack(spacing: 7) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.8))
+                    Text("\(percent)%")
+                        .font(.system(size: 15, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .contentTransition(.numericText(value: Double(percent)))
+                        .animation(Motion.quick, value: percent)
+                }
+                .foregroundStyle(.white)
+                .frame(width: 92, height: 36)
+                .background(Capsule().fill(.black.opacity(0.62)))
+                .glassEffect(.regular, in: .capsule)
+                .overlay(Capsule().strokeBorder(.white.opacity(0.17), lineWidth: 0.5))
+                .shadow(color: .black.opacity(0.15), radius: 8, y: 3)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Zoom \(percent)%")
+                .testLabel("zoom:\(tab.id):\(percent)")
+                .transition(.opacity)
+            }
+        }
+        .animation(Motion.fade, value: tab.zoomPercent == nil)
+        .onDisappear { if tab.zoomPercent != nil { tab.zoomPercent = nil } }
     }
 }
 

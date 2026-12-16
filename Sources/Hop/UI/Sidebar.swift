@@ -326,12 +326,11 @@ struct SidebarList: View {
         let elementIDs = elements.map(\.id)
         let selectedTabID = browser.currentSpace.selectedTabID
         let visibleSplitID = browser.visibleSplit?.id
-        let slot = SidebarLayout.selectionSlot(in: elements, selectedTabID: selectedTabID,
-                                               visibleSplitID: visibleSplitID)
+        let slot = layout.selectionSlot(in: elements, selectedTabID: selectedTabID, visibleSplitID: visibleSplitID)
         ScrollView(.vertical) {
             LazyVStack(spacing: 0) {
                 ForEach(elements) { element in
-                    view(for: element, folders: layout.folders)
+                    view(for: element, folders: layout.folders, activeFolderID: slot?.folderID)
                         .frame(height: element.height, alignment: .top)
                 }
             }
@@ -403,7 +402,7 @@ struct SidebarList: View {
     }
 
     @ViewBuilder
-    private func view(for element: SidebarElement, folders: [UUID: Folder]) -> some View {
+    private func view(for element: SidebarElement, folders: [UUID: Folder], activeFolderID: UUID?) -> some View {
         let space = browser.currentSpace
         switch element {
         case .header:
@@ -424,7 +423,8 @@ struct SidebarList: View {
             Group {
                 if row.isFolder {
                     if let folder = folders[row.id] {
-                        FolderRow(folder: folder, depth: row.depth, targeted: drag?.placement == .into(row.id), dragging: dragging)
+                        FolderRow(folder: folder, depth: row.depth, targeted: drag?.placement == .into(row.id),
+                                  activeTab: activeFolderID == row.id ? browser.selectedTab : nil, dragging: dragging)
                     }
                 } else if let splitID = row.splitID, let split = browser.split(id: splitID, in: space) {
                     SplitRow(split: split, tabs: row.splitTabIDs.compactMap { browser.tabs[$0] }, depth: row.depth,
@@ -757,7 +757,7 @@ struct SpaceHeader: View {
             }
             if !folders.isEmpty {
                 let fold = folders.contains(true)
-                SidebarIconButton(symbol: fold ? "chevron.up.2" : "chevron.down.2",
+                SidebarIconButton(symbol: fold ? "chevron.up" : "chevron.down",
                                   help: fold ? "Collapse Folders" : "Expand Folders") {
                     browser.setTopFolders(open: !fold)
                 }
