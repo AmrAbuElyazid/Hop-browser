@@ -440,6 +440,7 @@ struct FindBar: View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
             FocusField(name: "find", text: browser.findQuery, placeholder: "Find on page", fontSize: 13,
+                       focusRequests: browser.findRequests,
                        onChange: { typed, _ in
                            browser.findQuery = typed
                            browser.find(backwards: false)

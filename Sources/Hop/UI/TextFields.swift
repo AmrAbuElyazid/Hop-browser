@@ -17,6 +17,8 @@ struct FocusField: NSViewRepresentable {
     var endsOnClickElsewhere = false
     /// Whether the field takes keyboard focus automatically when added to a window.
     var autoFocus = true
+    /// Raise it to give the field the keyboard again while it's on screen.
+    var focusRequests = 0
     /// Offered as the user types: a longer text that starts with what was
     /// typed. Shown with the added part selected, as browsers complete addresses.
     var complete: ((String) -> String?)?
@@ -58,9 +60,12 @@ struct FocusField: NSViewRepresentable {
     }
 
     func updateNSView(_ field: FocusTextField, context: Context) {
+        let focusAsked = context.coordinator.parent.focusRequests != focusRequests
         context.coordinator.parent = self
         // Text set from outside (not typed) shows up, without fighting the typist.
         if field.currentEditor() == nil, field.stringValue != text { field.stringValue = text }
+        // After this update: the field losing the keyboard may change state of its own.
+        if focusAsked { DispatchQueue.main.async { [weak field] in field?.focusAgain() } }
     }
 
     final class Coordinator: NSObject, NSTextFieldDelegate {
@@ -213,6 +218,15 @@ final class FocusTextField: NSTextField {
             }
             return event
         }
+    }
+
+    /// Takes the keyboard back if it went elsewhere, with the text selected to type over.
+    func focusAgain() {
+        takeKeyboard()
+        guard let editor = currentEditor() else { return }
+        editor.selectAll(nil)
+        // Already had the keyboard: nothing has told the buffer yet.
+        if let name = identifier?.rawValue { KeyBuffer.arrived(name) }
     }
 
     private func takeKeyboard() {
