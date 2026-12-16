@@ -8,7 +8,7 @@ Named Hop on 2026-11-18 (bundle id `sh.amr.hop`, from the amr.sh domain); rename
 
 - **Our page scripts run in an isolated content world.** Nothing of ours is ever exposed to the page's own world. Sites read `window.webkit` as "embedded web view" and Google then blocks sign-in.
 - **Native fetches stream with a size cap.** Never buffer a whole response and only then check its size.
-- **No remote-control socket.** If we ever need automation for tests, it runs only in a separate test profile, and the restriction is enforced in code, not in instructions.
+- **Nothing controls Hop without the person's say-so.** Hop opens no network port. Hop Agent's socket is a Unix socket in a private directory that only the same user can connect to, and there is none until **Settings › Agents** allows it. Agents reach Hop's own windows only through a session the person approves in Hop. Private windows, saved passwords and passkeys are never in reach. The UI test driver exists only in debug builds. All of this is enforced in code, not in instructions.
 - **Links that open other apps (`zoommtg:`, `vscode:`, …) ask first.**
 - **Every network destination the app itself contacts is listed in the README.**
 - **No telemetry.**
@@ -174,3 +174,7 @@ WebKit's own page menu already has Back, Forward, Reload and Inspect Element. St
 
 ### Later
 - WebKit extensions (`WKWebExtension`), only if a needed extension can't be built in
+
+## Code adapted from Search
+
+github.com/driceroland/Search is MIT-licensed. Any file adapted from it keeps a header naming it (or, for a part of a file, a comment at that part), and its license stays in `THIRD_PARTY_NOTICES.md`, which ships inside the app.

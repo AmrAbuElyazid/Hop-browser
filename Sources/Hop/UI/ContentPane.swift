@@ -180,7 +180,8 @@ final class WebHost: NSView {
     }
 
     /// Unused keys returned by WebKit stop here instead of falling off the
-    /// responder chain and triggering macOS's error beep.
+    /// responder chain and triggering macOS's error beep (adapted from Search,
+    /// Stage.swift).
     override func keyDown(with event: NSEvent) {
         guard wanted != nil else { return super.keyDown(with: event) }
     }

@@ -10,7 +10,8 @@ something.
 
 - A Mac with Apple silicon. The build trims Sparkle to arm64, so an Intel Mac
   can't run it.
-- macOS 26 and Xcode 26 (Swift 6.2 or later).
+- macOS 26 and Xcode 26.4 or later (Hop calls macOS 26.4 APIs). CI builds
+  with Xcode 26.4.1.
 
 Nothing else to install: Sparkle, the one dependency, comes through Swift
 Package Manager.
@@ -95,10 +96,16 @@ the outside. The ones that come up most:
 - Our scripts in pages run in an isolated content world. Nothing of ours is
   ever exposed to the page's own world.
 - Native fetches stream with a size cap; never buffer a whole response first.
+- Nothing controls Hop without the person's say-so: no network port, and
+  agents reach Hop's windows only through a session approved in Hop. Private
+  windows, passwords and passkeys stay out of their reach.
 - List every service Hop contacts in [What Hop connects to](README.md#privacy).
   No telemetry.
 
 And no new dependencies without agreeing on it first.
+
+Found a security problem? Don't open an issue or a pull request for it;
+see [SECURITY.md](SECURITY.md).
 
 ## Tests
 
@@ -107,9 +114,10 @@ swift test
 ```
 
 runs the unit tests (logic that needs no screen) in about half a minute. It
-must pass before a pull request. The suites run one at a time because they
-share process-wide state, so a new suite in `Tests/HopTests` goes inside
-`AllTests`:
+must pass before a pull request; CI runs it on every pull request, along
+with debug and release builds signed ad hoc. The suites run one at a time
+because they share process-wide state, so a new suite in `Tests/HopTests` goes
+inside `AllTests`:
 
 ```swift
 extension AllTests {
@@ -183,6 +191,8 @@ If the work is on PLAN.md, tick it off or add it there.
 - Leave `VERSION` and `Releases/` alone; they're written when a release is
   cut. Put a line for the release notes in the pull request instead.
 - Fill in the pull request template.
+- Your contribution is released under Hop's [MIT License](LICENSE), like the
+  rest of the code. Only send code you wrote or have the right to share.
 
 ## Reporting bugs
 

@@ -1,7 +1,49 @@
 # Third-party notices
 
-Hop includes Sparkle.
+Hop includes Sparkle, and adapts some code from Search. Each adapted file says so at the top.
 This file is copied into the app (Contents/Resources/THIRD_PARTY_NOTICES.md).
+
+## Search
+
+https://github.com/driceroland/Search — used in `Sources/Hop/Web/Inspector.swift`,
+`Sources/Hop/Web/Blocker.swift` (from `Shield.swift` and `YouTubeAds.swift`),
+`Sources/Hop/Model/Import.swift` (Arc's sidebar, from `ImportArc.swift`),
+`Sources/Hop/Web/FloatingVideo.swift` (from `NativePiP.swift`),
+`Sources/Hop/Web/SiteLocation.swift` (from `SiteLocation.swift`),
+`Sources/Hop/Model/ImportPasswords.swift` (Chromium's password recipe, from `Import.swift`),
+`Sources/Hop/Web/FullScreenControl.swift` (from `FullScreenReturn.swift`, `FullScreenTitle.swift` and `VideoKeys.swift`),
+`Sources/Hop/Web/MediaCoordinator.swift` (from `MediaKeys.swift`, `Tab.swift`, `NativePiP.swift` and `Player.swift`),
+`Sources/Hop/Web/TabState.swift` (from `Sleep.swift` and `KeptScroll.swift`),
+`Sources/Hop/Web/SessionCookies.swift` (from `SessionCookies.swift`),
+`Sources/Hop/Web/Stuck.swift` (from `Stuck.swift` and `WebProcess.swift`),
+and adapted in part in `Sources/Hop/Web/PageView.swift` (VisionKit fullscreen overlay guard, from `Tab.swift`),
+`Sources/Hop/UI/ContentPane.swift` (beep swallow & keep-alive host, from `Stage.swift`),
+`Sources/Hop/UI/Theme.swift` (`GlassPanes` 4-pane blur cutout, from `Glass.swift`),
+and `Sources/Hop/UI/Surface.swift` (`Grain` tile and `IconContrast` thresholds, from `Design.swift`).
+
+```
+MIT License
+
+Copyright (c) 2026 Office Commun
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ## Sparkle
 

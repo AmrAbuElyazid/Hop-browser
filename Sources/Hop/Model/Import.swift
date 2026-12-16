@@ -1,3 +1,6 @@
+// Arc's sidebar reading is adapted from Search (https://github.com/driceroland/Search),
+// ImportArc.swift. Copyright (c) 2026 Office Commun. MIT License; see THIRD_PARTY_NOTICES.md.
+
 import Foundation
 import SQLite3
 
