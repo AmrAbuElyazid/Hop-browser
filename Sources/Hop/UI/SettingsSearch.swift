@@ -10,7 +10,7 @@ import SwiftUI
 /// same name.
 enum SettingsItem: CaseIterable, Identifiable {
     case defaultBrowser, holdToQuit, littleHop, updates
-    case searchEngine, completeAddresses, searchSuggestions, blockAds, pdfViewer, jsonViewer, autoplay
+    case searchEngine, completeAddresses, searchSuggestions, defaultZoom, blockAds, pdfViewer, jsonViewer, autoplay
     case archiveAfter, sleepAfter, floatVideos, peekFromPins, showsMiniPlayer, keepsMediaKeys
     case shortcuts, passwords, profiles
     case agentEnabled, agentDefaultScope, agentAllowEval, agentDeniedDomains, agentCLI, agentSkills
@@ -20,7 +20,7 @@ enum SettingsItem: CaseIterable, Identifiable {
     var pane: SettingsPane {
         switch self {
         case .defaultBrowser, .holdToQuit, .littleHop, .updates: .general
-        case .searchEngine, .completeAddresses, .searchSuggestions, .blockAds, .pdfViewer, .jsonViewer, .autoplay: .browsing
+        case .searchEngine, .completeAddresses, .searchSuggestions, .defaultZoom, .blockAds, .pdfViewer, .jsonViewer, .autoplay: .browsing
         case .archiveAfter, .sleepAfter, .floatVideos, .peekFromPins, .showsMiniPlayer, .keepsMediaKeys: .tabs
         case .shortcuts: .shortcuts
         case .passwords: .passwords
@@ -38,6 +38,7 @@ enum SettingsItem: CaseIterable, Identifiable {
         case .searchEngine: "Search engine"
         case .completeAddresses: "Complete addresses as you type"
         case .searchSuggestions: "Search suggestions"
+        case .defaultZoom: "Page zoom"
         case .blockAds: "Block ads and trackers"
         case .pdfViewer: "Open PDFs in Hop’s viewer"
         case .jsonViewer: "Open JSON in Hop’s viewer"
@@ -70,6 +71,7 @@ enum SettingsItem: CaseIterable, Identifiable {
         case .searchEngine: "google duckduckgo bing default"
         case .completeAddresses: "autocomplete autofill url"
         case .searchSuggestions: "autocomplete privacy"
+        case .defaultZoom: "size scale bigger smaller text"
         case .blockAds: "adblock blocker tracking privacy"
         case .jsonViewer: "tree"
         case .autoplay: "autoplay video sound media"
