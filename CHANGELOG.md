@@ -4,6 +4,17 @@ All notable changes to Hop are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.7.2] - 2026-12-16
+
+### Added
+- **Copy on select:** Settings › Browsing › Copy text as you select it copies text on a page as
+  soon as you select it with the mouse. It's off by default.
+  by [@ahmed-hassan19](https://github.com/ahmed-hassan19) in [#16](https://github.com/AmrAbuElyazid/Hop-browser/pull/16)
+
+### Changed
+- **Updates:** Hop now checks GitHub Releases for updates instead of amr.sh.
+  by [@AmrAbuElyazid](https://github.com/AmrAbuElyazid) in [#24](https://github.com/AmrAbuElyazid/Hop-browser/pull/24)
+
 ## [0.7.1] - 2026-12-16
 
 ### Added
@@ -457,6 +468,7 @@ The first version, developed from 2026-11-17 to 2026-11-20. It has no tag.
 - **Privacy:** A built-in ad and tracker blocker, and settings per site for the blocker, zoom,
   camera, microphone and location.
 
+[0.7.2]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.6.3...v0.7.0
 [0.6.3]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.6.2...v0.6.3
