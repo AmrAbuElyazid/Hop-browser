@@ -22,6 +22,7 @@ final class Library {
         didSet {
             if settings.blockAds != oldValue.blockAds { browsers.forEach { $0.retuneBlocker() } }
             if settings.pdfViewer != oldValue.pdfViewer { browsers.forEach { $0.retunePDFViewers() } }
+            if settings.jsonViewer != oldValue.jsonViewer { browsers.forEach { $0.retuneJSONViewers() } }
             if !isPrivate, settings.keepsMediaKeys != oldValue.keepsMediaKeys {
                 MediaKeysKeeper.shared.keepsInBackground = { [weak self] in self?.settings.keepsMediaKeys ?? false }
                 MediaKeysKeeper.shared.settingChanged()
@@ -93,6 +94,7 @@ final class Library {
         guard !isPrivate else { return }
         applyAppWide()
         PDFPreviewFiles.cleanUpStale()
+        JSONFiles.cleanUpStale()
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification,
                                                object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.willTerminate() }
@@ -281,5 +283,6 @@ final class Library {
         SessionCookies.flushOnQuit()
         KeptPicture.cleanUp()
         PDFPreviewFiles.cleanUp()
+        JSONFiles.cleanUp()
     }
 }

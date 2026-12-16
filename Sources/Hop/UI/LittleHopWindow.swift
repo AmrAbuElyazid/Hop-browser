@@ -39,7 +39,7 @@ struct LittleHopWindow: View {
                     Color(nsColor: .textBackgroundColor)
                     if tab.videoFloating { FloatPlaceholder(tab: tab) } else if let webView = tab.webView { PeekWeb(webView: webView) }
                     ProgressLine(tab: tab, tint: browser.currentSpace.tint.color)
-                    if let pdf = tab.pdfViewer { PDFChrome(tab: tab, pdf: pdf) }
+                    ViewerChrome(tab: tab)
                     LinkStatus(tab: tab)
                     // While this window is in front, its page's reader, source, password card and find bar show here.
                     let active = browser.activeLittleID == id
@@ -48,7 +48,7 @@ struct LittleHopWindow: View {
                         if let page = browser.source, page.tabID == id { SourceCard(page: page) }
                     }
                     PageNotices(tab: tab, find: active && browser.findVisible, password: active,
-                                top: tab.pdfViewer != nil ? PDFViewerModel.barHeight : 0)
+                                top: tab.viewerBarHeight)
                 }
             }
             .background(SpaceBackdrop(tint: browser.currentSpace.tint))

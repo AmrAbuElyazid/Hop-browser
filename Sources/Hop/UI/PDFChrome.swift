@@ -60,19 +60,19 @@ private struct PDFToolbar: View {
 
     private var sidebarAndPages: some View {
         HStack(spacing: 4) {
-            PDFBarButton(symbol: "sidebar.leading", help: "Toggle Sidebar", active: pdf.sidebar != .hidden) {
+            ViewerBarButton(symbol: "sidebar.leading", help: "Toggle Sidebar", active: pdf.sidebar != .hidden) {
                 pdf.toggleSidebar()
             }
             .testLabel("pdf-sidebar-toggle")
 
             Divider().frame(height: 16).padding(.horizontal, 2)
 
-            PDFBarButton(symbol: "chevron.up", help: "Previous Page", disabled: pdf.pageIndex <= 0) {
+            ViewerBarButton(symbol: "chevron.up", help: "Previous Page", disabled: pdf.pageIndex <= 0) {
                 pdf.previousPage()
             }
             .testLabel("pdf-prev")
 
-            PDFBarButton(symbol: "chevron.down", help: "Next Page", disabled: pdf.pageIndex >= pdf.pageCount - 1) {
+            ViewerBarButton(symbol: "chevron.down", help: "Next Page", disabled: pdf.pageIndex >= pdf.pageCount - 1) {
                 pdf.nextPage()
             }
             .testLabel("pdf-next")
@@ -117,26 +117,26 @@ private struct PDFToolbar: View {
 
     private var zoomControls: some View {
         HStack(spacing: 4) {
-            PDFBarButton(symbol: "minus", help: "Zoom Out (⌘−)") { pdf.zoom(byFactor: 0.8) }
+            ViewerBarButton(symbol: "minus", help: "Zoom Out (⌘−)") { pdf.zoom(byFactor: 0.8) }
                 .testLabel("pdf-zoom-out")
             zoomMenu
-            PDFBarButton(symbol: "plus", help: "Zoom In (⌘+)") { pdf.zoom(byFactor: 1.25) }
+            ViewerBarButton(symbol: "plus", help: "Zoom In (⌘+)") { pdf.zoom(byFactor: 1.25) }
                 .testLabel("pdf-zoom-in")
-            PDFBarButton(symbol: "arrow.left.and.right", help: "Fit Width", active: pdf.autoScales) {
+            ViewerBarButton(symbol: "arrow.left.and.right", help: "Fit Width", active: pdf.autoScales) {
                 pdf.fitWidth()
             }
             .testLabel("pdf-fit-width")
-            PDFBarButton(symbol: "rotate.right", help: "Rotate Clockwise") { pdf.rotateAll() }
+            ViewerBarButton(symbol: "rotate.right", help: "Rotate Clockwise") { pdf.rotateAll() }
                 .testLabel("pdf-rotate")
         }
     }
 
     private var compactZoomControls: some View {
         HStack(spacing: 2) {
-            PDFBarButton(symbol: "minus", help: "Zoom Out (⌘−)") { pdf.zoom(byFactor: 0.8) }
+            ViewerBarButton(symbol: "minus", help: "Zoom Out (⌘−)") { pdf.zoom(byFactor: 0.8) }
                 .testLabel("pdf-zoom-out")
             zoomMenu
-            PDFBarButton(symbol: "plus", help: "Zoom In (⌘+)") { pdf.zoom(byFactor: 1.25) }
+            ViewerBarButton(symbol: "plus", help: "Zoom In (⌘+)") { pdf.zoom(byFactor: 1.25) }
                 .testLabel("pdf-zoom-in")
         }
     }
@@ -162,11 +162,11 @@ private struct PDFToolbar: View {
 
     private var actionButtons: some View {
         HStack(spacing: 4) {
-            PDFBarButton(symbol: "arrow.down.circle", help: "Download PDF") { browser.downloadPDF(tab) }
+            ViewerBarButton(symbol: "arrow.down.circle", help: "Download PDF") { browser.downloadPDF(tab) }
                 .testLabel("pdf-download")
-            PDFBarButton(symbol: "arrow.up.forward.app", help: "Open in Preview") { browser.openPDFInPreview(tab) }
+            ViewerBarButton(symbol: "arrow.up.forward.app", help: "Open in Preview") { browser.openPDFInPreview(tab) }
                 .testLabel("pdf-preview")
-            PDFBarButton(symbol: "printer", help: Shortcuts.shared.help("Print", .print), disabled: !pdf.canPrint) { browser.printPage(tab.webView) }
+            ViewerBarButton(symbol: "printer", help: Shortcuts.shared.help("Print", .print), disabled: !pdf.canPrint) { browser.printPage(tab.webView) }
                 .testLabel("pdf-print")
         }
     }
@@ -222,7 +222,7 @@ private struct PDFToolbar: View {
     }
 }
 
-private struct PDFBarButton: View {
+struct ViewerBarButton: View {
     let symbol: String
     var help: String = ""
     var active = false

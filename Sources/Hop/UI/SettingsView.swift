@@ -185,6 +185,10 @@ struct BrowsingSettings: View {
                     Text("Open PDFs in Hop’s viewer")
                     Text("Page numbers, thumbnails, contents and fit to width. Off, PDFs open in Safari’s viewer.")
                 }
+                Toggle(isOn: $browser.settings.jsonViewer) {
+                    Text("Open JSON in Hop’s viewer")
+                    Text("A tree you can fold, search and copy paths from, for files of any size. Off, JSON shows as text.")
+                }
                 Picker("Auto-Play", selection: $browser.settings.autoplay) {
                     ForEach(AutoplayPolicy.allCases) { Text($0.label).tag($0) }
                 }

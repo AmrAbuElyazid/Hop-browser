@@ -174,6 +174,19 @@ final class PageView: WKWebView {
         }
     }
 
+    /// Hop's JSON viewer, mounted directly inside this page view like the PDF one.
+    var jsonViewer: JSONViewerContainer? {
+        didSet {
+            guard oldValue !== jsonViewer else { return }
+            oldValue?.detach()
+            if let jsonViewer {
+                jsonViewer.frame = bounds
+                addSubview(jsonViewer, positioned: .above, relativeTo: nil)
+                jsonViewer.applyMode()
+            }
+        }
+    }
+
     /// VisionKit's Live Text overlay added over a paused fullscreen video: its
     /// single-click recognizer swallows every click until playback resumes,
     /// leaving only the keyboard working.
@@ -210,6 +223,9 @@ final class PageView: WKWebView {
         }
         // Keep Hop's PDF viewer above WebKit's own PDF HUD if WebKit re-inserts it.
         if let viewer = pdfViewer, subview !== viewer, subviews.last !== viewer {
+            addSubview(viewer, positioned: .above, relativeTo: nil)
+        }
+        if let viewer = jsonViewer, subview !== viewer, subviews.last !== viewer {
             addSubview(viewer, positioned: .above, relativeTo: nil)
         }
     }

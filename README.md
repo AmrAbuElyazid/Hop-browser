@@ -26,11 +26,12 @@ Two things to know before your first run, both in [CONTRIBUTING.md](CONTRIBUTING
 
 ## How Hop is built
 
-One Swift package, three targets:
+One Swift package, four targets:
 
 | Target | What it is |
 |---|---|
 | `Hop` (`Sources/Hop`) | The app: SwiftUI windows over AppKit and WebKit |
+| `HopJSON` (`Sources/HopJSON`) | The JSON viewer's index: parsing, folding and search, pure Foundation and off the main thread. Always built optimized, debug builds included |
 | `HopAgent` (`Sources/HopAgent`) | Driving pages from outside: protocol, Unix socket, security policy, MCP server, headless sessions. Used by the app and the CLI |
 | `hop-cli` (`Sources/HopCLI`) | The `hop` command ([Hop Agent](#hop-agent)), bundled as `Hop.app/Contents/Helpers/hop` |
 
@@ -155,6 +156,7 @@ Middle-click a tab to close it. Links open as in other browsers: middle-click or
 - **Save Page As** (`⇧⌘S`, or right-click the page): a web archive (the page as it is now, with its pictures, as Safari saves it), the page's source as it arrived, or a PDF in pages.
 - **Translate** (View › Translate to English, right-click the page, or "translate" in the command bar): macOS's own translation, on this Mac, as in Safari; macOS offers to download a language the first time. Text is translated as whole sentences across inline links and styling (macOS 26.4+) while keeping DOM elements, links and listeners intact; inline code, form fields and anything marked not to translate stay verbatim. Dynamically added or updated text keeps translating as you browse. Show Original puts it back. Pages go into your first language in System Settings.
 - **Cast / AirPlay** (View › Cast…, right-click the page, or "cast" in the command bar): opens WebKit's native AirPlay picker for the page's video, or guides you to Control Center › Screen Mirroring (with a shortcut to Displays Settings) to cast the whole tab.
+- **JSON**: opened in Hop's own viewer, as formatted JSON you can fold. Click a value's arrow or double-click it to open or close it (⌥ for everything inside), or use the arrow keys, Space and Return; Collapse All and Expand All are in its bar, beside where you are in the file. A closed object shows its first few keys, and a few numbers (a coordinate) show on one line. ⌘C or right-click copies a value, a key, or its path (as JavaScript or for jq); ⌘F searches the whole file, closed values included, and opens what holds the match; ⌘+ and ⌘− size its text. Numbers, key order and repeated keys stay exactly as sent (no rounding 12345678901234567890). A file that isn't valid JSON says what's wrong and where, over its text, and Raw shows the text as it arrived. Plain text that's JSON (GitHub's raw files) opens in it too. Files of any size: past 32 MB, JSON goes to the viewer without WebKit showing it as text first, so a 5 GB file opens in seconds, from disk or the web. Turn it off in Settings › Browsing.
 - **PDFs**: opened in Hop's native PDFKit viewer with a persistent toolbar (page jump, zoom, fit width, rotate, download, Open in Preview, print) and collapsible Thumbnails & Table of Contents sidebar, while keeping back/forward history, cookies and private-window isolation. Locked PDFs fall back to WebKit's viewer, and you can switch back to WebKit's viewer anytime in Settings › Browsing.
 - **View Page Source** (`⌥⌘U`, or right-click the page): the page's HTML as it arrived, not as its scripts have changed it since, coloured and numbered, on a card over the page. ⌘F searches it. To get it, the page asks for its own address again, the way it would itself (WebKit answers from its cache when it has the page).
 - **Floating video**: a playing video floats in picture in picture when you leave its tab (`⇧⌘P` by hand).
@@ -195,6 +197,7 @@ Everything goes over Unix sockets in folders only you can open; nothing listens 
 | Cookies and site data, per profile | WebKit's own store for the app |
 | Site icons | `~/Library/Caches/sh.amr.hop/favicons` |
 | Update settings, and an update waiting to install | `~/Library/Preferences/sh.amr.hop.plist` (the `SU…` keys), `~/Library/Caches/sh.amr.hop/org.sparkle-project.Sparkle` |
+| A large JSON file from the web while it arrives (deleted as soon as it's opened; the viewer keeps it in memory) | `Hop-JSON-<process>` in your temporary folder |
 
 ## What Hop connects to
 

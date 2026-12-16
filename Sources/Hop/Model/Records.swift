@@ -224,6 +224,8 @@ nonisolated struct AppSettings: Codable, Equatable, Sendable {
     var littleHop = true
     /// Open PDFs in Hop's native PDFKit viewer (false falls back to WebKit's viewer).
     var pdfViewer = true
+    /// Show JSON in Hop's viewer: a tree, with find, paths and copying.
+    var jsonViewer = true
     /// ⌘Q quits only when held or pressed twice (see QuitGuard).
     var holdToQuit = true
     /// Shortcuts set in place of the defaults, as ShortcutMap keeps them.
@@ -255,7 +257,7 @@ nonisolated struct AppSettings: Codable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case searchEngine, archiveAfter, sleepAfter, searchSuggestions, completeAddresses,
-             blockAds, sidebarWidth, floatVideos, peekFromPins, readerFontSize, littleHop, pdfViewer,
+             blockAds, sidebarWidth, floatVideos, peekFromPins, readerFontSize, littleHop, pdfViewer, jsonViewer,
              holdToQuit, shortcuts, autoplay, keepsMediaKeys, showsMiniPlayer,
              agentEnabled, agentDefaultScope, agentAllowEval, agentDeniedDomains, agentProfileID
     }
@@ -282,6 +284,7 @@ nonisolated struct AppSettings: Codable, Equatable, Sendable {
             ?? (try? legacy.decode(Bool.self, forKey: .littleArk))
             ?? true
         pdfViewer = (try? c.decode(Bool.self, forKey: .pdfViewer)) ?? true
+        jsonViewer = (try? c.decode(Bool.self, forKey: .jsonViewer)) ?? true
         holdToQuit = (try? c.decode(Bool.self, forKey: .holdToQuit)) ?? true
         shortcuts = (try? c.decode([String: String].self, forKey: .shortcuts)) ?? [:]
         autoplay = (try? c.decode(AutoplayPolicy.self, forKey: .autoplay)) ?? .stopWithSound

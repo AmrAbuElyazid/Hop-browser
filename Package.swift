@@ -10,6 +10,18 @@ let package = Package(
         .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1"),
     ],
     targets: [
+        // Hop's JSON viewer's index: pure Foundation, off the main thread.
+        // Always optimized: its byte-by-byte loops run some 25 times slower
+        // unoptimized, which would make a 5 GB file take minutes to open in
+        // a debug build instead of seconds.
+        .target(
+            name: "HopJSON",
+            path: "Sources/HopJSON",
+            swiftSettings: [
+                .swiftLanguageMode(.v5),
+                .unsafeFlags(["-O"]),
+            ]
+        ),
         .target(
             name: "HopAgent",
             path: "Sources/HopAgent",
@@ -23,6 +35,7 @@ let package = Package(
             dependencies: [
                 .product(name: "Sparkle", package: "Sparkle"),
                 "HopAgent",
+                "HopJSON",
             ],
             path: "Sources/Hop",
             swiftSettings: [
@@ -46,7 +59,7 @@ let package = Package(
         // tested by driving the app (Scripts/drive.sh Tests/UI/*.hop).
         .testTarget(
             name: "HopTests",
-            dependencies: ["Hop"],
+            dependencies: ["Hop", "HopJSON"],
             path: "Tests/HopTests",
             swiftSettings: [
                 .defaultIsolation(MainActor.self),

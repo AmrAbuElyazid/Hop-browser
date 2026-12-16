@@ -1,0 +1,14 @@
+{
+  "name": "Hop",
+  "version": "0.5.3",
+  "id": 12345678901234567890,
+  "homepage": "https://example.com/hop",
+  "tags": ["browser", "macOS", "日本語"],
+  "owner": {"login": "someone", "first name": "Ada", "repos": [{"name": "hop"}, {"name": "dia"}]},
+  "point": [1.5, -2.25],
+  "empty": {},
+  "none": [],
+  "ok": true,
+  "nothing": null,
+  "escaped": "line one\nline two \"quoted\""
+}

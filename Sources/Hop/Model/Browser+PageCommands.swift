@@ -109,8 +109,8 @@ extension Browser {
         }
     }
 
-    /// Routes an external link clicked inside Hop's PDF viewer through the same
-    /// modifier/button policy as links on web pages.
+    /// Routes an external link clicked inside Hop's PDF or JSON viewer through
+    /// the same modifier/button policy as links on web pages.
     func openPDFLink(_ rawURL: URL, from tab: BrowserTab, in webView: WKWebView, event: NSEvent? = nil) {
         let url: URL
         if rawURL.scheme == nil, let base = tab.pdfViewer?.sourceURL ?? webView.url,
@@ -303,12 +303,18 @@ extension Browser {
 /// Save As's formats: Safari's two, and a PDF.
 enum SaveFormat: String, CaseIterable {
     case webArchive, pageSource, pdf
+    /// The JSON file that arrived, for a page in Hop's JSON viewer.
+    case json
+
+    /// What a web page can be saved as.
+    static let pageFormats: [SaveFormat] = [.webArchive, .pageSource, .pdf]
 
     var title: String {
         switch self {
         case .webArchive: "Web Archive"
         case .pageSource: "Page Source"
         case .pdf: "PDF"
+        case .json: "JSON"
         }
     }
 
@@ -317,6 +323,7 @@ enum SaveFormat: String, CaseIterable {
         case .webArchive: .webArchive
         case .pageSource: .html
         case .pdf: .pdf
+        case .json: .json
         }
     }
 }
@@ -330,12 +337,13 @@ extension Browser {
     func savePage(_ tab: BrowserTab? = nil) {
         guard let tab = tab ?? pageTab, let webView = tab.webView, let window = webView.window,
               !(window is FloatPanel), window.attachedSheet == nil else { return }
-        // A PDF is saved as itself, the file that arrived.
-        let chooser = tab.pdfName == nil ? SaveChooser(name: Self.fileName(for: tab), format: Self.lastSaveFormat)
+        // A PDF is saved as itself, the file that arrived; JSON in Hop's viewer too.
+        let chooser = tab.jsonViewer != nil ? SaveChooser(name: Self.fileName(for: tab), format: .json, formats: [.json])
+            : tab.pdfName == nil ? SaveChooser(name: Self.fileName(for: tab), format: Self.lastSaveFormat)
             : SaveChooser(name: Self.fileName(for: tab), format: .pdf, formats: [.pdf])
         Task {
             guard let (url, format) = await chooser.run(over: window) else { return }
-            if tab.pdfName == nil { Self.lastSaveFormat = format }
+            if tab.pdfName == nil, format != .json { Self.lastSaveFormat = format }
             do {
                 try await writePage(of: tab, webView: webView, as: format, to: url)
             } catch {
@@ -349,6 +357,9 @@ extension Browser {
 
     func writePage(of tab: BrowserTab, webView: WKWebView, as format: SaveFormat, to url: URL) async throws {
         switch format {
+        case .json:
+            guard let json = tab.jsonViewer else { throw SaveFailure.noSource }
+            try json.originalData.write(to: url, options: .atomic)
         case .webArchive:
             let data = try await withCheckedThrowingContinuation { continuation in
                 webView.createWebArchiveData { continuation.resume(with: $0) }
@@ -397,9 +408,9 @@ extension Browser {
     }
 
     /// The tab's title as a file name, without what file names can't hold.
-    /// A PDF keeps its own name.
+    /// A PDF keeps its own name, and so does JSON.
     static func fileName(for tab: BrowserTab) -> String {
-        let name = tab.pdfName.map { ($0 as NSString).deletingPathExtension } ?? tab.displayTitle
+        let name = (tab.pdfName ?? tab.jsonViewer?.fileName).map { ($0 as NSString).deletingPathExtension } ?? tab.displayTitle
         let title = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
             .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
         return title.isEmpty ? "Page" : String(title.prefix(120))
@@ -415,7 +426,7 @@ final class SaveChooser: NSObject {
     private let formats: [SaveFormat]
 
     /// With one format there's nothing to choose.
-    init(name: String, format: SaveFormat, formats: [SaveFormat] = SaveFormat.allCases) {
+    init(name: String, format: SaveFormat, formats: [SaveFormat] = SaveFormat.pageFormats) {
         self.format = format
         self.formats = formats
         super.init()

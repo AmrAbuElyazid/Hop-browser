@@ -590,6 +590,10 @@ enum PDFPreviewFiles {
 
 extension WKWebView {
     /// The responder that should receive keys for this page: Hop's PDFView when
-    /// showing a PDF in our viewer, otherwise the web view itself.
-    var keyTarget: NSView { (self as? PageView)?.pdfViewer?.pdfView ?? self }
+    /// showing a PDF in our viewer, the JSON tree in the JSON one, otherwise
+    /// the web view itself.
+    var keyTarget: NSView {
+        let page = self as? PageView
+        return page?.pdfViewer?.pdfView ?? page?.jsonViewer?.keyView ?? self
+    }
 }

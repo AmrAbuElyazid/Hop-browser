@@ -337,8 +337,8 @@ struct PaneView: View {
             }
             if visible {
                 ProgressLine(tab: tab, tint: browser.currentSpace.tint.color)
-                if let pdf = tab.pdfViewer, !covered {
-                    PDFChrome(tab: tab, pdf: pdf)
+                if !covered {
+                    ViewerChrome(tab: tab)
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
                 if !covered {
@@ -353,10 +353,10 @@ struct PaneView: View {
                 let agentSession = covered ? nil : browser.controllingAgentSession(for: tab)
                 if let agentSession {
                     AgentTakeoverBanner(session: agentSession)
-                        .padding(.top, tab.pdfViewer != nil ? PDFViewerModel.barHeight : 0)
+                        .padding(.top, tab.viewerBarHeight)
                 }
                 PageNotices(tab: tab, find: overlays.find == tab.id, password: overlays.password == tab.id,
-                            top: (tab.pdfViewer != nil && !covered ? PDFViewerModel.barHeight : 0)
+                            top: (!covered ? tab.viewerBarHeight : 0)
                                 + (agentSession != nil ? AgentTakeoverBanner.height + 10 : 0))
             }
         }
