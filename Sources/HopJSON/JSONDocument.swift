@@ -72,7 +72,9 @@ package nonisolated final class JSONDocument: Sendable {
     }
 
     @inline(__always) package func byte(at offset: Int) -> UInt8 {
-        bytes.withUnsafeBytes { $0[offset] }
+        // Typed: Xcode 26's Swift can't choose between this and Data's
+        // deprecated typed-pointer overload.
+        bytes.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in raw[offset] }
     }
 
     /// Reads the file's bytes without copying them.
