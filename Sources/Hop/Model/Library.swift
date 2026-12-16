@@ -23,6 +23,10 @@ final class Library {
             if settings.blockAds != oldValue.blockAds { browsers.forEach { $0.retuneBlocker() } }
             if settings.pdfViewer != oldValue.pdfViewer { browsers.forEach { $0.retunePDFViewers() } }
             if settings.jsonViewer != oldValue.jsonViewer { browsers.forEach { $0.retuneJSONViewers() } }
+            if settings.defaultZoom != oldValue.defaultZoom {
+                forgetZoomsAtDefault()
+                browsers.forEach { $0.retuneZoom() }
+            }
             if !isPrivate, settings.keepsMediaKeys != oldValue.keepsMediaKeys {
                 MediaKeysKeeper.shared.keepsInBackground = { [weak self] in self?.settings.keepsMediaKeys ?? false }
                 MediaKeysKeeper.shared.settingChanged()
@@ -98,6 +102,15 @@ final class Library {
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification,
                                                object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.willTerminate() }
+        }
+    }
+
+    /// A site zoomed to what is now the default has no zoom of its own, so it
+    /// follows the default when that changes again.
+    private func forgetZoomsAtDefault() {
+        for (key, var prefs) in sites where prefs.zoom.map({ abs($0 - settings.defaultZoom) < 0.001 }) == true {
+            prefs.zoom = nil
+            sites[key] = prefs.isEmpty ? nil : prefs
         }
     }
 

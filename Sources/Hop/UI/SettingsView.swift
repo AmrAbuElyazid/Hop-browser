@@ -176,6 +176,12 @@ struct BrowsingSettings: View {
                 }
             }
             Section("Websites") {
+                Picker(selection: $browser.settings.defaultZoom) {
+                    ForEach(AppSettings.zoomLevels, id: \.self) { Text("\(Int(($0 * 100).rounded()))%").tag($0) }
+                } label: {
+                    Text("Page zoom")
+                    Text("For every site, unless you zoom one yourself. Smaller fits more of a page beside the sidebar.")
+                }
                 Toggle(isOn: $browser.settings.blockAds) {
                     Text("Block ads and trackers")
                     Text(Blocker.shared.trouble.map { "Not blocking: \($0)" }

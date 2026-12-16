@@ -78,6 +78,13 @@ waitfor jsonFont 13 2
 key cmd+0
 waitfor jsonFont 12 2
 expect siteZoom "none"
+# Nor the default zoom: its Actual Size is still its own.
+call defaultzoom 0.8
+key cmd+=
+waitfor jsonFont 13 2
+key cmd+0
+waitfor jsonFont 12 2
+call defaultzoom 1
 
 # Raw shows WebKit's text of the file; Tree comes back.
 click json-mode 0.8 0.5
