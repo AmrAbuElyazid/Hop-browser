@@ -41,7 +41,7 @@ struct ContentPane: View {
                 PageNotices(tab: peek,
                             find: browser.findVisible && browser.activeLittleID == nil && browser.pageTab?.webView != nil,
                             password: browser.activeLittleID == nil,
-                            top: peek.pdfViewer != nil ? PDFViewerModel.barHeight : 0)
+                            top: peek.viewerBarHeight)
                     .padding(.top, PeekCard.inset.top + PeekCard.headerHeight)
                     .padding(.horizontal, PeekCard.inset.horizontal)
             }

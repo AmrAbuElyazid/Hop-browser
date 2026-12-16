@@ -39,6 +39,20 @@ final class BrowserTab: Identifiable {
     @ObservationIgnored var pdfPositions: [URL: PDFViewerPosition] = [:]
     /// Monotonic token to drop stale async PDF data loads after navigation.
     @ObservationIgnored var pdfLoadGeneration = 0
+    /// The page is JSON by its type (`.json`), or plain text that might be
+    /// (`.maybe`): Hop's JSON viewer looks once all of it has arrived.
+    @ObservationIgnored var jsonCandidate: JSONCandidate?
+    /// Hop's JSON viewer, while it shows this tab's page.
+    var jsonViewer: JSONViewerModel?
+    /// Drops a JSON file still being read when the tab has moved on.
+    @ObservationIgnored var jsonLoadGeneration = 0
+    /// A JSON file too large for WebKit, on its way to the viewer.
+    var jsonLoad: JSONLoad?
+    /// The last large file's viewer, for coming back to its page (whose
+    /// stand-in holds nothing to read again); let go when the tab sleeps.
+    @ObservationIgnored var keptJSON: JSONViewerModel?
+    /// Addresses whose page here stands in for a large file.
+    @ObservationIgnored var standInJSON: Set<URL> = []
     /// Its page is in Hop's floating video window (see FloatWindow).
     var videoFloating = false
     /// It just left the screen and its video may float: its page stays in

@@ -2,6 +2,7 @@ import AppKit
 import PDFKit
 import SwiftUI
 import WebKit
+import HopJSON
 
 extension View {
     /// Names a view so the debug driver can find it on screen. Does nothing
@@ -739,6 +740,42 @@ enum DebugDriver {
             browser.settings.searchSuggestions = args.first != "off"
         case "pdfviewer":
             browser.settings.pdfViewer = args.first != "webkit"
+        case "jsonviewer":
+            browser.settings.jsonViewer = args.first != "off"
+        case "jsonforget":
+            // As if the tab had let go of a large file's viewer.
+            browser.pageTab?.keptJSON = nil
+        case "jsoncap":
+            // jsoncap MB: the largest JSON file the viewer takes on (0: as the Mac's memory says).
+            guard args.count == 1, let megabytes = Int64(args[0]) else { throw Failure("jsoncap MB") }
+            JSONViewerModel.maxLargeBytes = megabytes > 0 ? megabytes << 20 : Int64(ProcessInfo.processInfo.physicalMemory / 2)
+        case "makejson":
+            // makejson NAME MB: a JSON file of about that size in the data
+            // folder, for the paths large files take.
+            guard args.count == 2, let megabytes = Int(args[1]) else { throw Failure("makejson NAME MB") }
+            let url = URL(fileURLWithPath: expand("{data}")).appendingPathComponent(args[0])
+            FileManager.default.createFile(atPath: url.path, contents: nil)
+            guard let file = try? FileHandle(forWritingTo: url) else { throw Failure("can't write \(url.path)") }
+            var record = 0
+            var chunk = Data("{\"items\":[".utf8)
+            while record == 0 || Int(file.offsetInFile) + chunk.count < megabytes << 20 {
+                let item = (record == 0 ? "" : ",") + #"{"id":\#(record),"name":"record \#(record)","tags":["a","b"],"ok":true}"#
+                chunk.append(contentsOf: Data(item.utf8))
+                record += 1
+                if chunk.count > 1 << 20 {
+                    file.write(chunk)
+                    chunk.removeAll(keepingCapacity: true)
+                }
+            }
+            chunk.append(contentsOf: Data("]}".utf8))
+            file.write(chunk)
+            try? file.close()
+        case "jsonselect":
+            // A value by its JavaScript path ("" or nothing for the root).
+            guard let json = browser.pageTab?.jsonViewer, let node = json.node(atPath: args.joined(separator: " ")) else {
+                throw Failure("jsonselect PATH")
+            }
+            json.select(node, center: true)
         case "pdflink":
             guard let text = args.first.map(expand), let url = URL(string: text),
                   let tab = browser.pageTab, let webView = tab.webView else { throw Failure("pdflink URL") }
@@ -1015,6 +1052,26 @@ enum DebugDriver {
         out["siteZoom"] = browser.prefs(for: browser.selectedTab?.url).zoom.map { String(format: "%.1f", $0) } ?? "none"
         out["pageZoom"] = browser.selectedTab?.webView.map { String(format: "%.1f", $0.pageZoom) } ?? "none"
         out["pdfName"] = browser.pageTab?.pdfName ?? "none"
+        let json = browser.pageTab?.jsonViewer
+        out["json"] = json.map { $0.error != nil ? "error" : "hop" } ?? (browser.pageTab?.jsonLoad != nil ? "loading" : "none")
+        let load = browser.pageTab?.jsonLoad
+        out["jsonLoad"] = load.map { load in
+            switch load.phase {
+            case .arriving: "arriving"
+            case .indexing: "indexing"
+            case .failed(let message): "failed: \(message)"
+            }
+        } ?? "none"
+        out["jsonMode"] = json?.mode.rawValue ?? "none"
+        out["jsonRows"] = json.map { "\($0.rowCount)" } ?? "none"
+        out["jsonSelected"] = json.flatMap { j in j.selected.flatMap { node in j.document.map { JSONDocument.javaScriptPath($0.path(to: node)) } } } ?? "none"
+        out["jsonCrumbs"] = json?.crumbs.map(\.title).joined(separator: " > ") ?? "none"
+        out["jsonMatch"] = json?.findMatch.map { m in (json?.document.map { JSONDocument.javaScriptPath($0.path(to: m.node)) } ?? "") + (m.inKey ? " (key)" : "") } ?? "none"
+        out["jsonFont"] = json.map { "\(Int($0.fontSize))" } ?? "none"
+        out["jsonSpoken"] = json.flatMap { j in j.selected.map(j.spokenDescription(of:)) } ?? "none"
+        out["jsonError"] = json?.error.map { "\($0.message) at \($0.line):\($0.column)" } ?? "none"
+        out["jsonTitle"] = browser.pageTab?.jsonTitle ?? "none"
+        out["jsonCopied"] = JSONViewerModel.lastCopied.map { String($0.prefix(200)) } ?? "none"
         out["pdfBar"] = browser.pageTab?.webView.map(PDFPages.barState) ?? "none"
         let activePDF = browser.pageTab?.pdfViewer
         out["pdfViewer"] = activePDF != nil ? "hop" : (browser.pageTab?.pdfName != nil ? "webkit" : "none")

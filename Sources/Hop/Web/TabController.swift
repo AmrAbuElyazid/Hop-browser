@@ -13,6 +13,12 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// name once it's shown. Kept, since a page brought back from history
     /// may come without asking again.
     private var responseNames: [URL: String] = [:]
+    /// The main frame's response types, by address, kept the same way: a
+    /// JSON page's viewer is attached once it has all arrived.
+    private var responseTypes: [URL: String] = [:]
+    /// Large JSON responses turned into downloads, by address, until WebKit
+    /// hands over the download (see Browser.receiveLargeJSON).
+    private var largeJSON: [URL: URLResponse] = [:]
     /// The page's dialogs (alert, confirm, prompt): when the last one went,
     /// how many it has shown, and whether you stopped them. A new page
     /// starts again.
@@ -115,8 +121,8 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         // The card for a page that couldn't open isn't the page's title: the
         // tab keeps its own, and history its page's.
         if (webView as? PageView)?.failedURL != nil { return }
-        // A PDF has no title of its own: its file name, as in Safari.
-        let title = title.isEmpty ? tab?.pdfName ?? "" : title
+        // A PDF has no title of its own: its file name, as in Safari. JSON too.
+        let title = title.isEmpty ? tab?.pdfName ?? tab?.jsonTitle ?? "" : title
         guard let tab, tab.title != title else { return }
         tab.title = title
         if let webView, webView.fullscreenState == .inFullscreen { FullScreenTitle.follow(webView) }
@@ -232,12 +238,40 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         if response.isForMainFrame, let url = response.response.url.map(Self.withoutFragment) {
             if responseNames.count > 50 { responseNames = [:] }
             responseNames[url] = response.response.suggestedFilename
+            if responseTypes.count > 50 { responseTypes = [:] }
+            responseTypes[url] = response.response.mimeType
         }
-        if !response.canShowMIMEType { return .download }
+        // A file sent to be saved is saved, JSON or not.
         if response.isForMainFrame, let http = response.response as? HTTPURLResponse,
            let disposition = http.value(forHTTPHeaderField: "Content-Disposition"),
            disposition.lowercased().hasPrefix("attachment") {
             return .download
+        }
+        // JSON too large for WebKit to show as text goes to Hop's viewer
+        // without passing through the page: to disk as it arrives (the same
+        // response, so nothing is asked for twice), or read where it is.
+        if response.isForMainFrame, let browser, browser.settings.jsonViewer, let tab, let url = response.response.url,
+           JSONViewerModel.isLarge(response.response) {
+            // Too large even for the viewer: a download like any other.
+            if !url.isFileURL, response.response.expectedContentLength > JSONViewerModel.maxLargeBytes { return .download }
+            if url.isFileURL {
+                let original = response.response
+                DispatchQueue.main.async { [weak browser, weak tab, weak webView] in
+                    guard let browser, let tab, let webView else { return }
+                    browser.openLargeJSON(file: url, response: original, in: tab, webView: webView)
+                }
+                return .cancel
+            }
+            if largeJSON.count > 10 { largeJSON = [:] }
+            largeJSON[url] = response.response
+            return .download
+        }
+        if !response.canShowMIMEType { return .download }
+        // The page WebKit shows now is the response, not a large file's stand-in.
+        if response.isForMainFrame, !JSONViewerModel.isStandIn(response.response), let tab,
+           let url = response.response.url.map(Self.withoutFragment),
+           tab.standInJSON.remove(url) != nil, tab.keptJSON?.sourceURL.map(Self.withoutFragment) == url {
+            tab.keptJSON = nil
         }
         if response.isForMainFrame, let page = webView as? PageView {
             await page.waitForTransientZoom()
@@ -251,6 +285,10 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        if let url = navigationResponse.response.url, let response = largeJSON.removeValue(forKey: url), let tab, let browser {
+            browser.receiveLargeJSON(download, response: response, in: tab, webView: webView)
+            return
+        }
         browser?.downloads.track(download)
     }
 
@@ -307,6 +345,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
             if !(page.showingError && page.failedURL != nil && webView.url == page.failedURL) { page.failedURL = nil }
             page.showingError = false
         }
+        let wasJSON = tab?.jsonTitle != nil
         let suggested = webView.url.map(Self.withoutFragment).flatMap { responseNames[$0] }
         let pdf = PDFPages.isShowingPDF(webView) ? PDFPages.fileName(suggested, url: webView.url) : nil
         (webView as? PageView)?.showsPDF = pdf != nil
@@ -316,8 +355,26 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         tab?.pdfLoadGeneration += 1
         (webView as? PageView)?.pdfViewer = nil
         tab?.pdfViewer = nil
+        let url = webView.url.map(Self.withoutFragment)
+        let type = url.flatMap { responseTypes[$0] }
+        if let tab {
+            tab.jsonLoadGeneration += 1
+            tab.jsonViewer = nil
+            (webView as? PageView)?.jsonViewer = nil
+            let name = JSONViewerModel.fileName(suggested, url: webView.url)
+            // A large file's stand-in is JSON, whatever is remembered of its type.
+            let standIn = url.map(tab.standInJSON.contains) == true
+            tab.jsonCandidate = standIn || JSONViewerModel.isJSON(mimeType: type) ? .json(fileName: name)
+                : JSONViewerModel.mightBeJSON(mimeType: type) ? .maybe(fileName: name) : nil
+            // A large one's load carries on into the page standing in for
+            // it, and only that: not another page, a page that answered
+            // at its address after all, or the card for one that couldn't open.
+            if let load = tab.jsonLoad, load.url != url || !standIn || (webView as? PageView)?.failedURL != nil {
+                browser?.cancelLargeJSON(in: tab)
+            }
+        }
         // Its title is its name, until a page after it has its own.
-        if pdf != nil || wasPDF { titleChanged(webView.title ?? "") }
+        if pdf != nil || wasPDF || wasJSON || tab?.jsonTitle != nil { titleChanged(webView.title ?? "") }
         // A PDF zooms itself (see Browser.zoom); a site's zoom is for its pages.
         if pdf == nil { browser?.applySiteZoom(webView, url: webView.url) }
         // Whatever the address, a new page means its article in Reader, its
@@ -362,6 +419,10 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
             tab.pdfLoaded = true
             browser?.attachPDFViewerIfNeeded(to: tab, in: webView)
         }
+        if let tab, tab.jsonCandidate != nil, tab.jsonLoad == nil {
+            browser?.attachJSONViewerIfNeeded(to: tab, in: webView)
+        }
+        if let tab, tab.jsonLoad != nil { browser?.mountLargeJSONIfReady(in: tab) }
         if let tab {
             tab.interactionStateDirty = true
             tab.wakeCoverTask?.cancel()

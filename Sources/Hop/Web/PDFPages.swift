@@ -29,13 +29,7 @@ enum PDFPages {
     /// The page's file: for a PDF, the PDF that arrived, with whatever's
     /// been typed into its form. Only whole once it has finished loading.
     static func originalData(of webView: WKWebView) async -> Data? {
-        let selector = NSSelectorFromString("_getMainResourceDataWithCompletionHandler:")
-        guard webView.responds(to: selector) else { return nil }
-        typealias Getter = @convention(c) (AnyObject, Selector, @escaping @convention(block) (NSData?, NSError?) -> Void) -> Void
-        let get = unsafeBitCast(webView.method(for: selector), to: Getter.self)
-        return await withCheckedContinuation { continuation in
-            get(webView, selector) { data, _ in continuation.resume(returning: data as Data?) }
-        }
+        await webView.mainResourceData()
     }
 
     /// Brings up WebKit's bar on a PDF. On its own it shows for a few

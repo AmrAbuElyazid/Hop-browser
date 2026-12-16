@@ -97,7 +97,10 @@ final class Browser {
     var findVisible = false {
         didSet {
             if !findVisible {
-                allPages.forEach { $0.pdfViewer?.clearFind() }
+                allPages.forEach {
+                    $0.pdfViewer?.clearFind()
+                    $0.jsonViewer?.clearFind()
+                }
                 if oldValue { focusPage() }
             }
         }
@@ -690,6 +693,7 @@ final class Browser {
             // A floating video goes with its page.
             if FloatWindow.shared.holds(webView) { FloatWindow.shared.end() }
             (webView as? PageView)?.pdfViewer = nil
+            (webView as? PageView)?.jsonViewer = nil
             NotificationCenter.default.post(name: WebHost.pageClosed, object: webView)
         }
         if let webView = tab.webView, let window = webView.window, let responder = window.firstResponder as? NSView,
@@ -704,6 +708,10 @@ final class Browser {
         PageLife.sweepSoon()
         tab.pdfViewer = nil
         tab.pdfLoadGeneration += 1
+        cancelLargeJSON(in: tab)
+        tab.jsonViewer = nil
+        tab.keptJSON = nil
+        tab.jsonLoadGeneration += 1
         tab.wakeLoadGeneration += 1
         tab.pendingWakeState = nil
         tab.wakeCoverTask?.cancel()
@@ -1834,6 +1842,22 @@ final class Browser {
     /// Reloads a page, or loads it again if there's nothing to reload: one
     /// whose first load failed has no page in WebKit at all.
     static func reload(_ webView: WKWebView, of tab: BrowserTab, fromOrigin: Bool = false) {
+        // A large JSON file's page is a stand-in with nothing in it: reloading
+        // it would bring back the stand-in. The address is loaded again
+        // instead, so whatever is there now (the file changed, or isn't
+        // large or JSON any more) is what shows.
+        // (It stays a stand-in until another response answers: see TabController.)
+        if let url = webView.url, tab.standInJSON.contains(TabController.withoutFragment(url)) {
+            tab.jsonLoad?.cancel()
+            tab.jsonLoad = nil
+            tab.keptJSON = nil
+            if url.isFileURL {
+                WebFactory.load(url, in: webView)
+            } else {
+                webView.load(URLRequest(url: url, cachePolicy: fromOrigin ? .reloadIgnoringLocalCacheData : .useProtocolCachePolicy))
+            }
+            return
+        }
         if webView.url == nil, let url = (webView as? PageView)?.failedURL ?? tab.url {
             WebFactory.load(url, in: webView)
         } else if fromOrigin {
@@ -1892,6 +1916,11 @@ final class Browser {
             pdf.zoom(to: scale)
             return
         }
+        // The JSON tree's text size is its own too; Raw is WebKit's page.
+        if let json = tab.jsonViewer, json.mode == .tree, json.document != nil, reader?.tabID != tab.id, source?.tabID != tab.id {
+            json.zoom(to: scale)
+            return
+        }
         let scale = min(3, max(0.5, (scale * 100).rounded() / 100))
         webView.pageZoom = scale
         if tab.pdfName == nil, let key = Self.siteKey(tab.url) {
@@ -1902,6 +1931,11 @@ final class Browser {
     func zoom(by step: CGFloat) {
         if let tab = pageTab, let pdf = tab.pdfViewer, reader?.tabID != tab.id, source?.tabID != tab.id {
             pdf.zoom(byFactor: step > 0 ? 1.25 : 0.8)
+            return
+        }
+        if let tab = pageTab, let json = tab.jsonViewer, json.mode == .tree, json.document != nil,
+           reader?.tabID != tab.id, source?.tabID != tab.id {
+            json.zoom(byStep: step > 0)
             return
         }
         guard let webView = pageTab?.webView else { return }
@@ -1973,6 +2007,18 @@ final class Browser {
                 return
             }
             findMissed = !pdf.find(findQuery, backwards: backwards)
+            return
+        }
+        // The JSON tree searches the whole file, closed values too, off the main thread.
+        if let tab = pageTab, let json = tab.jsonViewer, json.mode == .tree, json.document != nil,
+           reader?.tabID != tab.id, source?.tabID != tab.id {
+            guard !findQuery.isEmpty else {
+                findMissed = false
+                json.clearFind()
+                showFind()
+                return
+            }
+            json.find(findQuery, backwards: backwards) { [weak self] found in self?.findMissed = !found }
             return
         }
         guard let webView = frontWebView else { return }

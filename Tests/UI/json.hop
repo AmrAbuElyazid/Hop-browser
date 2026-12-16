@@ -1,0 +1,167 @@
+# Hop's JSON viewer: a JSON page opens as a tree that folds by clicks and
+# keys, shows where you are, copies values, finds inside closed values,
+# zooms its own text, switches to WebKit's text and back, says what's wrong
+# with a broken file, reads plain text that's JSON, turns off, and takes
+# large files past WebKit (over http as a download, and from disk), and
+# keeps a large file's viewer for coming back to its page.
+activate
+call open "{web}/data.json"
+waitfor json hop 5
+expect jsonMode tree
+expect jsonTitle "data.json"
+expect selected "data.json"
+# Small, so all of it opens: 23 values and 6 closing brackets ("point", a
+# few numbers, is one row).
+expect jsonRows 29
+waitfor responder JSONTreeView 2
+
+# Double-click closes "owner" and picks it; the bar shows where it is.
+click "json:owner" 0.3 0.5 2
+waitfor jsonRows 18 2
+expect jsonSelected "owner"
+expect jsonCrumbs "{ } > owner"
+expect jsonSpoken "owner, object, 3 keys, closed"
+
+# Keys: right opens, right again goes in, left goes out, left closes.
+key right
+waitfor jsonRows 29 2
+key right
+expect jsonSelected "owner.login"
+key down
+key down
+expect jsonSelected "owner.repos"
+key left
+expect jsonRows 22
+key left
+expect jsonSelected "owner"
+key left
+expect jsonRows 18
+# ⌥→ opens everything inside.
+key alt+right
+expect jsonRows 29
+# End picks the last value, not the root's closing bracket.
+key end
+expect jsonSelected "escaped"
+
+# ⌘C copies the picked value: a string's text, a number exactly as sent.
+call jsonselect "owner/first name"
+expect jsonCrumbs "{ } > owner > first name"
+key cmd+c
+expect jsonCopied "Ada"
+call jsonselect "id"
+key cmd+c
+expect jsonCopied "12345678901234567890"
+
+# Collapse All, then find opens what holds the match.
+click json-collapse-all
+waitfor jsonRows 14 2
+call find "macos"
+waitfor jsonMatch "tags[1]" 3
+expect jsonRows 18
+expect findMissed false
+call find "lovelace"
+waitfor findMissed true 3
+key escape
+click json-expand-all
+waitfor jsonRows 29 2
+
+# A few numbers (a coordinate) are one value on their row; find looks inside them.
+call jsonselect "point"
+expect jsonSpoken "point: [1.5,-2.25]"
+call find "2.25"
+waitfor jsonMatch "point" 3
+key escape
+
+# ⌘+ and ⌘0 are the tree's own text size, never the site's zoom.
+key cmd+=
+waitfor jsonFont 13 2
+key cmd+0
+waitfor jsonFont 12 2
+expect siteZoom "none"
+
+# Raw shows WebKit's text of the file; Tree comes back.
+click json-mode 0.8 0.5
+waitfor jsonMode raw 2
+waitfor responder WKWebView 2
+click json-mode 0.2 0.5
+waitfor jsonMode tree 2
+waitfor responder JSONTreeView 2
+
+# A broken file says what and where, over its text.
+call open "{web}/broken.json"
+waitfor json error 5
+expect jsonError "Expected a value after the comma, found “]” at 2:13"
+expect jsonMode raw
+
+# Plain text that's JSON opens in the viewer; plain text that isn't doesn't.
+call open "{web}/data-text.txt"
+waitfor json hop 5
+call open "{web}/notes.txt"
+waitfor loading false 5
+wait 0.5
+expect json none
+
+# Off, JSON is WebKit's text; on again, the viewer comes back.
+call open "{web}/data.json"
+waitfor json hop 5
+call jsonviewer off
+waitfor json none 2
+call jsonviewer on
+waitfor json hop 5
+
+# Large: past WebKit, as a download that isn't one of yours, then from disk.
+call makejson big.json 40
+call open "{web}/big.json"
+waitfor json hop 20
+expect jsonTitle "big.json"
+expect downloads ""
+expect jsonCrumbs "{ }"
+call open "file://{data}/big.json"
+waitfor json hop 20
+expect jsonTitle "big.json"
+
+# Back to a large file's page: its viewer as it was, the same value picked.
+call jsonselect "items/5"
+call pdflink "{web}/links.html"
+waitfor selected "Links fixture" 5
+expect json none
+key cmd+[
+waitfor json hop 10
+expect jsonSelected "items[5]"
+# Without it (let go), the file is read again into the page standing in for it.
+call jsonforget
+call pdflink "{web}/links.html"
+waitfor selected "Links fixture" 5
+key cmd+[
+waitfor json hop 20
+expect jsonTitle "big.json"
+# The same over http: downloaded again as the page would.
+call open "{web}/big.json"
+waitfor json hop 20
+call pdflink "{web}/links.html"
+waitfor selected "Links fixture" 5
+call jsonforget
+key cmd+[
+waitfor json hop 20
+expect downloads ""
+# Reloading a large file's page reads it again (changed, it shows changed),
+# with no new step in the tab's history.
+call jsonselect "items"
+expect jsonSpoken "items, array, 658833 items, closed"
+call makejson big.json 34
+key cmd+r
+waitfor json hop 20
+call jsonselect "items"
+expect jsonSpoken "items, array, 560529 items, closed"
+key cmd+]
+waitfor selected "Links fixture" 5
+
+# Past the largest file the viewer takes on (half the Mac's memory; here
+# 33 MB): from a server, a download like any other; on disk, the page says so.
+call jsoncap 33
+call open "{web}/big.json"
+waitfor downloads "big.json finished" 20
+call open "file://{data}/big.json"
+waitfor jsonLoad "failed: Too large to view here. On this Mac, Hop views JSON files up to 33 MB." 10
+expect json loading
+call jsoncap 0

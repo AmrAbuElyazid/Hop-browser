@@ -52,9 +52,7 @@ struct PeekCard: View {
                     Color(nsColor: .textBackgroundColor)
                     if tab.videoFloating { FloatPlaceholder(tab: tab) } else if let webView = tab.webView { PeekWeb(webView: webView) }
                     ProgressLine(tab: tab, tint: browser.currentSpace.tint.color)
-                    if let pdf = tab.pdfViewer {
-                        PDFChrome(tab: tab, pdf: pdf)
-                    }
+                    ViewerChrome(tab: tab)
                     LinkStatus(tab: tab)
                 }
             }
