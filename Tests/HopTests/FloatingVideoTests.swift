@@ -8,23 +8,10 @@ extension AllTests {
     @MainActor @Suite(.serialized) struct FloatingVideoTests {
         init() { _ = Scratch.folder }
 
-        private final class LoadWaiter: NSObject, WKNavigationDelegate {
-            var continuation: CheckedContinuation<Void, Never>?
-            func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-                continuation?.resume()
-                continuation = nil
-            }
-        }
-
-        private func page(_ html: String, base: String = "https://example.test/") async -> (WKWebView, LoadWaiter) {
+        private func page(_ html: String, base: String = "https://example.test/") async throws -> WKWebView {
             let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 1000, height: 800), configuration: .forTests)
-            let waiter = LoadWaiter()
-            webView.navigationDelegate = waiter
-            await withCheckedContinuation { continuation in
-                waiter.continuation = continuation
-                webView.loadHTMLString(html, baseURL: URL(string: base))
-            }
-            return (webView, waiter)
+            try await PageLoader.load(html, base: base, in: webView)
+            return webView
         }
 
         /// Gives each video the state the test wants (playing, muted, how
@@ -42,8 +29,8 @@ extension AllTests {
 
         private static let playing = "paused: false, ended: false, readyState: 4, muted: false, volume: 1, duration: 600"
 
-        @Test func onlyAVideoYoudMissFloatsByItself() async {
-            let (webView, waiter) = await page("""
+        @Test func onlyAVideoYoudMissFloatsByItself() async throws {
+            let webView = try await page("""
                 <!doctype html><html><head><style>video { position: absolute; left: 0; top: 0 }</style></head><body>
                 <video id="preview" width="900" height="500"></video>
                 <video id="tiny" width="160" height="90"></video>
@@ -53,7 +40,6 @@ extension AllTests {
                 <video id="optout" width="900" height="500" disablepictureinpicture></video>
                 </body></html>
                 """)
-            _ = waiter
             // A muted preview, a tiny one, a short clip and one the page says
             // mustn't float: none of them. Of the two left, the one on screen.
             await set(webView, [
@@ -80,15 +66,14 @@ extension AllTests {
             #expect(await pick(webView, byHand: false) == "would-pick:main")
         }
 
-        @Test func byHandTakesPlayingFirstThenTheBiggestOnScreen() async {
-            let (webView, waiter) = await page("""
+        @Test func byHandTakesPlayingFirstThenTheBiggestOnScreen() async throws {
+            let webView = try await page("""
                 <!doctype html><html><head><style>video { position: absolute; left: 0; top: 0 }</style></head><body>
                 <video id="big" width="900" height="500"></video>
                 <video id="small" width="320" height="180"></video>
                 <video id="below" width="900" height="500" style="top:2000px"></video>
                 </body></html>
                 """)
-            _ = waiter
             let paused = "paused: true, ended: false, readyState: 4, muted: false, volume: 1, duration: 600"
             await set(webView, ["big": paused, "small": paused, "below": paused])
             #expect(await pick(webView, byHand: true) == "would-pick:big")
@@ -97,15 +82,14 @@ extension AllTests {
             #expect(await pick(webView, byHand: true) == "would-pick:small")
         }
 
-        @Test func aVideoInsideAPlayersShadowRootIsFound() async {
-            let (webView, waiter) = await page("""
+        @Test func aVideoInsideAPlayersShadowRootIsFound() async throws {
+            let webView = try await page("""
                 <!doctype html><html><body><div id="player"></div>
                 <script>
                   const root = document.getElementById('player').attachShadow({ mode: 'open' });
                   root.innerHTML = '<video id="inner" width="640" height="360"></video>';
                 </script></body></html>
                 """)
-            _ = waiter
             _ = try? await webView.evaluateJavaScript("""
                 Object.entries({\(Self.playing)}).forEach(([k, v]) => Object.defineProperty(
                   document.getElementById('player').shadowRoot.getElementById('inner'), k, { value: v, configurable: true }));
@@ -115,13 +99,12 @@ extension AllTests {
 
         /// What the window shows: the video's picture, not the bars round it.
         @Test func theMeasureIsThePictureWithoutItsBars() async throws {
-            let (webView, waiter) = await page("""
+            let webView = try await page("""
                 <!doctype html><html><head><style>
                   body { margin: 0 }
                   video { position: absolute; left: 50px; top: 20px; border: 5px solid red; padding: 3px; width: 400px; height: 400px }
                 </style></head><body><video id="v"></video></body></html>
                 """)
-            _ = waiter
             // A 16:9 picture in a square box: bars above and below.
             _ = try? await webView.evaluateJavaScript("""
                 var v = document.getElementById('v');
@@ -154,13 +137,7 @@ extension AllTests {
             let configuration = WKWebViewConfiguration.forTests
             FloatingVideo.scripts.forEach(configuration.userContentController.addUserScript)
             let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 600), configuration: configuration)
-            let waiter = LoadWaiter()
-            webView.navigationDelegate = waiter
-            await withCheckedContinuation { continuation in
-                waiter.continuation = continuation
-                webView.loadHTMLString("<video id='v'></video><video id='no' disablepictureinpicture></video>",
-                                       baseURL: URL(string: "https://example.test/"))
-            }
+            try await PageLoader.load("<video id='v'></video><video id='no' disablepictureinpicture></video>", in: webView)
             func page(_ script: String) async throws -> String {
                 let result = try await webView.callAsyncJavaScript(script, contentWorld: .page)
                 return result.map { "\($0)" } ?? "nil"

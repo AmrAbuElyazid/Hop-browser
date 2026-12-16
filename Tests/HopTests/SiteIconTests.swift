@@ -9,29 +9,16 @@ extension AllTests {
     @MainActor @Suite(.serialized) struct SiteIconTests {
         init() { _ = Scratch.folder }
 
-        private final class LoadWaiter: NSObject, WKNavigationDelegate {
-            var continuation: CheckedContinuation<Void, Never>?
-            func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-                continuation?.resume()
-                continuation = nil
-            }
-        }
-
-        private func page(_ html: String, base: String) async -> (WKWebView, LoadWaiter) {
+        private func page(_ html: String, base: String) async throws -> WKWebView {
             let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 600), configuration: .forTests)
-            let waiter = LoadWaiter()
-            webView.navigationDelegate = waiter
-            await withCheckedContinuation { continuation in
-                waiter.continuation = continuation
-                webView.loadHTMLString(html, baseURL: URL(string: base))
-            }
-            return (webView, waiter)
+            try await PageLoader.load(html, base: base, in: webView)
+            return webView
         }
 
         /// The icons a page names, best first, and the host it's on: Hop
         /// files an icon under a host only if the page is still there.
         @Test func pagesNameTheirIconsBestFirstWithTheirHost() async throws {
-            let (webView, waiter) = await page("""
+            let webView = try await page("""
                 <!doctype html><html><head>
                 <link rel="icon" href="/small.png" sizes="16x16">
                 <link rel="shortcut icon" href="/favicon.ico">
@@ -40,7 +27,6 @@ extension AllTests {
                 <link rel="apple-touch-icon" href="/touch.png">
                 </head><body></body></html>
                 """, base: "https://www.example.com/watch?v=1")
-            _ = waiter
             let found = try #require(try await webView.callAsyncJavaScript(Favicons.finder, contentWorld: .defaultClient) as? [String: Any])
             #expect(found["host"] as? String == "www.example.com")
             #expect(found["hrefs"] as? [String] == ["https://www.example.com/touch.png", "https://www.example.com/big.png",
