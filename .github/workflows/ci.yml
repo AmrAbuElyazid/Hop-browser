@@ -21,6 +21,10 @@ jobs:
     # Apple silicon, macOS 26: what Hop needs (Sparkle is trimmed to arm64).
     runs-on: macos-26
     timeout-minutes: 45
+    env:
+      # The oldest Xcode Hop supports (it calls macOS 26.4 APIs), so code
+      # that needs a newer one fails here rather than for a contributor.
+      DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
     steps:
       - uses: actions/checkout@v7
         with:
