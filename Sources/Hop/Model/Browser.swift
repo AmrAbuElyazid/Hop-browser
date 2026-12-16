@@ -1923,7 +1923,7 @@ final class Browser {
     /// as the site's zoom. Nil is Actual Size: the default zoom for a page,
     /// 100% for what has its own.
     func zoom(to scale: CGFloat?) {
-        guard let tab = pageTab, let webView = tab.webView else { return }
+        guard let tab = pageTab, let webView = frontWebView else { return }
         if let pdf = tab.pdfViewer, reader?.tabID != tab.id, source?.tabID != tab.id {
             pdf.zoom(to: scale ?? 1)
             return
@@ -1934,10 +1934,13 @@ final class Browser {
             return
         }
         let range = AppSettings.zoomRange
-        let wanted = scale ?? CGFloat(tab.pdfName == nil ? settings.defaultZoom : 1)
+        let sitePage = webView === tab.webView && tab.pdfName == nil
+        let wanted = scale ?? CGFloat(sitePage ? settings.defaultZoom : 1)
         let scale = min(range.upperBound, max(range.lowerBound, (wanted * 100).rounded() / 100))
         webView.pageZoom = scale
-        if tab.pdfName == nil, let key = Self.siteKey(tab.url) {
+        // WebKit's PDF viewer can still report the old zoom until its next frame.
+        tab.showZoom(scale)
+        if sitePage, let key = Self.siteKey(tab.url) {
             updateSite(key) { $0.zoom = abs(scale - settings.defaultZoom) < 0.001 ? nil : Double(scale) }
         }
     }
@@ -1952,7 +1955,7 @@ final class Browser {
             json.zoom(byStep: step > 0)
             return
         }
-        guard let webView = pageTab?.webView else { return }
+        guard let webView = frontWebView else { return }
         zoom(to: webView.pageZoom + step)
     }
 

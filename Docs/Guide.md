@@ -82,7 +82,9 @@ To use WebKit's viewer for either format, turn off the corresponding viewer in *
 
 ## Site settings
 
-Click the lock by the address to control the blocker, camera, microphone and location for that site, reset its zoom or clear its cookies and data. Set the default page zoom in **Settings › Browsing**. Hop remembers individual site overrides until you press `⌘0`.
+Click the lock by the address to control the blocker, camera, microphone and location for that site, reset its zoom or clear its cookies and data.
+
+Press `⌘+` or `⌘−` to zoom. The percentage appears briefly at the bottom of the page. Hop remembers each site’s zoom until you press `⌘0` to return to the default set in **Settings › Browsing**. A pinch shows the combined magnification without changing the saved zoom.
 
 Hop offers to save passwords in your login Keychain. Choose a saved login to fill it, or manage logins in **Settings › Passwords**. Hop's passkey and security key sheet requires [Apple's browser entitlement](Releasing.md#passkeys). Other builds use WebKit's WebAuthn support.
 

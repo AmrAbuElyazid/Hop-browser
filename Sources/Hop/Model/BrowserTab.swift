@@ -63,6 +63,9 @@ final class BrowserTab: Identifiable {
     @ObservationIgnored var floatGeneration = 0
     /// The link under the pointer on its page, for the status pill.
     var hoveredLink: HoveredLink?
+    /// The percentage briefly shown after an explicit zoom.
+    var zoomPercent: Int?
+    @ObservationIgnored private var hideZoom: Task<Void, Never>?
     /// The page has the camera or microphone on right now.
     var usingCamera = false
     var usingMicrophone = false
@@ -150,6 +153,18 @@ final class BrowserTab: Identifiable {
     }
 
     var record: TabRecord { snapshotRecord(forcingInteractionState: true) }
+
+    /// Even at a limit, another keystroke gives the readout its full time on screen.
+    func showZoom(_ scale: CGFloat) {
+        zoomPercent = Int((scale * 100).rounded())
+        hideZoom?.cancel()
+        hideZoom = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(1500))
+            guard !Task.isCancelled else { return }
+            self?.zoomPercent = nil
+            self?.hideZoom = nil
+        }
+    }
 
     var isPinned: Bool { pinnedURL != nil }
     var isAwake: Bool { webView != nil }

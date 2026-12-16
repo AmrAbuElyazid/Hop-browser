@@ -43,6 +43,7 @@ struct ContentPane: View {
                             password: browser.activeLittleID == nil,
                             top: peek.viewerBarHeight)
                     .padding(.top, PeekCard.inset.top + PeekCard.headerHeight)
+                    .padding(.bottom, PeekCard.inset.top)
                     .padding(.horizontal, PeekCard.inset.horizontal)
             }
         }

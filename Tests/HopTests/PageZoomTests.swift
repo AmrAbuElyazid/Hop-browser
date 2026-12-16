@@ -31,6 +31,43 @@ extension AllTests {
 
         private func isAt(_ zoom: CGFloat, _ webView: WKWebView) -> Bool { abs(webView.pageZoom - zoom) < 0.001 }
 
+        @Test func zoomFeedbackFollowsThePageAndStopsAtTheLimits() async throws {
+            let browser = Scratch.browser()
+            let (tab, webView) = try await open("https://one.test/", in: browser)
+            #expect(tab.zoomPercent == nil)
+            browser.zoom(by: 0.1)
+            #expect(tab.zoomPercent == 110)
+            browser.zoom(by: -0.1)
+            browser.zoom(by: -0.1)
+            #expect(tab.zoomPercent == 90)
+            browser.zoom(to: 0.1)
+            #expect(tab.zoomPercent == 50)
+            browser.zoom(to: 4)
+            #expect(tab.zoomPercent == 300)
+            try await load("https://two.test/", in: webView)
+            #expect(tab.zoomPercent == nil)
+            try await load("https://one.test/", in: webView)
+            #expect(isAt(3, webView))
+            #expect(tab.zoomPercent == nil)
+        }
+
+        @Test func sourceZoomReflectsTheVisibleViewAndLeavesTheSiteAlone() async throws {
+            let browser = Scratch.browser()
+            let (tab, page) = try await open("https://source.test/", in: browser)
+            browser.zoom(to: 1.3)
+            let source = WKWebView(frame: .zero, configuration: .forTests)
+            browser.source = SourcePage(tabID: tab.id, url: tab.url, text: "", truncated: false, live: false)
+            browser.sourceWebView = source
+            browser.zoom(by: -0.1)
+            #expect(tab.zoomPercent == 90)
+            #expect(isAt(0.9, source))
+            browser.zoom(to: nil)
+            #expect(tab.zoomPercent == 100)
+            #expect(isAt(1, source))
+            #expect(isAt(1.3, page))
+            #expect(browser.sites["source.test"]?.zoom == 1.3)
+        }
+
         @Test func sitesWithoutAZoomOfTheirOwnOpenAtTheDefault() async throws {
             let browser = Scratch.browser()
             browser.settings.defaultZoom = 0.8
@@ -43,9 +80,10 @@ extension AllTests {
             let browser = Scratch.browser()
             let (_, own) = try await open("https://own.test/", in: browser)
             browser.zoom(to: 1.5)
-            let (_, plain) = try await open("https://plain.test/", in: browser)
+            let (tab, plain) = try await open("https://plain.test/", in: browser)
             browser.settings.defaultZoom = 0.9
             #expect(isAt(0.9, plain))
+            #expect(tab.zoomPercent == nil)
             #expect(isAt(1.5, own))
         }
 
@@ -64,10 +102,11 @@ extension AllTests {
         @Test func actualSizeGoesBackToTheDefaultAndForgetsTheSitesZoom() async throws {
             let browser = Scratch.browser()
             browser.settings.defaultZoom = 0.9
-            let (_, webView) = try await open("https://reset.test/", in: browser)
+            let (tab, webView) = try await open("https://reset.test/", in: browser)
             browser.zoom(to: 1.5)
             browser.zoom(to: nil)
             #expect(isAt(0.9, webView))
+            #expect(tab.zoomPercent == 90)
             #expect(browser.sites["reset.test"] == nil)
         }
 

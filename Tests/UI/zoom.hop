@@ -1,0 +1,41 @@
+# background
+# The readout follows explicit changes, including a repeated request at a
+# limit. Each zoomto waits a second, so the second one must renew the timer.
+call open "{web}/welcome.html"
+waitfor selected "Welcome fixture" 5
+waitfor loading false 5
+expect zoomIndicator none
+zoomto 3
+expect zoomIndicator 300
+zoomto 3.1
+expect zoomIndicator 300
+waitfor zoomIndicator none 3
+
+# A pinch magnifies a zoomed page without changing the site's preference.
+zoomto 0.9
+expect zoomIndicator 90
+magnify 1.5
+waitfor zoomIndicator 135
+expect siteZoom 0.9
+
+# A new tab on the same site silently inherits the zoom. Reader zooms
+# independently and leaves the page behind it alone.
+call open "{web}/article.html"
+waitfor readerAvailable true 5
+expect pageZoom 0.9
+expect zoomIndicator none
+call reader
+waitfor reader "A Long Article | The Daily Fixture | Ada Lovelace" 4
+wait 0.5
+zoomto 1.2
+expect zoomIndicator 120
+expect pageZoom 0.9
+expect siteZoom 0.9
+
+# The tree rounds to a whole point size, so its actual scale is 13/12.
+call open "{web}/data.json"
+waitfor json hop 5
+zoomto 1.1
+expect jsonFont 13
+expect zoomIndicator 108
+expect siteZoom 0.9
