@@ -1,6 +1,6 @@
 # Releasing Hop
 
-For a local development build, follow [Build and run](../CONTRIBUTING.md#build-and-run). Publishing a release requires Hop's Developer ID certificate, Apple notarization credentials and the Sparkle update key.
+For a local development build, follow [Build and run](../CONTRIBUTING.md#build-and-run). Publishing a release requires Hop's Developer ID certificate, Apple notarization credentials, the Sparkle update key and the [GitHub CLI](https://cli.github.com) (`gh`), signed in to an account that can write to this repository.
 
 ## Distribution builds
 
@@ -41,14 +41,17 @@ Sparkle's `generate_keys` stores the private key under the `hop` account in the 
 1. Start on `main` with a clean checkout. The site and Homebrew tap must also be clean and on `main`. Their locations default to `~/Development/amr-sh` and `~/Development/homebrew-tap`. Override them with `HOP_SITE` and `HOP_TAP`.
 2. Write [release notes](../Releases/) in `Releases/<version>.md`. Sparkle shows these when someone checks for updates manually. Choose a version newer than the last release. Add the version to [CHANGELOG.md](../CHANGELOG.md) too, with the date, credit for each pull request and a link to its diff, and commit it: the release script commits only `VERSION` and the notes, and stops if anything else is uncommitted.
 3. Run the relevant [UI tests](../CONTRIBUTING.md#tests) and `Scripts/test-update.sh` for changes to the updater or signing. The release script runs the unit tests only.
-4. Run `Scripts/release.sh <version> --publish`. Omit `--publish` to prepare the release locally. Add `--install` to install the packaged app in `~/Applications`.
+4. To publish, get the release onto GitHub's `main` first. Set `VERSION`, commit it with the notes as `Release <version>`, merge that and the changelog through a pull request, then pull. Use a merge commit: the script looks for that commit subject on `main`, and squashing changes it.
+5. Run `Scripts/release.sh <version> --publish`. Omit `--publish` to prepare the release locally. Add `--install` to install the packaged app in `~/Applications`.
 
-[Scripts/release.sh](../Scripts/release.sh) checks the repositories and signing setup, runs tests, commits the version and notes, builds the archive and checks it with Gatekeeper. It updates the signed feed, download page and Homebrew cask, commits both repositories and tags the Hop commit as `v<version>`.
+[Scripts/release.sh](../Scripts/release.sh) checks the repositories and signing setup, runs tests, commits the version and notes if that isn't done, builds the archive and checks it with Gatekeeper. It updates the signed feed, download page and Homebrew cask, commits both repositories and tags the commit it built, normally the pull request's merge commit, as `v<version>`.
 
-With `--publish`, the script pushes the site, verifies that the live feed and ZIP match the local files byte for byte, then pushes the tap. Without that flag it still creates local commits and a tag.
+With `--publish`, the script pushes the site, verifies that the live feed and ZIP match the local files byte for byte, then pushes the tap. Last, it pushes the tag and creates the GitHub release `Hop v<version>`, with the version's section of the changelog as its notes and the same ZIP attached. Sparkle and Homebrew keep downloading from amr.sh.
+
+The script never pushes Hop's `main`, which takes pull requests. With `--publish` it stops during the checks if the commit to release isn't on GitHub's `main`. Without that flag it still creates local commits and a tag. Merge those commits with a merge commit before publishing, so the tagged commit ends up on `main`.
 
 ### Retrying a release
 
-If a step fails, commit any fix and rerun the same command. The script resumes from the release commit. Once tagged, rerunning with `--publish` or `--install` only publishes or installs that version.
+If a step fails, commit any fix and rerun the same command. To publish, the fix has to be on GitHub's `main` too. The script resumes from the release commit. Once tagged, rerunning with `--publish` or `--install` only publishes or installs that version. If its GitHub release exists, publishing again updates the title and notes and replaces the ZIP.
 
 [Scripts/test-update.sh](../Scripts/test-update.sh) uses debug builds, a local feed and a temporary key. It tests installation on quit and restart, and rejection of tampered downloads and unsigned feeds. It runs with both development and distribution signing.
