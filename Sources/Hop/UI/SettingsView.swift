@@ -434,7 +434,7 @@ struct UpdatesSettings: View {
             if updates.isOn {
                 Toggle(isOn: Binding(get: { updates.checksAutomatically }, set: { updates.setChecksAutomatically($0) })) {
                     Text("Check for updates automatically")
-                    Text("Hop looks at amr.sh once an hour. Nothing about you or your browsing is sent.")
+                    Text("Hop looks at GitHub once an hour. Nothing about you or your browsing is sent.")
                 }
                 .settingsItem(.updates)
                 Toggle(isOn: Binding(get: { updates.installsAutomatically }, set: { updates.setInstallsAutomatically($0) })) {

@@ -54,18 +54,21 @@ SWIFT
 PUBLIC=$(xcrun swift "$WORK/key.swift" "$WORK/key") || exit 1
 
 PORT=$((20000 + RANDOM % 20000))
-FEED="http://127.0.0.1:$PORT/appcast.xml"
+# Mimics GitHub Releases (latest/download -> 302 -> releases/download/v0.0.2/)
+# and the legacy amr.sh redirect (/legacy/appcast.xml -> 302 -> latest/download).
+FEED="http://127.0.0.1:$PORT/releases/latest/download/appcast.xml"
+LEGACY_FEED="http://127.0.0.1:$PORT/legacy/appcast.xml"
 
-# Builds one version into $2 (a folder), with the test feed and key.
+# Builds one version into $2 (a folder), with the given feed URL and key.
 # The new build, when Sparkle reopens it after Restart to Update, runs this
 # on throwaway data of its own and quits, saving.
 RELAUNCH_DATA="$WORK/relaunch-data"
 printf '%s\n' "wait 1" "quit" > "$WORK/relaunched.hop"
 
-build_version() { # version build folder [relaunch]
+build_version() { # version build folder feed [relaunch]
   local relaunch_data="" relaunch_script=""
-  [[ "${4:-}" == relaunch ]] && { relaunch_data="$RELAUNCH_DATA"; relaunch_script="$WORK/relaunched.hop"; }
-  HOP_VERSION="$1" HOP_BUILD="$2" HOP_UPDATE_FEED="$FEED" HOP_UPDATE_KEY="$PUBLIC" \
+  [[ "${5:-}" == relaunch ]] && { relaunch_data="$RELAUNCH_DATA"; relaunch_script="$WORK/relaunched.hop"; }
+  HOP_VERSION="$1" HOP_BUILD="$2" HOP_UPDATE_FEED="$4" HOP_UPDATE_KEY="$PUBLIC" \
     HOP_HARDENED=$([[ "$PASS" == hardened ]] && echo 1 || echo 0) \
     HOP_RELAUNCH_DATA_DIR="$relaunch_data" HOP_RELAUNCH_SCRIPT="$relaunch_script" \
     Scripts/build.sh >"$WORK/build.log" 2>&1 || { cat "$WORK/build.log"; fail "build $1"; }
@@ -78,7 +81,8 @@ make_feed() {
   rm -rf "$WORK/feed"; mkdir -p "$WORK/feed"
   ditto -c -k --sequesterRsrc --keepParent "$WORK/new/Hop.app" "$WORK/feed/Hop-0.0.2.zip"
   printf '# Test notes\n\nThe new one.\n' > "$WORK/feed/Hop-0.0.2.md"
-  "$BIN/generate_appcast" --ed-key-file "$WORK/key" --download-url-prefix "http://127.0.0.1:$PORT/" \
+  "$BIN/generate_appcast" --ed-key-file "$WORK/key" \
+    --download-url-prefix "http://127.0.0.1:$PORT/releases/download/v0.0.2/" \
     --embed-release-notes --maximum-deltas 0 "$WORK/feed" >"$WORK/appcast.log" 2>&1 \
     || { cat "$WORK/appcast.log"; fail "generate_appcast"; }
   rm -rf "$WORK/feed/old_updates"
@@ -86,7 +90,43 @@ make_feed() {
     || fail "the feed isn't signed"
 }
 
+cat > "$WORK/server.py" <<'PY'
+import http.server
+import os
+import sys
+
+port, directory = int(sys.argv[1]), sys.argv[2]
+
+class Handler(http.server.SimpleHTTPRequestHandler):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, directory=directory, **kwargs)
+
+    def do_GET(self):
+        path = self.path.split("?", 1)[0]
+        if path == "/legacy/appcast.xml":
+            self.send_response(302)
+            self.send_header("Location", "/releases/latest/download/appcast.xml")
+            self.end_headers()
+            return
+        if path == "/releases/latest/download/appcast.xml":
+            self.send_response(302)
+            self.send_header("Location", "/releases/download/v0.0.2/appcast.xml")
+            self.end_headers()
+            return
+        prefix = "/releases/download/v0.0.2/"
+        if path.startswith(prefix):
+            self.path = "/" + path[len(prefix):]
+            return super().do_GET()
+        self.send_error(404)
+
+    def log_message(self, format, *args):
+        pass
+
+http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
+PY
+
 installed_build() { /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$WORK/app/Hop.app/Contents/Info.plist" 2>/dev/null; }
+installed_feed() { /usr/libexec/PlistBuddy -c 'Print :SUFeedURL' "$WORK/app/Hop.app/Contents/Info.plist" 2>/dev/null; }
 running_from_app() { pgrep -f "$WORK/app/Hop.app/Contents/MacOS/Hop" | head -1; }
 
 # Runs the old build with a driver script, on fresh data. Sparkle's own state
@@ -121,10 +161,10 @@ NEW_BUILD=20261120000002
 
 for PASS in "${PASSES[@]}"; do
   echo "▶ $PASS"
-  build_version 0.0.2 "$NEW_BUILD" "$WORK/new" relaunch
-  build_version 0.0.1 "$OLD_BUILD" "$WORK/old"
+  build_version 0.0.2 "$NEW_BUILD" "$WORK/new" "$FEED" relaunch
+  build_version 0.0.1 "$OLD_BUILD" "$WORK/old" "$LEGACY_FEED"
   make_feed
-  python3 -m http.server "$PORT" --bind 127.0.0.1 --directory "$WORK/feed" >/dev/null 2>&1 &
+  python3 "$WORK/server.py" "$PORT" "$WORK/feed" >/dev/null 2>&1 &
   SERVER=$!
   sleep 0.5
 
@@ -160,6 +200,7 @@ for PASS in "${PASSES[@]}"; do
     "key cmd+," "wait 1.5" "scrollend" "snapshot $ROOT/build/update-test-settings-$PASS.png" "quit"
   for _ in $(seq 1 120); do [[ "$(installed_build)" == "$NEW_BUILD" ]] && break; sleep 0.5; done
   [[ "$(installed_build)" == "$NEW_BUILD" ]] || fail "the update wasn't installed (still build $(installed_build))"
+  [[ "$(installed_feed)" == "$FEED" ]] || fail "the installed app didn't switch to the new feed ($(installed_feed))"
   codesign --verify --deep --strict "$WORK/app/Hop.app" || fail "the installed app's signature doesn't verify"
   [[ "$(codesign -dv "$WORK/app/Hop.app" 2>&1 | grep -c 'flags=.*runtime')" == "$([[ "$PASS" == hardened ]] && echo 1 || echo 0)" ]] \
     || fail "the installed app isn't signed as this pass builds"

@@ -49,7 +49,7 @@ body:
     attributes:
       label: Where your Hop came from
       options:
-        - Downloaded from amr.sh
+        - Downloaded from GitHub Releases
         - Homebrew
         - Built from source
     validations:

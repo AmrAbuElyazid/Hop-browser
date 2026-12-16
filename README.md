@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://amr.sh/hop">Download Hop</a></strong> ·
+  <strong><a href="https://github.com/AmrAbuElyazid/Hop-browser/releases/latest">Download Hop</a></strong> ·
   <a href="Docs/Guide.md">Guide</a> ·
   <a href="Docs/Guide.md#keyboard-shortcuts">Shortcuts</a> ·
   <a href="Releases/">Releases</a>
@@ -50,7 +50,7 @@ Hop makes only the requests below. The ad and tracker blocker uses a built-in li
 | Sites and their icon hosts | Hop fetches icons over HTTPS without cookies, including for imported pins. It caches icons for a week. |
 | Your search engine | Searches and, by default, suggestions as you type. Suggestion requests omit cookies and skip addresses with a scheme like `https://`, local paths and `localhost`. Turn off **Search suggestions** in **Settings › Browsing**. |
 | Apple | WebKit's fraudulent website check. |
-| [amr.sh](https://amr.sh/hop/updates/appcast.xml) | Release builds check hourly and download updates. Checks include the Hop and Sparkle versions. System profiling is off. Change update settings in **Settings › General**. |
+| [GitHub](https://github.com/AmrAbuElyazid/Hop-browser/releases/latest/download/appcast.xml) | Release builds check hourly and download updates from GitHub Releases (redirected to GitHub's asset host, `githubusercontent.com`). Checks include the Hop and Sparkle versions. System profiling is off. Change update settings in **Settings › General**. |
 
 </details>
 

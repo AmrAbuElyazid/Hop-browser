@@ -46,9 +46,11 @@ jobs:
           BEFORE: ${{ github.event.before }}
           GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
         run: python3 .github/ci/plan.py
-      - name: Test check selection
+      - name: Test check selection and release helpers
         if: steps.changes.outputs.scope == 'full'
-        run: python3 -B -m unittest discover -s .github/ci
+        run: |
+          python3 -B -m unittest discover -s .github/ci
+          python3 -B -m unittest discover -s Scripts
 
   test:
     name: Test and build
