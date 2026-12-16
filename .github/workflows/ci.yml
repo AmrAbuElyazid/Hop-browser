@@ -1,0 +1,43 @@
+# Unit tests and builds for every pull request and every push to main.
+# The UI scripts (Scripts/drive.sh) need a real screen, so they stay local.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Test and build
+    # Apple silicon, macOS 26: what Hop needs (Sparkle is trimmed to arm64).
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Unit tests
+        run: swift test
+
+      # Signed ad hoc, as anyone without Hop's certificates builds it.
+      - name: Debug build
+        run: HOP_SIGN_IDENTITY=- Scripts/build.sh
+
+      # Catches code that only compiles with DEBUG set.
+      - name: Release build
+        run: HOP_SIGN_IDENTITY=- Scripts/build.sh release

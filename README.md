@@ -67,4 +67,8 @@ HOP_SIGN_IDENTITY=- Scripts/build.sh
 open --env HOP_DATA_DIR="$HOME/Library/Application Support/Hop Dev" build/Hop.app
 ```
 
-[Contributing](CONTRIBUTING.md) · [Architecture](Docs/Architecture.md) · [Roadmap](PLAN.md) · [Releasing](Docs/Releasing.md)
+[Contributing](CONTRIBUTING.md) · [Architecture](Docs/Architecture.md) · [Roadmap](PLAN.md) · [Releasing](Docs/Releasing.md) · [Security](SECURITY.md)
+
+## License
+
+Hop is released under the [MIT License](LICENSE). It includes Sparkle, under its own licenses: see [third-party notices](THIRD_PARTY_NOTICES.md).

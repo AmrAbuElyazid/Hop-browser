@@ -27,3 +27,4 @@ the approach was agreed. See CONTRIBUTING.md.
 - [ ] Holds to [PLAN.md's ground rules](https://github.com/AmrAbuElyazid/Hop-browser/blob/main/PLAN.md#ground-rules): isolated content world, size-capped fetches, every new network destination listed, no telemetry
 - [ ] No new dependencies, or agreed in an issue first
 - [ ] `VERSION` and `Releases/` untouched
+- [ ] I wrote this or have the right to share it, under Hop's [MIT License](https://github.com/AmrAbuElyazid/Hop-browser/blob/main/LICENSE)
