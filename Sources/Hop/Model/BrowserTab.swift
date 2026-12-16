@@ -176,10 +176,22 @@ final class BrowserTab: Identifiable {
         return "New Tab"
     }
 
-    /// A pinned tab that has wandered off to another site.
+    /// The live page can move independently of the address saved when pinning.
     var hasLeftPinnedHome: Bool {
-        guard let pinnedURL, let url else { return false }
-        return url.host() != pinnedURL.host()
+        guard let pinnedURL, let url, url != pinnedURL else { return false }
+        return Self.pinAddress(url) != Self.pinAddress(pinnedURL)
+    }
+
+    /// Ignore WebKit's spelling of a web origin, keeping the path, query and
+    /// fragment intact. Always navigate back using the original pinned URL.
+    private static func pinAddress(_ url: URL) -> URL {
+        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        parts.scheme = scheme
+        parts.host = parts.host?.lowercased()
+        if parts.port == (scheme == "https" ? 443 : 80) { parts.port = nil }
+        if parts.percentEncodedPath.isEmpty { parts.path = "/" }
+        return parts.url ?? url
     }
 }
 

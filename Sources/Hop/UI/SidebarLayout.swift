@@ -54,6 +54,7 @@ enum SidebarPlacement: Equatable {
 struct SelectionSlot: Equatable {
     let top: CGFloat
     let height: CGFloat
+    var folderID: UUID? = nil
 }
 
 /// Shared vertical offset arithmetic for gliding highlight pills in uniform-row
@@ -197,9 +198,10 @@ struct SidebarLayout {
         return out
     }
 
-    /// The selected row's slot in `elements`, or `nil` if the selected tab is
-    /// hidden (e.g. inside a collapsed folder, lifted by a drag, or a favorite).
-    static func selectionSlot(in elements: [SidebarElement], selectedTabID: UUID?, visibleSplitID: UUID?) -> SelectionSlot? {
+    /// Prefer the visible tab or split. Only search collapsed subtrees when
+    /// the selected page has no row of its own.
+    func selectionSlot(in elements: [SidebarElement], selectedTabID: UUID?, visibleSplitID: UUID?) -> SelectionSlot? {
+        guard let selectedTabID else { return nil }
         var top: CGFloat = 0
         for element in elements {
             if case .row(let row) = element, !row.isFolder {
@@ -214,7 +216,13 @@ struct SidebarLayout {
             }
             top += element.height
         }
-        return nil
+        // The folder index stops at each closed folder, so only the visible
+        // ancestor can match, even when several levels are collapsed.
+        guard let folder = folders.values.first(where: { !$0.isOpen && $0.children.contains(id: selectedTabID) }) else {
+            return nil
+        }
+        let above = elements.prefix { $0.id != .row(folder.id) }
+        return SelectionSlot(top: above.reduce(0) { $0 + $1.height }, height: Self.rowHeight - 1, folderID: folder.id)
     }
 
     /// The row at `y`, with its top, in the list as shown without a drag.

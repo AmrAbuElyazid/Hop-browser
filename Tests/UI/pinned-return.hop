@@ -1,0 +1,32 @@
+# Follow a same-site link and return to the exact address saved by ⌘D.
+activate
+call open "{web}/links.html?view=all#child"
+waitfor selected "Links fixture" 5
+key cmd+d
+expect-has pinned "Links fixture"
+waitfor loading false 5
+wait 0.4
+activate
+clickjs "#welcome"
+waitfor selected "Welcome fixture" 5
+expect-has pinned "Welcome fixture"
+move "return-pin:Welcome fixture"
+click "return-pin:Welcome fixture"
+waitfor selected "Links fixture" 5
+expect selectedURL "{web}/links.html?view=all#child"
+expect-has pinned "Links fixture"
+waitfor loading false 5
+wait 0.4
+
+# A split's return button acts on the right tab and leaves the pair together.
+activate
+clickjs "#welcome"
+waitfor selected "Welcome fixture" 5
+call open "{web}/child.html"
+waitfor selected "Popup child" 5
+call split "Popup child" "Welcome fixture"
+wait 0.5
+click "return-pin:Welcome fixture"
+waitfor split "Popup child | Links fixture @ 0.50" 5
+expect selected "Popup child"
+expectjsin "Links fixture" "location.search + location.hash" "?view=all#child"

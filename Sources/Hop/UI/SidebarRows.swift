@@ -15,7 +15,7 @@ struct TabRow: View {
     var body: some View {
         let hovered = hovering && !dragging
         HStack(spacing: 8) {
-            Favicon(tab: tab, plated: !lifted)
+            SidebarTabIcon(tab: tab, lifted: lifted)
             SweepingTitle(text: tab.displayTitle, font: .system(size: 13, weight: selected ? .semibold : .regular),
                           hovering: hovered && !lifted)
                 .foregroundStyle(selected || tab.isAwake ? .primary : .secondary)
@@ -71,9 +71,7 @@ struct TabRow: View {
     }
 
     @ViewBuilder private var tabControls: some View {
-        if tab.hasLeftPinnedHome {
-            RowButton(symbol: "arrow.uturn.backward", help: "Back to the pinned page") { browser.returnHome(tab) }
-        } else if tab.url != nil {
+        if tab.url != nil {
             RowButton(symbol: tab.isPinned ? "pin.slash" : "pin", help: tab.isPinned ? "Unpin" : "Pin") {
                 browser.togglePin(tab)
             }
@@ -82,6 +80,58 @@ struct TabRow: View {
         RowButton(symbol: tab.isPinned ? "minus" : "xmark", help: tab.isPinned ? "Unload" : "Close Tab") {
             browser.close(tab)
         }
+    }
+}
+
+/// Only a pin away from home needs a button and hover tracking. Keep the
+/// favicon's layout slot fixed, including in a compact split segment.
+private struct SidebarTabIcon: View {
+    let tab: BrowserTab
+    let lifted: Bool
+
+    var body: some View {
+        if !lifted, tab.hasLeftPinnedHome {
+            ReturnToPinButton(tab: tab)
+                .frame(width: 16, height: 16)
+        } else {
+            Favicon(tab: tab, plated: !lifted)
+        }
+    }
+}
+
+private struct ReturnToPinButton: View {
+    @Environment(Browser.self) private var browser
+    let tab: BrowserTab
+    @State private var hovering = false
+
+    var body: some View {
+        Button { browser.returnHome(tab) } label: {
+            ZStack {
+                if hovering {
+                    Image(systemName: "arrow.uturn.backward")
+                        .font(.system(size: 12, weight: .semibold))
+                        .frame(width: 22, height: 22)
+                        .background(.primary.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
+                } else {
+                    Favicon(tab: tab, plated: true)
+                        .overlay(alignment: .bottomTrailing) {
+                            Circle()
+                                .fill(Color.accentColor)
+                                .frame(width: 6, height: 6)
+                                .background(Circle().fill(.background).padding(-1.25))
+                                .offset(x: 2, y: 2)
+                        }
+                }
+            }
+            .frame(width: 22, height: 22)
+            .contentShape(Rectangle())
+            .animation(Motion.quick, value: hovering)
+        }
+        .buttonStyle(PressableIconStyle(scale: Motion.Give.icon))
+        .onHover { hovering = $0 }
+        .help("Back to Pinned Page")
+        .accessibilityLabel("Back to Pinned Page")
+        .testLabel("return-pin:" + tab.displayTitle)
     }
 }
 
@@ -250,7 +300,7 @@ private struct SplitSegment: View {
     var body: some View {
         let dark = scheme == .dark
         HStack(spacing: 6) {
-            Favicon(tab: tab, plated: !lifted)
+            SidebarTabIcon(tab: tab, lifted: lifted)
                 .overlay(alignment: .topTrailing) {
                     if let agentSession = browser.controllingAgentSession(for: tab) {
                         Circle()
@@ -338,6 +388,9 @@ struct SplitRowMenu: View {
         let movable = members.filter { !space.favorites.contains($0.id) }
         let canPinIntoFolder = !movable.isEmpty && movable.allSatisfy { $0.pinnedURL != nil || $0.url != nil }
 
+        if tab.hasLeftPinnedHome {
+            Button("Back to Pinned Page") { browser.returnHome(tab) }
+        }
         Button("Separate “\(title)”") { browser.separatePane(tab) }
         if tab.isAwake || tab.isMuted {
             Button(tab.isMuted ? "Unmute “\(title)”" : "Mute “\(title)”") { browser.toggleMute(tab) }
@@ -399,6 +452,8 @@ struct FolderRow: View {
     let depth: Int
     /// A dragged row is over it, and would go inside.
     let targeted: Bool
+    /// The current tab when this folder hides its row.
+    var activeTab: BrowserTab? = nil
     var dragging = false
     var lifted = false
     @State private var hovering = false
@@ -433,11 +488,16 @@ struct FolderRow: View {
                     .onAppear { draft = folder.name }
             } else {
                 Text(folder.name)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: 13, weight: activeTab == nil ? .medium : .semibold))
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
             if !renaming {
+                if let activeTab {
+                    Favicon(tab: activeTab, plated: true)
+                        .help(activeTab.displayTitle)
+                        .testLabel("active-folder:" + folder.name)
+                }
                 Text(folder.children.isEmpty ? "Empty" : String(folder.children.count))
                     .font(.system(size: 11, weight: .medium, design: .rounded))
                     .monospacedDigit()
@@ -448,7 +508,7 @@ struct FolderRow: View {
         .padding(.leading, 4 + CGFloat(depth) * SidebarLayout.indent)
         .padding(.trailing, 6)
         .frame(height: rowHeight)
-        .background(RowBackground(selected: false, hovering: hovering && !dragging, targeted: targeted))
+        .background(RowBackground(selected: false, hovering: hovering && !dragging && activeTab == nil, targeted: targeted))
         .contentShape(Rectangle())
         .onTapGesture {
             guard !renaming else { return }
@@ -463,6 +523,9 @@ struct FolderRow: View {
             Divider()
             Button("Delete Folder", role: .destructive) { browser.deleteFolder(folder.id) }
         }
+        .accessibilityElement(children: renaming ? .contain : .combine)
+        .accessibilityAddTraits(activeTab == nil ? [] : .isSelected)
+        .accessibilityValue(activeTab.map { "Contains current tab, \($0.displayTitle)" } ?? "")
         .testLabel(lifted ? "lifted" : "folder:" + folder.name)
     }
 

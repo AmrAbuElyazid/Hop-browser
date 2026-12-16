@@ -1,13 +1,18 @@
 # Fold only the top level. The folder inside keeps its own state.
 activate
+click "tab:Swift.org"
 click "folder:Docs"
 wait 0.4
+move "active-folder:Docs"
 click fold-folders
 wait 0.4
 expect-has pinned "[Reading closed]"
+move "active-folder:Reading"
 click fold-folders
 wait 0.4
 expect-has pinned "[Reading] | >WebKit Documentation | >[Docs closed]"
+click "active-folder:Docs"
+expect-has pinned "[Docs]"
 click fold-folders
 wait 0.4
 
