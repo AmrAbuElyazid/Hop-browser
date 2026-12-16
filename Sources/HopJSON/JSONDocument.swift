@@ -2854,20 +2854,28 @@ extension JSONDocument {
     /// they arrived. The table read in order is the file formatted, so this
     /// is one pass over the value's entries.
     package func text(of node: Int, indent: Int? = 2) -> String {
+        text(of: node, indent: indent, limit: .max)!
+    }
+
+    /// The same, its lines after the first `baseDepth` levels in; nil as
+    /// soon as it's past `limit` bytes, or `cancelled` says so.
+    package func text(of node: Int, indent: Int? = 2, baseDepth: Int = 0, limit: Int,
+                      cancelled: () -> Bool = { false }) -> String? {
         var out: [UInt8] = []
-        out.reserveCapacity(min(rawLength(node) + rawLength(node) / 2, 1 << 30))
+        out.reserveCapacity(min(rawLength(node) + rawLength(node) / 2, 1 << 30, limit))
         let last = Int(nodes[node].next)
-        withBytes { p, count in
+        let whole = withBytes { p, count -> Bool in
             func put(_ from: Int, _ to: Int) {
                 out.append(contentsOf: UnsafeBufferPointer(start: p + from, count: to - from))
             }
             func newline(_ depth: Int) {
                 guard let indent else { return }
                 out.append(0x0A)
-                out.append(contentsOf: repeatElement(0x20, count: depth * indent))
+                out.append(contentsOf: repeatElement(0x20, count: (depth + baseDepth) * indent))
             }
             var depth = 0
             for i in node..<last {
+                if out.count > limit || (i & 0xFFFF == 0 && cancelled()) { return false }
                 let start = offset(of: i)
                 if i != node, isClosing(i) {
                     depth -= 1
@@ -2934,10 +2942,15 @@ extension JSONDocument {
                         out.append(0x5D)
                     }
                 default:
-                    put(start, end(of: i))
+                    // A long string would go well past the limit before the next check.
+                    let end = end(of: i)
+                    if out.count + end - start > limit { return false }
+                    put(start, end)
                 }
             }
+            return true
         }
+        guard whole, out.count <= limit else { return nil }
         return String(decoding: out, as: UTF8.self)
     }
 

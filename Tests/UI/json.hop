@@ -1,9 +1,9 @@
 # Hop's JSON viewer: a JSON page opens as a tree that folds by clicks and
 # keys, shows where you are, copies values, finds inside closed values,
 # zooms its own text, switches to WebKit's text and back, says what's wrong
-# with a broken file, reads plain text that's JSON, turns off, and takes
-# large files past WebKit (over http as a download, and from disk), and
-# keeps a large file's viewer for coming back to its page.
+# with a broken file, reads plain text that's JSON, turns off, selects and
+# copies text, takes large files past WebKit (over http as a download, and
+# from disk), and keeps a large file's viewer for coming back to its page.
 activate
 call open "{web}/data.json"
 waitfor json hop 5
@@ -51,6 +51,49 @@ expect jsonCopied "Ada"
 call jsonselect "id"
 key cmd+c
 expect jsonCopied "12345678901234567890"
+
+# Text selects with the pointer, and copies as JSON (here ' is " and | a
+# line break). Double-click: a value inside its quotes.
+call jsonmark a "owner/first name" 15
+click json-mark:a 0.5 0.5 2
+expect jsonText "Ada"
+key cmd+c
+expect jsonCopied "Ada"
+# Triple-click: the row, without an item's index.
+call jsonmark b "tags/1" 0
+click json-mark:b 0.5 0.5 3
+expect jsonText "'macOS',"
+# A drag across rows: indented from the shallowest, ending where it let go.
+call jsonmark c "tags" 1
+call jsonmark d "tags" 1 close
+drag json-mark:c json-mark:d
+expect jsonText "tags': [|  'browser',|  'macOS',|  '日本語'|]"
+key cmd+c
+expect jsonCopied "tags': [|  'browser',|  'macOS',|  '日本語'|]"
+# Escape lets go of it; picking a value does too.
+key escape
+expect jsonText "none"
+# ⌘A: the whole file, formatted.
+key cmd+a
+expect-has jsonText "{|  'name': 'Hop',|  'version': '0.5.3',"
+key cmd+c
+expect-has jsonCopied "{|  'name': 'Hop',|  'version': '0.5.3',"
+call jsonselect "id"
+expect jsonText "none"
+# More than a little is copied off the main thread (here, anything).
+call jsoncopynow 0
+call jsonmark e "owner/login" 11
+click json-mark:e 0.5 0.5 2
+key cmd+c
+waitfor jsonCopied "someone" 2
+call jsoncopynow -1
+# Past the most a copy takes, nothing is copied and a note says why.
+call jsoncopylimit 100
+key cmd+a
+key cmd+c
+waitfor jsonNotice "Too large to copy. Hop copies up to 100 bytes at a time; save the file to keep all of it." 2
+call jsoncopylimit 0
+key escape
 
 # Collapse All, then find opens what holds the match.
 click json-collapse-all

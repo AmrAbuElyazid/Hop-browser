@@ -89,7 +89,7 @@ final class JSONViewerModel {
     static let maxFileBytes = 256 << 20
     /// From this size, JSON goes to the viewer without WebKit showing it as
     /// text first: WebKit would hold it all, and lay it all out.
-    static let largeBytes: Int64 = 32 << 20
+    nonisolated static let largeBytes: Int64 = 32 << 20
     /// The largest file the viewer takes on: half the Mac's memory, as its
     /// index comes to nearly the file's size. A larger one from a server is
     /// a download like any other; one on disk stays there, and the page says so.
@@ -121,6 +121,16 @@ final class JSONViewerModel {
     private(set) var rowCount = 0
     private(set) var fontSize: CGFloat
     @ObservationIgnored private(set) var findMatch: JSONDocument.Match?
+    /// Text picked out with the pointer, from where it started to where it
+    /// is now. Gone when a value is picked, or rows open or close.
+    @ObservationIgnored var textSelection: (anchor: JSONTextPosition, focus: JSONTextPosition)? {
+        didSet { tree?.needsDisplay = true }
+    }
+    var hasTextSelection: Bool { textSelection.map { $0.anchor != $0.focus } ?? false }
+    /// A copy being made off the main thread.
+    private(set) var isCopying = false
+    /// A word about something that didn't happen, over the tree for a moment.
+    private(set) var notice: String?
 
     @ObservationIgnored weak var tree: JSONTreeView?
     @ObservationIgnored weak var container: JSONViewerContainer?
@@ -135,6 +145,9 @@ final class JSONViewerModel {
     /// hear its starter being cancelled).
     @ObservationIgnored private var findStop = StopFlag()
     @ObservationIgnored private var lastFindQuery = ""
+    @ObservationIgnored private var copyTask: Task<Void, Never>?
+    @ObservationIgnored private var copyStop = StopFlag()
+    @ObservationIgnored private var noticeTask: Task<Void, Never>?
 
     // MARK: Making
 
@@ -220,6 +233,7 @@ final class JSONViewerModel {
     /// `anchor` stays where it was on screen, at `offset` below the top
     /// (taken before the rows changed).
     private func rowsChanged(keeping anchor: Int? = nil, at offset: CGFloat? = nil) {
+        textSelection = nil
         rowCount = folding?.rowCount ?? 0
         tree?.rowsChanged(keeping: anchor, at: offset)
         updateCrumbs()
@@ -271,6 +285,7 @@ final class JSONViewerModel {
     /// Picks a value. `scroll` brings it into view: just, for a step with
     /// the keys; in the middle with `center`, for a jump (a crumb, a path).
     func select(_ node: Int?, scroll: Bool = true, center: Bool = false) {
+        textSelection = nil
         if let node, folding?.row(of: node) == nil { folding?.reveal(node); rowsChanged() }
         selected = node
         if scroll, let node, let row = folding?.row(of: node) { tree?.scrollRowToVisible(row, centered: center) }
@@ -337,13 +352,16 @@ final class JSONViewerModel {
 
     /// A string's text, a number or literal as sent, an object or array as
     /// formatted JSON.
-    func value(of node: Int) -> String {
-        guard let document else { return "" }
+    nonisolated static func value(of node: Int, in document: JSONDocument) -> String {
         switch document.kind(node) {
-        case .string: return document.string(node)
-        case .object, .array: return document.text(of: node)
-        default: return document.raw(node)
+        case .string: document.string(node)
+        case .object, .array: document.text(of: node)
+        default: document.raw(node)
         }
+    }
+
+    func value(of node: Int) -> String {
+        document.map { Self.value(of: node, in: $0) } ?? ""
     }
 
     func copy(_ text: String) {
@@ -359,9 +377,84 @@ final class JSONViewerModel {
     static var lastCopied: String?
     #endif
 
-    func copyValue(_ node: Int) { copy(value(of: node)) }
+    /// The most one copy takes: past it, saving the file keeps all of it.
+    static var copyLimit = 100 << 20
+    /// Up to this much of the file is copied at once; more, off the main thread.
+    static var copyNowBytes = 1 << 20
+
+    /// Copies what `make` writes from `span` bytes of the file: at once when
+    /// that's small, else off the main thread, so the window never stops;
+    /// past the limit, not at all, and says so.
+    private func copy(span: Int, _ make: @escaping @Sendable (_ limit: Int, _ stop: StopFlag) -> String?) {
+        copyTask?.cancel()
+        copyStop.set()
+        isCopying = false
+        let limit = Self.copyLimit
+        // Formatted, a file comes to about its size again, give or take its spacing.
+        guard span / 2 <= limit else { return refuseCopy() }
+        if span <= Self.copyNowBytes {
+            if let text = make(limit, StopFlag()) { copy(text) } else { refuseCopy() }
+            return
+        }
+        let stop = StopFlag()
+        copyStop = stop
+        isCopying = true
+        copyTask = Task { [weak self] in
+            let text = await Task.detached(priority: .userInitiated) { make(limit, stop) }.value
+            guard let self, !stop.isSet else { return }
+            self.isCopying = false
+            if let text { self.copy(text) } else { self.refuseCopy() }
+        }
+    }
+
+    private func refuseCopy() {
+        let limit = ByteCountFormatter.string(fromByteCount: Int64(Self.copyLimit), countStyle: .memory)
+        show(notice: "Too large to copy. Hop copies up to \(limit) at a time; save the file to keep all of it.")
+    }
+
+    func show(notice text: String) {
+        notice = text
+        noticeTask?.cancel()
+        noticeTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled else { return }
+            self?.notice = nil
+        }
+    }
+
+    func copyValue(_ node: Int) {
+        guard let document else { return }
+        copy(span: document.rawLength(node)) { limit, stop in
+            if document.isContainer(node) { return document.text(of: node, limit: limit, cancelled: { stop.isSet }) }
+            let text = Self.value(of: node, in: document)
+            return text.utf8.count <= limit ? text : nil
+        }
+    }
+
+    func copyJSON(_ node: Int, minified: Bool) {
+        guard let document else { return }
+        copy(span: document.rawLength(node)) { limit, stop in
+            document.text(of: node, indent: minified ? nil : 2, limit: limit, cancelled: { stop.isSet })
+        }
+    }
+
+    /// The selected text, as JSON (see JSONFolding.text(from:to:)).
+    func copySelection() {
+        guard let folding, let selection = textSelection, selection.anchor != selection.focus else { return }
+        copy(span: folding.span(from: selection.anchor, to: selection.focus)) { limit, stop in
+            folding.text(from: selection.anchor, to: selection.focus, limit: limit, cancelled: { stop.isSet })
+        }
+    }
+
+    #if DEBUG
+    /// The selected text, for UI scripts.
+    var selectedText: String? {
+        guard let folding, let selection = textSelection, selection.anchor != selection.focus else { return nil }
+        return folding.text(from: selection.anchor, to: selection.focus, limit: 1 << 20)
+    }
+    #endif
+
     func copyKey(_ node: Int) { if let key = document?.key(node) { copy(key) } }
-    func copyJSON(_ node: Int, minified: Bool) { if let document { copy(document.text(of: node, indent: minified ? nil : 2)) } }
     func copyPath(_ node: Int, jq: Bool) {
         guard let document else { return }
         let parts = document.path(to: node)
@@ -615,6 +708,17 @@ final class JSONTreeView: NSView, NSMenuItemValidation {
     private var hoverLink = false
     private var magnification: CGFloat = 0
     private var boundsObserver: NSObjectProtocol?
+    /// The button held down in the rows: where, the place in the text it
+    /// started from, and whether it has moved enough to be selecting.
+    private struct Press {
+        var start: NSPoint
+        var anchor: JSONTextPosition
+        var dragging = false
+    }
+    private var press: Press?
+    /// Scrolls while a selection is dragged past the top or bottom.
+    private var autoscrollTimer: Timer?
+    private var dragLocation: NSPoint?
 
     init(model: JSONViewerModel) {
         self.model = model
@@ -648,6 +752,19 @@ final class JSONTreeView: NSView, NSMenuItemValidation {
     func stopObserving() {
         if let boundsObserver { NotificationCenter.default.removeObserver(boundsObserver) }
         boundsObserver = nil
+        endPress()
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil { endPress() }
+    }
+
+    /// Lets go of a drag, and stops it scrolling.
+    private func endPress() {
+        press = nil
+        dragLocation = nil
+        stopAutoscroll()
     }
 
     func fitToWidth() {
@@ -698,6 +815,7 @@ final class JSONTreeView: NSView, NSMenuItemValidation {
     func fontChanged(keeping anchor: Int) {
         let offset = anchorOffset(anchor).map { $0 / metrics.rowHeight }
         metrics = JSONMetrics(size: model.fontSize)
+        attributeCache = [:]
         fitToWidth()
         restore(anchor, offset: offset.map { $0 * metrics.rowHeight })
         needsDisplay = true
@@ -724,171 +842,136 @@ final class JSONTreeView: NSView, NSMenuItemValidation {
     // MARK: Laying out a row
 
     private struct RowText {
+        /// Its pieces, as HopJSON reads the row (and copies from it).
+        var row: JSONRowText
         var text: NSAttributedString
         var x: CGFloat
-        /// The characters that are a link, and the "…" of a closed value.
+        /// The characters that are a link, and the glance of a closed value.
         var link: NSRange?
         var fold: NSRange?
+
+        /// Where a character boundary is, from the row's left edge.
+        func offset(of index: Int, in line: CTLine) -> CGFloat {
+            CTLineGetOffsetForStringIndex(line, min(max(0, index), text.length), nil)
+        }
     }
 
-    /// The row as it reads: key or index, value (or bracket), comma, and
-    /// for an object or array how much is in it.
+    /// The row as it reads, in its colours, with the find match marked.
     private func layout(row: Int) -> RowText? {
-        guard let folding, let document else { return nil }
-        let entry = folding.node(atRow: row)
-        let closing = document.isClosing(entry)
-        // A closing bracket's row belongs to what it closes.
-        let node = closing ? Int(document.nodes[entry].parent) : entry
-        let depth = folding.depth(of: node)
-        let kind = document.kind(node)
+        guard let folding else { return nil }
+        let rowText = folding.rowText(atRow: row)
         let out = NSMutableAttributedString()
+        for piece in rowText.pieces {
+            out.append(NSAttributedString(string: piece.text, attributes: attributes(for: piece.role)))
+        }
+        highlightMatch(in: out, row: rowText)
+        var link: NSRange?
+        if let value = rowText.pieces.first(where: { $0.role == .string }), value.length >= 2, model.link(in: rowText.node) != nil {
+            let range = NSRange(location: value.location + 1, length: value.length - 2)
+            link = range
+            if hoverLink, hoverRow == row {
+                out.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: range)
+            }
+        }
+        let fold = rowText.glance.map { NSRange(location: $0.lowerBound, length: $0.count) }
+        let x = metrics.gutter + CGFloat(min(rowText.depth, 40)) * metrics.indent
+        return RowText(row: rowText, text: out, x: x, link: link, fold: fold)
+    }
+
+    private var attributeCache: [JSONRowText.Role: [NSAttributedString.Key: Any]] = [:]
+
+    private func attributes(for role: JSONRowText.Role) -> [NSAttributedString.Key: Any] {
+        if let cached = attributeCache[role] { return cached }
         let m = metrics
-        func add(_ text: String, _ color: NSColor, _ font: NSFont? = nil) {
-            out.append(NSAttributedString(string: text, attributes: [.font: font ?? m.font, .foregroundColor: color]))
+        let (color, font): (NSColor, NSFont) = switch role {
+        case .key: (JSONStyle.key, m.font)
+        case .colon, .punctuation: (JSONStyle.punctuation, m.font)
+        case .index, .glance: (JSONStyle.meta, m.font)
+        case .summary: (JSONStyle.meta, m.metaFont)
+        case .string: (JSONStyle.string, m.font)
+        case .number: (JSONStyle.number, m.font)
+        case .literal: (JSONStyle.keyword, m.keywordFont)
         }
-        let parent = document.parent(node)
-        let last = document.isLast(node)
-        var link: NSRange?, fold: NSRange?
-        let isObject = kind == .object
-
-        if closing {
-            add(isObject ? "}" : "]", JSONStyle.punctuation)
-            if !last { add(",", JSONStyle.punctuation) }
-        } else {
-            if let parent, document.kind(parent) == .object {
-                let keyStart = out.length
-                add(document.rawKey(node) ?? "", JSONStyle.key)
-                highlight(out, node: node, inKey: true, from: keyStart)
-                add(": ", JSONStyle.punctuation)
-            } else if let index = document.index(node) {
-                add("\(index): ", JSONStyle.meta)
-            }
-            switch kind {
-            case .array where document.isPacked(node):
-                // A few numbers (a coordinate, say): on its row, as a value.
-                add("[", JSONStyle.punctuation)
-                for (i, item) in packedItems(node).enumerated() {
-                    if i > 0 { add(", ", JSONStyle.punctuation) }
-                    let start = out.length
-                    let first = item.text.utf8.first
-                    let literal = first == 0x74 || first == 0x66 || first == 0x6E
-                    add(item.text, literal ? JSONStyle.keyword : JSONStyle.number, literal ? m.keywordFont : nil)
-                    highlight(out, node: node, inKey: false, from: start, base: item.start, within: item.start..<item.end)
-                }
-                add("]", JSONStyle.punctuation)
-                if !last { add(",", JSONStyle.punctuation) }
-            case .object, .array:
-                let open = isObject ? "{" : "["
-                let close = isObject ? "}" : "]"
-                let count = document.count(node)
-                if count == 0 {
-                    add(open + close, JSONStyle.punctuation)
-                    if !last { add(",", JSONStyle.punctuation) }
-                } else if folding.isOpen(node) {
-                    add(open, JSONStyle.punctuation)
-                    add("   " + summary(kind, count), JSONStyle.meta, m.metaFont)
-                } else {
-                    // Closed: a glance at what's inside, in the pill that opens it.
-                    add(open, JSONStyle.punctuation)
-                    let glance = " " + preview(node, isObject: isObject) + " "
-                    fold = NSRange(location: out.length, length: (glance as NSString).length)
-                    add(glance, JSONStyle.meta)
-                    add(close, JSONStyle.punctuation)
-                    if !last { add(",", JSONStyle.punctuation) }
-                    add("   " + summary(kind, count), JSONStyle.meta, m.metaFont)
-                }
-            default:
-                let start = out.length
-                let (text, _) = document.rawPrefix(node, limit: 2048)
-                let color: NSColor = kind == .string ? JSONStyle.string : kind == .number ? JSONStyle.number : JSONStyle.keyword
-                add(text, color, kind == .string || kind == .number ? nil : m.keywordFont)
-                highlight(out, node: node, inKey: false, from: start)
-                if model.link(in: node) != nil {
-                    link = NSRange(location: start + 1, length: (text as NSString).length - 2)
-                    if hoverLink, hoverRow == row, let link {
-                        out.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: link)
-                    }
-                }
-                if !last { add(",", JSONStyle.punctuation) }
-            }
-        }
-        let x = m.gutter + CGFloat(min(depth, 40)) * m.indent
-        return RowText(text: out, x: x, link: link, fold: fold)
+        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
+        attributeCache[role] = attributes
+        return attributes
     }
 
-    /// The first few keys and values of a closed object or array, short:
-    /// `"id": 7, "name": "Ada", "tags": […], …`.
-    private func preview(_ node: Int, isObject: Bool) -> String {
-        guard let document else { return "…" }
-        var parts: [String] = []
-        var length = 0
-        var child = node + 1
-        let close = Int(document.nodes[node].next) - 1
-        while child < close, length < 80, parts.count < 8 {
-            var part = isObject ? (document.rawKey(child, limit: 40) ?? "") + ": " : ""
-            switch document.kind(child) {
-            case .object: part += document.hasChildren(child) ? "{…}" : "{}"
-            case .array where document.isPacked(child): part += "[" + packedItems(child).map(\.text).joined(separator: ", ") + "]"
-            case .array: part += document.hasChildren(child) ? "[…]" : "[]"
-            default:
-                let (text, cut) = document.rawPrefix(child, limit: 32)
-                part += cut ? text + "…" : text
-            }
-            parts.append(part)
-            length += part.count + 2
-            child = Int(document.nodes[child].next)
-        }
-        return parts.joined(separator: ", ") + (child < close ? ", …" : "")
-    }
-
-    private func summary(_ kind: JSONDocument.Kind, _ count: Int) -> String {
-        let text = count.formatted()
-        return kind == .object ? (count == 1 ? "1 key" : "\(text) keys") : (count == 1 ? "1 item" : "\(text) items")
-    }
-
-    /// The items of a packed array, as sent, and where each is in the file.
-    private func packedItems(_ node: Int) -> [(text: String, start: Int, end: Int)] {
-        guard let document else { return [] }
-        let from = document.offset(of: node), to = document.end(of: node)
-        return document.withBytes { p, _ in
-            var items: [(String, Int, Int)] = []
-            var i = from + 1
-            while i < to - 1 {
-                let c = p[i]
-                if c == 0x2C || c == 0x20 || c == 0x0A || c == 0x0D || c == 0x09 {
-                    i += 1
-                    continue
+    /// Marks the find match, when it's in a key or value on the row (one
+    /// item of a few numbers, for those).
+    private func highlightMatch(in out: NSMutableAttributedString, row: JSONRowText) {
+        guard let match = model.findMatch, match.node == row.node, let document else { return }
+        for piece in row.pieces {
+            guard let source = piece.source, (piece.role == .key) == match.inKey, source.overlaps(match.range) else { continue }
+            let range = match.range.clamped(to: source)
+            document.withBytes { p, _ in
+                func units(_ from: Int, _ to: Int) -> Int {
+                    String(decoding: UnsafeBufferPointer(start: p + from, count: to - from), as: UTF8.self).utf16.count
                 }
-                let start = i
-                while i < to - 1, p[i] != 0x2C, p[i] != 0x20, p[i] != 0x0A, p[i] != 0x0D, p[i] != 0x09, p[i] != 0x5D { i += 1 }
-                items.append((String(decoding: UnsafeBufferPointer(start: p + start, count: i - start), as: UTF8.self), start, i))
+                let location = piece.location + units(source.lowerBound, range.lowerBound)
+                let length = units(range.lowerBound, range.upperBound)
+                guard location + length <= out.length else { return }
+                out.addAttributes([.backgroundColor: NSColor.findHighlightColor, .foregroundColor: NSColor.black],
+                                  range: NSRange(location: location, length: length))
             }
-            return items
         }
     }
 
-    /// Marks the find match, when it's in this key or value: `base` is
-    /// where the text drawn from `start` begins in the file, and `within`
-    /// limits it to one item of a packed array.
-    private func highlight(_ out: NSMutableAttributedString, node: Int, inKey: Bool, from start: Int,
-                           base given: Int? = nil, within: Range<Int>? = nil) {
-        guard let match = model.findMatch, match.node == node, match.inKey == inKey, let document else { return }
-        if let within, !within.overlaps(match.range) { return }
-        guard let base = given ?? (inKey ? document.keyOffset(node) : document.offset(of: node)) else { return }
-        let range = within.map { match.range.clamped(to: $0) } ?? match.range
-        // A row shows at most a few thousand bytes of a value: a match far
-        // into a long string isn't on it, and isn't decoded to find out.
-        guard range.lowerBound >= base, range.lowerBound - base <= 4096 else { return }
-        document.withBytes { p, _ in
-            func units(_ from: Int, _ to: Int) -> Int {
-                String(decoding: UnsafeBufferPointer(start: p + from, count: to - from), as: UTF8.self).utf16.count
-            }
-            let location = start + units(base, range.lowerBound)
-            let length = units(range.lowerBound, range.upperBound)
-            guard location + length <= out.length else { return }
-            let range = NSRange(location: location, length: length)
-            out.addAttributes([.backgroundColor: NSColor.findHighlightColor, .foregroundColor: NSColor.black], range: range)
+    // MARK: Text under the pointer
+
+    /// The character boundary nearest a point: on its row; above the rows,
+    /// the start of the first; below them, the end of the last.
+    private func position(at point: NSPoint) -> JSONTextPosition? {
+        guard let folding, model.rowCount > 0 else { return nil }
+        let row = Int(floor((point.y - JSONMetrics.topPadding) / metrics.rowHeight))
+        if row < 0 { return JSONTextPosition(entry: folding.node(atRow: 0), offset: 0) }
+        let last = model.rowCount - 1
+        guard row <= last, let line = layout(row: row) else {
+            return JSONTextPosition(entry: folding.node(atRow: last), offset: folding.rowText(atRow: last).content.upperBound)
         }
+        return JSONTextPosition(entry: line.row.entry, offset: caret(in: line, at: point.x))
+    }
+
+    /// Within the row's JSON: an item's index and "3 keys" can't be selected.
+    private func caret(in line: RowText, at x: CGFloat) -> Int {
+        let index = CTLineGetStringIndexForPosition(CTLineCreateWithAttributedString(line.text), CGPoint(x: x - line.x, y: 0))
+        let content = line.row.content
+        return index == kCFNotFound ? content.lowerBound : min(max(content.lowerBound, index), content.upperBound)
+    }
+
+    /// The character a point is over (not the boundary nearest it).
+    private func character(in line: RowText, at x: CGFloat) -> Int? {
+        let ctLine = CTLineCreateWithAttributedString(line.text)
+        let local = x - line.x
+        guard local >= 0 else { return nil }
+        var index = CTLineGetStringIndexForPosition(ctLine, CGPoint(x: local, y: 0))
+        guard index != kCFNotFound else { return nil }
+        if index > 0, local < line.offset(of: index, in: ctLine) { index -= 1 }
+        return index < line.text.length ? index : nil
+    }
+
+    /// What a double-click picks out: a key or string inside its quotes
+    /// (all of a string too long to show whole), a number, a literal.
+    private func word(in line: RowText, at character: Int) -> Range<Int>? {
+        guard let piece = line.row.pieces.first(where: { $0.range.contains(character) }) else { return nil }
+        switch piece.role {
+        case .string where line.row.abbreviation == piece.range:
+            return piece.range
+        case .key, .string:
+            return piece.length >= 2 ? piece.location + 1..<piece.range.upperBound - 1 : piece.range
+        case .number, .literal, .punctuation, .colon:
+            return piece.range
+        case .index, .glance, .summary:
+            return nil
+        }
+    }
+
+    /// The text selection in order, and the rows it starts and ends on.
+    private var selectionRows: (start: JSONTextPosition, end: JSONTextPosition, first: Int, last: Int)? {
+        guard let folding, let selection = model.textSelection, selection.anchor != selection.focus else { return nil }
+        let (start, end) = selection.anchor < selection.focus ? (selection.anchor, selection.focus) : (selection.focus, selection.anchor)
+        guard let first = folding.row(of: start.entry), let last = folding.row(of: end.entry) else { return nil }
+        return (start, end, first, last)
     }
 
     // MARK: Drawing
@@ -902,7 +985,9 @@ final class JSONTreeView: NSView, NSMenuItemValidation {
         let last = min(model.rowCount - 1, Int(floor((dirtyRect.maxY - JSONMetrics.topPadding) / m.rowHeight)))
         guard first <= last else { return }
         let focused = window?.isKeyWindow == true && window?.firstResponder === self
-        let selectedRow = model.selected.flatMap { folding.row(of: $0) }
+        let selection = selectionRows
+        // Text picked out shows instead of the picked row.
+        let selectedRow = selection == nil ? model.selected.flatMap { folding.row(of: $0) } : nil
         // The guide of what holds the picked value stands out.
         let activeScope: (depth: Int, rows: ClosedRange<Int>)? = selectedRow.flatMap { row in
             guard let parent = document?.parent(folding.node(atRow: row)), let open = folding.row(of: parent),
@@ -932,6 +1017,11 @@ final class JSONTreeView: NSView, NSMenuItemValidation {
                 }
             }
             guard let line = layout(row: row) else { continue }
+            if let selection, row >= selection.first, row <= selection.last {
+                drawSelection(on: line, y: y, from: row == selection.first ? selection.start.offset : 0,
+                              to: row == selection.last ? selection.end.offset : line.text.length,
+                              continues: row < selection.last, focused: focused)
+            }
             let node = folding.node(atRow: row)
             if !folding.isClosingRow(row), folding.canOpen(node) {
                 drawChevron(open: folding.isOpen(node), x: line.x, midY: y + m.rowHeight / 2)
@@ -948,6 +1038,36 @@ final class JSONTreeView: NSView, NSMenuItemValidation {
             let textRect = NSRect(x: line.x, y: y + (m.rowHeight - m.lineHeight) / 2,
                                   width: max(0, bounds.width - line.x - 12), height: m.lineHeight)
             line.text.draw(with: textRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        }
+    }
+
+    /// The selection's part of a row: its JSON from `from` to `to` (not an
+    /// item's index or "3 keys", which aren't copied), and a space's width
+    /// after it when the selection goes on to the next row.
+    private func drawSelection(on line: RowText, y: CGFloat, from: Int, to: Int, continues: Bool, focused: Bool) {
+        let ctLine = CTLineCreateWithAttributedString(line.text)
+        let right = bounds.width - 12
+        func fill(_ lo: CGFloat, _ hi: CGFloat) {
+            let rect = NSRect(x: line.x + lo, y: y, width: min(line.x + hi, right) - (line.x + lo), height: metrics.rowHeight)
+            if rect.width > 0 { rect.fill() }
+        }
+        (focused ? NSColor.selectedTextBackgroundColor : NSColor.unemphasizedSelectedTextBackgroundColor).setFill()
+        var span: Range<Int>?
+        for piece in line.row.pieces where !piece.role.isDecoration {
+            let lo = max(from, piece.location), hi = min(to, piece.range.upperBound)
+            guard lo < hi else { continue }
+            if let open = span, open.upperBound == lo {
+                span = open.lowerBound..<hi
+            } else {
+                if let open = span { fill(line.offset(of: open.lowerBound, in: ctLine), line.offset(of: open.upperBound, in: ctLine)) }
+                span = lo..<hi
+            }
+        }
+        if let open = span { fill(line.offset(of: open.lowerBound, in: ctLine), line.offset(of: open.upperBound, in: ctLine)) }
+        let end = line.row.content.upperBound
+        if continues, from <= end {
+            let x = line.offset(of: end, in: ctLine)
+            fill(x, x + metrics.indent / 2)
         }
     }
 
@@ -990,7 +1110,13 @@ final class JSONTreeView: NSView, NSMenuItemValidation {
             hoverLink = link
             for r in [old, row].compactMap({ $0 }) { setNeedsDisplay(NSRect(x: 0, y: y(ofRow: r), width: bounds.width, height: metrics.rowHeight)) }
         }
-        (link ? NSCursor.pointingHand : NSCursor.arrow).set()
+        (link ? NSCursor.pointingHand : row.map { isOverText(point, row: $0) } == true ? NSCursor.iBeam : NSCursor.arrow).set()
+    }
+
+    /// Over a row's text, where a drag selects (not its link, or the glance that opens it).
+    private func isOverText(_ point: NSPoint, row: Int) -> Bool {
+        guard let line = layout(row: row), point.x >= line.x, point.x <= min(line.x + line.text.size().width, bounds.width - 12) else { return false }
+        return !isOverFold(point, row: row)
     }
 
     override func mouseExited(with event: NSEvent) {
@@ -1017,8 +1143,22 @@ final class JSONTreeView: NSView, NSMenuItemValidation {
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         let point = convert(event.locationInWindow, from: nil)
+        press = nil
+        // Shift-click takes the selection (or one from the start of the picked row) to here.
+        if event.modifierFlags.contains(.shift), let folding, let to = position(at: point) {
+            let anchor = model.textSelection?.anchor
+                ?? model.selected.flatMap { node in
+                    folding.row(of: node).map { JSONTextPosition(entry: node, offset: folding.rowText(atRow: $0).content.lowerBound) }
+                }
+            if let anchor {
+                model.textSelection = (anchor, to)
+                press = Press(start: point, anchor: anchor, dragging: true)
+                return
+            }
+        }
         guard let folding, let row = row(at: point) else {
             model.select(nil)
+            press = position(at: point).map { Press(start: point, anchor: $0) }
             return
         }
         let node = folding.value(atRow: row)
@@ -1034,7 +1174,77 @@ final class JSONTreeView: NSView, NSMenuItemValidation {
             model.onOpenLink?(url, event)
             return
         }
-        model.select(node, scroll: false)
+        guard let line = layout(row: row) else { return }
+        let entry = line.row.entry
+        switch event.clickCount {
+        case 1:
+            // Picks the value; dragging from here selects text.
+            model.select(node, scroll: false)
+            press = Press(start: point, anchor: JSONTextPosition(entry: entry, offset: caret(in: line, at: point.x)))
+        case 2:
+            // All of a key or value.
+            guard let character = character(in: line, at: point.x), let word = word(in: line, at: character) else { return }
+            let anchor = JSONTextPosition(entry: entry, offset: word.lowerBound)
+            model.textSelection = (anchor, JSONTextPosition(entry: entry, offset: word.upperBound))
+            press = Press(start: point, anchor: anchor)
+        case 3:
+            // The whole row.
+            let anchor = JSONTextPosition(entry: entry, offset: line.row.content.lowerBound)
+            model.textSelection = (anchor, JSONTextPosition(entry: entry, offset: line.row.content.upperBound))
+            press = Press(start: point, anchor: anchor)
+        default:
+            break
+        }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard var press else { return super.mouseDragged(with: event) }
+        let point = convert(event.locationInWindow, from: nil)
+        if !press.dragging {
+            guard hypot(point.x - press.start.x, point.y - press.start.y) >= 3 else { return }
+            press.dragging = true
+            self.press = press
+        }
+        dragLocation = event.locationInWindow
+        extendSelection(to: point)
+        let visible = visibleRect
+        if point.y < visible.minY || point.y > visible.maxY { startAutoscroll() } else { stopAutoscroll() }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        endPress()
+    }
+
+    private func extendSelection(to point: NSPoint) {
+        guard let press, press.dragging, let focus = position(at: point) else { return }
+        model.textSelection = (press.anchor, focus)
+    }
+
+    private func startAutoscroll() {
+        guard autoscrollTimer == nil else { return }
+        let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] timer in
+            guard let self else { return timer.invalidate() }
+            MainActor.assumeIsolated { self.autoscrollStep() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        autoscrollTimer = timer
+    }
+
+    private func stopAutoscroll() {
+        autoscrollTimer?.invalidate()
+        autoscrollTimer = nil
+    }
+
+    /// Faster the further past the edge the pointer is.
+    private func autoscrollStep() {
+        guard press?.dragging == true, let dragLocation else { return stopAutoscroll() }
+        let visible = visibleRect
+        let point = convert(dragLocation, from: nil)
+        let past = point.y < visible.minY ? point.y - visible.minY : point.y > visible.maxY ? point.y - visible.maxY : 0
+        guard past != 0 else { return stopAutoscroll() }
+        let step = max(-metrics.rowHeight * 10, min(metrics.rowHeight * 10, past))
+        scroll(NSPoint(x: 0, y: min(max(0, visible.minY + step), max(0, bounds.height - visible.height))))
+        extendSelection(to: convert(dragLocation, from: nil))
     }
 
     private func isOverFold(_ point: NSPoint, row: Int) -> Bool {
@@ -1056,7 +1266,9 @@ final class JSONTreeView: NSView, NSMenuItemValidation {
         guard let folding, let document, let row = row(at: point) else { return nil }
         let node = folding.value(atRow: row)
         window?.makeFirstResponder(self)
-        model.select(node, scroll: false)
+        // Inside the selected text, the menu is for it (and the value it's on).
+        let inSelection = selectionRows.map { row >= $0.first && row <= $0.last } ?? false
+        if !inSelection { model.select(node, scroll: false) }
         let menu = NSMenu()
         func item(_ title: String, _ action: @escaping () -> Void) -> NSMenuItem {
             let item = NSMenuItem(title: title, action: #selector(MenuAction.run), keyEquivalent: "")
@@ -1064,6 +1276,10 @@ final class JSONTreeView: NSView, NSMenuItemValidation {
             item.target = target
             item.representedObject = target
             return item
+        }
+        if inSelection {
+            menu.addItem(item("Copy") { [weak model] in model?.copySelection() })
+            menu.addItem(.separator())
         }
         if let url = model.link(in: node) {
             menu.addItem(item("Open Link") { [weak model] in model?.onOpenLink?(url, nil) })
@@ -1074,7 +1290,7 @@ final class JSONTreeView: NSView, NSMenuItemValidation {
         if document.kind(node) == .string, document.rawPrefix(node, limit: 120).cut || document.isEscaped(node) {
             menu.addItem(item("Show Full Value") { [weak self] in self?.showFullValue(of: node) })
         }
-        menu.addItem(item(container ? "Copy" : "Copy Value") { [weak model] in model?.copyValue(node) })
+        menu.addItem(item(container && !inSelection ? "Copy" : "Copy Value") { [weak model] in model?.copyValue(node) })
         if container {
             menu.addItem(item("Copy Minified") { [weak model] in model?.copyJSON(node, minified: true) })
         }
@@ -1223,6 +1439,8 @@ final class JSONTreeView: NSView, NSMenuItemValidation {
         default:
             if event.charactersIgnoringModifiers == " ", let node = current {
                 model.toggle(node, inside: option)
+            } else if event.keyCode == 53, model.hasTextSelection {
+                model.textSelection = nil
             } else if event.keyCode == 53, model.selected != nil {
                 model.select(nil)
             } else {
@@ -1231,12 +1449,25 @@ final class JSONTreeView: NSView, NSMenuItemValidation {
         }
     }
 
+    /// The selected text, or else the picked value.
     @objc func copy(_ sender: Any?) {
-        if let node = model.selected { model.copyValue(node) }
+        if model.hasTextSelection {
+            model.copySelection()
+        } else if let node = model.selected {
+            model.copyValue(node)
+        }
+    }
+
+    override func selectAll(_ sender: Any?) {
+        guard let folding, model.rowCount > 0 else { return }
+        let last = model.rowCount - 1
+        model.textSelection = (JSONTextPosition(entry: folding.node(atRow: 0), offset: folding.rowText(atRow: 0).content.lowerBound),
+                               JSONTextPosition(entry: folding.node(atRow: last), offset: folding.rowText(atRow: last).content.upperBound))
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        if menuItem.action == #selector(copy(_:)) { return model.selected != nil }
+        if menuItem.action == #selector(copy(_:)) { return model.hasTextSelection || model.selected != nil }
+        if menuItem.action == #selector(selectAll(_:)) { return model.rowCount > 0 }
         return true
     }
 
@@ -1271,6 +1502,19 @@ final class JSONTreeView: NSView, NSMenuItemValidation {
         }
         for gone in publishedLabels.subtracting(labels) { DebugLabels.clear(gone, owner: labelOwner) }
         publishedLabels = labels
+    }
+
+    /// For UI scripts: "json-mark:NAME", two points wide at a character
+    /// boundary on a value's row (its closing bracket's, with `closing`).
+    func mark(_ name: String, node: Int, closing: Bool, offset: Int) -> Bool {
+        guard let folding, let document, let window, let content = window.contentView else { return false }
+        let entry = closing && document.hasChildren(node) ? Int(document.nodes[node].next) - 1 : node
+        guard let row = folding.row(of: entry), let line = layout(row: row) else { return false }
+        let x = line.x + line.offset(of: offset, in: CTLineCreateWithAttributedString(line.text))
+        let inWindow = convert(NSRect(x: x - 1, y: y(ofRow: row), width: 2, height: metrics.rowHeight), to: nil)
+        let topLeft = CGRect(x: inWindow.minX, y: content.bounds.height - inWindow.maxY, width: inWindow.width, height: inWindow.height)
+        DebugLabels.set("json-mark:" + name, frame: topLeft, owner: labelOwner)
+        return true
     }
 
     override func viewDidMoveToWindow() {
