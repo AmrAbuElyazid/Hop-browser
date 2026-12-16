@@ -15,18 +15,33 @@ struct SpaceEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(space == nil ? "New Space" : "Edit Space")
-                .font(.title3.weight(.semibold))
+            HopLandscape(tint: tint.color)
+                .frame(height: 80)
+                .overlay(alignment: .leading) {
+                    Text(space == nil ? "New Space" : "Edit Space")
+                        .font(.system(size: 20, weight: .bold, design: .rounded))
+                        .padding(.leading, 16)
+                }
+                .clipShape(.rect(cornerRadius: 14))
             TextField("Name", text: $name, prompt: Text(namePrompt))
                 .textFieldStyle(.roundedBorder)
             HStack(spacing: 10) {
                 ForEach(SpaceTint.allCases) { option in
-                    Circle()
-                        .fill(option.color)
-                        .frame(width: 22, height: 22)
-                        .overlay(Circle().strokeBorder(.primary.opacity(option == tint ? 0.75 : 0), lineWidth: 2).padding(-4))
-                        .onTapGesture { tint = option }
-                        .help(option.name)
+                    Button { tint = option } label: {
+                        Circle()
+                            .fill(option.color.gradient)
+                            .frame(width: 24, height: 24)
+                            .overlay {
+                                if option == tint {
+                                    Image(systemName: "checkmark").font(.system(size: 12, weight: .bold))
+                                        .foregroundStyle(.white).shadow(radius: 1)
+                                }
+                            }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(option.name)
+                    .accessibilityAddTraits(option == tint ? .isSelected : [])
+                    .help(option.name)
                 }
             }
             .padding(.vertical, 4)

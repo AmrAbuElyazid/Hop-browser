@@ -168,12 +168,15 @@ final class GlassPanes: NSView {
 /// The window behind everything: translucent, tinted with the space's color.
 struct SpaceBackdrop: View {
     let tint: SpaceTint
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         ZStack {
             VisualEffectBackground()
-            LinearGradient(colors: [tint.color.opacity(0.34), tint.color.opacity(0.14)],
-                           startPoint: .topLeading, endPoint: .bottomTrailing)
+            let dark = scheme == .dark
+            (dark ? Color(red: 0.09, green: 0.11, blue: 0.16) : Color.white).opacity(dark ? 0.60 : 0.43)
+            LinearGradient(colors: [tint.color.opacity(dark ? 0.26 : 0.20), tint.color.opacity(0.055),
+                                    tint.color.opacity(0.13)], startPoint: .top, endPoint: .bottom)
             Grain()
         }
         .animation(.easeInOut(duration: 0.3), value: tint)
@@ -195,6 +198,7 @@ struct SidebarIconButton: View {
         }
         .modifier(IconButtonChrome(disabled: disabled))
         .help(help)
+        .accessibilityLabel(help)
     }
 }
 
@@ -219,6 +223,7 @@ struct RowButton: View {
             .fill(Color.primary.opacity(hovering ? 0.1 : 0)))
         .onHover { hovering = $0 }
         .help(help)
+        .accessibilityLabel(help)
     }
 }
 
@@ -248,7 +253,7 @@ struct SelectionPill: View {
     var body: some View {
         let dark = scheme == .dark
         RoundedRectangle(cornerRadius: 8, style: .continuous)
-            .fill(Color.white.opacity(dark ? 0.15 : 0.62))
+            .fill(Color.white.opacity(dark ? 0.16 : 0.8))
             .shadow(color: .black.opacity(dark ? 0 : 0.07), radius: 2, y: 1)
             .overlay {
                 if contrast == .increased {

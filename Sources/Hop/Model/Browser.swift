@@ -1284,6 +1284,17 @@ final class Browser {
         scheduleSave()
     }
 
+    /// Folding the top level preserves the arrangement inside each folder.
+    func setTopFolders(open: Bool) {
+        let space = currentSpace
+        space.pinned = space.pinned.map { node in
+            guard case .folder(var folder) = node else { return node }
+            folder.isOpen = open
+            return .folder(folder)
+        }
+        scheduleSave()
+    }
+
     func toggleFolder(_ id: UUID) {
         currentSpace.pinned.updateFolder(id) { $0.isOpen.toggle() }
         scheduleSave()

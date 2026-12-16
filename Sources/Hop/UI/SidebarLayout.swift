@@ -75,23 +75,27 @@ enum SidebarElement: Identifiable, Equatable {
     case divider
     case newTab
 
-    var id: String {
+    nonisolated enum ID: Hashable, Sendable {
+        case header, empty, row(UUID), split(UUID), gap, divider, newTab
+    }
+
+    var id: ID {
         switch self {
-        case .header: "header"
-        case .emptyPinned: "empty"
-        case .row(let row): row.splitID.map { "split:" + $0.uuidString } ?? row.id.uuidString
-        case .gap: "gap"
-        case .divider: "divider"
-        case .newTab: "newtab"
+        case .header: .header
+        case .emptyPinned: .empty
+        case .row(let row): row.splitID.map(ID.split) ?? .row(row.id)
+        case .gap: .gap
+        case .divider: .divider
+        case .newTab: .newTab
         }
     }
 
     var height: CGFloat {
         switch self {
-        case .header: 28
+        case .header: 38
         case .emptyPinned: 34
         case .row, .gap, .newTab: SidebarLayout.rowHeight
-        case .divider: 18
+        case .divider: 44
         }
     }
 }
@@ -100,12 +104,13 @@ enum SidebarElement: Identifiable, Equatable {
 /// sidebar shows them, and the rules for dropping a dragged row among them.
 struct SidebarLayout {
     /// A row and the 1pt below it.
-    static let rowHeight: CGFloat = 31
+    static let rowHeight: CGFloat = 33
     static let indent: CGFloat = 14
     static let coordinateSpace = "sidebar-list"
 
     let pinned: [SidebarRow]
     let today: [SidebarRow]
+    let folders: [UUID: Folder]
 
     /// The member whose sidebar slot hosts a split row: the first *visible*
     /// pinned member (never one hidden inside a closed folder), else the first
@@ -123,17 +128,21 @@ struct SidebarLayout {
     /// (for a split, its host's id).
     init(pinned tree: [PinnedNode], today ids: [UUID], splits: [SplitRecord] = [], hiding hidden: UUID? = nil,
          exists: (UUID) -> Bool = { _ in true }) {
-        // Which split each tab is in, and the host showing it.
-        var splitOf: [UUID: SplitRecord] = [:]
+        // Index visible positions once. Scanning the entire tree for each
+        // split used to dominate drag time in a space with many pairs.
+        var splitMembers = Set<UUID>()
         var hosts: [UUID: (split: SplitRecord, tabs: [UUID])] = [:]
-        let visiblePinned = tree.visibleTabIDs
-        for split in splits {
-            let members = split.tabIDs.filter(exists)
-            guard members.count >= 2 else { continue }
-            let set = Set(members)
-            guard let host = visiblePinned.first(where: set.contains) ?? ids.first(where: set.contains) else { continue }
-            hosts[host] = (split, members)
-            for id in members { splitOf[id] = split }
+        if !splits.isEmpty {
+            let order = tree.visibleTabIDs + ids
+            let rank = Dictionary(order.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: min)
+            for split in splits {
+                let members = split.tabIDs.filter(exists)
+                guard members.count >= 2,
+                      let host = members.min(by: { rank[$0, default: .max] < rank[$1, default: .max] }),
+                      rank[host] != nil else { continue }
+                hosts[host] = (split, members)
+                splitMembers.formUnion(members)
+            }
         }
         /// A tab's row: a split's where it hosts one, none where it's in one
         /// it doesn't host, else its own.
@@ -142,11 +151,12 @@ struct SidebarLayout {
                 return SidebarRow(id: id, isFolder: false, isOpen: false, depth: depth, parent: parent, section: section,
                                   splitID: hosted.split.id, splitTabIDs: hosted.tabs)
             }
-            guard splitOf[id] == nil else { return nil }
+            guard !splitMembers.contains(id) else { return nil }
             return SidebarRow(id: id, isFolder: false, isOpen: false, depth: depth, parent: parent, section: section)
         }
 
         var rows: [SidebarRow] = []
+        var folderIndex: [UUID: Folder] = [:]
         func walk(_ nodes: [PinnedNode], depth: Int, parent: UUID?) {
             for node in nodes where node.id != hidden {
                 switch node {
@@ -154,6 +164,7 @@ struct SidebarLayout {
                     guard exists(id), let row = row(for: id, depth: depth, parent: parent, section: .pinned) else { continue }
                     rows.append(row)
                 case .folder(let folder):
+                    folderIndex[folder.id] = folder
                     rows.append(SidebarRow(id: folder.id, isFolder: true, isOpen: folder.isOpen, depth: depth,
                                            parent: parent, section: .pinned))
                     if folder.isOpen { walk(folder.children, depth: depth + 1, parent: folder.id) }
@@ -161,6 +172,7 @@ struct SidebarLayout {
             }
         }
         walk(tree, depth: 0, parent: nil)
+        folders = folderIndex
         pinned = rows
         today = ids.filter { $0 != hidden && exists($0) }.compactMap {
             row(for: $0, depth: 0, parent: nil, section: .today)
@@ -224,32 +236,40 @@ struct SidebarLayout {
     /// and the slot holds still while the dragged row is over it.
     func placement(y: CGFloat, depthHint: Int, isFolder: Bool, current: SidebarPlacement? = nil) -> SidebarPlacement {
         let h = Self.rowHeight
-        var top: CGFloat = 0
-        var pinnedTops: [CGFloat] = []
-        var todayTops: [CGFloat] = []
-        var dividerMiddle: CGFloat = 0
-        for element in elements(gap: current?.gap, highlightEmpty: current == .emptyPinned) {
-            switch element {
-            case .row(let row): if row.section == .pinned { pinnedTops.append(top) } else { todayTops.append(top) }
-            case .divider: dividerMiddle = top + element.height / 2
-            default: break
-            }
-            top += element.height
+        let gap = current?.gap
+        let start = SidebarElement.header.height
+        let pinnedHeight = pinned.isEmpty ? SidebarElement.emptyPinned(highlighted: false).height
+            : CGFloat(pinned.count + (gap?.section == .pinned ? 1 : 0)) * h
+        let divider = start + pinnedHeight
+
+        // Collapse the open slot back to a single boundary. All other
+        // rows are uniform, so no per-pointer arrays or traversal are needed.
+        func position(from top: CGFloat, in section: SidebarRow.Section, count: Int) -> CGFloat {
+            let offset = y - top
+            guard let gap, gap.section == section else { return offset }
+            let slot = CGFloat(min(max(0, gap.index), count)) * h
+            return offset - min(h, max(0, offset - slot))
+        }
+        func insertion(_ offset: CGFloat, count: Int) -> Int {
+            // At exactly the middle, the row hasn't stepped aside yet.
+            Int(min(CGFloat(count), max(0, ceil((offset - h / 2) / h))))
         }
 
-        // Folders stay pinned; anything else goes to the section it's over.
-        guard isFolder || y < dividerMiddle else {
-            let index = todayTops.filter { $0 + h / 2 < y }.count
+        if !isFolder, y >= divider + SidebarElement.divider.height / 2 {
+            let top = divider + SidebarElement.divider.height + SidebarElement.newTab.height
+            let index = insertion(position(from: top, in: .today, count: today.count), count: today.count)
             let target: DropTarget = index == 0 ? .todayStart : .after(today[index - 1].id)
             return .gap(SidebarGap(section: .today, index: index, depth: 0), target)
         }
         guard !pinned.isEmpty else { return .emptyPinned }
 
-        // The middle of a folder's row puts it inside.
-        for (i, row) in pinned.enumerated() where row.isFolder {
-            if y >= pinnedTops[i] + h * 0.25, y < pinnedTops[i] + h * 0.75 { return .into(row.id) }
+        let offset = position(from: start, in: .pinned, count: pinned.count)
+        if offset >= 0, offset < CGFloat(pinned.count) * h {
+            let row = pinned[Int(offset / h)]
+            let within = offset.truncatingRemainder(dividingBy: h)
+            if row.isFolder, within >= h * 0.25, within < h * 0.75 { return .into(row.id) }
         }
-        let index = pinnedTops.filter { $0 + h / 2 < y }.count
+        let index = insertion(offset, count: pinned.count)
         let above = index > 0 ? pinned[index - 1] : nil
         let below = index < pinned.count ? pinned[index] : nil
         // Right under an open folder is its first slot; after a folder's last

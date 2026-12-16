@@ -13,7 +13,7 @@ struct ShortcutsSettings: View {
     var body: some View {
         let map = ShortcutMap(changes: browser.settings.shortcuts)
         let query = search.trimmingCharacters(in: .whitespaces).lowercased()
-        Form {
+        SettingsForm {
             Section {
                 HStack(spacing: 10) {
                     HStack(spacing: 6) {
@@ -71,7 +71,6 @@ struct ShortcutsSettings: View {
                 }
             }
         }
-        .formStyle(.grouped)
         .onDisappear { recorder.stop() }
     }
 

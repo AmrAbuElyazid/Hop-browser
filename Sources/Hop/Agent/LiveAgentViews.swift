@@ -283,7 +283,7 @@ struct AgentsSettings: View {
         let server = browser.liveAgentServer
         let activeSessions = server?.sessions ?? []
 
-        Form {
+        SettingsForm {
             Section("Live Control") {
                 Toggle(isOn: $browser.settings.agentEnabled) {
                     Text(SettingsItem.agentEnabled.title)
@@ -440,7 +440,6 @@ struct AgentsSettings: View {
                 .settingsItem(.agentSkills)
             }
         }
-        .formStyle(.grouped)
         .onAppear { cliStatus = HopCLIInstaller.status() }
     }
 

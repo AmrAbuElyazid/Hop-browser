@@ -10,7 +10,7 @@ import SwiftUI
 /// same name.
 enum SettingsItem: CaseIterable, Identifiable {
     case defaultBrowser, holdToQuit, littleHop, updates
-    case searchEngine, completeAddresses, searchSuggestions, defaultZoom, blockAds, pdfViewer, jsonViewer, autoplay
+    case searchEngine, completeAddresses, searchSuggestions, defaultZoom, blockAds, autoplay, pdfViewer, jsonViewer
     case archiveAfter, sleepAfter, floatVideos, peekFromPins, showsMiniPlayer, keepsMediaKeys
     case shortcuts, passwords, profiles
     case agentEnabled, agentDefaultScope, agentAllowEval, agentDeniedDomains, agentCLI, agentSkills
@@ -114,11 +114,11 @@ enum SettingsItem: CaseIterable, Identifiable {
 extension View {
     /// The row search leads to for `item`, tinted while it's the result picked.
     func settingsItem(_ item: SettingsItem) -> some View {
-        // A grouped form ignores listRowBackground, so the tint reaches out into the row's margins itself.
+        // Extend the highlight into the row’s padding.
         background {
             if SettingsNavigation.shared.found == item {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.accentColor.opacity(0.16))
+                    .fill(Color.indigo.opacity(0.18))
                     .padding(.horizontal, -7)
                     .padding(.vertical, -5)
             }

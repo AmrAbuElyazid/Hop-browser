@@ -67,7 +67,6 @@ struct Sidebar: View {
     }
 
     var body: some View {
-        let playing = browser.settings.showsMiniPlayer ? browser.backgroundAudioTabs : []
         VStack(spacing: 8) {
             SidebarTopBar()
             AddressPill()
@@ -81,13 +80,9 @@ struct Sidebar: View {
                     $0.animation = nil
                 }
             }
-            if !playing.isEmpty {
-                SidebarAudioBar(tabs: playing)
-                    .transition(Motion.reduced ? .opacity : .move(edge: .bottom).combined(with: .opacity))
-            }
+            SidebarAudioSection()
             SidebarBottomBar(drift: drift)
         }
-        .animation(Motion.settle ?? Motion.fade, value: playing.map(\.id))
         .padding(.horizontal, 8)
         .padding(.top, 1)   // centers the top buttons on the traffic lights
         .padding(.bottom, 8)
@@ -147,10 +142,11 @@ struct SidebarTopBar: View {
                 browser.toggleSidebar()
             }
             .testLabel("sidebar-toggle")
-            SidebarIconButton(symbol: "arrow.left", help: Shortcuts.shared.help("Back", .back), disabled: !(tab?.canGoBack ?? false)) {
+            Divider().frame(height: 13).padding(.horizontal, 3)
+            SidebarIconButton(symbol: "chevron.left", help: Shortcuts.shared.help("Back", .back), disabled: !(tab?.canGoBack ?? false)) {
                 browser.goBack()
             }
-            SidebarIconButton(symbol: "arrow.right", help: Shortcuts.shared.help("Forward", .forward), disabled: !(tab?.canGoForward ?? false)) {
+            SidebarIconButton(symbol: "chevron.right", help: Shortcuts.shared.help("Forward", .forward), disabled: !(tab?.canGoForward ?? false)) {
                 browser.goForward()
             }
             SidebarIconButton(symbol: loading ? "xmark" : "arrow.clockwise", help: loading ? "Stop" : Shortcuts.shared.help("Reload", .reload),
@@ -168,6 +164,7 @@ struct SidebarTopBar: View {
 struct AddressPill: View {
     @Environment(Browser.self) private var browser
     @State private var showingSite = false
+    @State private var copied = false
 
     var body: some View {
         let url = browser.pageTab?.url
@@ -206,38 +203,37 @@ struct AddressPill: View {
                     }
                     Spacer(minLength: 0)
                 }
-                .font(.system(size: 12.5))
+                .font(.system(size: 12.5, weight: .medium))
+                .lineLimit(1)
                 .padding(.leading, site == nil ? 10 : 0)
-                .padding(.trailing, browser.pageTab?.readerAvailable == true ? 22 : 0)
-                .padding(.trailing, split == nil ? 0 : 24)
-                .padding(.trailing, 10)
-                .frame(height: 32)
+                .padding(.trailing, 5)
+                .frame(height: 36)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .overlay(alignment: .trailing) {
-                HStack(spacing: 0) {
-                    if let split {
-                        SplitIndicator(split: split)
-                    }
-                    if browser.pageTab?.readerAvailable == true {
-                        Button { browser.toggleReader() } label: {
-                            Image(systemName: browser.reader == nil ? "doc.plaintext" : "doc.plaintext.fill")
-                                .font(.system(size: 11))
-                                .foregroundStyle(browser.reader == nil ? Color.secondary : Color.accentColor)
-                                .frame(width: 26, height: 32)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .help(Shortcuts.shared.help("Reader", .reader))
-                        .testLabel("reader-button")
-                    }
+            .help(Shortcuts.shared.help("Open Location", .openLocation))
+            if let split { SplitIndicator(split: split) }
+            if browser.pageTab?.readerAvailable == true {
+                SidebarIconButton(symbol: browser.reader == nil ? "doc.plaintext" : "doc.plaintext.fill",
+                                  help: Shortcuts.shared.help("Reader", .reader)) { browser.toggleReader() }
+                    .testLabel("reader-button")
+            }
+            if url != nil {
+                SidebarIconButton(symbol: copied ? "checkmark" : "link", help: Shortcuts.shared.help("Copy URL", .copyURL)) {
+                    browser.copySelectedURL()
+                    copied = true
                 }
-                .padding(.trailing, browser.pageTab?.readerAvailable == true ? 0 : 4)
+                .task(id: copied) {
+                    guard copied else { return }
+                    try? await Task.sleep(for: .seconds(1))
+                    if !Task.isCancelled { copied = false }
+                }
+                .testLabel("copy-url")
             }
         }
-        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 10))
-        .help(Shortcuts.shared.help("Open Location", .openLocation))
+        .onChange(of: url) { copied = false }
+        .padding(.horizontal, 4)
+        .glassEffect(.regular, in: .rect(cornerRadius: 12))
         .testLabel("address")
         .contextMenu {
             Button("Copy URL") { browser.copySelectedURL() }
@@ -333,9 +329,9 @@ struct SidebarList: View {
         let slot = SidebarLayout.selectionSlot(in: elements, selectedTabID: selectedTabID,
                                                visibleSplitID: visibleSplitID)
         ScrollView(.vertical) {
-            VStack(spacing: 0) {
+            LazyVStack(spacing: 0) {
                 ForEach(elements) { element in
-                    view(for: element)
+                    view(for: element, folders: layout.folders)
                         .frame(height: element.height, alignment: .top)
                 }
             }
@@ -354,6 +350,7 @@ struct SidebarList: View {
             }
             .padding(.bottom, 16)
             .frame(maxWidth: .infinity, alignment: .topLeading)
+            .scrollTargetLayout()
             .coordinateSpace(.named(SidebarLayout.coordinateSpace))
             .simultaneousGesture(dragGesture)
             .onChange(of: pressing) {
@@ -373,6 +370,10 @@ struct SidebarList: View {
         .scrollPosition($scroll)
         .scrollIndicators(.never)
         .onChange(of: browser.currentSpaceID) { cancelDrag() }
+        .onChange(of: browser.renamingFolderID) { _, id in
+            // Mount an offscreen folder's editor before the buffered keys arrive.
+            if let id { scroll.scrollTo(id: SidebarElement.ID.row(id)) }
+        }
         .onChange(of: session.cancels) {
             // Escape: put it back, and ignore the rest of this press.
             guard drag != nil else { return }
@@ -395,13 +396,14 @@ struct SidebarList: View {
 
     private func layout(hiding id: UUID?) -> SidebarLayout {
         let space = browser.currentSpace
+        let tabs = browser.tabs
         return SidebarLayout(pinned: space.pinned, today: space.today, splits: space.splits, hiding: id) {
-            browser.tabs[$0] != nil
+            tabs[$0] != nil
         }
     }
 
     @ViewBuilder
-    private func view(for element: SidebarElement) -> some View {
+    private func view(for element: SidebarElement, folders: [UUID: Folder]) -> some View {
         let space = browser.currentSpace
         switch element {
         case .header:
@@ -421,7 +423,7 @@ struct SidebarList: View {
             let dragging = browser.sidebarDragging
             Group {
                 if row.isFolder {
-                    if case .folder(let folder)? = space.pinned.node(row.id) {
+                    if let folder = folders[row.id] {
                         FolderRow(folder: folder, depth: row.depth, targeted: drag?.placement == .into(row.id), dragging: dragging)
                     }
                 } else if let splitID = row.splitID, let split = browser.split(id: splitID, in: space) {
@@ -580,16 +582,16 @@ struct SidebarList: View {
             return
         }
         session.aimAtContent(dragging: carriesTab ? current.id : nil)
-        let layout = layout(hiding: current.id)
         let local = localPoint(pointer)
         let middle = local.y - current.grab + SidebarLayout.rowHeight / 2
         let depthHint = current.startDepth + Int(((pointer.x - current.startX) / SidebarLayout.indent).rounded())
         // Carried well out of the sidebar (or onto the pages): letting go
         // there leaves the list as it was.
         let outside = isOutsideList(pointer)
+        let layout = outside ? nil : layout(hiding: current.id)
         func placement(at y: CGFloat) -> SidebarPlacement? {
-            outside ? nil : layout.placement(y: y, depthHint: depthHint, isFolder: current.isFolder,
-                                             current: current.placement)
+            layout?.placement(y: y, depthHint: depthHint, isFolder: current.isFolder,
+                              current: current.placement)
         }
         let next = placement(at: middle)
         defer { showGhost() }
@@ -719,59 +721,100 @@ struct SidebarList: View {
 struct SpaceHeader: View {
     @Environment(Browser.self) private var browser
     let space: Space
-    @State private var hovering = false
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 2) {
             if browser.isPrivate {
-                Image(systemName: "eye.slash").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                Label(space.name, systemImage: "eye.slash.fill")
             } else {
-                Circle().fill(space.tint.color).frame(width: 7, height: 7)
-            }
-            Text(space.name)
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(.secondary)
-            Spacer()
-            HStack(spacing: 0) {
-                RowButton(symbol: "folder.badge.plus", help: Shortcuts.shared.help("New Folder", .newFolder)) { browser.newFolder() }
-                    .testLabel("new-folder")
                 Menu {
-                    Button("New Folder") { browser.newFolder() }
-                    if !browser.isPrivate { Button("Edit Space…") { browser.editingSpaceID = space.id } }
+                    ForEach(browser.spaces) { target in
+                        Button { browser.switchToSpace(target) } label: {
+                            Label { Text(target.name) } icon: { Image(nsImage: target.tint.menuDotImage) }
+                        }
+                    }
+                    Divider()
+                    Button("Edit Space…") { browser.editingSpaceID = space.id }
+                    Button("New Space…") { browser.creatingSpace = true }
                 } label: {
-                    Image(systemName: "ellipsis")
+                    HStack(spacing: 7) {
+                        Text(space.name)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                    }
                 }
-                .menuStyle(.borderlessButton)
+                .menuStyle(.button)
+                .buttonStyle(.plain)
                 .menuIndicator(.hidden)
-                .fixedSize()
+                .help("Switch or edit space")
             }
-            .opacity(hovering ? 1 : 0)
+            Spacer(minLength: 0)
+            let folders = space.pinned.compactMap { node -> Bool? in
+                if case .folder(let folder) = node { return folder.isOpen }
+                return nil
+            }
+            if !folders.isEmpty {
+                let fold = folders.contains(true)
+                SidebarIconButton(symbol: fold ? "chevron.up.2" : "chevron.down.2",
+                                  help: fold ? "Collapse Folders" : "Expand Folders") {
+                    browser.setTopFolders(open: !fold)
+                }
+                .testLabel("fold-folders")
+            }
+            SidebarIconButton(symbol: "folder.badge.plus", help: Shortcuts.shared.help("New Folder", .newFolder)) {
+                browser.newFolder()
+            }
+            .testLabel("new-folder")
         }
+        .font(.system(size: 14, weight: .semibold))
+        .lineLimit(1)
         .padding(.leading, 8)
-        .padding(.trailing, 4)
+        .padding(.trailing, 2)
         .frame(maxHeight: .infinity)
         .contentShape(Rectangle())
-        .onHover { hovering = $0 }
         .contextMenu { SidebarMenu() }
     }
 }
 
 struct TodayDivider: View {
     @Environment(Browser.self) private var browser
+    @State private var confirming = false
+    @State private var hovering = false
+    @FocusState private var focused: Bool
 
     var body: some View {
-        HStack(spacing: 8) {
-            Rectangle().fill(.primary.opacity(0.12)).frame(height: 1)
-            if !browser.currentSpace.today.isEmpty {
-                Button("Clear") { browser.clearToday() }
+        let count = browser.currentSpace.today.count
+        HStack(spacing: 9) {
+            Text("Today").font(.system(size: 13, weight: .semibold))
+            Text("\(count)")
+                .font(.system(size: 11, weight: .medium))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(.primary.opacity(0.06), in: .capsule)
+            Spacer()
+            if count > 0 {
+                Button("Archive…") { confirming = true }
                     .buttonStyle(.plain)
-                    .font(.system(size: 11))
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.secondary)
-                    .help("Archive today’s tabs")
+                    .focused($focused)
+                    .opacity(hovering || focused || confirming ? 1 : 0)
+                    .help(Shortcuts.shared.help("Archive Today’s Tabs", .archiveToday))
+                    .confirmationDialog("Archive all unpinned tabs in this space?", isPresented: $confirming) {
+                        Button("Archive All") { browser.clearToday() }
+                    } message: {
+                        Text("You can reopen archived pages from the Library.")
+                    }
             }
         }
         .padding(.horizontal, 8)
+        .padding(.top, 6)
         .frame(maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
     }
 }
 
@@ -781,21 +824,46 @@ struct NewTabRow: View {
     @State private var hovering = false
 
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "plus").frame(width: 16)
-            Text("New Tab")
-            Spacer()
+        HStack(spacing: 4) {
+            Button { browser.showCommandBar(.newTab) } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "plus").frame(width: 16)
+                    Text("New Tab")
+                    Spacer(minLength: 2)
+                    KeyHint(text: Shortcuts.shared.glyphs(for: .newTab))
+                }
+                .font(.system(size: 13, weight: .medium))
+                .padding(.horizontal, 8)
+                .frame(maxHeight: .infinity)
+                .background(.primary.opacity(hovering && !dragging ? 0.10 : 0.045), in: .rect(cornerRadius: 8))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressableIconStyle(scale: Motion.Give.row))
+            .onHover { hovering = $0 }
+            .testLabel("newtab")
+            SidebarIconButton(symbol: "rectangle.split.2x1", help: Shortcuts.shared.help("Open in Split View", .openSplit),
+                              disabled: browser.selectedTab == nil) { browser.showCommandBar(.split()) }
+                .padding(2)
+                .background(.primary.opacity(0.045), in: .rect(cornerRadius: 8))
+                .testLabel("new-split")
         }
-        .font(.system(size: 13))
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 8)
-        .frame(height: 30)
-        .background(RowBackground(selected: false, hovering: hovering && !dragging))
-        .contentShape(Rectangle())
-        .onTapGesture { browser.showCommandBar(.newTab) }
-        .pressGive(Motion.Give.row, enabled: !dragging)
-        .onHover { hovering = $0 }
-        .testLabel("newtab")
+        .padding(.vertical, 1)
+    }
+}
+
+/// Observe audio changes here so they don't rebuild the entire sidebar.
+private struct SidebarAudioSection: View {
+    @Environment(Browser.self) private var browser
+
+    var body: some View {
+        let playing = browser.settings.showsMiniPlayer ? browser.backgroundAudioTabs : []
+        Group {
+            if !playing.isEmpty {
+                SidebarAudioBar(tabs: playing)
+                    .transition(Motion.reduced ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(Motion.settle ?? Motion.fade, value: playing.map(\.id))
     }
 }
 
@@ -860,23 +928,43 @@ struct SidebarBottomBar: View {
     @Environment(Browser.self) private var browser
     let drift: SpaceDrift
 
+    @Environment(\.openSettings) private var openSettings
+
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 2) {
             DownloadsButton()
-            Spacer()
+            Spacer(minLength: 0)
             if browser.isPrivate {
-                Text("Nothing is kept after this window closes")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
+                Text("Private")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .help("Nothing is kept after this window closes")
             } else {
-                ForEach(browser.spaces) { space in
-                    SpaceDot(space: space, drift: drift)
+                // Keep the active dot and its swipe neighbors in view even
+                // with dozens of spaces. The name menu lists every space.
+                GeometryReader { geometry in
+                    let spaces = browser.spaces
+                    let slots = max(1, Int(geometry.size.width / 20))
+                    let active = spaces.firstIndex { $0.id == browser.currentSpaceID } ?? 0
+                    let first = max(0, min(spaces.count - slots, active - slots / 2))
+                    HStack(spacing: 2) {
+                        ForEach(spaces.dropFirst(first).prefix(slots)) { space in
+                            SpaceDot(space: space, drift: drift)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
+            }
+            Spacer(minLength: 0)
+            if !browser.isPrivate {
                 SidebarIconButton(symbol: "plus", help: "New Space") { browser.creatingSpace = true }
             }
+            SidebarIconButton(symbol: "gearshape", help: "Settings") { openSettings() }
+                .testLabel("settings")
         }
-        .frame(height: 28)
+        .padding(.horizontal, 3)
+        // Leave room above the dots' 6pt drop halo for edge scrolling.
+        .frame(height: 38)
         .testLabel("bottombar")
     }
 }
@@ -922,6 +1010,8 @@ struct SpaceDot: View {
         .buttonStyle(PressableIconStyle(scale: Motion.Give.dot))
         .onHover { hovering = $0 }
         .help(space.name)
+        .accessibilityLabel(space.name)
+        .accessibilityAddTraits(current ? .isSelected : [])
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { session.spaceDots[space.id] = $0 }
         .onDisappear { session.spaceDots[space.id] = nil }
         .testLabel("spacedot:" + space.name)

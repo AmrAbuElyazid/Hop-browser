@@ -70,6 +70,12 @@ click pane-general
 wait 0.3
 expect settingsPane general
 
+# Arrow keys move through panes, too, after clicking a pane.
+key down
+waitfor settingsPane browsing
+key up
+waitfor settingsPane general
+
 # ⌘F leaves a pane's own search for Settings'.
 click pane-shortcuts
 wait 0.5

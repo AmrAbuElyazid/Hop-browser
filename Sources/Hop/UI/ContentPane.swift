@@ -342,30 +342,45 @@ struct EmptyTabView: View {
 
     var body: some View {
         GeometryReader { geometry in
+            let size = geometry.size
+            let middle = CommandBar.fieldMiddle(in: size.height)
+            let width = CommandBar.width(over: size.width)
+            let space = browser.currentSpace
+            let dark = colorScheme == .dark
+            if browser.selectedTab == nil {
+                HopLandscape(tint: space.tint.color)
+                    .frame(height: min(size.height * 0.50, size.width * 0.35))
+                    .mask(LinearGradient(stops: [.init(color: .clear, location: 0),
+                                                 .init(color: .black, location: 0.32)],
+                                         startPoint: .top, endPoint: .bottom))
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                    .background(HopLandscape.sky(dark: dark))
+                    .clipShape(.rect(cornerRadius: 10))
+            }
             Button { browser.showCommandBar(.newTab) } label: {
-                Text("Search or enter address")
-                    .font(.system(size: 17))
-                    .foregroundStyle(.tertiary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 21)
-                    .frame(height: 54)
-                    .background(Self.shape.fill(Color(nsColor: .textBackgroundColor)))
-                    .overlay(Self.shape.strokeBorder(.primary.opacity(0.12)))
-                    .contentShape(Self.shape)
+                HStack(spacing: 10) {
+                    Image(systemName: "magnifyingglass")
+                    Text("Search or enter address").lineLimit(1)
+                    Spacer(minLength: 0)
+                    KeyHint(text: Shortcuts.shared.glyphs(for: .newTab))
+                }
+                .font(.system(size: 17))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 16)
+                .frame(height: 54)
+                .background(Self.shape.fill(Color(nsColor: .textBackgroundColor).opacity(0.8)))
+                .overlay(Self.shape.strokeBorder(.primary.opacity(0.12)))
+                .contentShape(Self.shape)
             }
             .buttonStyle(.plain)
             .pointerStyle(.horizontalText)
-            // A faint glow around it, as if lit from the page.
-            .shadow(color: colorScheme == .dark ? .white.opacity(0.05) : .black.opacity(0.07), radius: 36)
+            .shadow(color: .black.opacity(dark ? 0.16 : 0.08), radius: 16, y: 6)
             .accessibilityLabel("Search or enter address")
             .testLabel("open-something")
-            // Where the command bar's field opens (the page is in the
-            // window's middle, so the same reckoning puts it in the same place).
-            .frame(width: CommandBar.width(over: geometry.size.width))
-            .position(x: geometry.size.width / 2, y: CommandBar.fieldMiddle(in: geometry.size.height))
+            .frame(width: width)
+            .position(x: size.width / 2, y: middle)
+            .opacity(browser.commandBar == nil || browser.activeLittleID != nil ? 1 : 0)
         }
-        // The command bar takes its place while it's open.
-        .opacity(browser.commandBar == nil || browser.activeLittleID != nil ? 1 : 0)
         .background(WindowEventWatch(kinds: [.keyDown]) { event, window in
             guard browser.commandBar == nil, browser.switcher == nil, Self.isTyping(event, in: window) else { return false }
             browser.showCommandBar(.newTab)

@@ -1,0 +1,28 @@
+# Fold only the top level. The folder inside keeps its own state.
+activate
+click "folder:Docs"
+wait 0.4
+click fold-folders
+wait 0.4
+expect-has pinned "[Reading closed]"
+click fold-folders
+wait 0.4
+expect-has pinned "[Reading] | >WebKit Documentation | >[Docs closed]"
+click fold-folders
+wait 0.4
+
+# The split button and New Tab open the corresponding command bar.
+click new-split
+wait 0.4
+expect-has commandBar split
+key escape
+click newtab
+waitfor commandBar newTab
+key escape
+
+# Settings is accessible from the foot of the sidebar.
+click settings
+wait 0.9
+click pane-tabs
+expect settingsPane tabs
+key cmd+w

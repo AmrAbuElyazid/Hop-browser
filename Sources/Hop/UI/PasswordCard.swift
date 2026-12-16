@@ -105,31 +105,20 @@ struct PasswordsSettings: View {
         let list = query.isEmpty ? accounts : accounts.filter {
             $0.host.contains(query) || $0.username.lowercased().contains(query)
         }
-        Form {
+        SettingsForm {
             Section {
                 TextField("Search", text: $search)
                 if list.isEmpty {
                     Text(accounts.isEmpty ? "No saved passwords yet. Hop offers to save one when you sign in to a site."
                                           : "Nothing matches.")
                         .foregroundStyle(.secondary)
-                }
-                ForEach(list) { account in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(account.host)
-                            Text(account.username.isEmpty ? "(no name)" : account.username)
-                                .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    LazyVStack(spacing: 0) {
+                        ForEach(list) { account in
+                            accountRow(account)
+                                .padding(.vertical, 10)
+                            if account.id != list.last?.id { Divider().opacity(0.55) }
                         }
-                        Spacer()
-                        if let password = shown[account.id] {
-                            Text(password).font(.system(.body, design: .monospaced)).textSelection(.enabled)
-                        }
-                        Button(shown[account.id] == nil ? "Show" : "Hide") { toggle(account) }
-                            .buttonStyle(.borderless)
-                        Button { copy(account) } label: { Image(systemName: "doc.on.doc") }
-                            .buttonStyle(.borderless).help("Copy Password")
-                        Button(role: .destructive) { deleting = account } label: { Image(systemName: "trash") }
-                            .buttonStyle(.borderless)
                     }
                 }
             } footer: {
@@ -137,7 +126,6 @@ struct PasswordsSettings: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .formStyle(.grouped)
         .onAppear { accounts = Passwords.all() }
         .confirmationDialog("Delete the password for \(deleting?.host ?? "")?", isPresented: Binding(
             get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
@@ -148,6 +136,26 @@ struct PasswordsSettings: View {
                     accounts = Passwords.all()
                 }
             }
+        }
+    }
+
+    private func accountRow(_ account: Credential) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(account.host)
+                Text(account.username.isEmpty ? "(no name)" : account.username)
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if let password = shown[account.id] {
+                Text(password).font(.system(.body, design: .monospaced)).textSelection(.enabled)
+            }
+            Button(shown[account.id] == nil ? "Show" : "Hide") { toggle(account) }
+                .buttonStyle(.borderless)
+            Button { copy(account) } label: { Image(systemName: "doc.on.doc") }
+                .buttonStyle(.borderless).help("Copy Password")
+            Button(role: .destructive) { deleting = account } label: { Image(systemName: "trash") }
+                .buttonStyle(.borderless)
         }
     }
 

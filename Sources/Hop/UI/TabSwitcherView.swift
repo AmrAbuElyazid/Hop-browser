@@ -47,7 +47,7 @@ struct TabSwitcherView: View {
         .background(alignment: .topLeading) {
             if tabs.indices.contains(switcher.index) {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.accentColor.opacity(0.25))
+                    .fill(browser.currentSpace.tint.color.opacity(0.25))
                     .frame(height: 32)
                     .offset(y: HighlightMath.offset(index: switcher.index, start: start, row: 32, spacing: 2))
                     .allowsHitTesting(false)

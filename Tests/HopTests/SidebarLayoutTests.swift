@@ -17,7 +17,7 @@ extension AllTests {
         }
 
         /// The top of row `index` in the pinned list, with nothing hidden.
-        func top(_ index: Int) -> CGFloat { 28 + CGFloat(index) * SidebarLayout.rowHeight }
+        func top(_ index: Int) -> CGFloat { SidebarElement.header.height + CGFloat(index) * SidebarLayout.rowHeight }
 
         @Test func rowsFlattenWithDepths() {
             let rows = layout().pinned
@@ -55,9 +55,25 @@ extension AllTests {
 
         @Test func belowTheDividerIsToday() {
             let rest = layout(hiding: a)
-            let todayTop = 28 + 3 * SidebarLayout.rowHeight + 18 + SidebarLayout.rowHeight
+            let todayTop = top(3) + SidebarElement.divider.height + SidebarElement.newTab.height
             #expect(rest.placement(y: todayTop + 5, depthHint: 0, isFolder: false).target == .todayStart)
             #expect(rest.placement(y: todayTop + 40, depthHint: 0, isFolder: false).target == .after(t1))
+        }
+
+        @Test func aGapStaysPutAndMovesTheRowsBelowIt() {
+            let rest = layout(hiding: t1)
+            let h = SidebarLayout.rowHeight
+            let beforeFolder = rest.placement(y: top(1), depthHint: 0, isFolder: false)
+            for fraction in [0.01, 0.5, 0.99] {
+                let point = top(1) + fraction * h
+                #expect(rest.placement(y: point, depthHint: 0, isFolder: false, current: beforeFolder) == beforeFolder)
+            }
+            #expect(rest.placement(y: top(2) + h / 2, depthHint: 0, isFolder: false, current: beforeFolder) == .into(f))
+            let todayStart = top(5) + SidebarElement.divider.height + SidebarElement.newTab.height
+            #expect(rest.placement(y: todayStart + h / 2, depthHint: 0, isFolder: false, current: beforeFolder).target == .todayStart)
+            #expect(rest.placement(y: todayStart + h / 2 + 1, depthHint: 0, isFolder: false, current: beforeFolder).target == .after(t2))
+            let gap = rest.placement(y: todayStart - h, depthHint: 0, isFolder: false)
+            #expect(rest.placement(y: todayStart, depthHint: 0, isFolder: false, current: gap) == gap)
         }
 
         // MARK: Splits as one row
@@ -138,7 +154,7 @@ extension AllTests {
             let split = SplitRecord(tabIDs: [t1, t2])
             let full = SidebarLayout(pinned: tree, today: [t1, t2], splits: [split])
             // Today starts below the header, the four pinned rows, the divider and New Tab.
-            let todayTop = 28 + 4 * SidebarLayout.rowHeight + 18 + SidebarLayout.rowHeight
+            let todayTop = top(4) + SidebarElement.divider.height + SidebarElement.newTab.height
             let picked = full.row(at: todayTop + 10)
             #expect(picked?.row.splitID == split.id)
             #expect(picked?.row.id == t1)
@@ -245,7 +261,7 @@ extension AllTests {
             // Split row matches by visibleSplitID, never by host tab ID alone when split isn't visible.
             let split = SplitRecord(tabIDs: [t1, t2])
             let splitElements = SidebarLayout(pinned: tree, today: [t1, t2], splits: [split]).elements()
-            let expectedSplitTop = 28 + 4 * SidebarLayout.rowHeight + 18 + SidebarLayout.rowHeight
+            let expectedSplitTop = top(4) + SidebarElement.divider.height + SidebarElement.newTab.height
             #expect(SidebarLayout.selectionSlot(in: splitElements, selectedTabID: t1, visibleSplitID: nil) == nil)
             #expect(SidebarLayout.selectionSlot(in: splitElements, selectedTabID: t2, visibleSplitID: split.id)
                     == SelectionSlot(top: expectedSplitTop, height: SidebarLayout.rowHeight - 1))
@@ -266,9 +282,9 @@ extension AllTests {
             #expect(HighlightMath.offset(index: 3, start: 0, row: 32, spacing: 2) == 102)
             #expect(HighlightMath.offset(index: 7, start: 3, row: 32, spacing: 2) == 136)
 
-            // Command bar: 34pt rows, 2pt spacing, 6pt inset.
-            #expect(HighlightMath.offset(index: 0, row: 34, spacing: 2, inset: 6) == 6)
-            #expect(HighlightMath.offset(index: 4, row: 34, spacing: 2, inset: 6) == 150)
+            // Command bar: 46pt rows, 2pt spacing, 6pt inset.
+            #expect(HighlightMath.offset(index: 0, row: CommandRow.height, spacing: 2, inset: 6) == 6)
+            #expect(HighlightMath.offset(index: 4, row: CommandRow.height, spacing: 2, inset: 6) == 198)
         }
     }
 }

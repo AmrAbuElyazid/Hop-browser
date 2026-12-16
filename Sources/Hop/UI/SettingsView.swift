@@ -18,30 +18,6 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .agents: "Agents"
         }
     }
-
-    var symbol: String {
-        switch self {
-        case .general: "gearshape.fill"
-        case .browsing: "globe"
-        case .tabs: "square.on.square.fill"
-        case .shortcuts: "command"
-        case .passwords: "key.fill"
-        case .profiles: "person.2.fill"
-        case .agents: "sparkles"
-        }
-    }
-
-    var tint: Color {
-        switch self {
-        case .general: .gray
-        case .browsing: .blue
-        case .tabs: .orange
-        case .shortcuts: .indigo
-        case .passwords: .yellow
-        case .profiles: .teal
-        case .agents: .purple
-        }
-    }
 }
 
 /// Which pane Settings shows; kept while Hop runs, so it opens where it was.
@@ -68,41 +44,102 @@ final class SettingsNavigation {
 struct SettingsView: View {
     @Bindable private var navigation = SettingsNavigation.shared
     @FocusState private var searching: Bool
+    @FocusState private var panesFocused: Bool
+    @State private var hoveredPane: SettingsPane?
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
+        let dark = scheme == .dark
         NavigationSplitView {
-            Group {
-                if navigation.search.trimmingCharacters(in: .whitespaces).isEmpty { panes } else { results }
+            VStack(alignment: .leading, spacing: 0) {
+                if navigation.search.trimmingCharacters(in: .whitespaces).isEmpty {
+                    panes
+                } else {
+                    results
+                }
+                Spacer(minLength: 0)
+                HopSignature()
+                    .padding(.horizontal, 22)
+                    .padding(.bottom, 28)
             }
-            .navigationSplitViewColumnWidth(190)
+            .frame(minWidth: 210, maxHeight: .infinity, alignment: .top)
+            .background {
+                LinearGradient(colors: [Color.indigo.opacity(0.05), Color.indigo.opacity(dark ? 0.23 : 0.11)],
+                               startPoint: .top, endPoint: .bottom)
+                    .ignoresSafeArea()
+            }
+            .navigationSplitViewColumnWidth(214)
             .toolbar(removing: .sidebarToggle)
         } detail: {
-            ScrollViewReader { scroll in
-                pane
-                    .task(id: navigation.found) {
-                        if let found = navigation.found { scroll.scrollTo(found, anchor: .center) }
-                    }
+            VStack(alignment: .leading, spacing: 0) {
+                Text(navigation.pane.title)
+                    .font(.system(size: 29, weight: .bold, design: .rounded))
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.horizontal, 36)
+                    .padding(.top, 12)
+                    .padding(.bottom, 10)
+                ScrollViewReader { scroll in
+                    pane
+                        .task(id: navigation.found) {
+                            if let found = navigation.found { scroll.scrollTo(found, anchor: .center) }
+                        }
+                }
             }
-            .navigationTitle(navigation.pane.title)
+            .background((dark ? Color(red: 0.12, green: 0.12, blue: 0.14) : Color(white: 0.99)).ignoresSafeArea())
+            .navigationTitle("Hop Settings")
+            .toolbar(removing: .title)
+            .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         }
+        .tint(.indigo)
         // Return opens the first result. It has to come before searchable to run.
         .onSubmit(of: .search) {
             if let first = SettingsItem.matching(navigation.search).first { navigation.open(first) }
         }
-        .searchable(text: $navigation.search, placement: .sidebar)
+        .searchable(text: $navigation.search, placement: .sidebar, prompt: "Search settings")
         .searchFocused($searching)
-        // Edit › Find, and its shortcut, look through Settings here.
         .focusedSceneValue(\.settingsNavigation, navigation)
         .onChange(of: navigation.findRequests) { searching = true }
-        .frame(width: 760, height: 560)
+        .frame(width: 840, height: 620)
         .onDisappear { navigation.search = "" }
     }
 
     private var panes: some View {
-        List(SettingsPane.allCases, selection: Binding<SettingsPane?>(
-            get: { navigation.pane }, set: { if let pane = $0 { navigation.pane = pane } })) { pane in
-            Label { Text(pane.title) } icon: { PaneIcon(pane: pane) }
+        let choices = SettingsPane.allCases
+        return VStack(spacing: 3) {
+            ForEach(choices) { pane in
+                let selected = navigation.pane == pane
+                Button {
+                    navigation.pane = pane
+                    panesFocused = true
+                } label: {
+                    Text(pane.title)
+                        .font(.system(size: 14, weight: selected ? .semibold : .regular))
+                        .foregroundStyle(selected ? .primary : .secondary)
+                        .padding(.horizontal, 14)
+                        .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                        .background(RowBackground(selected: selected, hovering: hoveredPane == pane))
+                        .background(.indigo.opacity(selected && panesFocused ? 0.15 : 0), in: .rect(cornerRadius: 8))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { inside in
+                    if inside { hoveredPane = pane }
+                    else if hoveredPane == pane { hoveredPane = nil }
+                }
+                .accessibilityAddTraits(selected ? .isSelected : [])
                 .testLabel("pane-\(pane.rawValue)")
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 14)
+        .focusable()
+        .focused($panesFocused)
+        .focusEffectDisabled()
+        .onKeyPress(keys: [.upArrow, .downArrow]) { key in
+            guard let index = choices.firstIndex(of: navigation.pane) else { return .ignored }
+            let next = index + (key.key == .upArrow ? -1 : 1)
+            if choices.indices.contains(next) { navigation.pane = choices[next] }
+            return .handled
         }
     }
 
@@ -110,10 +147,15 @@ struct SettingsView: View {
         let items = SettingsItem.matching(navigation.search)
         List(items, selection: Binding<SettingsItem?>(
             get: { navigation.found }, set: { if let item = $0 { navigation.open(item) } })) { item in
-            Label { Text(item.title).lineLimit(3) } icon: { PaneIcon(pane: item.pane) }
-                .accessibilityLabel("\(item.title), \(item.pane.title)")
-                .testLabel("setting-\(item)")
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.title).lineLimit(3)
+                Text(item.pane.title).font(.caption).foregroundStyle(.secondary)
+            }
+            .padding(.vertical, 4)
+            .accessibilityLabel("\(item.title), \(item.pane.title)")
+            .testLabel("setting-\(item)")
         }
+        .scrollContentBackground(.hidden)
         .overlay {
             if items.isEmpty { Text("No results").foregroundStyle(.secondary) }
         }
@@ -132,16 +174,31 @@ struct SettingsView: View {
     }
 }
 
-/// A pane's icon: its symbol on a tile of its colour, as in System Settings.
-struct PaneIcon: View {
-    let pane: SettingsPane
-
+/// The round full stop on Hop's wordmark follows the start page's bounce.
+private struct HopSignature: View {
     var body: some View {
-        Image(systemName: pane.symbol)
-            .font(.system(size: 11.5, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(width: 22, height: 22)
-            .background(pane.tint.gradient, in: .rect(cornerRadius: 6, style: .continuous))
+        HStack(alignment: .bottom, spacing: 3) {
+            Text("Hop")
+                .font(.system(size: 32, weight: .heavy, design: .rounded))
+                .tracking(-1.4)
+            Canvas { context, size in
+                let w = size.width, h = size.height
+                let trail = Path { p in
+                    p.move(to: CGPoint(x: 0, y: h * 0.76))
+                    p.addQuadCurve(to: CGPoint(x: 0.26 * w, y: h * 0.80), control: CGPoint(x: 0.13 * w, y: h * 0.12))
+                    p.addQuadCurve(to: CGPoint(x: 0.72 * w, y: h * 0.80), control: CGPoint(x: 0.48 * w, y: -h * 0.57))
+                    p.addQuadCurve(to: CGPoint(x: w - 8, y: h * 0.40), control: CGPoint(x: 0.79 * w, y: h * 0.40))
+                }
+                context.stroke(trail, with: .color(.primary.opacity(0.45)),
+                               style: StrokeStyle(lineWidth: 1.6, lineCap: .round, dash: [0.3, 4]))
+                let ball = CGRect(x: w - 15, y: h * 0.40 - 7.5, width: 15, height: 15)
+                context.fill(Path(ellipseIn: ball), with: .radialGradient(
+                    Gradient(colors: [Color(white: 0.96), .cyan, .indigo]),
+                    center: CGPoint(x: ball.midX - 3, y: ball.midY - 4), startRadius: 0, endRadius: 12))
+            }
+            .frame(height: 38)
+            .accessibilityHidden(true)
+        }
     }
 }
 
@@ -150,23 +207,22 @@ struct GeneralSettings: View {
 
     var body: some View {
         @Bindable var browser = browser
-        Form {
+        SettingsForm {
             Section { DefaultBrowserRow().settingsItem(.defaultBrowser) }
-            Section {
+            Section("Opening and quitting") {
                 Toggle(isOn: $browser.settings.holdToQuit) {
                     Text(SettingsItem.holdToQuit.title)
-                    Text("Or press it twice. One press on its own only shows a reminder, so Hop doesn’t close by accident.")
+                    Text("A single press shows a reminder. Press twice to quit immediately.")
                 }
                 .settingsItem(.holdToQuit)
                 Toggle(isOn: $browser.settings.littleHop) {
                     Text(SettingsItem.littleHop.title)
-                    Text("A small window of their own. ⌘O moves the page into the main window.")
+                    Text("Press ⌘O to move the page into the main window.")
                 }
                 .settingsItem(.littleHop)
             }
             UpdatesSettings()
         }
-        .formStyle(.grouped)
     }
 }
 
@@ -176,15 +232,12 @@ struct DefaultBrowserRow: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            Image(nsImage: NSApp.applicationIconImage)
-                .resizable()
-                .frame(width: 52, height: 52)
             VStack(alignment: .leading, spacing: 3) {
-                Text(defaults.isDefault ? "Hop is your default browser" : "Hop isn’t your default browser")
-                    .font(.system(size: 13.5, weight: .semibold))
+                Text("Default browser")
+                    .font(.system(size: 16, weight: .semibold, design: .rounded))
                 Text(defaults.isDefault
-                     ? "Links you open in other apps, and web pages saved on your Mac, open in Hop."
-                     : "Links you open in other apps go to \(defaults.current ?? "another browser").")
+                     ? "Hop opens links from other apps and web pages saved on this Mac."
+                     : "Links from other apps open in \(defaults.current ?? "another browser").")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -212,7 +265,7 @@ struct BrowsingSettings: View {
     var body: some View {
         @Bindable var browser = browser
         let engine = browser.settings.searchEngine
-        Form {
+        SettingsForm {
             Section("Search") {
                 Picker(SettingsItem.searchEngine.title, selection: $browser.settings.searchEngine) {
                     ForEach(SearchEngine.allCases) { Text($0.name).tag($0) }
@@ -220,7 +273,7 @@ struct BrowsingSettings: View {
                 .settingsItem(.searchEngine)
                 Toggle(isOn: $browser.settings.completeAddresses) {
                     Text(SettingsItem.completeAddresses.title)
-                    Text("Typing “g” fills in a site you visit often, like google.com. Keep typing to replace it, or press Return to go there.")
+                    Text("Press Return to accept an address from your history, or keep typing.")
                 }
                 .settingsItem(.completeAddresses)
                 Toggle(isOn: $browser.settings.searchSuggestions) {
@@ -236,32 +289,33 @@ struct BrowsingSettings: View {
                     ForEach(AppSettings.zoomLevels, id: \.self) { Text("\(Int(($0 * 100).rounded()))%").tag($0) }
                 } label: {
                     Text(SettingsItem.defaultZoom.title)
-                    Text("For every site, unless you zoom one yourself. Smaller fits more of a page beside the sidebar.")
+                    Text("Sites with their own zoom level keep it.")
                 }
                 .settingsItem(.defaultZoom)
                 Toggle(isOn: $browser.settings.blockAds) {
                     Text(SettingsItem.blockAds.title)
                     Text(Blocker.shared.trouble.map { "Not blocking: \($0)" }
-                         ?? "A short list built into Hop; nothing is downloaded. Turn it off for one site from the lock in the address bar.")
+                         ?? "Hop uses a built-in list. Click the lock in the address bar to allow ads on one site.")
                 }
                 .settingsItem(.blockAds)
-                Toggle(isOn: $browser.settings.pdfViewer) {
-                    Text(SettingsItem.pdfViewer.title)
-                    Text("Page numbers, thumbnails, contents and fit to width. Off, PDFs open in Safari’s viewer.")
-                }
-                .settingsItem(.pdfViewer)
-                Toggle(isOn: $browser.settings.jsonViewer) {
-                    Text(SettingsItem.jsonViewer.title)
-                    Text("A tree you can fold, search and copy paths from, for files of any size. Off, JSON shows as text.")
-                }
-                .settingsItem(.jsonViewer)
                 Picker(SettingsItem.autoplay.title, selection: $browser.settings.autoplay) {
                     ForEach(AutoplayPolicy.allCases) { Text($0.label).tag($0) }
                 }
                 .settingsItem(.autoplay)
             }
+            Section("File viewers") {
+                Toggle(isOn: $browser.settings.pdfViewer) {
+                    Text(SettingsItem.pdfViewer.title)
+                    Text("View thumbnails, the table of contents and page controls.")
+                }
+                .settingsItem(.pdfViewer)
+                Toggle(isOn: $browser.settings.jsonViewer) {
+                    Text(SettingsItem.jsonViewer.title)
+                    Text("Fold sections, search the file and copy paths.")
+                }
+                .settingsItem(.jsonViewer)
+            }
         }
-        .formStyle(.grouped)
     }
 }
 
@@ -270,7 +324,7 @@ struct TabsSettings: View {
 
     var body: some View {
         @Bindable var browser = browser
-        Form {
+        SettingsForm {
             Section {
                 Picker(SettingsItem.archiveAfter.title, selection: $browser.settings.archiveAfter) {
                     ForEach(ArchiveAfter.allCases) { Text($0.label).tag($0) }
@@ -280,37 +334,38 @@ struct TabsSettings: View {
                     ForEach(SleepAfter.allCases) { Text($0.label).tag($0) }
                 }
                 .settingsItem(.sleepAfter)
+            } header: {
+                Text("Tab cleanup")
             } footer: {
-                Text("Archived tabs are kept in the Library (\(Shortcuts.shared.glyphs(for: .library))). A sleeping tab frees its memory and loads again when you go back to it.")
+                Text("Find archived tabs in the Library. Sleeping tabs free up memory and reload when selected.")
                     .foregroundStyle(.secondary)
             }
-            Section {
+            Section("While browsing") {
                 Toggle(isOn: $browser.settings.floatVideos) {
                     Text(SettingsItem.floatVideos.title)
-                    Text("A video playing with sound moves to picture in picture as you leave its tab. Double-click it to go back to the tab."
-                         + (Shortcuts.shared.glyphs(for: .floatVideo).isEmpty ? "" : " \(Shortcuts.shared.glyphs(for: .floatVideo)) floats one by hand."))
+                    Text("Keep videos with sound in view. Double-click to return to the tab."
+                         + (Shortcuts.shared.glyphs(for: .floatVideo).isEmpty ? "" : " Use \(Shortcuts.shared.glyphs(for: .floatVideo)) to float a video manually."))
                 }
                 .settingsItem(.floatVideos)
                 Toggle(isOn: $browser.settings.peekFromPins) {
                     Text(SettingsItem.peekFromPins.title)
-                    Text("The pinned tab stays on its page. ⇧-click any link to peek at it.")
+                    Text("Keep the pinned page in place. Shift-click any link to peek.")
                 }
                 .settingsItem(.peekFromPins)
             }
             Section("Media") {
                 Toggle(isOn: $browser.settings.showsMiniPlayer) {
                     Text(SettingsItem.showsMiniPlayer.title)
-                    Text("A compact control bar at the bottom of the sidebar while a tab plays sound off-screen.")
+                    Text("Control playback from the bottom of the sidebar.")
                 }
                 .settingsItem(.showsMiniPlayer)
                 Toggle(isOn: $browser.settings.keepsMediaKeys) {
                     Text(SettingsItem.keepsMediaKeys.title)
-                    Text("Off, Hop hands media keys back to other apps once Hop moves to the background.")
+                    Text("Turn off to let other apps take over when you leave Hop.")
                 }
                 .settingsItem(.keepsMediaKeys)
             }
         }
-        .formStyle(.grouped)
     }
 }
 
@@ -319,7 +374,7 @@ struct ProfilesSettings: View {
     @State private var deleting: Profile?
 
     var body: some View {
-        Form {
+        SettingsForm {
             Section {
                 ForEach(browser.profiles) { profile in
                     ProfileRow(profile: profile) { deleting = profile }
@@ -330,7 +385,6 @@ struct ProfilesSettings: View {
             }
             Button("Add Profile") { browser.createProfile(named: "") }
         }
-        .formStyle(.grouped)
         .confirmationDialog("Delete “\(deleting?.name ?? "")”?", isPresented: Binding(
             get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
             Button("Delete Profile and Its Data", role: .destructive) {

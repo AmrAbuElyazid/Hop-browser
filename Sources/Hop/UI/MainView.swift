@@ -71,7 +71,7 @@ struct MainView: View {
                                  width: browser.sidebarVisible ? sidebarWidth - 16 : 280)
                 .padding(.leading, 8)
                 // Above the sidebar's bottom bar, or in the page's corner.
-                .padding(.bottom, browser.sidebarVisible ? 44 : 16)
+                .padding(.bottom, browser.sidebarVisible ? 54 : 16)
         }
         .onAppear {
             if Browser.front == nil { Browser.front = browser }

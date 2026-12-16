@@ -1,6 +1,6 @@
 import SwiftUI
 
-private let rowHeight: CGFloat = 30
+private let rowHeight = SidebarLayout.rowHeight - 1
 
 struct TabRow: View {
     @Environment(Browser.self) private var browser
@@ -16,7 +16,8 @@ struct TabRow: View {
         let hovered = hovering && !dragging
         HStack(spacing: 8) {
             Favicon(tab: tab, plated: !lifted)
-            SweepingTitle(text: tab.displayTitle, hovering: hovered && !lifted)
+            SweepingTitle(text: tab.displayTitle, font: .system(size: 13, weight: selected ? .semibold : .regular),
+                          hovering: hovered && !lifted)
                 .foregroundStyle(selected || tab.isAwake ? .primary : .secondary)
             if let agentSession = browser.controllingAgentSession(for: tab) {
                 Image(systemName: agentSession.paused ? "pause.circle.fill" : "sparkles")
@@ -50,14 +51,7 @@ struct TabRow: View {
                 }
             }
             .animation(Motion.quick, value: tab.isLoading)
-            if hovered, tab.hasLeftPinnedHome {
-                RowButton(symbol: "arrow.uturn.backward", help: "Back to the pinned page") { browser.returnHome(tab) }
-            }
-            if hovered {
-                RowButton(symbol: tab.isPinned ? "minus" : "xmark", help: tab.isPinned ? "Unload" : "Close Tab") {
-                    browser.close(tab)
-                }
-            }
+            if hovered { HStack(spacing: 2) { tabControls } }
         }
         .padding(.leading, 8 + CGFloat(depth) * SidebarLayout.indent)
         .padding(.trailing, 4)
@@ -68,7 +62,26 @@ struct TabRow: View {
         .pressGive(Motion.Give.row, enabled: !dragging && !lifted)
         .onHover { hovering = $0 }
         .contextMenu { TabMenu(tab: tab) }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(tab.displayTitle)
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { browser.select(tab) }
+        .accessibilityActions { if !hovered { tabControls } }
         .testLabel(lifted ? "lifted" : "tab:" + tab.displayTitle)
+    }
+
+    @ViewBuilder private var tabControls: some View {
+        if tab.hasLeftPinnedHome {
+            RowButton(symbol: "arrow.uturn.backward", help: "Back to the pinned page") { browser.returnHome(tab) }
+        } else if tab.url != nil {
+            RowButton(symbol: tab.isPinned ? "pin.slash" : "pin", help: tab.isPinned ? "Unpin" : "Pin") {
+                browser.togglePin(tab)
+            }
+            .testLabel("pin:" + tab.displayTitle)
+        }
+        RowButton(symbol: tab.isPinned ? "minus" : "xmark", help: tab.isPinned ? "Unload" : "Close Tab") {
+            browser.close(tab)
+        }
     }
 }
 
@@ -401,7 +414,8 @@ struct FolderRow: View {
                 .frame(width: 10)
             Image(systemName: folder.isOpen ? "folder" : "folder.fill")
                 .font(.system(size: 12))
-                .foregroundStyle(targeted ? Color.accentColor : .secondary)
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(targeted ? Color.accentColor : browser.currentSpace.tint.color)
                 .frame(width: 16)
             if renaming {
                 FocusField(name: "rename", text: folder.name, placeholder: "Folder name", fontSize: 13,
@@ -419,12 +433,16 @@ struct FolderRow: View {
                     .onAppear { draft = folder.name }
             } else {
                 Text(folder.name)
-                    .font(.system(size: 13))
+                    .font(.system(size: 13, weight: .medium))
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
-            if folder.children.isEmpty, !renaming {
-                Text("Empty").font(.system(size: 11)).foregroundStyle(.tertiary)
+            if !renaming {
+                Text(folder.children.isEmpty ? "Empty" : String(folder.children.count))
+                    .font(.system(size: 11, weight: .medium, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .help("Items in this folder")
             }
         }
         .padding(.leading, 4 + CGFloat(depth) * SidebarLayout.indent)

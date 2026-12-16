@@ -309,7 +309,7 @@ struct CommandBar: View {
     /// stays put while the list below it grows and shrinks with what's typed.
     /// A new tab's field (EmptyTabView) sits here too, so it opens in place.
     static func fieldMiddle(in height: CGFloat) -> CGFloat {
-        max(24 + 27, height / 2 - (1 + 6 * 36 + 12) / 2)
+        max(51, height / 2 - (1 + 6 * (CommandRow.height + 2) + 12) / 2)
     }
 
     /// The bar's width over a page `width` wide: as wide as fits, up to 640
@@ -380,8 +380,8 @@ struct CommandBar: View {
             VStack(spacing: 0) {
                 HStack(spacing: 10) {
                     Image(systemName: symbol)
-                        .font(.system(size: 16))
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(browser.currentSpace.tint.color)
                     FocusField(name: "commandbar", text: initialText, placeholder: placeholder,
                                fontSize: 19,
                                complete: { typed in
@@ -414,10 +414,10 @@ struct CommandBar: View {
                             .background(alignment: .topLeading) {
                                 if items.indices.contains(selection) {
                                     RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .fill(Color.accentColor.opacity(0.22))
-                                        .frame(height: 34)
+                                        .fill(browser.currentSpace.tint.color.opacity(0.24))
+                                        .frame(height: CommandRow.height)
                                         .padding(.horizontal, 6)
-                                        .offset(y: HighlightMath.offset(index: selection, row: 34, spacing: 2, inset: 6))
+                                        .offset(y: HighlightMath.offset(index: selection, row: CommandRow.height, spacing: 2, inset: 6))
                                         .allowsHitTesting(false)
                                         .animation(Motion.snap, value: selection)
                                         .transaction(value: itemIDs) {
@@ -428,7 +428,7 @@ struct CommandBar: View {
                             }
                         }
                         .scrollIndicators(.never)
-                        .frame(height: min(CGFloat(items.count) * 36 + 12, room))
+                        .frame(height: min(CGFloat(items.count) * (CommandRow.height + 2) + 12, room))
                         .onChange(of: model.selectedID) {
                             if let id = model.selectedID { scroller.scrollTo(id) }
                         }
@@ -436,6 +436,7 @@ struct CommandBar: View {
                 }
             }
             .frame(width: width)
+            .background(Color(nsColor: .windowBackgroundColor).opacity(0.63), in: .rect(cornerRadius: 18))
             .glassEffect(.regular, in: .rect(cornerRadius: 18))
             .shadow(color: .black.opacity(0.18), radius: 30, y: 12)
             .scaleEffect(appeared || Motion.reduced ? 1 : 0.98, anchor: .top)
@@ -556,8 +557,11 @@ struct CommandRow: View {
     let selected: Bool
     var splitHint = false
 
+    static let height: CGFloat = 46
+    @State private var hovering = false
+
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             Group {
                 if let icon = item.icon {
                     Image(nsImage: icon).resizable().aspectRatio(contentMode: .fit)
@@ -566,23 +570,31 @@ struct CommandRow: View {
                 }
             }
             .frame(width: 16, height: 16)
-            Text(item.title)
-                .font(.system(size: 13.5))
-                .lineLimit(1)
-            if !item.subtitle.isEmpty {
-                Text(item.subtitle)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+            .frame(width: 28, height: 28)
+            .background(.primary.opacity(0.055), in: .rect(cornerRadius: 8))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title).font(.system(size: 13.5, weight: .medium))
+                if !item.subtitle.isEmpty {
+                    Text(item.subtitle).font(.system(size: 11.5)).foregroundStyle(.secondary)
+                }
             }
+            .lineLimit(1)
             Spacer(minLength: 0)
             if selected {
-                Text(hint).font(.system(size: 11)).foregroundStyle(.secondary)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) {
+                        Text(hint).font(.system(size: 11.5, weight: .medium)).foregroundStyle(.secondary)
+                        KeyHint(text: "↩")
+                    }
+                    KeyHint(text: "↩")
+                }
             }
         }
         .padding(.horizontal, 10)
-        .frame(height: 34)
+        .frame(height: Self.height)
+        .background(.primary.opacity(hovering && !selected ? 0.055 : 0), in: .rect(cornerRadius: 9))
         .contentShape(Rectangle())
+        .onHover { hovering = $0 }
     }
 
     private var hint: String {
@@ -594,12 +606,12 @@ struct CommandRow: View {
             }
         }
         switch item.kind {
-        case .tab: return "Switch to Tab"
+        case .tab: return "Switch"
         case .command: return "Run"
         case .moveToSpace: return "Move"
         case .archived: return "Reopen"
-        case .suggestion: return "Search"
-        default: return "↩"
+        case .search, .suggestion: return "Search"
+        default: return "Open"
         }
     }
 }

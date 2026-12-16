@@ -12,12 +12,15 @@ If you have several Hop profiles, choose where the browser's main profile should
 
 ## The sidebar
 
-Swipe two fingers across the sidebar to switch spaces. Each space has its own folders, pinned tabs and favorites. Two spaces that use the same profile share cookies, sign-ins and history. Choose different profiles to keep them separate.
+Click the space name to switch or edit spaces. You can also swipe two fingers across the sidebar or click a space dot. Each space has its own folders, pinned tabs and favorites. Two spaces that use the same profile share cookies, sign-ins and history. Choose different profiles to keep them separate.
 
-- Drag a tab above **New Tab** to pin it, or below to unpin it. Closing a pinned tab resets it to the address you pinned.
+- Hover over a tab and click the pin, or drag it above **Today**. Drag it back down to unpin it. Closing a pinned tab resets it to the address you pinned.
 - Right-click a tab and choose **Add to Favorites** to put its icon at the top. Drag the icons to reorder them.
+- Use the folder button beside the space name to create a folder. The chevrons collapse or expand the top level, keeping nested folders as you left them.
 - Drop a tab on a folder to file it. Hover to open a closed folder. Drag left or right at the end of a folder to change the nesting level. Deleting a folder moves its tabs to Today.
 - Drag a tab, folder, favorite or split onto a space dot to move it. You can also use **Tabs › Move to Space** for the current tab or split.
+
+Click the link beside the address to copy the URL. The gear at the bottom opens Settings.
 
 Press `⌘S` to hide the sidebar. Move the pointer to the left edge to see it over the page.
 
@@ -27,7 +30,7 @@ Press `⌘T` and type a title or address. The command bar searches open tabs, hi
 
 By default, background tabs sleep after 30 minutes. Hop keeps their scroll position and back and forward history. Tabs playing audio or using the camera stay awake.
 
-After 12 hours of inactivity, Hop moves unpinned tabs to the archive. Change either timer in **Settings › Tabs**. To browse the archive and history by day, open the Library with `⌘Y` and double-click an entry to reopen it. You can clear the last hour of history, today's history or all of it.
+Hover over **Today** and click **Archive…** to archive all unpinned tabs in this space. By default, Hop archives individual unpinned tabs after 12 hours of inactivity. Change either timer in **Settings › Tabs**. To browse the archive and history by day, open the Library with `⌘Y` and double-click an entry to reopen it. You can clear the last hour of history, today's history or all of it.
 
 ### Links and Split View
 
@@ -42,7 +45,7 @@ After 12 hours of inactivity, Hop moves unpinned tabs to the archive. Change eit
 
 Links from a pinned tab to another site open in Peek by default. Change this in **Settings › Tabs**. A mouse's side buttons go back and forward in the pane under the pointer.
 
-Drag a tab or favorite onto the page to add or replace a pane. Each split holds up to three panes and takes one row in the sidebar. You can keep several splits in a space.
+Click the split button next to **New Tab** to choose a page to open alongside the current one. You can also drag a tab or favorite onto the page to add or replace a pane. Each split holds up to three panes and takes one row in the sidebar. You can keep several splits in a space.
 
 Drag a divider to resize the panes or double-click it to make them equal. Drag the handle at the top of a pane sideways to reorder it, or into the sidebar to separate it. `⇧⌘T` restores a closed pane to its split. Closing a split of pinned tabs leaves the group together.
 

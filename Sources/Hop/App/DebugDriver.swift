@@ -1287,6 +1287,11 @@ enum DebugDriver {
     private static func send(_ event: NSEvent) {
         guard let window else { return }
         if NSApp.keyWindow === window {
+            // AppKit can discard synthetic key equivalents queued during
+            // a drag. Give the key window's menus a chance to handle them.
+            if event.type == .keyDown, Browser.front?.sidebarDragging == true,
+               !event.modifierFlags.intersection([.command, .control]).isEmpty,
+               NSApp.mainMenu?.performKeyEquivalent(with: event) == true { return }
             // Into the app's queue, as the system delivers them, so views
             // that track the mouse in a loop of their own still see the rest.
             NSApp.postEvent(event, atStart: false)
