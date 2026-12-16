@@ -40,7 +40,7 @@ extension SpaceTint {
 /// The desktop showing through, as in a Mac sidebar — using a 4-pane cutout
 /// (`GlassPanes`) around the settled opaque page card to eliminate ~92% of
 /// WindowServer's per-frame behind-window GPU blur while scrolling or watching
-/// video.
+/// video (adapted from Search, Glass.swift).
 struct VisualEffectBackground: NSViewRepresentable {
     func makeNSView(context: Context) -> GlassPanes { GlassPanes() }
 

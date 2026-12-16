@@ -1,3 +1,7 @@
+// Adapted in part from Search (https://github.com/driceroland/Search),
+// FullScreenReturn.swift, FullScreenTitle.swift and VideoKeys.swift.
+// Copyright (c) 2026 Office Commun. MIT License; see THIRD_PARTY_NOTICES.md.
+
 import AppKit
 import WebKit
 

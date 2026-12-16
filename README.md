@@ -71,4 +71,4 @@ open --env HOP_DATA_DIR="$HOME/Library/Application Support/Hop Dev" build/Hop.ap
 
 ## License
 
-Hop is released under the [MIT License](LICENSE). It includes Sparkle, under its own licenses: see [third-party notices](THIRD_PARTY_NOTICES.md).
+Hop is released under the [MIT License](LICENSE). It includes Sparkle and code adapted from [Search](https://github.com/driceroland/Search), under their own licenses: see [third-party notices](THIRD_PARTY_NOTICES.md).

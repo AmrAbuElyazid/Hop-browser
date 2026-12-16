@@ -174,3 +174,7 @@ WebKit's own page menu already has Back, Forward, Reload and Inspect Element. St
 
 ### Later
 - WebKit extensions (`WKWebExtension`), only if a needed extension can't be built in
+
+## Code adapted from Search
+
+github.com/driceroland/Search is MIT-licensed. Any file adapted from it keeps a header naming it (or, for a part of a file, a comment at that part), and its license stays in `THIRD_PARTY_NOTICES.md`, which ships inside the app.

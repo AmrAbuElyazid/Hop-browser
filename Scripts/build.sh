@@ -106,7 +106,7 @@ ditto --arch arm64 "$(dirname "$BIN")/Sparkle.framework" "$FRAMEWORK"
 for part in XPCServices Headers PrivateHeaders Modules; do
   rm -rf "${FRAMEWORK:?}/$part" "${FRAMEWORK:?}/Versions/B/$part"
 done
-# Hop's licence and Sparkle's travel with the app.
+# Hop's licence travels with the app, and so do Sparkle's and Search's.
 cp LICENSE THIRD_PARTY_NOTICES.md "$APP/Contents/Resources/"
 # The icon is an Icon Composer document (open Resources/AppIcon.icon in Icon
 # Composer to change it). actool renders it into the asset catalog macOS 26
