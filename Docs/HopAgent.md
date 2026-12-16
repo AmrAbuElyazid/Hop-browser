@@ -1,0 +1,44 @@
+# Hop Agent
+
+Hop includes a command called `hop` for scripts and coding agents. Homebrew installs it with the app. If you downloaded Hop, choose **Hop › Install Command Line Tool…**. Hop links the command into `/usr/local/bin` or, if that folder isn't writable, `~/.local/bin`.
+
+Run `hop help` for the full command list.
+
+## Try it on a separate page
+
+```sh
+hop open https://example.com
+hop snapshot -i
+hop text
+hop close-session
+```
+
+The first command opens an offscreen WebKit session with its own temporary website data. It closes after 15 minutes of inactivity by default.
+
+The snapshot lists interactive elements with references such as `@e1`. While the session is open, use the reference shown for a link with `hop click @e1`. Take another snapshot after the page changes. Use `hop screenshot` to save a PNG.
+
+## Working in Hop windows
+
+Live access is off by default. To allow it, turn on **Settings › Agents › Allow local AI agents to control Hop**. Run `hop connect` and review the request in Hop. Follow the command's instructions to use the approved session with `--live`.
+
+By default, Hop offers a separate Agent space with its own profile. A request for `--scope current` or `--scope all` covers the current space or all regular spaces. You can restrict access to reading, and choose whether to allow JavaScript evaluation or console and network capture.
+
+Private windows, saved passwords and passkeys are always off limits. You can pause or stop a session in Hop and review sessions in **Settings › Agents**.
+
+## MCP and agent skills
+
+Set your MCP client's command to `hop` and its argument to `mcp`. The server uses standard input and output. By default it opens a separate session and closes it when the client exits. Use `hop mcp --live` to request access to Hop windows.
+
+`hop skill` prints the instructions for coding agents. To install them, run `hop skill install` followed by `claude`, `codex` or `agy` for Claude Code, Codex or Antigravity.
+
+## How it connects
+
+```mermaid
+flowchart LR
+    CLI["hop or hop mcp"] -->|Local socket| H["Offscreen WebKit session"]
+    CLI -->|Local socket, with approval| A["Hop.app"]
+```
+
+The command communicates over Unix sockets in private directories on your Mac. It opens no network port. Agent scripts run in their own WebKit content world, separate from the page's scripts and Hop's other scripts.
+
+The [command](../Sources/HopCLI/) and the [app](../Sources/Hop/Agent/) share the [HopAgent library](../Sources/HopAgent/).

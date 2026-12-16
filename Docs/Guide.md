@@ -1,0 +1,137 @@
+# Using Hop
+
+[Keyboard shortcuts](#keyboard-shortcuts) · [Site settings](#site-settings) · [Where your data is stored](#where-your-data-is-stored)
+
+## Moving from Arc or Dia
+
+Choose **File › Move Over from Dia or Arc…**. Pick a browser and check what you want to copy. Hop can import your sidebar, history, archived tabs, passwords and sign-ins. Your open tabs stay in the original browser. Run the import again to add anything new.
+
+Hop keeps Arc's spaces and nested folders. For Dia, each top-level folder on the bookmarks bar becomes a space, and pinned tabs become favorites. macOS may ask for permission to read Dia's pins or import saved passwords and sign-ins. Some sites will ask you to sign in again.
+
+If you have several Hop profiles, choose where the browser's main profile should go. Hop remembers your choice and matches other profiles by name.
+
+## The sidebar
+
+Swipe two fingers across the sidebar to switch spaces. Each space has its own folders, pinned tabs and favorites. Two spaces that use the same profile share cookies, sign-ins and history. Choose different profiles to keep them separate.
+
+- Drag a tab above **New Tab** to pin it, or below to unpin it. Closing a pinned tab resets it to the address you pinned.
+- Right-click a tab and choose **Add to Favorites** to put its icon at the top. Drag the icons to reorder them.
+- Drop a tab on a folder to file it. Hover to open a closed folder. Drag left or right at the end of a folder to change the nesting level. Deleting a folder moves its tabs to Today.
+- Drag a tab, folder, favorite or split onto a space dot to move it. You can also use **Tabs › Move to Space** for the current tab or split.
+
+Press `⌘S` to hide the sidebar. Move the pointer to the left edge to see it over the page.
+
+### Finding a tab
+
+Press `⌘T` and type a title or address. The command bar searches open tabs, history and the archive. It also runs commands. Try typing `reader`, `split` or `private`. You can turn off address completion and search suggestions separately in **Settings › Browsing**.
+
+By default, background tabs sleep after 30 minutes. Hop keeps their scroll position and back and forward history. Tabs playing audio or using the camera stay awake.
+
+After 12 hours of inactivity, Hop moves unpinned tabs to the archive. Change either timer in **Settings › Tabs**. To browse the archive and history by day, open the Library with `⌘Y` and double-click an entry to reopen it. You can clear the last hour of history, today's history or all of it.
+
+### Links and Split View
+
+| Gesture | Result |
+| --- | --- |
+| Shift-click a link | Preview it in Peek. Choose **Open in Tab** to keep it. |
+| Option-click a link | Open it beside the current page in Split View. |
+| Command-click or middle-click a link | Open a background tab. Add Shift to switch to it. |
+| Middle-click a tab | Close it. If it was active, Hop returns to the last tab you used. |
+
+Links from a pinned tab to another site open in Peek by default. Change this in **Settings › Tabs**. A mouse's side buttons go back and forward in the pane under the pointer.
+
+Drag a tab or favorite onto the page to add or replace a pane. Each split holds up to three panes and takes one row in the sidebar. You can keep several splits in a space.
+
+Drag a divider to resize the panes or double-click it to make them equal. Drag the handle at the top of a pane sideways to reorder it, or into the sidebar to separate it. `⇧⌘T` restores a closed pane to its split. Closing a split of pinned tabs leaves the group together.
+
+## Windows
+
+Regular windows share spaces, pins and favorites. Each window has its own unpinned tabs and loads its own copy of each pinned page. Closing a window archives its unpinned tabs. Quitting Hop keeps the windows for next time.
+
+Hold `⌘Q` or press it twice to quit. To quit with one press, turn off **Hold ⌘Q to quit** in **Settings › General**. The menu and Dock quit immediately.
+
+**Settings › General › Make Default** asks macOS to open links in Hop. Links from other apps open in a small window called Little Hop. Press `⌘O` to move the page to the main window. You can turn off Little Hop in General.
+
+Each private window has its own temporary site data. Hop skips history, address completion and search suggestions there. Closing the window discards the session. Files you download remain in Downloads.
+
+## Reading and saving pages
+
+- **Reader** shows the article with page scripts disabled. Printing while Reader is open prints the article. Sites with their own print command get `⌘P` first.
+- **Translate** uses macOS on your Mac and translates into your preferred language. macOS may offer to download a language first. Hop keeps translating new text and skips code and form fields. Choose **Show Original** to switch back.
+- **View › Cast…** opens AirPlay for the page's video or points you to Screen Mirroring. A playing video floats when you switch tabs. Change this in **Settings › Tabs**.
+- **Save Page As** offers a web archive, page source or PDF. **View Page Source** shows the HTML the server returns, before scripts change the page. Press `⌘F` to search it.
+- **Downloads** shows progress and lets you open a file or reveal it in Finder.
+
+### PDFs and JSON
+
+The PDF toolbar has page, zoom, rotation, download and print controls, plus **Open in Preview**. Open the sidebar for thumbnails and the table of contents. WebKit handles locked PDFs.
+
+In a JSON document, click an arrow to fold a value or Option-click to fold everything inside it. `⌘F` searches inside closed objects and expands them to show matches. Right-click a value to copy it, its key or its path for JavaScript or jq. Selecting a whole folded object copies the full object.
+
+**Raw** shows the original text. Hop preserves large numbers, key order and repeated keys. Invalid JSON shows the line and column of the error. The viewer accepts files up to half the Mac's memory and copies up to 100 MB at a time. Save the file for larger copies.
+
+To use WebKit's viewer for either format, turn off the corresponding viewer in **Settings › Browsing**.
+
+## Site settings
+
+Click the lock by the address to control the blocker, camera, microphone and location for that site, reset its zoom or clear its cookies and data. Set the default page zoom in **Settings › Browsing**. Hop remembers individual site overrides until you press `⌘0`.
+
+Hop offers to save passwords in your login Keychain. Choose a saved login to fill it, or manage logins in **Settings › Passwords**. Hop's passkey and security key sheet requires [Apple's browser entitlement](Releasing.md#passkeys). Other builds use WebKit's WebAuthn support.
+
+To find a setting, press `⌘F` in Settings and type a name or keyword. Try `pip` for floating videos. Press Return to jump to the first match.
+
+## Keyboard shortcuts
+
+These are the defaults. In **Settings › Shortcuts**, select a command and press a new shortcut. If another command used it, that command loses the shortcut. You can also assign keys to Translate, Cast, Edit Current Space, Archive Today's Tabs and Equalize Panes. Numbered shortcuts, `⌃Tab`, `⌘Q` and macOS shortcuts are fixed.
+
+| Tabs and windows | Shortcut |
+| --- | --- |
+| New tab or edit the current address | `⌘T` or `⌘L` |
+| Close or reopen a tab | `⌘W` or `⇧⌘T` |
+| Pin or unpin a tab | `⌘D` |
+| New folder or space | `⌥⌘N` or `⌃⌘N` |
+| Switch space | `⌃1` to `⌃9` |
+| Select a tab by position | `⌘1` to `⌘8`, or `⌘9` for the last tab |
+| Previous or next tab | `⇧⌘[` or `⇧⌘]` |
+| Return to the last tab | `⌃Tab`, hold Control for more |
+| Show or hide the sidebar | `⌘S` |
+| Library | `⌘Y` |
+| New window or private window | `⌘N` or `⇧⌘N` |
+
+| Split View | Shortcut |
+| --- | --- |
+| Add a pane | `⌃⇧=` or `⌥↩` in the command bar |
+| Separate the current pane | `⌃⇧-` |
+| Swap panes | `⌃⇧\` |
+| Focus the previous or next pane | `⌃⇧[` or `⌃⇧]` |
+| Select a pane | `⌃⇧1` to `⌃⇧3` |
+
+| Pages | Shortcut |
+| --- | --- |
+| Back or forward | `⌘[` or `⌘]` |
+| Reload or reload without cache | `⌘R` or `⌥⌘R` |
+| Copy URL | `⇧⌘C` |
+| Find | `⌘F` |
+| Next or previous match | `⌘G` or `⇧⌘G` |
+| Zoom in, zoom out or reset | `⌘+`, `⌘−` or `⌘0` |
+| Reader or floating video | `⇧⌘R` or `⇧⌘P` |
+| Print or save | `⌘P` or `⇧⌘S` |
+| View page source | `⌥⌘U` |
+| Web Inspector, console or element picker | `⌥⌘I`, `⌥⌘J` or `⌥⌘C` |
+
+## Where your data is stored
+
+Hop keeps its main files in `~/Library/Application Support/Hop/`.
+
+| Data | File or location |
+| --- | --- |
+| Spaces, tabs, folders, archive and settings | `state.json` and local backups `state.backup.json` and `state.pre-shrink.json` |
+| History | `history-<profile>.json` |
+| Site data and cookies | A WebKit store per profile. Hop also saves session cookies in `session-cookies-<store>.json` to restore sign-ins. |
+| Passwords | Your login Keychain |
+| Site icons | `~/Library/Caches/sh.amr.hop/favicons` |
+| Update preferences | The `SU` entries in `~/Library/Preferences/sh.amr.hop.plist` |
+| Pending updates | `~/Library/Caches/sh.amr.hop/org.sparkle-project.Sparkle` |
+| Sleeping tab previews, PDF copies and large JSON downloads | `sh.amr.hop.sleeping`, `Hop-PDF-<process>` and `Hop-JSON-<process>` in your temporary folder. Hop removes the JSON file once it opens. |
+
+See [what Hop connects to](../README.md#privacy) for network activity.

@@ -4,51 +4,67 @@
 </h1>
 
 <p align="center">
-  A WebKit browser for Mac with a sidebar inspired by Arc.
+  A native Mac browser with an Arc-style sidebar and Safari's WebKit engine.
 </p>
 
 <p align="center">
   <strong><a href="https://amr.sh/hop">Download Hop</a></strong> · macOS 26 or later on Apple silicon
 </p>
 
-![Wikipedia open in Hop, with GitHub, WebKit Documentation and Swift.org pinned in the sidebar](.github/assets/window.png)
+![Wikipedia open in Hop, with pinned tabs and nested folders in the sidebar](.github/assets/window.png)
 
-Pin your inbox with <kbd>⌘D</kbd>, open a message, then close the tab. The next time you click the pin, you're back at your inbox.
+Pin your inbox with <kbd>⌘D</kbd>, read a message, then close the tab. The pin stays in the sidebar. Click it again and you're back at your inbox.
 
-Each space has its own pins, folders and favorites. Spaces can share a profile, or you can use separate profiles to stay signed in to two accounts on the same site.
+Each space has its own pins, folders and favorites. Give your work and personal spaces separate profiles to stay signed in to two accounts on the same site.
 
-Hop archives unpinned tabs after 12 hours of inactivity by default. Press <kbd>⌘T</kbd> and type part of the title to find one again.
+By default, Hop archives unpinned tabs you haven't used in 12 hours. Press <kbd>⌘T</kbd> and type part of a title to bring one back.
 
-## Getting started
+Shift-click a link to preview it. Option-click to open it beside the current page in Split View.
 
-[Download Hop](https://amr.sh/hop) and move it to Applications, or install it with Homebrew.
+[User guide](Docs/Guide.md) · [Keyboard shortcuts](Docs/Guide.md#keyboard-shortcuts) · [Release notes](Releases/)
+
+## Install
+
+[Download Hop](https://amr.sh/hop), unzip it and drag it to Applications. Or use Homebrew.
 
 ```sh
 brew install --cask amrabuelyazid/tap/hop
 ```
 
-Coming from Arc or Dia? Choose **File › Move Over from Dia or Arc…** to copy your sidebar, history, archived tabs, passwords and sign-ins. You choose what to bring over. The original browser stays as it was.
+**File › Move Over from Dia or Arc…** lets you choose what to import, including your sidebar, history, archived tabs, passwords and sign-ins. Each import adds only what's new and leaves the other browser untouched.
 
-Shift-click a link to preview it over the page. Option-click to open it alongside the page in Split View.
+## Privacy
 
-[User guide](Docs/Guide.md) · [Keyboard shortcuts](Docs/Guide.md#keyboard-shortcuts) · [Hop Agent and MCP](Docs/HopAgent.md) · [Release notes](Releases/)
+Hop blocks ads and trackers by default. It requires no account and collects no analytics or telemetry.
 
-## What Hop connects to
+Imports run on your Mac. Passwords stay in your Keychain. [Where Hop stores your data](Docs/Guide.md#where-your-data-is-stored)
 
-Hop has no accounts, analytics or telemetry. The ad and tracker blocker ships with the app.
+<details>
+<summary>What Hop connects to</summary>
 
-| Destination | When |
+Hop makes only the requests below. The ad and tracker blocker uses a built-in list and downloads nothing.
+
+| Destination | What Hop requests |
 | --- | --- |
-| Websites | Pages you open and the resources they load. Viewing or saving page source can request the page again. |
-| Site icons | Hop fetches icons over HTTPS without cookies, including for imported pins. |
-| Your search engine | Searches and, by default, what you type in the command bar for suggestions. Turn off **Search suggestions** in **Settings › Browsing**. |
-| Apple | WebKit checks for fraudulent websites. |
-| [amr.sh](https://amr.sh/hop/updates/appcast.xml) | Release builds check for updates hourly and download new versions. Change this in **Settings › General**. |
+| Sites you open | Pages and the resources they load. Viewing or saving page source can request the page again. |
+| Sites and their icon hosts | Hop fetches icons over HTTPS without cookies, including for imported pins. It caches icons for a week. |
+| Your search engine | Searches and, by default, suggestions as you type. Suggestion requests omit cookies and skip addresses with a scheme like `https://`, local paths and `localhost`. Turn off **Search suggestions** in **Settings › Browsing**. |
+| Apple | WebKit's fraudulent website check. |
+| [amr.sh](https://amr.sh/hop/updates/appcast.xml) | Release builds check hourly and download updates. Checks include the Hop and Sparkle versions. System profiling is off. Change update settings in **Settings › General**. |
 
-[Where your data is stored](Docs/Guide.md#where-your-data-is-stored)
+</details>
 
-## Building from source
+## Development
 
-You'll need Xcode 26 with Swift 6.2 or later. [Build and run](CONTRIBUTING.md#build-and-run) covers signing and how to keep debug builds separate from your everyday tabs.
+[Hop Agent](Docs/HopAgent.md) lets scripts and coding agents control pages through the bundled `hop` command or MCP. It uses local Unix sockets and opens no network port.
+
+To [build from source](CONTRIBUTING.md#build-and-run), install Xcode 26 with Swift 6.2 or later. These commands give Hop Debug its own tabs and history.
+
+```sh
+git clone https://github.com/AmrAbuElyazid/Hop-browser.git
+cd Hop-browser
+HOP_SIGN_IDENTITY=- Scripts/build.sh
+open --env HOP_DATA_DIR="$HOME/Library/Application Support/Hop Dev" build/Hop.app
+```
 
 [Contributing](CONTRIBUTING.md) · [Architecture](Docs/Architecture.md) · [Roadmap](PLAN.md) · [Releasing](Docs/Releasing.md)
