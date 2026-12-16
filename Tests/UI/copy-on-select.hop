@@ -1,0 +1,61 @@
+# Copy on select: from a drag or a click on the page to what ⌘V pastes.
+# (Which presses count is in CopyOnSelectTests.)
+activate
+call open "{web}/article.html"
+waitfor loading false 5
+wait 0.5
+
+# Off, as it comes: what was copied stays.
+key cmd+l
+wait 0.3
+key cmd+a
+type "kept"
+key cmd+a
+key cmd+c
+key escape
+wait 0.3
+click content 0.5 0.4 3
+wait 0.3
+key cmd+t
+wait 0.3
+key cmd+v
+waitfor fieldText "kept"
+key escape
+wait 0.3
+
+# On: a triple click copies the paragraph.
+call copyonselect on
+click content 0.5 0.4 3
+wait 0.3
+key cmd+t
+wait 0.3
+key cmd+v
+wait 0.3
+expect-has fieldText "The quick brown fox"
+key cmd+a
+type "kept"
+key cmd+a
+key cmd+c
+key escape
+wait 0.3
+
+# A plain click copies nothing.
+click content 0.5 0.4
+key cmd+t
+wait 0.3
+key cmd+v
+waitfor fieldText "kept"
+key escape
+wait 0.3
+
+# In Reader too, where the page's own scripts are off.
+key cmd+shift+r
+waitfor reader "A Long Article | The Daily Fixture | Ada Lovelace" 3
+wait 0.5
+click reader 0.5 0.6 3
+wait 0.3
+key cmd+t
+wait 0.3
+key cmd+v
+wait 0.3
+expect-has fieldText "The quick brown fox"

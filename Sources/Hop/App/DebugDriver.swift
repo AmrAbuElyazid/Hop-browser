@@ -755,6 +755,8 @@ enum DebugDriver {
             window.setContentSize(NSSize(width: w, height: h))
         case "suggestions":
             browser.settings.searchSuggestions = args.first != "off"
+        case "copyonselect":
+            browser.settings.copyOnSelect = args.first != "off"
         case "pdfviewer":
             browser.settings.pdfViewer = args.first != "webkit"
         case "jsonviewer":

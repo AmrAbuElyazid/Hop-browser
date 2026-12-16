@@ -17,12 +17,13 @@ enum WebFactory {
     static func makeContentController(browser: Browser) -> WKUserContentController {
         let controller = WKUserContentController()
         // Sign-in forms (see Forms), dynamic translation (see PageTranslation),
-        // floating video (see FloatingVideo), and media coordination (see MediaCoordinator),
-        // heard strictly in Hop's own world.
+        // floating video (see FloatingVideo), media coordination (see MediaCoordinator),
+        // and selected text (see CopyOnSelect), heard strictly in Hop's own world.
         controller.add(FormsHandler(browser: browser), contentWorld: .defaultClient, name: Forms.handlerName)
         controller.add(TranslationHandler(browser: browser), contentWorld: .defaultClient, name: PageTranslation.handlerName)
         controller.add(FloatHandler(browser: browser), contentWorld: .defaultClient, name: FloatingVideo.handlerName)
         controller.add(MediaHandler(browser: browser), contentWorld: .defaultClient, name: MediaCoordinator.handlerName)
+        controller.add(CopyOnSelectHandler(browser: browser), contentWorld: .defaultClient, name: CopyOnSelect.handlerName)
         standardScripts.forEach(controller.addUserScript)
         // Passkeys' handler, when Hop is signed for them (see Passkeys); their scripts are standard.
         Passkeys.install(in: controller)
@@ -49,7 +50,7 @@ enum WebFactory {
 
     /// Scripts every page gets, in Hop's own world. The blocker adds its own
     /// on top, and puts these back when it changes a page's set.
-    static let standardScripts: [WKUserScript] = [Forms.script, Drafts.script, KeptScroll.script, VideoKeys.script, MediaCoordinator.watchScript]
+    static let standardScripts: [WKUserScript] = [Forms.script, Drafts.script, KeptScroll.script, VideoKeys.script, MediaCoordinator.watchScript, CopyOnSelect.script]
         + FloatingVideo.scripts + Passkeys.scripts
 
     /// What every page's view gets, popups included (WebKit configures those itself).

@@ -292,6 +292,11 @@ struct BrowsingSettings: View {
                     Text("Sites with their own zoom level keep it.")
                 }
                 .settingsItem(.defaultZoom)
+                Toggle(isOn: $browser.settings.copyOnSelect) {
+                    Text(SettingsItem.copyOnSelect.title)
+                    Text("Selecting with the mouse replaces what’s on the clipboard. Text fields are left alone.")
+                }
+                .settingsItem(.copyOnSelect)
                 Toggle(isOn: $browser.settings.blockAds) {
                     Text(SettingsItem.blockAds.title)
                     Text(Blocker.shared.trouble.map { "Not blocking: \($0)" }
