@@ -1,0 +1,35 @@
+name: PR Title
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-title-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  title:
+    name: Check PR title
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Check out the base commit's validator so PRs editing only the script cannot bypass it.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.base.sha }}
+          sparse-checkout: .github/ci
+      - name: Bootstrap validator on introducing PR
+        if: hashFiles('.github/ci/check_pr_title.py') == ''
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/ci
+      - name: Validate Conventional Commit PR title
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: python3 .github/ci/check_pr_title.py
