@@ -45,7 +45,7 @@ Sparkle's `generate_keys` stores the private key under the `hop` account in the 
 
 [Scripts/release.sh](../Scripts/release.sh) checks the repositories, signing setup and GitHub access, runs the unit tests, builds and notarizes the archive, and verifies it with Gatekeeper. It fetches and verifies the live GitHub `appcast.xml` (if one exists), adds the new version, signs `appcast.xml` in `build/release-<version>/`, updates the Homebrew cask and commits the tap locally, and tags `HEAD` as `v<version>`.
 
-With `--publish`, the script pushes the tag, creates a draft GitHub release `Hop v<version>` (using that version's section of `CHANGELOG.md`, with relative links rewritten to GitHub URLs), uploads both `Hop-<version>.zip` and `appcast.xml`, publishes the release atomically, verifies the live feed and ZIP byte for byte, and only then pushes the Homebrew tap.
+With `--publish`, the script pushes the tag, creates a draft GitHub release named `v<version>` (just the tag, never `Hop v<version>`) (using that version's section of `CHANGELOG.md`, with relative links rewritten to GitHub URLs), uploads both `Hop-<version>.zip` and `appcast.xml`, publishes the release atomically, verifies the live feed and ZIP byte for byte, and only then pushes the Homebrew tap.
 
 ### Retrying a release
 

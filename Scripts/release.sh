@@ -339,7 +339,8 @@ if [[ "$PUBLISH" == true ]]; then
     IS_LATEST=false
   fi
 
-  release_meta=(--repo "$REPO" --title "Hop $TAG" --notes-file "$CHECK/github-notes.md")
+  # Named for the tag alone, as every release on GitHub is: v0.7.3, not Hop v0.7.3.
+  release_meta=(--repo "$REPO" --title "$TAG" --notes-file "$CHECK/github-notes.md")
   if ! gh release view "$TAG" --repo "$REPO" --json isDraft,assets > "$CHECK/gh-release.json" 2>/dev/null; then
     # Create as a draft first so ZIP and appcast.xml go live atomically together.
     gh release create "$TAG" --draft --verify-tag "${release_meta[@]}" >/dev/null \
