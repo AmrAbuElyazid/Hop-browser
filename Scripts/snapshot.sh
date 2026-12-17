@@ -42,7 +42,7 @@ trap 'exit 130' INT TERM
 
 DELAY="${HOP_SNAPSHOT_DELAY:-5}"
 DELAY_INT="${DELAY%%.*}"
-DELAY_INT="${DELAY_INT:-0}"
+[[ "$DELAY_INT" =~ ^[0-9]+$ ]] || DELAY_INT=0
 POLLS=$(( (DELAY_INT + 15) * 4 ))
 HOP_DATA_DIR="$DATA" HOP_SNAPSHOT="$OUT" HOP_SNAPSHOT_SHOW="$SHOW" HOP_SNAPSHOT_DELAY="$DELAY" \
   build/Hop.app/Contents/MacOS/Hop >"$DATA/log.txt" 2>&1 &

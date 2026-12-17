@@ -51,15 +51,27 @@ fi
 # Folders kept from failed runs, after a week.
 find /private/tmp -maxdepth 1 -name 'hop-drive.*' -type d -mtime +7 -exec rm -rf {} + 2>/dev/null
 
-# Terminates only the Hop Debug process launched with a given HOP_DATA_DIR,
-# escalating SIGTERM -> SIGKILL if it wedges.
+# Terminates the Hop Debug process for a given HOP_DATA_DIR using the PID file
+# written by DebugDriver.runIfAsked() (with a fixed-string ps fallback if Hop
+# was interrupted before writing hop.pid), escalating SIGTERM -> SIGKILL.
 kill_hop() {
-  local target_dir="${1:-}" pid alive
+  local target_dir="${1:-}" pid alive comm
   [[ -n "$target_dir" ]] || return 0
   local -a pids=()
-  while IFS= read -r pid; do
-    [[ -n "$pid" ]] && pids+=("$pid")
-  done < <(ps eww -o pid=,command= 2>/dev/null | awk -v d="HOP_DATA_DIR=$target_dir" 'index($0, d) && index($0, "Hop.app/Contents/MacOS/Hop") { print $1 }')
+  if [[ -r "$target_dir/hop.pid" ]]; then
+    pid=$(tr -d '[:space:]' < "$target_dir/hop.pid" 2>/dev/null || true)
+    if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
+      comm=$(ps -p "$pid" -o comm= 2>/dev/null || true)
+      if [[ "$comm" == *Hop* ]]; then
+        pids+=("$pid")
+      fi
+    fi
+  fi
+  if (( ${#pids[@]} == 0 )); then
+    while IFS= read -r pid; do
+      [[ -n "$pid" ]] && pids+=("$pid")
+    done < <(ps -eo pid=,args= 2>/dev/null | awk -v bin="$PWD/build/Hop.app/Contents/MacOS/Hop" 'index($0, bin) { p = $1 } END { if (p) print p }')
+  fi
   (( ${#pids[@]} > 0 )) || return 0
   kill "${pids[@]}" 2>/dev/null || true
   for _ in $(seq 1 10); do

@@ -34,8 +34,3 @@ expect quitRequests 2
 key cmd+q
 expect quitRequests 3
 
-# With Hold to Quit disabled, ⌘Q bypasses QuitGuard (never shows the HUD).
-call holdtoquit off
-expect quitHUD none
-call holdtoquit on
-

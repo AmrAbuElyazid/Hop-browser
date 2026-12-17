@@ -26,23 +26,29 @@ enum DebugDisplays {
         // Its first line is the display's id (bounded by a 10-second poll deadline so a wedged tool can't hang the run).
         let readFD = output.fileHandleForReading.fileDescriptor
         let line = await Task.detached { () -> String? in
-            var bytes = Data()
-            let deadline = ContinuousClock.now + .seconds(10)
-            while ContinuousClock.now < deadline {
-                var pfd = pollfd(fd: readFD, events: Int16(POLLIN), revents: 0)
-                let rc = poll(&pfd, 1, 200)
-                if rc < 0 {
-                    if errno == EINTR { continue }
-                    return nil
+            withExtendedLifetime(output) {
+                var bytes = Data()
+                let deadline = ContinuousClock.now + .seconds(10)
+                while ContinuousClock.now < deadline {
+                    var pfd = pollfd(fd: readFD, events: Int16(POLLIN), revents: 0)
+                    let rc = poll(&pfd, 1, 200)
+                    if rc < 0 {
+                        if errno == EINTR { continue }
+                        return nil
+                    }
+                    if rc == 0 { continue }
+                    var ch: UInt8 = 0
+                    let n = Darwin.read(readFD, &ch, 1)
+                    if n < 0 {
+                        if errno == EINTR { continue }
+                        break
+                    }
+                    if n == 0 { break }
+                    if ch == 10 { return String(decoding: bytes, as: UTF8.self) }
+                    bytes.append(ch)
                 }
-                if rc == 0 { continue }
-                var ch: UInt8 = 0
-                let n = Darwin.read(readFD, &ch, 1)
-                if n <= 0 { break }
-                if ch == 10 { return String(decoding: bytes, as: UTF8.self) }
-                bytes.append(ch)
+                return bytes.isEmpty ? nil : String(decoding: bytes, as: UTF8.self)
             }
-            return bytes.isEmpty ? nil : String(decoding: bytes, as: UTF8.self)
         }.value
         guard let line, let id = CGDirectDisplayID(line.trimmingCharacters(in: .whitespaces)) else {
             process.terminate()

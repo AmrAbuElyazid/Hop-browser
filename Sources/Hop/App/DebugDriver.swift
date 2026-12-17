@@ -80,8 +80,9 @@ enum DebugDriver {
     private static var eventNumber = 0
     private static var pressed = NSPoint.zero
     private static var printed: [URL] = []
-    /// The last file `saveas` wrote.
+    /// The last file `saveas` wrote, or an error if writing failed.
     private static var saved: URL?
+    private static var savedError: String?
     /// The last PDF written for "Open in Preview" during a UI script.
     private static var previewedPDF: URL?
     /// Set by `call faketranslation`: Translate Page uses `PageTranslation.FakeTranslator`
@@ -114,6 +115,10 @@ enum DebugDriver {
             log("FAIL: can't read \(path)")
             exit(2)
         }
+        // Record our PID in the throwaway data folder so Scripts/drive.sh can
+        // reliably terminate this exact Hop instance on timeout or ^C.
+        let pidURL = URL(fileURLWithPath: data).appendingPathComponent("hop.pid")
+        try? "\(ProcessInfo.processInfo.processIdentifier)\n".write(to: pidURL, atomically: true, encoding: .utf8)
         PDFPreviewFiles.debugOpenHook = { url in previewedPDF = url }
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(1.5))
@@ -600,11 +605,14 @@ enum DebugDriver {
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let file = folder.appendingPathComponent(Browser.fileName(for: tab) + "." + (format.type.preferredFilenameExtension ?? ""))
             saved = nil
+            savedError = nil
             Task {
                 do {
                     try await browser.writePage(of: tab, webView: webView, as: format, to: file)
                     saved = file
                 } catch {
+                    failures += 1
+                    savedError = error.localizedDescription
                     log("FAIL saveas \(format.rawValue): \(error.localizedDescription)")
                 }
             }
@@ -1151,7 +1159,7 @@ enum DebugDriver {
         out["printed"] = "\(prints.count)"
         out["printedPages"] = prints.last.map { "\($0.pageCount)" } ?? "0"
         out["printedText"] = prints.last?.string?.replacingOccurrences(of: "\n", with: " ") ?? ""
-        out["saved"] = saved?.lastPathComponent ?? "none"
+        out["saved"] = savedError.map { "error: \($0)" } ?? saved?.lastPathComponent ?? "none"
         out["savedText"] = saved.map(savedText) ?? ""
         if let saved, saved.pathExtension.lowercased() == "pdf", let doc = PDFDocument(url: saved) {
             let value = (0..<doc.pageCount)
@@ -1290,7 +1298,7 @@ enum DebugDriver {
             try await drag(from: start, by: CGVector(dx: try number(2), dy: -(try number(3))))
         case "place":
             // place X Y W: its top left at X, Y from the top left of the screen it's on, W wide.
-            guard let screen = panel.screen ?? NSScreen.main else { throw Failure("no screen") }
+            guard let screen = panel.screen ?? TestScreen.screen ?? NSScreen.main else { throw Failure("no screen") }
             let width = try number(3), height = (width / FloatWindow.shared.aspect).rounded()
             let frame = NSRect(x: screen.frame.minX + (try number(1)), y: screen.frame.maxY - (try number(2)) - height,
                                width: width, height: height)
