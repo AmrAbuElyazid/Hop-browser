@@ -59,6 +59,10 @@ private nonisolated final class LiveTestHTTPServer: @unchecked Sendable {
 
     var baseURL: String { "http://127.0.0.1:\(port)" }
 
+    deinit {
+        stop()
+    }
+
     func stop() {
         source?.cancel()
         source = nil

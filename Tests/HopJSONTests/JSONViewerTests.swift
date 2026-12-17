@@ -61,6 +61,12 @@ private struct SplitMix64: RandomNumberGenerator {
             #expect(!doc.isEscaped(items[0]))
             #expect(doc.isEscaped(items[1]))
             #expect(items.map { doc.string($0) } == ["plain", "a\"b\\c/d\n\t", "café 😀", "\u{FFFD} lone", "日本"])
+            // Long strings: the 8-byte scan finds quotes at any position.
+            for length in 0..<40 {
+                let body = String(repeating: "x", count: length)
+                let d = try parse("[\"\(body)\", \"\(body)\\\"\(body)\"]")
+                #expect(d.children(of: 0).map { d.string($0) } == [body, body + "\"" + body])
+            }
         }
 
         @Test func anyValueCanBeTheWholeFile() throws {
@@ -72,7 +78,7 @@ private struct SplitMix64: RandomNumberGenerator {
         }
 
         @Test func deepNestingDoesntRunOutOfStack() throws {
-            let depth = 50_000
+            let depth = 200_000
             let doc = try parse(String(repeating: "[", count: depth) + String(repeating: "]", count: depth))
             // The innermost array is empty: no closing entry of its own.
             #expect(doc.nodes.count == depth * 2 - 1)
@@ -124,7 +130,7 @@ private struct SplitMix64: RandomNumberGenerator {
             ]
             let alphabet = Array(#"{}[],:"\ 0123456789.-+eEtrufalsn/x"#.utf8)
             var disagreements: [String] = []
-            for _ in 0..<2000 {
+            for _ in 0..<6000 {
                 var bytes = Array(seeds.randomElement(using: &generator)!.utf8)
                 for _ in 0..<Int.random(in: 1...3, using: &generator) {
                     let at = Int.random(in: 0..<bytes.count, using: &generator)
@@ -825,7 +831,10 @@ private struct SplitMix64: RandomNumberGenerator {
                 return true
             }
             _ = try ok.get()
-            #expect(seen.count >= 3)
+            // Parallel stitching may coalesce multiple finished chunks in one lock pass,
+            // so assert at least one report and strict monotonic ordering here; the
+            // sequential check below enforces deterministic multi-step cadence.
+            #expect(!seen.isEmpty)
             for i in 1..<seen.count {
                 #expect(seen[i] > seen[i - 1])
             }
@@ -886,7 +895,7 @@ private struct SplitMix64: RandomNumberGenerator {
             }.joined(separator: ",")
             let geoDoc = Data(#"{"type":"FeatureCollection","features":[\#(features)]}"#.utf8)
 
-            expectExactParity(geoDoc, chunkSizes: [5, 7, 11, 13, 17, 23, 31, 47, 64, 127, 128, 129, 256, 512], label: "geoPacked")
+            expectExactParity(geoDoc, chunkSizes: [1, 2, 3, 5, 7, 11, 13, 17, 23, 31, 47, 64, 127, 128, 129, 256, 512], label: "geoPacked")
 
             // Root packed array and tail packed array (where the last interior boundary
             // lands inside the final packable array near EOF).

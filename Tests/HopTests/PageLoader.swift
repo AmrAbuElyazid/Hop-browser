@@ -48,6 +48,7 @@ final class PageLoader: NSObject, WKNavigationDelegate {
             }
         } onCancel: {
             Task { @MainActor in
+                guard loader.continuation != nil else { return }
                 webView.stopLoading()
                 loader.end(CancellationError())
             }

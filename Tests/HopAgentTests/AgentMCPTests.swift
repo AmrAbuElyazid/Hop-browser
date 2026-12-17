@@ -310,14 +310,16 @@ nonisolated struct AgentMCPTests {
                 _ = Darwin.write(stopFDs[1], &wake, 1)
                 _ = done.wait(timeout: .now() + .seconds(5))
             }
+            // Close the read end first so a writer still blocked on a full pipe immediately
+            // receives EPIPE (SIGPIPE is disabled) before we wait on writerDone and close inFDs[1].
+            Darwin.close(inFDs[0])
+            if !writerFinished {
+                _ = writerDone.wait(timeout: .now() + .seconds(5))
+            }
             if !inWriteClosed {
                 Darwin.close(inFDs[1])
                 inWriteClosed = true
             }
-            if !writerFinished {
-                _ = writerDone.wait(timeout: .now() + .seconds(5))
-            }
-            Darwin.close(inFDs[0])
             Darwin.close(outFDs[0])
             Darwin.close(stopFDs[0])
             Darwin.close(stopFDs[1])

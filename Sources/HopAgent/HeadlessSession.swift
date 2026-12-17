@@ -88,7 +88,6 @@ final class HeadlessTab: NSObject, WKNavigationDelegate, WKUIDelegate {
         webView.stopLoading()
         webView.navigationDelegate = nil
         webView.uiDelegate = nil
-        webView.configuration.userContentController.removeAllScriptMessageHandlers()
         webView.removeFromSuperview()
         let closeSel = NSSelectorFromString("_close")
         if webView.responds(to: closeSel) {
