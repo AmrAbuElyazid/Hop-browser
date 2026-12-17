@@ -26,7 +26,12 @@ final class PageLoader: NSObject, WKNavigationDelegate {
         }
         try await withCheckedThrowingContinuation { continuation in
             loader.continuation = continuation
-            loader.expected = webView.loadHTMLString(html, baseURL: URL(string: base))
+            // A page that's been closed doesn't start loading at all: say so now
+            // rather than after the limit.
+            guard let navigation = webView.loadHTMLString(html, baseURL: URL(string: base)) else {
+                return loader.end(LoadError(description: "The page didn't start loading"))
+            }
+            loader.expected = navigation
         }
     }
 
