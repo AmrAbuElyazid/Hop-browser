@@ -16,10 +16,12 @@ ALLOWED_TYPES = (
     "ci",
     "build",
     "chore",
+    "revert",
     "release",
 )
 
 MAX_LENGTH = 72
+MAX_REVERT_LENGTH = 90
 
 CONVENTIONAL_RE = re.compile(
     r"^(?P<type>" + "|".join(ALLOWED_TYPES) + r")"
@@ -27,6 +29,7 @@ CONVENTIONAL_RE = re.compile(
     r"(?P<breaking>!)?: "
     r"(?P<summary>.+)$"
 )
+GITHUB_REVERT_RE = re.compile(r'^Revert ".+"$')
 SEMVER_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 
 
@@ -36,6 +39,12 @@ def validate(title: str) -> str | None:
         return "PR title must not be empty or have leading/trailing whitespace."
     if "\n" in title or "\r" in title:
         return "PR title must be a single line."
+
+    if GITHUB_REVERT_RE.fullmatch(title):
+        if len(title) > MAX_REVERT_LENGTH:
+            return f"Revert PR title is {len(title)} characters; keep it to {MAX_REVERT_LENGTH} or fewer."
+        return None
+
     if len(title) > MAX_LENGTH:
         return f"PR title is {len(title)} characters; keep it to {MAX_LENGTH} or fewer."
 

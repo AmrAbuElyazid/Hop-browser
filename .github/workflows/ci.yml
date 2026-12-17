@@ -45,6 +45,7 @@ jobs:
         id: changes
         env:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
           BEFORE: ${{ github.event.before }}
           GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
         run: python3 .github/ci/plan.py
@@ -76,7 +77,7 @@ jobs:
           (needs.changes.result != 'success' || needs.changes.outputs.test != 'false') }}
     # Coalesce queued main test runs so rapid merges don't pile up Mac runners.
     concurrency:
-      group: ${{ github.event_name == 'push' && 'ci-main-test' || format('ci-pr-test-{0}-{1}', github.ref, github.run_id) }}
+      group: ${{ github.event_name == 'push' && 'ci-main-test' || format('ci-test-{0}-{1}', github.ref, github.run_id) }}
       cancel-in-progress: false
     runs-on: ${{ needs.changes.result == 'success' && 'macos-26' || 'ubuntu-latest' }}
     timeout-minutes: 45
@@ -94,12 +95,8 @@ jobs:
         uses: actions/checkout@v7
         with:
           persist-credentials: false
-          # Full history (~8 MB) enables deterministic mtime restoration for incremental builds.
-          fetch-depth: 0
       - &restore-mtimes
-        name: Restore unchanged file mtimes
-        env:
-          BEFORE: ${{ github.event.before }}
+        name: Restore deterministic content-hashed file mtimes
         run: python3 .github/ci/restore_mtimes.py
       - &toolchain
         name: Toolchain
@@ -120,17 +117,29 @@ jobs:
             .build/artifacts
             .build/checkouts
           key: swiftpm-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.xcode }}-${{ hashFiles('Package.swift', 'Package.resolved') }}
-      - name: Cache debug Swift build
-        id: debug-cache
+      # Save debug build cache only on main pushes so PR pushes never crowd out the
+      # 10 GB repo cache budget or evict the shared SwiftPM cache; PRs restore read-only.
+      - name: Cache debug Swift build (main)
+        id: debug-cache-save
+        if: github.event_name == 'push'
         uses: actions/cache@v6
         with:
-          path: |
+          path: &debug-build-paths |
             .build/arm64-apple-macosx/debug
             .build/debug.yaml
             .build/build.db
             .build/manifest.db
             .build/workspace-state.json
             .build/plugin-tools.yaml
+          key: swift-build-debug-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.xcode }}-${{ hashFiles('Package.swift', 'Package.resolved') }}-${{ github.sha }}
+          restore-keys: |
+            swift-build-debug-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.xcode }}-${{ hashFiles('Package.swift', 'Package.resolved') }}-
+      - name: Restore debug Swift build cache (read-only)
+        id: debug-cache-restore
+        if: github.event_name != 'push'
+        uses: actions/cache/restore@v6
+        with:
+          path: *debug-build-paths
           key: swift-build-debug-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.xcode }}-${{ hashFiles('Package.swift', 'Package.resolved') }}-${{ github.sha }}
           restore-keys: |
             swift-build-debug-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.xcode }}-${{ hashFiles('Package.swift', 'Package.resolved') }}-
@@ -148,7 +157,7 @@ jobs:
         env:
           TEST_FILTER: ${{ needs.changes.outputs.test_filter }}
         run: |
-          echo "Debug build cache restored: ${{ steps.debug-cache.outputs.cache-matched-key != '' }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Debug build cache restored: ${{ steps.debug-cache-save.outputs.cache-matched-key != '' || steps.debug-cache-restore.outputs.cache-matched-key != '' }}" >> "$GITHUB_STEP_SUMMARY"
           if [[ -n "$TEST_FILTER" ]]; then
             bash .github/ci/measure.sh "Debug build and tests ($TEST_FILTER)" swift test --disable-xctest --filter "$TEST_FILTER"
           else

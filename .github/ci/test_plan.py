@@ -37,27 +37,58 @@ class Selection(unittest.TestCase):
             self.assertEqual(plan.scope(paths), expected)
             self.assertEqual(plan.scope(reversed(paths)), expected)
 
-    def test_isolated_test_target_filter(self):
+    def test_isolated_test_target_filter_only_uses_declared_targets(self):
+        declared = (
+            ("Tests/HopJSONTests/", "HopJSONTests"),
+            ("Tests/HopAgentTests/", "HopAgentTests"),
+            ("Tests/HopCLITests/", "HopCLITests"),
+        )
         self.assertEqual(
-            plan.test_filter_for("tests", ["Tests/HopJSONTests/JSONViewerTests.swift", "README.md"]),
+            plan.test_filter_for("tests", ["Tests/HopJSONTests/JSONViewerTests.swift", "README.md"], declared),
             "HopJSONTests",
         )
         self.assertEqual(
-            plan.test_filter_for("tests", ["Tests/HopAgentTests/AgentSocketTests.swift", "Tests/UI/foo.hop"]),
+            plan.test_filter_for("tests", ["Tests/HopAgentTests/AgentSocketTests.swift", "Tests/UI/foo.hop"], declared),
             "HopAgentTests",
         )
         self.assertEqual(
-            plan.test_filter_for("tests", ["Tests/HopCLITests/HopCLITests.swift"]),
+            plan.test_filter_for("tests", ["Tests/HopCLITests/HopCLITests.swift"], declared),
             "HopCLITests",
+        )
+        # Undeclared target directory must fall back to unfiltered.
+        self.assertEqual(
+            plan.test_filter_for("tests", ["Tests/HopJSONTests/a.swift"], (("Tests/HopAgentTests/", "HopAgentTests"),)),
+            "",
         )
         # Mixed targets, HopTests, fixtures, or source changes run the full suite.
         self.assertEqual(
-            plan.test_filter_for("tests", ["Tests/HopJSONTests/a.swift", "Tests/HopAgentTests/b.swift"]),
+            plan.test_filter_for("tests", ["Tests/HopJSONTests/a.swift", "Tests/HopAgentTests/b.swift"], declared),
             "",
         )
-        self.assertEqual(plan.test_filter_for("tests", ["Tests/HopTests/ModelTests.swift"]), "")
-        self.assertEqual(plan.test_filter_for("tests", ["Tests/Fixtures/a.pdf"]), "")
-        self.assertEqual(plan.test_filter_for("source", ["Tests/HopJSONTests/a.swift", "Sources/HopJSON/x.swift"]), "")
+        self.assertEqual(plan.test_filter_for("tests", ["Tests/HopTests/ModelTests.swift"], declared), "")
+        self.assertEqual(plan.test_filter_for("tests", ["Tests/Fixtures/a.pdf"], declared), "")
+        self.assertEqual(plan.test_filter_for("source", ["Tests/HopJSONTests/a.swift", "Sources/HopJSON/x.swift"], declared), "")
+
+    def test_package_swift_discovery_excludes_hop_tests(self):
+        if not Path("Package.swift").is_file():
+            self.skipTest("Package.swift not present in cwd")
+        targets = plan.isolated_test_targets()
+        names = [name for _, name in targets]
+        self.assertIn("HopAgentTests", names)
+        self.assertNotIn("HopTests", names)
+
+    def test_main_push_and_non_main_pr_never_emit_test_filter(self):
+        with patch("plan.changes", return_value=("base", ["Tests/HopAgentTests/AgentSocketTests.swift"])), \
+             patch("plan.isolated_test_targets", return_value=(("Tests/HopAgentTests/", "HopAgentTests"),)), \
+             patch("plan.reusable_pr_checks", return_value=(False, False)):
+            pr_main = plan.plan("pull_request", "head", None, base_ref="main")
+            self.assertEqual(pr_main["test_filter"], "HopAgentTests")
+
+            pr_stacked = plan.plan("pull_request", "head", None, base_ref="feat/base")
+            self.assertEqual(pr_stacked["test_filter"], "")
+
+            push_main = plan.plan("push", None, "base")
+            self.assertEqual(push_main["test_filter"], "")
 
     def test_manual_and_unknown_comparisons_get_all_checks(self):
         for event in ("workflow_dispatch", "push", "pull_request"):
@@ -119,10 +150,10 @@ class Checkout(unittest.TestCase):
         plan.git("clone", "-q", "--depth=2", Path.cwd().as_uri(), "../shallow")
         os.chdir("../shallow")
         self.assertNotIn(self.base, plan.git("rev-list", "HEAD").split())
-        checks = plan.plan("pull_request", head, self.base)
+        checks = plan.plan("pull_request", head, self.base, base_ref="main")
         self.assertEqual(checks["scope"], "skip")
         self.assertFalse(checks["test"] or checks["optimize"])
-        self.assertEqual(plan.plan("pull_request", "wrong-head", self.base)["scope"], "full")
+        self.assertEqual(plan.plan("pull_request", "wrong-head", self.base, base_ref="main")["scope"], "full")
 
     def test_later_doc_commit_does_not_hide_earlier_source_change(self):
         plan.git("checkout", "-qb", "feature")
@@ -130,7 +161,7 @@ class Checkout(unittest.TestCase):
         head = self.commit("Docs/Guide.md", "guide")
         plan.git("checkout", "-q", "main")
         plan.git("merge", "--no-ff", "-qm", "merge", "feature")
-        checks = plan.plan("pull_request", head, None)
+        checks = plan.plan("pull_request", head, None, base_ref="main")
         self.assertEqual(checks["scope"], "source")
         self.assertTrue(checks["test"])
         self.assertFalse(checks["optimize"])
@@ -187,9 +218,9 @@ class Reuse(unittest.TestCase):
         self.assertEqual(verified(full=True), (True, True))
 
         # Filtered test run can satisfy the same filter, never an unfiltered request.
-        filtered_step = {"name": "Unit tests (tree, HopJSONTests)", "conclusion": "success"}
+        filtered_step = {"name": "Unit tests (tree, HopAgentTests)", "conclusion": "success"}
         with patch.dict(job, {"steps": [filtered_step]}):
-            self.assertEqual(verified(test_filter="HopJSONTests"), (True, False))
+            self.assertEqual(verified(test_filter="HopAgentTests"), (True, False))
             self.assertEqual(verified(test_filter=""), (False, False))
 
         for item, key, value in [(pr, "merged_at", None), (pr["base"], "ref", "other"),

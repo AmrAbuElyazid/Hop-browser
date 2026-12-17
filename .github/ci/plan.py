@@ -45,11 +45,25 @@ LINUX_ONLY_SCRIPTS = {
     ".github/ci/check_hop_scripts.py", ".github/ci/test_check_hop_scripts.py",
 }
 
-ISOLATED_TEST_TARGETS = (
-    ("Tests/HopJSONTests/", "HopJSONTests"),
-    ("Tests/HopAgentTests/", "HopAgentTests"),
-    ("Tests/HopCLITests/", "HopCLITests"),
+TEST_TARGET_RE = re.compile(
+    r'\.testTarget\(\s*name:\s*"([^"]+)"[^)]*?path:\s*"([^"]+)"',
+    re.S,
 )
+
+
+def isolated_test_targets(manifest_path=Path("Package.swift")):
+    """Discover non-HopTests `.testTarget` directories directly from Package.swift
+    so we never filter `swift test` to a target that does not exist."""
+    if not manifest_path.is_file():
+        return ()
+    text = manifest_path.read_text(encoding="utf-8")
+    targets = []
+    for name, rel_path in TEST_TARGET_RE.findall(text):
+        if name == "HopTests":
+            continue
+        prefix = rel_path.rstrip("/") + "/"
+        targets.append((prefix, name))
+    return tuple(targets)
 
 
 def scope(paths):
@@ -77,15 +91,21 @@ def scope(paths):
     return result
 
 
-def test_filter_for(selected, paths):
-    """When only one isolated SwiftPM test target changed, filter `swift test` to it."""
+def test_filter_for(selected, paths, targets=None):
+    """When only one isolated SwiftPM test target changed, filter `swift test` to it.
+    Callers only invoke this on pull requests targeting `main` so coalesced `main`
+    pushes always run the full suite."""
     if selected != "tests":
+        return ""
+    if targets is None:
+        targets = isolated_test_targets()
+    if not targets:
         return ""
     matched = set()
     for path in paths:
         if not path.startswith("Tests/") or (path.startswith("Tests/UI/") and path.endswith(".hop")):
             continue
-        target = next((name for prefix, name in ISOLATED_TEST_TARGETS if path.startswith(prefix)), None)
+        target = next((name for prefix, name in targets if path.startswith(prefix)), None)
         if target is None:
             return ""
         matched.add(target)
@@ -144,6 +164,8 @@ def reusable_pr_checks(commit, tree, full, test_filter=""):
                 # An unfiltered passing run also satisfies a filtered request on the same tree.
                 tests_ok = expected_test in passed or unfiltered_test in passed
                 reuse_test = tests_ok and (not full or "Package debug app" in passed)
+                # Accepting the legacy untreed "Check optimized build" name is sound
+                # because `unfiltered_test in passed` already proves this job ran on `tree`.
                 reuse_optimize = (
                     unfiltered_test in passed
                     and (f"Check optimized build ({tree})" in passed or "Check optimized build" in passed)
@@ -154,7 +176,7 @@ def reusable_pr_checks(commit, tree, full, test_filter=""):
     return False, False
 
 
-def plan(event, head, before):
+def plan(event, head, before, base_ref=None):
     tree = git("rev-parse", "HEAD^{tree}").strip()
     try:
         base, paths = changes(event, head, before)
@@ -164,12 +186,17 @@ def plan(event, head, before):
     if base:
         check_release(base, paths)
 
-    test_filter = test_filter_for(selected, paths) if base else ""
+    # Filter only on PRs targeting main so coalesced main pushes always run all tests.
+    allow_filter = bool(base) and event == "pull_request" and base_ref == "main"
+    test_filter = test_filter_for(selected, paths) if allow_filter else ""
     test = selected in ("tests", "source", "full")
     optimize = event == "push" and selected in ("source", "full")
     if event == "push" and base and (test or optimize):
         commit = git("rev-parse", "HEAD").strip()
-        reuse_test, reuse_optimize = reusable_pr_checks(commit, tree, selected == "full", test_filter)
+        # A merged single-target test PR may have run with a target filter on its PR;
+        # allow reusing that exact filter only when this push changed that same target alone.
+        push_filter = test_filter_for(selected, paths)
+        reuse_test, reuse_optimize = reusable_pr_checks(commit, tree, selected == "full", push_filter)
         if test:
             test = not reuse_test
         if optimize:
@@ -187,7 +214,12 @@ def plan(event, head, before):
 
 if __name__ == "__main__":
     try:
-        result = plan(os.environ["GITHUB_EVENT_NAME"], os.getenv("PR_HEAD"), os.getenv("BEFORE"))
+        result = plan(
+            os.environ["GITHUB_EVENT_NAME"],
+            os.getenv("PR_HEAD"),
+            os.getenv("BEFORE"),
+            os.getenv("PR_BASE_REF"),
+        )
     except (OSError, ValueError) as error:
         raise SystemExit(str(error)) from error
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:

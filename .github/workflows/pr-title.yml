@@ -17,7 +17,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      # Check out the base commit's validator so PRs cannot edit the script to bypass it.
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.base.sha }}
+          sparse-checkout: .github/ci
+      - name: Bootstrap validator on introducing PR
+        if: hashFiles('.github/ci/check_pr_title.py') == ''
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
           sparse-checkout: .github/ci
