@@ -47,15 +47,16 @@ jobs:
           GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
         run: python3 .github/ci/plan.py
       # Every run, as it takes seconds. Scripts the Mac never runs (plan.py's
-      # LINUX_ONLY_SCRIPTS) get no other check. Each is parsed by the shell its
-      # first line names; Linux's bash 5 accepts some syntax macOS's 3.2 doesn't.
+      # LINUX_ONLY_SCRIPTS) get no other check. Each shell script is parsed by the
+      # shell its first line names; Linux's bash 5 accepts some syntax macOS's
+      # 3.2 doesn't.
       - name: Test check selection and release helpers, and check scripts parse
         run: |
           python3 -B -m unittest discover -s .github/ci
           python3 -B -m unittest discover -s Scripts
           for script in Scripts/*.sh .github/ci/*.sh; do
             case "$(head -n 1 "$script")" in
-              '#!/bin/sh'*) sh -n "$script" ;;
+              '#!/bin/sh'* | '#!/usr/bin/env sh'*) sh -n "$script" ;;
               *) bash -n "$script" ;;
             esac
           done
