@@ -125,6 +125,9 @@ final class Browser {
     var importing = false
     /// The Library (archive and history) is open.
     var showingLibrary = false
+    /// Edit › Find over the Library: its search field takes the typing.
+    private(set) var libraryFindRequests = 0
+    func findInLibrary() { libraryFindRequests += 1 }
     /// A link open in Peek, over the page (see Browser+Peek).
     var peek: BrowserTab? {
         didSet { if (peek == nil) != (oldValue == nil) { coverPages(peek != nil) } }

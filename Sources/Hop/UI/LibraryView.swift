@@ -8,6 +8,7 @@ struct LibraryView: View {
     @State private var query = ""
     @State private var revision = 0
     @State private var confirmingClear = false
+    @FocusState private var searching: Bool
 
     enum Page: String, CaseIterable, Identifiable {
         case archive = "Archived", history = "History"
@@ -25,6 +26,7 @@ struct LibraryView: View {
                 .frame(width: 220)
                 TextField("Search", text: $query)
                     .textFieldStyle(.roundedBorder)
+                    .focused($searching)
                 if page == .history {
                     Button("Clear…") { confirmingClear = true }
                 }
@@ -42,6 +44,7 @@ struct LibraryView: View {
             .id(revision)
         }
         .frame(width: 640, height: 520)
+        .onChange(of: browser.libraryFindRequests) { searching = true }
         .confirmationDialog("Clear history for this space’s profile?", isPresented: $confirmingClear) {
             Button("The Last Hour") { clear(since: Date.now.addingTimeInterval(-3600)) }
             Button("Today") { clear(since: Calendar.current.startOfDay(for: .now)) }

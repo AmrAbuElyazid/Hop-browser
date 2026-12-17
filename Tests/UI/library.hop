@@ -12,3 +12,41 @@ key return
 wait 0.5
 expect library true
 key escape
+waitfor library false
+
+# Find over the Library goes to its search field, not the page behind it.
+call open "{web}/article.html"
+waitfor loading false 5
+key cmd+y
+waitfor library true
+# Away from its search field first, so it's Find that brings the keys back.
+waitfor responder field:?
+key tab
+waitfor responder SwiftUIOutlineListView
+key cmd+f
+waitfor responder field:?
+expect fieldPlaceholder Search
+type "zzz"
+waitfor fieldText zzz
+expect findBar false
+key escape
+waitfor library false
+expect findBar false
+
+# Over any other sheet, Find does nothing; once it's gone, Find is the page's.
+# Cast with only a MediaStream video asks about Screen Mirroring in a sheet.
+call open "{web}/video.html"
+waitfor loading false 5
+wait 0.5
+call cast
+waitfor sheetOpen true 3
+# From the menu bar: keys can't be sent while a system sheet has them.
+mainmenu Edit "Find…"
+expect findBar false
+mainmenu Edit "Find Next"
+expect findBar false
+call cancelsheet
+waitfor sheetOpen false
+key cmd+f
+waitfor findBar true
+key escape
