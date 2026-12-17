@@ -3,17 +3,18 @@
 Read [CONTRIBUTING.md](CONTRIBUTING.md), [PLAN.md](PLAN.md#ground-rules), and
 [Docs/Architecture.md](Docs/Architecture.md) before making non-trivial changes.
 
-## Ground rules (enforced in code, never relaxed)
+## Ground rules (PLAN.md is authoritative; never relaxed)
 
 - **Isolated content worlds:** Every Hop page script and message handler runs in
   an isolated content world (`.defaultClient` or an agent-specific world). Never
   expose `window.webkit` or Hop objects to the page's own world.
 - **Size-capped streaming fetches:** Native network fetches must stream with an
   explicit byte cap; never buffer an unbounded response first.
-- **User consent & isolation:** Hop opens no network port. Hop Agent uses local
-  Unix sockets in `0700` directories and reaches live Hop windows only through
-  an approved session. Private windows, saved passwords, and passkeys stay out
-  of agent reach.
+- **User consent & isolation:** Hop opens no network port. Links that open other
+  apps ask first. The Hop Agent socket does not exist until Settings › Agents
+  allows it; when enabled, it uses local Unix sockets in `0700` directories and
+  reaches live Hop windows only through an approved session. Private windows,
+  saved passwords, and passkeys stay out of agent reach.
 - **Privacy & dependencies:** No telemetry. List every new network destination
   in [README.md](README.md#privacy). Never add external SwiftPM dependencies
   without maintainer agreement.
@@ -28,11 +29,13 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md), [PLAN.md](PLAN.md#ground-rules), and
 - **Commit subjects & PR titles:** Conventional Commits (PRs are squash-merged
   onto `main` using the PR title):
   ```
-  <type>(<optional scope>): <imperative lowercase summary>
+  <type>(<optional scope>): <imperative summary>
   ```
   Allowed types: `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `ci`,
-  `build`, `chore`, `release`. Keep summaries ≤ 72 chars with no trailing
-  period.
+  `build`, `chore`, `revert`, `release` (or GitHub's `Revert "<title>"`). Start
+  the summary lowercase after `: ` (proper nouns and acronyms inside the
+  summary keep their capitals), keep the full title ≤ 72 chars, and omit any
+  trailing period.
 - **PR body:** Fill in `.github/pull_request_template.md`, including
   `## Release note` (`None` for internal/CI/test/docs changes, or one plain
   user-facing sentence).
@@ -49,7 +52,7 @@ Run the checks matching what you changed before opening or updating a PR:
 - **Swift sources, unit tests, or fixtures:** `swift test`
 - **CI selection helpers:** `python3 -B -m unittest discover -s .github/ci`
 - **Release helpers:** `python3 -B -m unittest discover -s Scripts`
-- **Shell scripts:** `bash -n <script>` (or `sh -n <script>` for `#!/bin/sh`)
+- **Shell scripts:** `bash -n <script>` (or `sh -n <script>` for `sh` scripts)
 - **UI behavior changes:** `Scripts/build.sh && Scripts/drive.sh Tests/UI/<script>.hop`
   (requires an unlocked local Mac screen; never touch real Hop data — `drive.sh`
   runs on throwaway copies)
@@ -57,8 +60,9 @@ Run the checks matching what you changed before opening or updating a PR:
 
 ### Writing reliable tests
 
-- Prefer pure, `nonisolated` unit tests outside `AllTests` when no global
-  `Browser`/`Store`/`WKWebView` state is needed, so tests run in parallel.
+- Suites in `Tests/HopTests` share process-wide state and go inside `AllTests`
+  so they run serially (`CONTRIBUTING.md`). Suites in `Tests/HopAgentTests`
+  stand on their own and run in parallel.
 - Never hit the public internet or live DNS in unit tests; use `about:blank`,
   inline HTML, or a loopback `127.0.0.1:0` server.
 - Never write to the user's real `~/Library/Application Support/Hop`, real

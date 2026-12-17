@@ -17,7 +17,7 @@
 # Standard flow:
 #   1. On a branch off main, run `Scripts/release.sh <version> --prepare`, review
 #      CHANGELOG.md and Releases/<version>.md, commit VERSION + notes + changelog,
-#      open a PR, merge to main (merge commit or squash), and pull main.
+#      open a PR (`release: <version>`), squash-merge to main, and pull main.
 #   2. On main, run `Scripts/release.sh <version> --publish`:
 #      - checks: clean main on GitHub, newer version, Homebrew tap clean and up
 #        to date, notarizing set up, update key in Keychain, gh signed in with
@@ -148,8 +148,8 @@ else
 ALREADY=false
 CURRENT="$(tr -d '[:space:]' < VERSION)"
 LAST_TAG="$(git tag --list 'v*' | sed 's/^v//' | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)"
-# Carrying on: VERSION already matches the target version (merged via a release PR,
-# whether merge commit or squash, or committed locally on an earlier failed attempt).
+# Carrying on: VERSION already matches the target version (squash-merged via a
+# release PR, or committed locally on an earlier failed attempt).
 RESUMING=false
 if [[ "$CURRENT" == "$VERSION_NEW" ]]; then
   RESUMING=true
@@ -198,11 +198,11 @@ swift test >build/release-tests.log 2>&1 || { tail -30 build/release-tests.log; 
 
 # ── 3. Local release commit (only for local dry-runs without --publish) ──────
 if [[ "$RESUMING" == false ]]; then
-  step "Committing Release $VERSION_NEW"
+  step "Committing release: $VERSION_NEW"
   echo "$VERSION_NEW" > VERSION
   git add VERSION "$NOTES"
   git commit -q -F - <<EOF
-Release $VERSION_NEW
+release: $VERSION_NEW
 
 $(cat "$NOTES")
 EOF

@@ -134,8 +134,9 @@ previous run for that pull request. A Linux job compares the proposed merge
 with its first parent, so the check covers the whole pull request even if
 `main` has moved since it opened.
 
-- If you change only the guides, changelog, screenshots, issue and PR
-  templates or `.hop` UI scripts, CI skips the Mac. Run changed UI scripts locally.
+- If you change only the guides, `AGENTS.md`, changelog, screenshots, issue
+  and PR templates or `.hop` UI scripts, CI skips the Mac. Run changed UI
+  scripts locally.
 - Scripts CI never runs on a Mac skip it too: releasing, `drive.sh`,
   `snapshot.sh`, `test-update.sh` and the JSON benchmark. Every run checks
   that the shell scripts parse and runs the release helpers' tests on Linux.
@@ -225,16 +226,23 @@ Conventional Commits:
 | `test` | Adding, fixing or hardening tests | `test(agent): verify socket start race on real threads` |
 | `ci` | GitHub Actions workflows and `.github/ci/` | `ci: run Mac-unused script checks on Linux only` |
 | `build` | Packaging, `Package.swift`, `Scripts/build.sh` | `build: remove unsigned app bundle when signing fails` |
-| `chore` | Repo maintenance, templates, tooling | `chore: add repository agent guidelines` |
+| `chore` | Repo maintenance, templates, tooling | `chore: update issue templates` |
+| `revert` | Reverting an earlier change | `revert(find): restore previous focus timing` |
 | `release` | Release PRs (`VERSION`, `Releases/`, `CHANGELOG.md`) | `release: 0.7.4` |
 
 - **Summary style:** imperative mood ("add", "fix", "remove" — not "added" or
-  "fixes"), lowercase after `: `, 72 characters or fewer, no trailing period.
-  Use a short lowercase scope (`sidebar`, `find`, `split`, `pdf`, `json`,
-  `agent`, `cli`, `updates`, `import`, `passkeys`, `settings`, `window`,
-  `shortcuts`, `media`, `reader`, `blocker`, `translate`, `cookies`, `history`,
-  `passwords`, `ui`) when the change belongs to one area; omit it when
-  repo-wide. Explain *why* in the commit body when the diff alone isn't enough.
+  "fixes"), starting lowercase after `: ` (proper nouns and acronyms inside the
+  summary, like `Library` or `Cmd+F`, keep their capitals), 72 characters or
+  fewer, no trailing period. GitHub's `Revert "…"` titles are also acceptable
+  when reverting a PR. Use a short lowercase scope (`sidebar`, `find`, `split`,
+  `pdf`, `json`, `agent`, `cli`, `updates`, `import`, `passkeys`, `settings`,
+  `window`, `shortcuts`, `media`, `reader`, `blocker`, `translate`, `cookies`,
+  `history`, `passwords`, `ui`) when the change belongs to one area; omit it
+  when repo-wide. Explain *why* in the commit body when the diff alone isn't
+  enough.
+- **Security fixes:** follow [SECURITY.md](SECURITY.md) first; once a fix is
+  ready for a public PR, add the `security` label so release notes place it
+  under **Security**.
 - **Branch names:** `<type>/<short-kebab-slug>` branched off `main`, e.g.
   `feat/library-find`, `fix/find-refocus`, `test/harden-page-loader`,
   `ci/optimize-pipeline`, `docs/commit-guidelines`, `release/0.7.4`.

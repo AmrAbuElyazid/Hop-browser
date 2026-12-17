@@ -132,6 +132,11 @@ class DraftTests(unittest.TestCase):
             release_notes.classify_pr("fix(agent): tighten socket permissions", "", ["security"]),
             "Security",
         )
+        # Legacy non-conventional title falls back to release note lead verb.
+        self.assertEqual(
+            release_notes.classify_pr("Move updates", "Fixed Command-W in split view.", []),
+            "Fixed",
+        )
 
     def test_build_drafts_skips_none_and_release_prs_and_inserts_into_changelog(self):
         pulls = [
@@ -175,18 +180,30 @@ class DraftTests(unittest.TestCase):
                 "labels": [],
                 "url": f"https://github.com/{REPO}/pull/27",
             },
+            {
+                "number": 35,
+                "title": "release.sh: name GitHub releases after the tag alone",
+                "body": "## Release note\n\nGitHub release titles now use the version tag.\n",
+                "author": {"login": "AmrAbuElyazid"},
+                "labels": [],
+                "url": f"https://github.com/{REPO}/pull/35",
+            },
         ]
         section, sparkle, ref = release_notes.build_drafts("0.7.2", REPO, "v0.7.1", pulls, "2026-12-17")
         self.assertIn("## [0.7.2] - 2026-12-17", section)
         self.assertIn("### Added\n- Hop now checks GitHub Releases for updates.", section)
+        self.assertIn("### Changed\n- GitHub release titles now use the version tag.", section)
         self.assertIn("### Fixed\n- Fixed Command-W in split view.", section)
         self.assertIn("by [@ahmed-hassan19](https://github.com/ahmed-hassan19) in [#25]", section)
+        self.assertIn("in [#35]", section)
         self.assertNotIn("#21", section)
         self.assertNotIn("#26", section)
         self.assertNotIn("#27", section)
         self.assertEqual(
             sparkle,
-            "- Hop now checks GitHub Releases for updates.\n- Fixed Command-W in split view.\n",
+            "- Hop now checks GitHub Releases for updates.\n"
+            "- Fixed Command-W in split view.\n"
+            "- GitHub release titles now use the version tag.\n",
         )
         self.assertEqual(ref, f"[0.7.2]: https://github.com/{REPO}/compare/v0.7.1...v0.7.2")
 

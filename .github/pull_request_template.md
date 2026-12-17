@@ -3,14 +3,14 @@ Thanks! For anything bigger than a bug fix, link the issue or discussion where
 the approach was agreed. See CONTRIBUTING.md.
 
 PR title format (squash-merged onto main):
-  <type>(<optional scope>): <imperative lowercase summary>
+  <type>(<optional scope>): <imperative summary>
 Examples:
   feat(library): search Library with Cmd+F
   fix(find): refocus find field when already open
   test(agent): verify socket startup race
   ci: skip optimized rebuild when PR already verified the tree
   release: 0.7.4
-Types: feat, fix, perf, refactor, docs, test, ci, build, chore, release
+Types: feat, fix, perf, refactor, docs, test, ci, build, chore, revert, release
 -->
 
 ## What and why
@@ -41,4 +41,4 @@ Write `None` for internal, CI, test, refactor, or docs-only changes.
 - [ ] Holds to [PLAN.md's ground rules](https://github.com/AmrAbuElyazid/Hop-browser/blob/main/PLAN.md#ground-rules): isolated content world, size-capped fetches, every new network destination listed, no telemetry
 - [ ] No new dependencies, or agreed in an issue first
 - [ ] `VERSION`, `Releases/` and `CHANGELOG.md` untouched (unless this is a `release:` PR)
-- [ ] I wrote this or have the right to share it, under Hop's [MIT License](LICENSE)
+- [ ] I wrote this or have the right to share it, under Hop's [MIT License](https://github.com/AmrAbuElyazid/Hop-browser/blob/main/LICENSE)

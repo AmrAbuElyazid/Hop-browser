@@ -252,7 +252,7 @@ def build_drafts(
 
     for pr in pulls:
         title = (pr.get("title") or "").strip()
-        if re.match(r"^release\b", title, re.I):
+        if re.match(r"^release(?:\([^)]*\))?!?:\s*v?\d|^release\s+(?:hop\s+)?v?\d", title, re.I):
             continue
         note = parse_pr_release_note(pr.get("body"))
         if note is None:

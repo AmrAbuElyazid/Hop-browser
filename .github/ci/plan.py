@@ -46,7 +46,7 @@ def scope(paths):
     result = "skip"
     for path in paths:
         if path in {"README.md", "CHANGELOG.md", "CONTRIBUTING.md", "PLAN.md", "SECURITY.md",
-                    ".github/pull_request_template.md", ".github/CODEOWNERS"}:
+                    "AGENTS.md", ".github/pull_request_template.md", ".github/CODEOWNERS"}:
             continue
         if path in LINUX_ONLY_SCRIPTS:
             continue
