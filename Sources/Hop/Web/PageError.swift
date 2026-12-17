@@ -89,7 +89,7 @@ enum PageError {
         }
     }
 
-    private static func html(_ kind: Kind, url: URL) -> String {
+    static func html(_ kind: Kind, url: URL) -> String {
         let host = url.host() ?? URLInput.display(url, hostOnly: true)
         let title = escape(title(kind)), message = escape(message(kind, host: host))
         let address = escape(url.absoluteString)

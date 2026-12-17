@@ -193,6 +193,11 @@ enum Store {
     /// Files that couldn't be read or set aside: never written over.
     private static var kept: Set<URL> = []
 
+    #if DEBUG
+    static func isKeptForTests(_ url: URL) -> Bool { kept.contains(url) }
+    static func clearKeptForTests(_ url: URL) { kept.remove(url) }
+    #endif
+
     /// What a saved file holds: nothing yet (a first run), or its data. One
     /// that's there but can't be read (its permissions, a disk error) is
     /// set aside, or else kept from being saved over, rather than taken

@@ -83,5 +83,13 @@ let package = Package(
                 .swiftLanguageMode(.v5),
             ]
         ),
+        .testTarget(
+            name: "HopCLITests",
+            dependencies: ["HopAgent", "hop-cli"],
+            path: "Tests/HopCLITests",
+            swiftSettings: [
+                .swiftLanguageMode(.v5),
+            ]
+        ),
     ]
 )

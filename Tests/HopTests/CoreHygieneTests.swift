@@ -1,0 +1,266 @@
+import Darwin
+import Foundation
+import Testing
+import WebKit
+@testable import Hop
+
+/// Pure core hygiene tests: Fuzzy scoring, PinnedTree operations, Download filename
+/// safety, ExternalLinks scheme guard, HistoryStore key/completion, and Stuck process safety.
+@Suite struct CorePureHygieneTests {
+    @Test func fuzzyScoringRanksPrefixOverWordBoundaryOverMidWordOverScattered() {
+        let prefix = Fuzzy.score("hop", "hop browser")
+        let boundary = Fuzzy.score("bro", "hop browser")
+        let midWord = Fuzzy.score("row", "hop browser")
+        let scattered = Fuzzy.score("hbr", "hop browser")
+        let miss = Fuzzy.score("xyz", "hop browser")
+
+        #expect(prefix > boundary)
+        #expect(boundary > midWord)
+        #expect(midWord >= Fuzzy.substring)
+        #expect(midWord > scattered)
+        #expect(scattered > 0)
+        #expect(miss == 0)
+        #expect(Fuzzy.score("", "hop") == 0)
+        #expect(Fuzzy.score("longer", "hi") == 0)
+        // Canonical composition: NFD "cafe\u{0301}" matches NFC "café".
+        #expect(Fuzzy.score("cafe\u{0301}", "CAFÉ") >= Fuzzy.substring)
+    }
+
+    @Test func pinnedTreeOperationsClampIndicesAndRespectFolderState() {
+        let t1 = UUID(), t2 = UUID(), t3 = UUID(), t4 = UUID()
+        let inner = Folder(name: "Inner", isOpen: false, children: [.tab(t3)])
+        let outer = Folder(name: "Outer", isOpen: true, children: [.tab(t2), .folder(inner)])
+        var tree: [PinnedNode] = [.tab(t1), .folder(outer)]
+
+        #expect(tree.tabIDs == [t1, t2, t3])
+        // `inner` is closed, so `t3` is hidden from `visibleTabIDs`.
+        #expect(tree.visibleTabIDs == [t1, t2])
+        #expect(tree.folders.map(\.depth) == [0, 1])
+
+        let loc = tree.location(of: t3)
+        #expect(loc?.parent == inner.id)
+        #expect(loc?.index == 0)
+        #expect(tree.location(of: UUID()) == nil)
+
+        // Inserting with out-of-bounds indices clamps cleanly and respects `opening: false`.
+        let inserted = tree.insert(.tab(t4), parent: inner.id, at: 99, opening: false)
+        #expect(inserted)
+        #expect(tree.visibleTabIDs == [t1, t2]) // `inner` stayed closed
+        let missingParent = tree.insert(.tab(UUID()), parent: UUID(), at: 0)
+        #expect(missingParent == false)
+
+        // Opening via `updateFolder` exposes nested children.
+        tree.updateFolder(inner.id) { $0.isOpen = true }
+        #expect(tree.visibleTabIDs == [t1, t2, t3, t4])
+
+        // `remove(id:)` finds nested tabs; `pruned` drops rejected tabs while keeping folders.
+        let removed = tree.remove(id: t3)
+        #expect(removed?.id == t3)
+        #expect(!tree.contains(id: t3))
+        let pruned = tree.pruned { $0 == t1 || $0 == t4 }
+        #expect(pruned.tabIDs == [t1, t4])
+        #expect(pruned.folders.count == 2)
+    }
+
+    @Test func downloadSafeNameAndCollisionNumbering() throws {
+        #expect(DownloadDelegate.safeName("../../etc/passwd") == "passwd")
+        #expect(DownloadDelegate.safeName("a:b:c.txt") == "a-b-c.txt")
+        #expect(DownloadDelegate.safeName("") == "download")
+        #expect(DownloadDelegate.safeName(".") == "download")
+        #expect(DownloadDelegate.safeName("..") == "download")
+        #expect(DownloadDelegate.safeName("   ") == "download")
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("hop-dl-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let delegate = DownloadDelegate()
+        let first = delegate.unused("report.pdf", in: dir)
+        #expect(first.lastPathComponent == "report.pdf")
+        try Data("1".utf8).write(to: first)
+
+        let second = delegate.unused("report.pdf", in: dir)
+        #expect(second.lastPathComponent == "report 2.pdf")
+        try Data("2".utf8).write(to: second)
+
+        let third = delegate.unused("report.pdf", in: dir)
+        #expect(third.lastPathComponent == "report 3.pdf")
+
+        // Extensionless names append space + number without a stray dot.
+        let noExt1 = delegate.unused("README", in: dir)
+        try Data("a".utf8).write(to: noExt1)
+        #expect(delegate.unused("README", in: dir).lastPathComponent == "README 2")
+    }
+
+    @Test func historyKeyStripsCredentialsAndFragmentAndRejectsNonWebSchemes() throws {
+        let dirty = try #require(URL(string: "https://user:secret@example.com/a/b?x=1#section"))
+        #expect(HistoryStore.key(dirty)?.absoluteString == "https://example.com/a/b?x=1")
+
+        #expect(HistoryStore.key(URL(string: "file:///etc/hosts")!) == nil)
+        #expect(HistoryStore.key(URL(string: "javascript:alert(1)")!) == nil)
+        #expect(HistoryStore.key(URL(string: "about:blank")!) == nil)
+        #expect(HistoryStore.key(URL(string: "mailto:a@b.com")!) == nil)
+    }
+
+    @Test func historyCompletionHandlesWwwPortsPathsAndPrefersHTTPS() throws {
+        let store = HistoryStore(profileID: UUID(), persistent: false)
+        store.record(URL(string: "http://example.com/old")!, title: "HTTP")
+        store.record(URL(string: "https://example.com/docs/guide")!, title: "HTTPS")
+        store.record(URL(string: "http://localhost:8080/dashboard")!, title: "Local")
+
+        // Site completion prefers HTTPS over HTTP for the same host.
+        let site = try #require(store.completion(for: "exa"))
+        #expect(site.text == "example.com")
+        #expect(site.url.scheme == "https")
+
+        // Typing `www.` preserves the `www.` prefix in the completion text.
+        let www = try #require(store.completion(for: "www.exa"))
+        #expect(www.text == "www.example.com")
+        #expect(www.url.scheme == "https")
+
+        // Typing a slash switches to full path completion.
+        let path = try #require(store.completion(for: "example.com/doc"))
+        #expect(path.text == "example.com/docs/guide")
+        #expect(path.url.absoluteString == "https://example.com/docs/guide")
+
+        // Non-standard ports are preserved.
+        let local = try #require(store.completion(for: "loc"))
+        #expect(local.text == "localhost:8080")
+        #expect(local.url.port == 8080)
+
+        // Spaces, schemes, empty, and bare `www.` never autocomplete.
+        #expect(store.completion(for: "") == nil)
+        #expect(store.completion(for: "www.") == nil)
+        #expect(store.completion(for: "https://exa") == nil)
+        #expect(store.completion(for: "exa mple") == nil)
+    }
+
+    @Test func externalLinksRefusesDangerousAndWebSchemes() {
+        for blocked in ["", "file", "javascript", "data", "blob", "about", "http", "https"] {
+            #expect(ExternalLinks.refused.contains(blocked))
+        }
+        #expect(!ExternalLinks.refused.contains("mailto"))
+        #expect(!ExternalLinks.refused.contains("zoommtg"))
+    }
+
+    @Test func browserFileNameSanitizesSlashesColonsDotsAndEmpty() {
+        let spaceID = UUID()
+        let tab = BrowserTab(spaceID: spaceID, url: URL(string: "https://example.com")!, title: "  ..A/B:C..  ")
+        #expect(Browser.fileName(for: tab) == "A-B-C")
+
+        let slashed = BrowserTab(spaceID: spaceID, url: URL(string: "https://example.com")!, title: "  ../A/B:C..  ")
+        #expect(Browser.fileName(for: slashed) == "-A-B-C")
+
+        let blank = BrowserTab(spaceID: spaceID, url: URL(string: "https://example.com")!, title: " ... ")
+        #expect(Browser.fileName(for: blank) == "Page")
+
+        let longTitle = BrowserTab(spaceID: spaceID, url: URL(string: "https://example.com")!, title: String(repeating: "x", count: 200))
+        #expect(Browser.fileName(for: longTitle).count == 120)
+
+        let pdf = BrowserTab(spaceID: spaceID, url: URL(string: "https://example.com/doc.pdf")!, title: "Ignored")
+        pdf.pdfName = "Annual:Report/2026.pdf"
+        #expect(Browser.fileName(for: pdf) == "Annual-Report-2026")
+    }
+
+    @Test func stuckProcessHelpersInspectCurrentProcessSafely() {
+        let me = getpid()
+        #expect(Stuck.cpuNanoseconds(me) != nil)
+        #expect(Stuck.started(me) != nil)
+        // The test runner is NEVER a WebKit WebContent process — critical safety check before SIGKILL.
+        #expect(!Stuck.isWebContentProcess(me))
+        #expect(Stuck.started(-1) == nil)
+        #expect(!Stuck.isWebContentProcess(-1))
+    }
+}
+
+extension AllTests {
+    /// Stateful hygiene checks for Store setAside/kept protection and TabController HTTP auth guards.
+    @MainActor @Suite(.serialized) struct CoreStatefulHygieneTests {
+        init() { _ = Scratch.folder }
+
+        @Test func storeSetAsideMovesCorruptFileAndBlocksOverwriteWhenUnmovable() throws {
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("hop-store-\(UUID().uuidString.prefix(8))", isDirectory: true)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: dir) }
+
+            // Movable file is renamed to `*.unreadable-*.json` and not added to `kept`.
+            let corrupt = dir.appendingPathComponent("state.json")
+            try Data("bad".utf8).write(to: corrupt)
+            Store.setAside(corrupt)
+            #expect(!FileManager.default.fileExists(atPath: corrupt.path))
+            let items = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+            #expect(items.contains { $0.hasPrefix("state.unreadable-") && $0.hasSuffix(".json") })
+            #expect(!Store.isKeptForTests(corrupt))
+
+            // Unmovable missing target falls back to `kept`, blocking subsequent `Store.write`.
+            let missing = dir.appendingPathComponent("locked.json")
+            defer { Store.clearKeptForTests(missing) }
+            Store.setAside(missing)
+            #expect(Store.isKeptForTests(missing))
+            Store.write(Data("overwrite".utf8), to: missing)
+            #expect(!FileManager.default.fileExists(atPath: missing.path))
+        }
+
+        @Test func httpAuthRejectsHostSpoofingProxiesAndTooManyFailures() async {
+            let browser = Scratch.browser()
+            let tab = browser.newTab(URL(string: "https://bank.example/login")!)
+            let webView = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+            defer { webView.closePage() }
+            let controller = TabController(tab: tab, browser: browser, webView: webView)
+
+            // Non-HTTP-auth challenge (e.g. server trust) defers to WebKit default handling.
+            let tlsSpace = URLProtectionSpace(
+                host: "bank.example", port: 443, protocol: "https",
+                realm: nil, authenticationMethod: NSURLAuthenticationMethodServerTrust
+            )
+            let tlsChallenge = URLAuthenticationChallenge(
+                protectionSpace: tlsSpace, proposedCredential: nil, previousFailureCount: 0,
+                failureResponse: nil, error: nil, sender: DummyChallengeSender()
+            )
+            let (tlsDisp, _) = await controller.webView(webView, respondTo: tlsChallenge)
+            #expect(tlsDisp == .performDefaultHandling)
+
+            // Cross-origin Basic auth (host mismatch against tab host) must cancel immediately.
+            let evilSpace = URLProtectionSpace(
+                host: "attacker.example", port: 443, protocol: "https",
+                realm: "Fake", authenticationMethod: NSURLAuthenticationMethodHTTPBasic
+            )
+            let spoof = URLAuthenticationChallenge(
+                protectionSpace: evilSpace, proposedCredential: nil, previousFailureCount: 0,
+                failureResponse: nil, error: nil, sender: DummyChallengeSender()
+            )
+            let (spoofDisp, _) = await controller.webView(webView, respondTo: spoof)
+            #expect(spoofDisp == .cancelAuthenticationChallenge)
+
+            // Proxy auth must cancel.
+            let proxySpace = URLProtectionSpace(
+                proxyHost: "bank.example", port: 8080, type: NSURLProtectionSpaceHTTPSProxy,
+                realm: "Proxy", authenticationMethod: NSURLAuthenticationMethodHTTPBasic
+            )
+            let proxyChallenge = URLAuthenticationChallenge(
+                protectionSpace: proxySpace, proposedCredential: nil, previousFailureCount: 0,
+                failureResponse: nil, error: nil, sender: DummyChallengeSender()
+            )
+            let (proxyDisp, _) = await controller.webView(webView, respondTo: proxyChallenge)
+            #expect(proxyDisp == .cancelAuthenticationChallenge)
+
+            // After 3 failures, cancel without prompting.
+            let sameHost = URLProtectionSpace(
+                host: "bank.example", port: 443, protocol: "https",
+                realm: "Site", authenticationMethod: NSURLAuthenticationMethodHTTPBasic
+            )
+            let exhausted = URLAuthenticationChallenge(
+                protectionSpace: sameHost, proposedCredential: nil, previousFailureCount: 3,
+                failureResponse: nil, error: nil, sender: DummyChallengeSender()
+            )
+            let (exhaustedDisp, _) = await controller.webView(webView, respondTo: exhausted)
+            #expect(exhaustedDisp == .cancelAuthenticationChallenge)
+        }
+    }
+
+    private final class DummyChallengeSender: NSObject, URLAuthenticationChallengeSender {
+        func use(_ credential: URLCredential, for challenge: URLAuthenticationChallenge) {}
+        func continueWithoutCredential(for challenge: URLAuthenticationChallenge) {}
+        func cancel(_ challenge: URLAuthenticationChallenge) {}
+    }
+}
