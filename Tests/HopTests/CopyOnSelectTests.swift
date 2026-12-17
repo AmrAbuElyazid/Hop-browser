@@ -8,7 +8,11 @@ extension AllTests {
     @MainActor @Suite(.serialized) struct CopyOnSelectTests {
         private final class Ear: NSObject, WKScriptMessageHandler {
             var heard = 0
-            func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) { heard += 1 }
+            /// The mouse event the page handled last.
+            var handled: String?
+            func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+                if message.name == "handled" { handled = message.body as? String } else { heard += 1 }
+            }
         }
 
         /// A page in a window off screen, one 40-point row per element.
@@ -17,12 +21,22 @@ extension AllTests {
             let webView: WKWebView
             let window: NSWindow
             private var eventNumber = 0
+            private var timestamp = 0.0
 
             init(_ rows: String) async throws {
                 _ = Scratch.browser()
                 let configuration = WKWebViewConfiguration.forTests
+                // A window that's never on screen is a hidden one to WebKit, which would
+                // stop the page after some seconds, with a slow test's events unheard.
+                configuration.preferences.inactiveSchedulingPolicy = .none
                 configuration.userContentController.add(ear, contentWorld: .defaultClient, name: CopyOnSelect.handlerName)
                 configuration.userContentController.addUserScript(CopyOnSelect.script)
+                // After Hop's script, so what that says about an event arrives first.
+                configuration.userContentController.add(ear, contentWorld: .defaultClient, name: "handled")
+                configuration.userContentController.addUserScript(WKUserScript(source: """
+                    for (const type of ['mousedown', 'mousemove', 'mouseup'])
+                      window.addEventListener(type, () => webkit.messageHandlers.handled.postMessage(type), true);
+                    """, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient))
                 webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 600, height: 400), configuration: configuration)
                 window = NSWindow(contentRect: webView.frame, styleMask: [.borderless], backing: .buffered, defer: false)
                 window.isReleasedWhenClosed = false
@@ -38,18 +52,28 @@ extension AllTests {
                 _ = try await webView.callAsyncJavaScript("await new Promise((done) => setTimeout(done, 100))", contentWorld: .defaultClient)
             }
 
+            /// Sends a mouse event, and waits until the page has handled it. However slow
+            /// that is, events say they're 50 ms apart from the press on: pressing on
+            /// selected text for 150 ms before moving drags the text instead of selecting.
+            /// A press is never stamped before the event ahead of it, which a quick one
+            /// sent straight after the last would otherwise be.
             private func send(_ type: NSEvent.EventType, _ x: Double, row: Int, count: Int) async throws {
                 eventNumber += 1
+                timestamp = type == .leftMouseDown
+                    ? max(ProcessInfo.processInfo.systemUptime, timestamp + 0.05) : timestamp + 0.05
+                ear.handled = nil
                 let event = try #require(NSEvent.mouseEvent(
                     with: type, location: NSPoint(x: x, y: 400 - Double(row) * 40 - 10), modifierFlags: [],
-                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                    timestamp: timestamp, windowNumber: window.windowNumber, context: nil,
                     eventNumber: eventNumber, clickCount: count, pressure: type == .leftMouseUp ? 0 : 1))
+                let name: String
                 switch type {
-                case .leftMouseDown: webView.mouseDown(with: event)
-                case .leftMouseUp: webView.mouseUp(with: event)
-                default: webView.mouseDragged(with: event)
+                case .leftMouseDown: name = "mousedown"; webView.mouseDown(with: event)
+                case .leftMouseUp: name = "mouseup"; webView.mouseUp(with: event)
+                default: name = "mousemove"; webView.mouseDragged(with: event)
                 }
-                try await Task.sleep(for: .milliseconds(50))
+                for _ in 0..<1000 where ear.handled != name { try await Task.sleep(for: .milliseconds(10)) }
+                try #require(ear.handled == name)
             }
 
             /// How many times a drag along a row was heard as selecting.
@@ -59,7 +83,7 @@ extension AllTests {
                 try await send(.leftMouseDragged, (start + end) / 2, row: row, count: 1)
                 try await send(.leftMouseDragged, end, row: row, count: 1)
                 try await send(.leftMouseUp, end, row: row, count: 1)
-                return try await settled(since: before)
+                return ear.heard - before
             }
 
             /// The same, for clicks in one place.
@@ -69,12 +93,6 @@ extension AllTests {
                     try await send(.leftMouseDown, x, row: row, count: count)
                     try await send(.leftMouseUp, x, row: row, count: count)
                 }
-                return try await settled(since: before)
-            }
-
-            /// Long enough after that the next press isn't a double click.
-            private func settled(since before: Int) async throws -> Int {
-                try await Task.sleep(for: .milliseconds(600))
                 return ear.heard - before
             }
         }
