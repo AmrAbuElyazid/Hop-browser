@@ -100,12 +100,17 @@ extension AllTests {
         @Test func draggingOverTextAndDoubleClickingAWordCount() async throws {
             let page = try await Page("<p>alpha beta gamma</p>")
             defer { page.window.close() }
-            #expect(try await page.drag(row: 0) == 1)
-            // The same text again, from just outside it.
-            #expect(try await page.drag(row: 0, from: 8) == 1)
-            #expect(try await page.click(row: 0, times: 2) == 1)
-            // The word, then the paragraph.
-            #expect(try await page.click(row: 0, times: 3) == 2)
+            // Checked together, so a failure says what each one counted: one that's
+            // missed, counted twice or heard late. An awaited call in #expect doesn't.
+            let heard = try await [
+                page.drag(row: 0),
+                // The same text again, from just outside it.
+                page.drag(row: 0, from: 8),
+                page.click(row: 0, times: 2),
+                // The word, then the paragraph.
+                page.click(row: 0, times: 3),
+            ]
+            #expect(heard == [1, 1, 1, 2])
         }
 
         @Test func aPlainClickNeverCounts() async throws {
