@@ -199,54 +199,34 @@ extension AllTests {
             #expect(quarantine == nil)
         }
 
-        private final class CastLoadWaiter: NSObject, WKNavigationDelegate {
-            var expected: WKNavigation?
-            var continuation: CheckedContinuation<Void, Never>?
-            func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-                guard expected == nil || navigation === expected else { return }
-                continuation?.resume()
-                continuation = nil
-            }
-        }
-
-        @Test func pageCastSelectsLargestAllowedVideoAndDetectsBlockedOrNone() async {
+        @Test func pageCastSelectsLargestAllowedVideoAndDetectsBlockedOrNone() async throws {
             let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 1000, height: 800), configuration: .forTests)
-            let waiter = CastLoadWaiter()
-            webView.navigationDelegate = waiter
-            func load(_ html: String) async {
-                await withCheckedContinuation { continuation in
-                    waiter.continuation = continuation
-                    waiter.expected = webView.loadHTMLString(html, baseURL: URL(string: "https://example.test/"))
-                }
-            }
 
             PageCast.dryRun = true
             defer { PageCast.dryRun = false }
 
             // Picks largest allowed video, skipping x-webkit-airplay="deny" and disableRemotePlayback.
-            await load("""
+            try await PageLoader.load("""
                 <!doctype html><html><body>
                 <video id="small" width="160" height="90" src="clip.mp4"></video>
                 <video id="big" width="640" height="360" src="clip.mp4"></video>
                 <video id="denied" width="800" height="450" src="clip.mp4" x-webkit-airplay="deny"></video>
                 <video id="disabled" width="900" height="500" src="clip.mp4" disableRemotePlayback></video>
                 </body></html>
-                """)
+                """, in: webView)
             #expect(await PageCast.run(in: webView) == "would-pick:big")
 
             // When every sourced video disallows AirPlay, reports "blocked".
-            await load("""
+            try await PageLoader.load("""
                 <!doctype html><html><body>
                 <video id="denied" width="640" height="360" src="clip.mp4" x-webkit-airplay="deny"></video>
                 </body></html>
-                """)
+                """, in: webView)
             #expect(await PageCast.run(in: webView) == "blocked")
 
             // No video (or unsourced video) reports "none".
-            await load("<!doctype html><html><body><p>Just text</p><video id=\"empty\" width=\"640\" height=\"360\"></video></body></html>")
+            try await PageLoader.load("<!doctype html><html><body><p>Just text</p><video id=\"empty\" width=\"640\" height=\"360\"></video></body></html>", in: webView)
             #expect(await PageCast.run(in: webView) == "none")
-
-            webView.navigationDelegate = nil
         }
 
         private func waitUntil(timeout: Duration = .seconds(1), _ condition: () -> Bool) async -> Bool {
@@ -441,7 +421,7 @@ extension AllTests {
             #expect(!TabController.isSameDocumentNavigation(from: page, to: sectionA, navigationType: .formSubmitted, httpMethod: "POST"))
         }
 
-        @Test func pageViewPresentationFlushRunsOnRealWebView() async {
+        @Test func pageViewPresentationFlushRunsOnRealWebView() async throws {
             func flush(_ page: PageView, timeout: Duration = .seconds(2)) async -> Bool {
                 await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
                     var resumed = false
@@ -468,16 +448,9 @@ extension AllTests {
             #expect(await flush(page))
 
             // Loaded page: fires after WebContent presentation update.
-            let waiter = CastLoadWaiter()
-            page.navigationDelegate = waiter
-            await withCheckedContinuation { continuation in
-                waiter.continuation = continuation
-                waiter.expected = page.loadHTMLString("<!doctype html><html><body>Zoom</body></html>",
-                                                      baseURL: URL(string: "https://example.test/"))
-            }
+            try await PageLoader.load("<!doctype html><html><body>Zoom</body></html>", in: page)
             #expect(await flush(page))
 
-            page.navigationDelegate = nil
             page.closePage()
             // Closed page still completes immediately.
             #expect(await flush(page))

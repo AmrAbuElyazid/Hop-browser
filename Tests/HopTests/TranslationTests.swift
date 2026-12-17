@@ -112,25 +112,9 @@ extension AllTests {
             #expect(PageTranslation.fitBlock(["Hello", "Paris."], to: originals) == ["hello", "Paris"])
         }
 
-        private final class LoadWaiter: NSObject, WKNavigationDelegate {
-            var expected: WKNavigation?
-            var continuation: CheckedContinuation<Void, Never>?
-            func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-                guard expected == nil || navigation === expected else { return }
-                continuation?.resume()
-                continuation = nil
-            }
-        }
-
-        private func loadHTML(_ html: String) async -> WKWebView {
+        private func loadHTML(_ html: String) async throws -> WKWebView {
             let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 600), configuration: .forTests)
-            let waiter = LoadWaiter()
-            webView.navigationDelegate = waiter
-            await withCheckedContinuation { continuation in
-                waiter.continuation = continuation
-                waiter.expected = webView.loadHTMLString(html, baseURL: URL(string: "https://example.test/"))
-            }
-            webView.navigationDelegate = nil
+            try await PageLoader.load(html, in: webView)
             return webView
         }
 
@@ -151,7 +135,7 @@ extension AllTests {
                 </script>
                 </body></html>
                 """
-            let webView = await loadHTML(html)
+            let webView = try await loadHTML(html)
             let run = UUID()
             let translator = PageTranslation.FakeTranslator(target: Locale.Language(identifier: "en"))
             try await PageTranslation.run(in: webView, run: run, stillWanted: { true }, translator: translator)
@@ -247,14 +231,7 @@ extension AllTests {
                 </script>
                 </body></html>
                 """
-            let waiter = LoadWaiter()
-            let previousDelegate = webView.navigationDelegate
-            webView.navigationDelegate = waiter
-            await withCheckedContinuation { continuation in
-                waiter.continuation = continuation
-                waiter.expected = webView.loadHTMLString(html, baseURL: URL(string: "https://example.test/"))
-            }
-            webView.navigationDelegate = previousDelegate
+            try await PageLoader.load(html, in: webView)
 
             func eval(_ expr: String) async throws -> String {
                 let value = try await webView.callAsyncJavaScript("return String(\(expr))", contentWorld: .defaultClient)
@@ -357,7 +334,7 @@ extension AllTests {
                 <span id="no" translate="no"></span>
                 </body></html>
                 """
-            let webView = await loadHTML(html)
+            let webView = try await loadHTML(html)
             let staleRun = UUID()
             let activeRun = UUID()
             let translator = PageTranslation.FakeTranslator(target: Locale.Language(identifier: "en"))

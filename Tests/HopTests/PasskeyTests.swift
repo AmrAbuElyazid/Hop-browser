@@ -103,10 +103,7 @@ extension AllTests {
             configuration.userContentController = controller
             configuration.websiteDataStore = .nonPersistent()
             let webView = WKWebView(frame: .zero, configuration: configuration)
-            let loaded = Loaded()
-            webView.navigationDelegate = loaded
-            webView.loadHTMLString("<p>hi</p>", baseURL: URL(string: "https://example.com/")!)
-            try await loaded.wait()
+            try await PageLoader.load("<p>hi</p>", base: "https://example.com/", in: webView)
             let result = try await webView.callAsyncJavaScript("""
                 const credential = await navigator.credentials.create({ publicKey: {
                   rp: { name: 'Example' }, user: { id: new Uint8Array([1, 2, 3]), name: 'me', displayName: 'Me' },
@@ -147,14 +144,6 @@ extension AllTests {
             replyHandler(["id": "AQIDBA", "authenticatorAttachment": "platform",
                           "response": ["clientDataJSON": "e30", "attestationObject": "o2NmbXQ", "authenticatorData": "AA",
                                        "transports": ["internal", "hybrid"], "publicKeyAlgorithm": -7]], nil)
-        }
-    }
-
-    final class Loaded: NSObject, WKNavigationDelegate {
-        private var finished = false
-        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { finished = true }
-        func wait() async throws {
-            for _ in 0..<100 where !finished { try await Task.sleep(for: .milliseconds(50)) }
         }
     }
 

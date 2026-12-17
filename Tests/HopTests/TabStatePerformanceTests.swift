@@ -10,27 +10,14 @@ extension AllTests {
     @MainActor @Suite(.serialized) struct TabStatePerformanceTests {
         init() { _ = Scratch.folder }
 
-        private final class LoadWaiter: NSObject, WKNavigationDelegate {
-            var continuation: CheckedContinuation<Void, Never>?
-            func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-                continuation?.resume()
-                continuation = nil
-            }
-        }
-
-        private func makePage(_ html: String, scripts: [WKUserScript] = [], base: String = "https://state.example.test/") async -> (WKWebView, LoadWaiter) {
+        private func makePage(_ html: String, scripts: [WKUserScript] = [], base: String = "https://state.example.test/") async throws -> WKWebView {
             let config = WKWebViewConfiguration.forTests
             let controller = WKUserContentController()
             scripts.forEach(controller.addUserScript)
             config.userContentController = controller
             let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 600), configuration: config)
-            let waiter = LoadWaiter()
-            webView.navigationDelegate = waiter
-            await withCheckedContinuation { continuation in
-                waiter.continuation = continuation
-                webView.loadHTMLString(html, baseURL: URL(string: base))
-            }
-            return (webView, waiter)
+            try await PageLoader.load(html, base: base, in: webView)
+            return webView
         }
 
         @Test func sessionCookiesFilterAndAntiStaleRotation() throws {
@@ -107,8 +94,7 @@ extension AllTests {
                 </div>
                 </body></html>
                 """
-            let (first, waiter1) = await makePage(html)
-            _ = waiter1
+            let first = try await makePage(html)
             _ = try await first.evaluateJavaScript("""
                 sessionStorage.setItem('draftStep', 'checkout-2');
                 document.getElementById('scroller').scrollTop = 420;
@@ -125,8 +111,7 @@ extension AllTests {
             let scripts = [KeptSession.restoreScript(for: tabID), KeptPlace.restoreScript(for: tabID)].compactMap { $0 }
             #expect(scripts.count == 2)
 
-            let (woken, waiter2) = await makePage(html, scripts: scripts)
-            _ = waiter2
+            let woken = try await makePage(html, scripts: scripts)
             try await Task.sleep(for: .milliseconds(200))
 
             let restoredValue = try await woken.evaluateJavaScript("sessionStorage.getItem('draftStep')",
@@ -234,13 +219,12 @@ extension AllTests {
         }
 
         @Test func formsFastPathSkipsLayoutOnPagesWithoutPasswordInputs() async throws {
-            let (webView, waiter) = await makePage("""
+            let webView = try await makePage("""
                 <!doctype html><html><body>
                 <input id="txt" type="text" value="hello">
                 <button id="btn">Click</button>
                 </body></html>
                 """, scripts: [Forms.script])
-            _ = waiter
 
             // Instrument Element.prototype.getBoundingClientRect in `.defaultClient` world.
             let rectCalls = try await webView.evaluateJavaScript("""

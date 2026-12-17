@@ -10,32 +10,19 @@ extension AllTests {
     @MainActor @Suite(.serialized) struct MediaFullscreenTests {
         init() { _ = Scratch.folder }
 
-        private final class LoadWaiter: NSObject, WKNavigationDelegate {
-            var continuation: CheckedContinuation<Void, Never>?
-            func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-                continuation?.resume()
-                continuation = nil
-            }
-        }
-
         private final class FakeMediaTab: HandsMediaKeysBack {
             var handedBack = 0
             func handBackMediaKeys() { handedBack += 1 }
         }
 
-        private func makePage(_ html: String, scripts: [WKUserScript] = []) async -> (WKWebView, LoadWaiter) {
+        private func makePage(_ html: String, scripts: [WKUserScript] = []) async throws -> WKWebView {
             let config = WKWebViewConfiguration.forTests
             let controller = WKUserContentController()
             scripts.forEach(controller.addUserScript)
             config.userContentController = controller
             let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 600), configuration: config)
-            let waiter = LoadWaiter()
-            webView.navigationDelegate = waiter
-            await withCheckedContinuation { continuation in
-                waiter.continuation = continuation
-                webView.loadHTMLString(html, baseURL: URL(string: "https://example.test/"))
-            }
-            return (webView, waiter)
+            try await PageLoader.load(html, in: webView)
+            return webView
         }
 
         @Test func mediaKeysKeeperArbitratesCleanly() {
@@ -106,13 +93,12 @@ extension AllTests {
         }
 
         @Test func videoKeysControlsInlineVideoWithoutHijackingInputs() async throws {
-            let (webView, waiter) = await makePage("""
+            let webView = try await makePage("""
                 <!doctype html><html><body>
                 <video id="v" controls width="400" height="240"></video>
                 <input id="field" type="text">
                 </body></html>
                 """, scripts: [VideoKeys.script])
-            _ = waiter
 
             // Stub media playback properties in Hop's `.defaultClient` world where VideoKeys runs.
             _ = try await webView.evaluateJavaScript("""
@@ -173,7 +159,7 @@ extension AllTests {
         }
 
         @Test func floatingVideoShadowDOMEventsAndSkipControlsWork() async throws {
-            let (webView, waiter) = await makePage("""
+            let webView = try await makePage("""
                 <!doctype html><html><body>
                 <div id="host"></div>
                 <script>
@@ -192,7 +178,6 @@ extension AllTests {
                   });
                 </script></body></html>
                 """, scripts: FloatingVideo.scripts)
-            _ = waiter
 
             // Mark the shadow-DOM video as floating and confirm O(1) guard + shadow lookup work.
             let beforeActive = try await webView.evaluateJavaScript("document.pictureInPictureElement === null") as? Bool
