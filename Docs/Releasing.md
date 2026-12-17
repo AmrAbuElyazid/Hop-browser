@@ -39,7 +39,7 @@ Sparkle's `generate_keys` stores the private key under the `hop` account in the 
 ## Publishing a version
 
 1. Create a release branch from `main` and run `Scripts/release.sh <version> --prepare`. This inspects PRs merged since the last tag, drafts the new section in [CHANGELOG.md](../CHANGELOG.md) (with `@author` and PR links plus the compare link), drafts a starter [Releases/<version>.md](../Releases/) for Sparkle's in-app update sheet, and updates `VERSION`.
-2. Review and polish `CHANGELOG.md` and `Releases/<version>.md`, commit them with `VERSION`, open a pull request, and merge it into `main` (merge commit or squash both work).
+2. Review and polish `CHANGELOG.md` and `Releases/<version>.md`, commit them with `VERSION` (e.g. `release: <version>`), open a `release: <version>` pull request, and merge it into `main`.
 3. Run the relevant [UI tests](../CONTRIBUTING.md#tests) and `Scripts/test-update.sh` for changes to the updater or signing. The release script runs the unit tests only.
 4. Switch back to `main`, pull, ensure the Homebrew tap (`~/Development/homebrew-tap`, override with `HOP_TAP`) is clean and on `main`, and run `Scripts/release.sh <version> --publish`. Omit `--publish` to build and stage locally. Add `--install` to install the notarized app in `~/Applications`.
 

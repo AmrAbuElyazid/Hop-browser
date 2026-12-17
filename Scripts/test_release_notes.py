@@ -120,6 +120,19 @@ class DraftTests(unittest.TestCase):
         )
         self.assertEqual(release_notes.parse_pr_release_note("## What\nNo section\n"), "")
 
+    def test_classify_pr_supports_conventional_commits_labels_and_legacy_titles(self):
+        self.assertEqual(release_notes.classify_pr("feat(library): search Library with Cmd+F", "", []), "Added")
+        self.assertEqual(release_notes.classify_pr("feat!: change default shortcut", "", []), "Added")
+        self.assertEqual(release_notes.classify_pr("fix(find): refocus field when already open", "", []), "Fixed")
+        self.assertEqual(release_notes.classify_pr("perf(sidebar): cache drop targets", "", []), "Changed")
+        self.assertEqual(release_notes.classify_pr("build: remove unsigned app on signing failure", "", []), "Changed")
+        self.assertEqual(release_notes.classify_pr("Find: fix focus when find bar is open", "", []), "Fixed")
+        self.assertEqual(release_notes.classify_pr("Sidebar: add folder collapse button", "", []), "Added")
+        self.assertEqual(
+            release_notes.classify_pr("fix(agent): tighten socket permissions", "", ["security"]),
+            "Security",
+        )
+
     def test_build_drafts_skips_none_and_release_prs_and_inserts_into_changelog(self):
         pulls = [
             {
@@ -154,6 +167,14 @@ class DraftTests(unittest.TestCase):
                 "labels": [],
                 "url": f"https://github.com/{REPO}/pull/26",
             },
+            {
+                "number": 27,
+                "title": "release: 0.7.3",
+                "body": "## Release note\n\nSomething else\n",
+                "author": {"login": "AmrAbuElyazid"},
+                "labels": [],
+                "url": f"https://github.com/{REPO}/pull/27",
+            },
         ]
         section, sparkle, ref = release_notes.build_drafts("0.7.2", REPO, "v0.7.1", pulls, "2026-12-17")
         self.assertIn("## [0.7.2] - 2026-12-17", section)
@@ -162,6 +183,7 @@ class DraftTests(unittest.TestCase):
         self.assertIn("by [@ahmed-hassan19](https://github.com/ahmed-hassan19) in [#25]", section)
         self.assertNotIn("#21", section)
         self.assertNotIn("#26", section)
+        self.assertNotIn("#27", section)
         self.assertEqual(
             sparkle,
             "- Hop now checks GitHub Releases for updates.\n- Fixed Command-W in split view.\n",

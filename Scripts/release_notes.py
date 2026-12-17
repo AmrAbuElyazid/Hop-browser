@@ -182,6 +182,12 @@ def parse_pr_release_note(body: str | None) -> str | None:
     return " ".join(cleaned_lines)
 
 
+CONVENTIONAL_TITLE_RE = re.compile(
+    r"^(?P<type>[a-z]+)(?:\([^)]+\))?(?P<bang>!)?:\s*(?P<summary>.+)$",
+    re.I,
+)
+
+
 def classify_pr(title: str, note: str, labels: list[str]) -> str:
     """Place a PR into Keep a Changelog's Added / Changed / Fixed / Security sections."""
     lower_labels = {label.lower() for label in labels}
@@ -192,11 +198,26 @@ def classify_pr(title: str, note: str, labels: list[str]) -> str:
     if lower_labels & {"enhancement", "feature"}:
         return "Added"
 
-    lead = f"{title} {note}".strip().lower()
-    if re.match(r"^(fix|fixes|fixed|restore|prevent|resolve|avoid|repair)\b", lead):
-        return "Fixed"
-    if re.match(r"^(add|adds|added|support|introduce|allow|new)\b", lead):
-        return "Added"
+    conv = CONVENTIONAL_TITLE_RE.match(title.strip())
+    if conv:
+        kind = conv.group("type").lower()
+        if kind == "security":
+            return "Security"
+        if kind == "fix":
+            return "Fixed"
+        if kind == "feat":
+            return "Added"
+        if kind in {"perf", "refactor", "revert", "docs", "test", "ci", "build", "chore", "style"}:
+            return "Changed"
+
+    # Legacy / plain titles (including "Area: summary") and release note fallback.
+    summary = title.split(":", 1)[1].strip() if ":" in title else title
+    for candidate in (title, summary, note):
+        lead = candidate.strip().lower()
+        if re.match(r"^(fix|fixes|fixed|restore|prevent|resolve|avoid|repair)\b", lead):
+            return "Fixed"
+        if re.match(r"^(add|adds|added|support|introduce|allow|new)\b", lead):
+            return "Added"
     return "Changed"
 
 

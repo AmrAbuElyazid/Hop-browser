@@ -207,21 +207,51 @@ If the work is on PLAN.md, tick it off or add it there.
 
 ## Commits and pull requests
 
-- Branch off `main`, one topic per pull request. Small ones get reviewed
-  sooner.
-- Commit summaries say what changed, in the imperative or as "Area: what
-  changed", like the history: `Fix sweeping tab title speed…`,
-  `Floating video: a minimize button…`, `build.sh: sign with…`.
-- Rebase onto `main` rather than merging `main` into your branch.
-- For interface changes, attach a screenshot or a short recording.
-  `Scripts/snapshot.sh /tmp/shot.png` saves a picture of the debug build's
-  window, on throwaway data.
-- Leave `VERSION`, `Releases/` and `CHANGELOG.md` alone; they're written when
-  a release is cut. Put a line for the release notes in the pull request
-  instead.
-- Fill in the pull request template.
-- Your contribution is released under Hop's [MIT License](LICENSE), like the
-  rest of the code. Only send code you wrote or have the right to share.
+Pull requests are **squash-merged** onto `main` using the PR title, so `main`'s
+history reads like a clean changelog. Both commit subjects and PR titles use
+Conventional Commits:
+
+```
+<type>(<optional scope>): <imperative summary>
+```
+
+| Type | Use for | Example |
+| --- | --- | --- |
+| `feat` | User-visible features or capabilities | `feat(library): search Library with Cmd+F` |
+| `fix` | Bug fixes | `fix(find): refocus find field when already open` |
+| `perf` | Performance improvements | `perf(sidebar): cache drag drop targets` |
+| `refactor` | Code restructuring with no behavior change | `refactor(browser): split tab wake helpers` |
+| `docs` | Guides, README, comments, contributor docs | `docs: document commit and PR conventions` |
+| `test` | Adding, fixing or hardening tests | `test(agent): verify socket start race on real threads` |
+| `ci` | GitHub Actions workflows and `.github/ci/` | `ci: run Mac-unused script checks on Linux only` |
+| `build` | Packaging, `Package.swift`, `Scripts/build.sh` | `build: remove unsigned app bundle when signing fails` |
+| `chore` | Repo maintenance, templates, tooling | `chore: add repository agent guidelines` |
+| `release` | Release PRs (`VERSION`, `Releases/`, `CHANGELOG.md`) | `release: 0.7.4` |
+
+- **Summary style:** imperative mood ("add", "fix", "remove" — not "added" or
+  "fixes"), lowercase after `: `, 72 characters or fewer, no trailing period.
+  Use a short lowercase scope (`sidebar`, `find`, `split`, `pdf`, `json`,
+  `agent`, `cli`, `updates`, `import`, `passkeys`, `settings`, `window`,
+  `shortcuts`, `media`, `reader`, `blocker`, `translate`, `cookies`, `history`,
+  `passwords`, `ui`) when the change belongs to one area; omit it when
+  repo-wide. Explain *why* in the commit body when the diff alone isn't enough.
+- **Branch names:** `<type>/<short-kebab-slug>` branched off `main`, e.g.
+  `feat/library-find`, `fix/find-refocus`, `test/harden-page-loader`,
+  `ci/optimize-pipeline`, `docs/commit-guidelines`, `release/0.7.4`.
+- **Scope and rebasing:** one topic per pull request (small ones get reviewed
+  sooner). Rebase onto `main` rather than merging `main` into your branch.
+- **Screenshots:** for interface changes, attach a screenshot or a short
+  recording. `Scripts/snapshot.sh /tmp/shot.png` saves a picture of the debug
+  build's window on throwaway data.
+- **Release metadata:** leave `VERSION`, `Releases/` and `CHANGELOG.md` alone
+  outside `release: <version>` PRs. Fill in `## Release note` in the PR
+  template instead (`None` for internal, CI, test or docs-only changes; one
+  plain sentence someone using Hop would understand for user-facing changes).
+  `Scripts/release_notes.py` uses PR titles, labels and release notes to draft
+  the changelog automatically.
+- **Template and license:** fill in the pull request template. Your
+  contribution is released under Hop's [MIT License](LICENSE), like the rest of
+  the code. Only send code you wrote or have the right to share.
 
 ## Reporting bugs
 
