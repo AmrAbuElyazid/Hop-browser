@@ -35,3 +35,5 @@ dragby "fav:Hacker News" -320 0
 waitfor windowBrowsers 2 3
 waitfor frontToday "Hacker News" 3
 expect favorites "Hacker News"
+call closewindow
+waitfor windowBrowsers 1 3

@@ -105,13 +105,14 @@ enum DebugDriver {
         guard let path = environment["HOP_SCRIPT"] else { return }
         // Scripts click, drag and delete; they only ever get a throwaway copy.
         guard let data = environment["HOP_DATA_DIR"], !data.isEmpty,
-              URL(fileURLWithPath: data).standardizedFileURL != Store.realFolder.standardizedFileURL else {
+              URL(fileURLWithPath: data).resolvingSymlinksInPath().standardizedFileURL
+                != Store.realFolder.resolvingSymlinksInPath().standardizedFileURL else {
             log("refusing to run: HOP_DATA_DIR must name a throwaway data folder (use Scripts/drive.sh)")
             exit(2)
         }
         guard let script = try? String(contentsOfFile: path, encoding: .utf8) else {
-            log("can't read \(path)")
-            return
+            log("FAIL: can't read \(path)")
+            exit(2)
         }
         PDFPreviewFiles.debugOpenHook = { url in previewedPDF = url }
         Task { @MainActor in
@@ -394,7 +395,7 @@ enum DebugDriver {
         case "js":
             // js EXPRESSION: run in the page in front (counts as a click, as Hop's own scripts do).
             guard let webView = Browser.debugShared?.pageTab?.webView else { throw Failure("no page in front") }
-            _ = try? await webView.callAsyncJavaScript(expand(try arg(0)), contentWorld: .defaultClient)
+            _ = try await webView.callAsyncJavaScript(expand(try arg(0)), contentWorld: .defaultClient)
             try await Task.sleep(for: .milliseconds(400))
         case "expectjs", "expectjsin", "expectjsfront":
             // expectjs EXPRESSION VALUE: run in the page in front (Hop's world), compare.
@@ -477,7 +478,7 @@ enum DebugDriver {
             window?.level = .floating
             window?.orderFrontRegardless()
         case "expect-not":
-            let name = try arg(0), unwanted = try arg(1)
+            let name = try arg(0), unwanted = expand(try arg(1))
             let actual = state()[name] ?? "<none>"
             guard !actual.contains(unwanted) else { throw Failure("\(name) contains “\(unwanted)”") }
             log("ok \(name) doesn't contain \(unwanted)")
@@ -598,9 +599,14 @@ enum DebugDriver {
             let folder = URL(fileURLWithPath: data).appendingPathComponent("saved", isDirectory: true)
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let file = folder.appendingPathComponent(Browser.fileName(for: tab) + "." + (format.type.preferredFilenameExtension ?? ""))
+            saved = nil
             Task {
-                try? await browser.writePage(of: tab, webView: webView, as: format, to: file)
-                saved = file
+                do {
+                    try await browser.writePage(of: tab, webView: webView, as: format, to: file)
+                    saved = file
+                } catch {
+                    log("FAIL saveas \(format.rawValue): \(error.localizedDescription)")
+                }
             }
         case "faketranslation":
             fakeTranslation = true
@@ -646,8 +652,7 @@ enum DebugDriver {
         case "deletepasswords":
             Passwords.all().forEach(Passwords.delete)
         case "privateopen":
-            let data = ProcessInfo.processInfo.environment["HOP_DATA_DIR"] ?? ""
-            guard let text = args.first?.replacingOccurrences(of: "{data}", with: data), let url = URL(string: text),
+            guard let text = args.first.map(expand), let url = URL(string: text),
                   let privateBrowser = Browser.debugPrivate else { throw Failure("no private window, or no URL") }
             privateBrowser.newTab(url)
         case "split":
@@ -849,6 +854,7 @@ enum DebugDriver {
         }
         let front = NSWorkspace.shared.frontmostApplication?.localizedName ?? "another app"
         log("STOPPED: Hop can't come to the front while \(front) is in use. Run again from the app that starts the test, without using other apps meanwhile.")
+        DebugDisplays.removeAll()
         exit(3)
     }
 
@@ -1024,6 +1030,11 @@ enum DebugDriver {
             let frame = panel.frame
             out["float"] = "\(Int(frame.width))x\(Int(frame.height))"
             out["floatFrame"] = "\(Int(frame.minX)),\(Int(frame.minY)),\(Int(frame.width)),\(Int(frame.height))"
+            if let screen = panel.screen ?? TestScreen.screen ?? NSScreen.main {
+                let sf = screen.frame, vf = screen.visibleFrame
+                out["floatRelFrame"] = "\(Int(round(frame.minX - sf.minX))),\(Int(round(sf.maxY - frame.maxY))),\(Int(round(frame.width))),\(Int(round(frame.height)))"
+                out["floatInset"] = "\(Int(round(vf.maxX - frame.maxX))),\(Int(round(frame.minY - vf.minY)))"
+            }
             out["floatPage"] = float.tab?.displayTitle ?? "?"
             out["floatOnTop"] = "\(panel.isVisible && panel.level == .floating && panel.occlusionState.contains(.visible))"
             out["floatScreen"] = panel.screen.map { $0 == TestScreen.screen ? "builtin" : $0.localizedName } ?? "none"
@@ -1280,7 +1291,7 @@ enum DebugDriver {
         case "place":
             // place X Y W: its top left at X, Y from the top left of the screen it's on, W wide.
             guard let screen = panel.screen ?? NSScreen.main else { throw Failure("no screen") }
-            let width = try number(3), height = width / FloatWindow.shared.aspect
+            let width = try number(3), height = (width / FloatWindow.shared.aspect).rounded()
             let frame = NSRect(x: screen.frame.minX + (try number(1)), y: screen.frame.maxY - (try number(2)) - height,
                                width: width, height: height)
             panel.setFrame(frame, display: true)

@@ -15,6 +15,7 @@ click "active-folder:Docs"
 expect-has pinned "[Docs]"
 click fold-folders
 wait 0.4
+expect-has pinned "[Reading closed]"
 
 # The split button and New Tab open the corresponding command bar.
 click new-split

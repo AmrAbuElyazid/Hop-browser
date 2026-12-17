@@ -13,7 +13,9 @@
 
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
+#include <errno.h>
 #include <signal.h>
+#include <stdlib.h>
 #include <unistd.h>
 
 @interface CGVirtualDisplayDescriptor : NSObject
@@ -52,16 +54,27 @@ static void quit(int signal) { _exit(0); }
 /// Held for the life of the program: letting it go removes the monitor.
 static CGVirtualDisplay *held;
 
+static BOOL parse_bounded(const char *s, long min_val, long max_val, unsigned int *out) {
+    if (!s || *s == '\0') return NO;
+    char *end = NULL;
+    errno = 0;
+    long v = strtol(s, &end, 10);
+    if (errno != 0 || end == s || *end != '\0' || v < min_val || v > max_val) return NO;
+    *out = (unsigned int)v;
+    return YES;
+}
+
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
         if (argc < 3) {
             fprintf(stderr, "usage: vdisplay WIDTH HEIGHT [SCALE]\n");
             return 2;
         }
-        unsigned int width = (unsigned int)atoi(argv[1]), height = (unsigned int)atoi(argv[2]);
-        unsigned int scale = argc > 3 ? (unsigned int)atoi(argv[3]) : 1;
-        if (width < 320 || height < 240 || (scale != 1 && scale != 2)) {
-            fprintf(stderr, "vdisplay: a size of at least 320x240 points, at scale 1 or 2\n");
+        unsigned int width = 0, height = 0, scale = 1;
+        if (!parse_bounded(argv[1], 320, 16384, &width) ||
+            !parse_bounded(argv[2], 240, 16384, &height) ||
+            (argc > 3 && (!parse_bounded(argv[3], 1, 2, &scale)))) {
+            fprintf(stderr, "vdisplay: size must be 320..16384 x 240..16384 points, at scale 1 or 2\n");
             return 2;
         }
         signal(SIGTERM, quit);

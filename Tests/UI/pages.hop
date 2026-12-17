@@ -62,7 +62,6 @@ call housekeeping 1
 wait 1.5
 expect-has awake "Leave fixture"
 expectjsin "Leave fixture" "document.getElementById('field').value" "half a comment"
-js "void 0"
 expectjsin "Leave fixture" "(document.getElementById('field').value = '', 'cleared')" cleared
 call housekeeping 1
 wait 1.5
