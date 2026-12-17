@@ -13,7 +13,7 @@ import plan
 class Selection(unittest.TestCase):
     def test_paths(self):
         cases = {
-            "skip": ["README.md", "CHANGELOG.md", "CONTRIBUTING.md", "Docs/Releasing.md",
+            "skip": ["README.md", "CHANGELOG.md", "CONTRIBUTING.md", "AGENTS.md", "Docs/Releasing.md",
                      ".github/pull_request_template.md", ".github/assets/a.png", "Tests/UI/zoom.hop",
                      "Scripts/release.sh", "Scripts/release_notes.py", "Scripts/test_release_notes.py",
                      "Scripts/drive.sh", "Scripts/snapshot.sh", "Scripts/test-update.sh",
