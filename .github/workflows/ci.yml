@@ -62,7 +62,8 @@ jobs:
               *) bash -n "$script" ;;
             esac
           done
-          shellcheck -S warning Scripts/*.sh .github/ci/*.sh
+          # Exclude SC1111/SC1112: Hop's user-facing strings intentionally use typographic quotes/apostrophes.
+          shellcheck -S warning -e SC1111,SC1112 Scripts/*.sh .github/ci/*.sh
           python3 -c 'import plistlib; plistlib.loads(open("Resources/Info.plist", "rb").read())'
           python3 .github/ci/check_hop_scripts.py
 
