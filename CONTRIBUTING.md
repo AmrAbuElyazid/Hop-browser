@@ -144,8 +144,9 @@ with its first parent, so the check covers the whole pull request even if
   increases and has matching, nonempty notes in `Releases/`.
 - Changes to Swift sources, unit tests or fixtures run `swift test`.
 - Packaging inputs (including `Scripts/build.sh`), CI changes and
-  unrecognized paths run the tests and package both debug and optimized apps. You can request the same checks
-  from **Actions › CI › Run workflow**. CI signs ad hoc and never publishes.
+  unrecognized paths run the tests and package both debug and optimized
+  apps. You can request the same checks from **Actions › CI › Run
+  workflow**. CI signs ad hoc and never publishes.
 
 On `main`, CI reuses successful PR tests only when the entire Git tree
 matches. If it can't verify that, it runs the tests again. Source and

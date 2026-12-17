@@ -31,9 +31,10 @@ def changes(event, head, before):
 
 
 # Scripts the Mac job never runs: releasing, the UI driver and its snapshots,
-# the update test and the JSON benchmark. The Linux job checks them on every
-# run. Only build.sh packages the app, so it and any script not named here
-# still get every check.
+# the update test and the JSON benchmark. Changing them needs no Mac. The
+# Linux job checks that the shell scripts parse and tests the release helpers
+# on every run; nothing in CI builds the benchmark's Swift. Only build.sh
+# packages the app, so it and any script not named here get every check.
 LINUX_ONLY_SCRIPTS = {
     "Scripts/release.sh", "Scripts/release_notes.py", "Scripts/test_release_notes.py",
     "Scripts/drive.sh", "Scripts/snapshot.sh", "Scripts/test-update.sh",
