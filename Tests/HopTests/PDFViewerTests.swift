@@ -4,9 +4,8 @@ import PDFKit
 import Testing
 @testable import Hop
 
-extension AllTests {
-    @MainActor @Suite(.serialized) struct PDFViewerTests {
-        private func samplePDF(pages: Int = 3, withOutline: Bool = false, withFormField: Bool = false) throws -> Data {
+@MainActor @Suite struct PDFViewerTests {
+        private func samplePDF(pages: Int = 3, withFormField: Bool = false) throws -> Data {
             let doc = PDFDocument()
             for index in 0..<pages {
                 let image = NSImage(size: NSSize(width: 400, height: 500), flipped: true) { rect in
@@ -25,18 +24,6 @@ extension AllTests {
                     page.addAnnotation(field)
                 }
                 doc.insert(page, at: index)
-            }
-            if withOutline {
-                let root = PDFOutline()
-                for (idx, title) in ["Part One", "Part Two", "Part Three"].enumerated() where idx < doc.pageCount {
-                    let child = PDFOutline()
-                    child.label = title
-                    if let page = doc.page(at: idx) {
-                        child.destination = PDFDestination(page: page, at: NSPoint(x: 0, y: 500))
-                    }
-                    root.insertChild(child, at: idx)
-                }
-                doc.outlineRoot = root
             }
             return try #require(doc.dataRepresentation())
         }
@@ -112,6 +99,18 @@ extension AllTests {
             #expect(model.find("first", backwards: true))
             #expect(model.pageIndex == 0)
 
+            // Wrapping forward past the last match returns to page 0; wrapping backward from page 0 reaches page 2.
+            #expect(model.find("page", backwards: false))
+            #expect(model.pageIndex == 0)
+            #expect(model.find("page", backwards: false))
+            #expect(model.pageIndex == 1)
+            #expect(model.find("page", backwards: false))
+            #expect(model.pageIndex == 2)
+            #expect(model.find("page", backwards: false))
+            #expect(model.pageIndex == 0)
+            #expect(model.find("page", backwards: true))
+            #expect(model.pageIndex == 2)
+
             model.go(to: model.outline[2])
             #expect(model.pageIndex == 2)
         }
@@ -177,4 +176,3 @@ extension AllTests {
             #expect(savedPositions.last?.pageIndex == 1)
         }
     }
-}

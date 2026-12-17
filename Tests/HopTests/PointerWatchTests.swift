@@ -2,9 +2,8 @@ import AppKit
 import Testing
 @testable import Hop
 
-extension AllTests {
-    /// The window-edge watcher behind the peeking sidebar.
-    @MainActor @Suite struct PointerWatchTests {
+/// The window-edge watcher behind the peeking sidebar.
+@MainActor @Suite struct PointerWatchTests {
         /// AppKit tells a tracking area's owner `mouseEntered:` and
         /// `mouseExited:` by those names, sometimes without asking first
         /// (in a modal alert's loop). Swift names a plain object's
@@ -16,4 +15,3 @@ extension AllTests {
             #expect(owner.responds(to: #selector(NSResponder.mouseEntered(with:))))
         }
     }
-}

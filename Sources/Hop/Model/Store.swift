@@ -7,12 +7,32 @@ enum Store {
     static let realFolder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("Hop", isDirectory: true)
 
+    #if DEBUG
+    /// Fallback throwaway directory when running inside a test runner before
+    /// `Scratch.folder` sets `HOP_DATA_DIR`, so filtered unit tests can never
+    /// read or write the developer's real Hop data or caches.
+    private static let testRunnerFallback: URL? = {
+        let env = ProcessInfo.processInfo.environment
+        let name = ProcessInfo.processInfo.processName
+        let isTestRunner = env["XCTestBundlePath"] != nil
+            || env["XCTestConfigurationFilePath"] != nil
+            || Bundle.main.bundleURL.pathExtension == "xctest"
+            || name.contains("testing-helper")
+            || name == "xctest"
+        guard isTestRunner else { return nil }
+        return FileManager.default.temporaryDirectory
+            .appendingPathComponent("hop-tests-auto-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
+    }()
+    #endif
+
     static let folder: URL = {
         var base = realFolder
         #if DEBUG
         // Test runs keep their state somewhere else, never in your real folder.
         if let other = ProcessInfo.processInfo.environment["HOP_DATA_DIR"], !other.isEmpty {
             base = URL(fileURLWithPath: other, isDirectory: true)
+        } else if let fallback = testRunnerFallback {
+            base = fallback
         }
         #endif
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
@@ -24,8 +44,10 @@ enum Store {
             .appendingPathComponent(Bundle.main.bundleIdentifier ?? "sh.amr.hop", isDirectory: true)
         #if DEBUG
         // Test runs (unit tests have no bundle id of Hop's) keep theirs with their data.
-        if let other = ProcessInfo.processInfo.environment["HOP_DATA_DIR"] {
+        if let other = ProcessInfo.processInfo.environment["HOP_DATA_DIR"], !other.isEmpty {
             base = URL(fileURLWithPath: other, isDirectory: true).appendingPathComponent("Caches", isDirectory: true)
+        } else if let fallback = testRunnerFallback {
+            base = fallback.appendingPathComponent("Caches", isDirectory: true)
         }
         #endif
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)

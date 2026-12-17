@@ -2,9 +2,8 @@ import CoreGraphics
 import Testing
 @testable import Hop
 
-extension AllTests {
-    /// The floating video window: where it goes, and how it changes size.
-    @Suite struct FloatGeometryTests {
+/// The floating video window: where it goes, and how it changes size.
+@Suite nonisolated struct FloatGeometryTests {
         typealias G = FloatGeometry
         let screen = CGRect(x: 0, y: 0, width: 1512, height: 944)
 
@@ -71,10 +70,12 @@ extension AllTests {
             // Mostly off: back on, whole.
             let lost = CGRect(x: 1450, y: -150, width: 400, height: 225)
             #expect(G.kept(lost, on: [screen]) == CGRect(x: 1112, y: 0, width: 400, height: 225))
-            // Between two screens, on neither much: onto the one it's most on.
+            // Between two screens, on neither much (< 50% on both): clamped onto the one it's most on.
             let right = CGRect(x: 1512, y: 0, width: 1920, height: 1080)
-            let between = CGRect(x: 1400, y: 900, width: 400, height: 225)
-            #expect(G.kept(between, on: [screen, right]).intersects(right))
+            let between = CGRect(x: 1400, y: 930, width: 400, height: 225)
+            let clamped = G.kept(between, on: [screen, right])
+            #expect(clamped != between)
+            #expect(right.contains(clamped))
         }
 
         @Test func theStageShowsTheVideoAndFillsTheWindow() {
@@ -112,4 +113,3 @@ extension AllTests {
             #expect(G.side(for: frame, on: [screen, above]) == .right)
         }
     }
-}

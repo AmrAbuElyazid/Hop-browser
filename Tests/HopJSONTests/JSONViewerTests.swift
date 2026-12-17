@@ -2,10 +2,21 @@ import Foundation
 import Testing
 @testable import HopJSON
 
-extension AllTests {
-    /// The JSON viewer's index: what it reads, what it refuses and why, and
-    /// what it writes back out.
-    @Suite struct JSONDocumentTests {
+/// Deterministic PRNG so generated test documents and fuzz runs are reproducible.
+private struct SplitMix64: RandomNumberGenerator {
+    var state: UInt64
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+    }
+}
+
+/// The JSON viewer's index: what it reads, what it refuses and why, and
+/// what it writes back out.
+@Suite struct JSONDocumentTests {
         func parse(_ text: String) throws -> JSONDocument {
             try JSONDocument.parse(Data(text.utf8)).get()
         }
@@ -111,7 +122,7 @@ extension AllTests {
             // Thousands of near-misses: valid documents with a byte changed,
             // dropped or doubled. ASCII only and no \u, where Foundation
             // is stricter about what's inside strings than JSON itself.
-            var generator = SystemRandomNumberGenerator()
+            var generator = SplitMix64(state: 0xF00D_CAFE_2026)
             let seeds = [
                 #"{"a": [1, -2.5e3, true, false, null, "x\"y"], "b": {"c": {}}, "d": []}"#,
                 #"[0, 1.25, -0, 1E+2, "", " ", {"k": "v"}, [[]]]"#,
@@ -547,29 +558,30 @@ extension AllTests {
             #expect(emptyOnly.find("{", from: 0) == nil)
         }
     }
-}
 
-extension AllTests {
-    /// Parallel parsing must produce the exact same node table, `highStarts`,
-    /// and syntax errors as the sequential parser, no matter where chunk
-    /// boundaries land.
-    @Suite struct JSONParallelTests {
-        /// Deterministic PRNG so generated test documents are reproducible.
-        struct SplitMix64: RandomNumberGenerator {
-            var state: UInt64
-            mutating func next() -> UInt64 {
-                state &+= 0x9E37_79B9_7F4A_7C15
-                var z = state
-                z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-                z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-                return z ^ (z >> 31)
+/// Parallel parsing must produce the exact same node table, `highStarts`,
+/// and syntax errors as the sequential parser, no matter where chunk
+/// boundaries land.
+@Suite struct JSONParallelTests {
+        /// Verifies that parallel parsing across `chunkSizes` produces results
+        /// byte-for-byte identical to a single `parseSequential` reference pass.
+        func expectExactParity(_ data: Data, chunkSizes: [Int], label: String = "") {
+            let seq = JSONDocument.parseSequential(data)
+            for chunkSize in chunkSizes {
+                expectExactParity(data, sequential: seq, chunkSize: chunkSize, label: label)
             }
         }
 
-        /// Verifies that parallel parsing with `chunkSize` produces a result
-        /// byte-for-byte identical to `parseSequential`.
         func expectExactParity(_ data: Data, chunkSize: Int, label: String = "") {
-            let seq = JSONDocument.parseSequential(data)
+            expectExactParity(data, sequential: JSONDocument.parseSequential(data), chunkSize: chunkSize, label: label)
+        }
+
+        private func expectExactParity(
+            _ data: Data,
+            sequential seq: Result<JSONDocument, JSONSyntaxError>,
+            chunkSize: Int,
+            label: String
+        ) {
             let par = JSONDocument.parse(data, parallelChunkSize: chunkSize)
             switch (seq, par) {
             case (.success(let sDoc), .success(let pDoc)):
@@ -621,9 +633,7 @@ extension AllTests {
                 ("xssi_comma", Data([0xEF, 0xBB, 0xBF]) + Data(")]}',\n ".utf8) + Data(body.utf8)),
             ]
             for (name, data) in variants {
-                for chunkSize in [1, 2, 3, 4, 5, 7, 11, 13, 17, 29, 64, 128] {
-                    expectExactParity(data, chunkSize: chunkSize, label: name)
-                }
+                expectExactParity(data, chunkSizes: [1, 2, 3, 4, 5, 7, 11, 13, 17, 29, 64, 128], label: name)
             }
         }
 
@@ -638,17 +648,13 @@ extension AllTests {
                 default: return "null"
                 }
             }.joined(separator: ",") + "]"
-            for chunk in [17, 64, 257, 1024, 4096] {
-                expectExactParity(Data(flatArray.utf8), chunkSize: chunk, label: "flatArray")
-            }
+            expectExactParity(Data(flatArray.utf8), chunkSizes: [17, 64, 257, 1024, 4096], label: "flatArray")
 
             // 2. Flat object with many keys (tests object child count & key distances).
             let flatObject = "{" + (0..<1500).map { i in
                 "\"key_\\\"\((i * 37) % 997)_\\u0041_\(i)\": \(i % 2 == 0 ? "\"v,\(i)\"" : "\(i).\(i % 10)e+\(i % 5)")"
             }.joined(separator: ", ") + "}"
-            for chunk in [19, 73, 512, 4096] {
-                expectExactParity(Data(flatObject.utf8), chunkSize: chunk, label: "flatObject")
-            }
+            expectExactParity(Data(flatObject.utf8), chunkSizes: [19, 73, 512, 4096], label: "flatObject")
 
             // 3. Deep nesting: arrays, objects, and alternating containers.
             let deepArrays = String(repeating: "[", count: 4000) + "42" + String(repeating: "]", count: 4000)
@@ -659,9 +665,7 @@ extension AllTests {
                 + (0..<1000).reversed().map { $0 % 2 == 0 ? "]}" : "}]" }.joined()
             for (name, text) in [("deepArrays", deepArrays), ("deepEmptyArrays", deepEmptyArrays),
                                  ("deepObjects", deepObjects), ("deepMixed", deepMixed)] {
-                for chunk in [7, 31, 128, 1024] {
-                    expectExactParity(Data(text.utf8), chunkSize: chunk, label: name)
-                }
+                expectExactParity(Data(text.utf8), chunkSizes: [7, 31, 128, 1024], label: name)
             }
 
             // 3b. Oversized chunk exceeding temp buffer capacity (exercises frontier repair + reconnect).
@@ -675,9 +679,7 @@ extension AllTests {
             let longCommas = (0..<2000).map { "\($0), [\($0)], {\"x\": \($0)}" }.joined(separator: ", ")
             let longEscapes = String(repeating: #"a\"b\\c\\\"d\\\\"#, count: 1500)
             let giantStrings = #"{"a":"\#(longPlain)","b":[1,"\#(longCommas)",2],"c":"\#(longEscapes)","d":{"e":3,"f":[4,5,6]}}"#
-            for chunk in [64, 256, 1024, 4096] {
-                expectExactParity(Data(giantStrings.utf8), chunkSize: chunk, label: "giantStrings")
-            }
+            expectExactParity(Data(giantStrings.utf8), chunkSizes: [64, 256, 1024, 4096], label: "giantStrings")
 
             // 5. GeoJSON-like number-dense nested arrays.
             let geo = "{\"type\":\"FeatureCollection\",\"features\":[" + (0..<200).map { i in
@@ -686,9 +688,7 @@ extension AllTests {
                 }.joined(separator: ",")
                 return "{\"type\":\"Feature\",\"id\":\(i),\"geometry\":{\"type\":\"Polygon\",\"coordinates\":[[\(coords)]]}}"
             }.joined(separator: ",") + "]}"
-            for chunk in [23, 127, 1024, 8192] {
-                expectExactParity(Data(geo.utf8), chunkSize: chunk, label: "geo")
-            }
+            expectExactParity(Data(geo.utf8), chunkSizes: [23, 127, 1024, 8192], label: "geo")
 
             // 6. Scalar roots, empty containers, and consecutive array strings/closings at chunk start.
             let edgeCases = [
@@ -699,9 +699,7 @@ extension AllTests {
                 #"[[[["a","b"],["c"]]],[["d"]],["e","f","g"]]"#,
             ]
             for text in edgeCases {
-                for chunk in [1, 2, 3, 4, 5, 8] {
-                    expectExactParity(Data(text.utf8), chunkSize: chunk, label: "edge")
-                }
+                expectExactParity(Data(text.utf8), chunkSizes: [1, 2, 3, 4, 5, 8], label: "edge")
             }
 
             // 7. Seeded random JSON trees.
@@ -734,9 +732,7 @@ extension AllTests {
             }
             for treeIdx in 0..<25 {
                 let doc = "[" + (0..<15).map { _ in randomJSON(&rng, depth: 0) }.joined(separator: ",") + "]"
-                for chunk in [5, 19, 64, 256] {
-                    expectExactParity(Data(doc.utf8), chunkSize: chunk, label: "randomTree_\(treeIdx)")
-                }
+                expectExactParity(Data(doc.utf8), chunkSizes: [5, 19, 64, 256], label: "randomTree_\(treeIdx)")
             }
         }
 
@@ -791,10 +787,7 @@ extension AllTests {
                 "   )]}'   ",
             ]
             for (idx, text) in invalidCases.enumerated() {
-                let data = Data(text.utf8)
-                for chunk in [3, 7, 16, 32, 64] {
-                    expectExactParity(data, chunkSize: chunk, label: "invalid_\(idx)")
-                }
+                expectExactParity(Data(text.utf8), chunkSizes: [3, 7, 16, 32, 64], label: "invalid_\(idx)")
             }
 
             // Randomized byte mutations of a multi-chunk document.
@@ -821,22 +814,26 @@ extension AllTests {
         }
 
         @Test func progressReportsMonotonicallyAndStopsWhenCancelled() throws {
-            // Build a ~70 MB document so progress crosses the 64 MB cadence.
+            // Use a small injectable cadence so we verify multiple reports and
+            // cancellation cleanly without allocating hundreds of megabytes.
             let unit = Data(#"{"id":123456,"name":"alpha beta gamma","tags":["a","b","c"],"ok":true},"#.utf8)
             var bytes = Data()
-            bytes.reserveCapacity(70 << 20)
+            bytes.reserveCapacity(300 << 10)
             bytes.append(0x5B) // [
-            while bytes.count < (68 << 20) {
+            while bytes.count < (256 << 10) {
                 bytes.append(unit)
             }
             bytes.append(contentsOf: Data("0]".utf8))
 
             var seen: [Double] = []
-            let ok = JSONDocument.parse(bytes, parallelChunkSize: 2 << 20) { fraction in
+            let ok = JSONDocument.parse(bytes, parallelChunkSize: 16 << 10, progressCadence: 48 << 10) { fraction in
                 seen.append(fraction)
                 return true
             }
             _ = try ok.get()
+            // Parallel stitching may coalesce multiple finished chunks in one lock pass,
+            // so assert at least one report and strict monotonic ordering here; the
+            // sequential check below enforces deterministic multi-step cadence.
             #expect(!seen.isEmpty)
             for i in 1..<seen.count {
                 #expect(seen[i] > seen[i - 1])
@@ -845,11 +842,28 @@ extension AllTests {
                 #expect(f > 0 && f <= 1)
             }
 
-            let cancelled = JSONDocument.parse(bytes, parallelChunkSize: 2 << 20) { _ in false }
+            let cancelled = JSONDocument.parse(bytes, parallelChunkSize: 16 << 10, progressCadence: 48 << 10) { _ in false }
             if case .failure(let error) = cancelled {
                 #expect(error.message == "Stopped")
             } else {
                 Issue.record("Expected Stopped error when progress returns false")
+            }
+
+            // Also verify sequential progress and cancellation.
+            var seqSeen: [Double] = []
+            _ = try JSONDocument.parseSequential(bytes, progressCadence: 64 << 10) { fraction in
+                seqSeen.append(fraction)
+                return true
+            }.get()
+            #expect(seqSeen.count >= 3)
+            for i in 1..<seqSeen.count {
+                #expect(seqSeen[i] > seqSeen[i - 1])
+            }
+            let seqCancelled = JSONDocument.parseSequential(bytes, progressCadence: 64 << 10) { _ in false }
+            if case .failure(let error) = seqCancelled {
+                #expect(error.message == "Stopped")
+            } else {
+                Issue.record("Expected Stopped error when sequential progress returns false")
             }
         }
 
@@ -881,21 +895,15 @@ extension AllTests {
             }.joined(separator: ",")
             let geoDoc = Data(#"{"type":"FeatureCollection","features":[\#(features)]}"#.utf8)
 
-            for chunk in [1, 2, 3, 5, 7, 11, 13, 17, 23, 31, 47, 64, 127, 128, 129, 256, 512] {
-                expectExactParity(geoDoc, chunkSize: chunk, label: "geoPacked")
-            }
+            expectExactParity(geoDoc, chunkSizes: [1, 2, 3, 5, 7, 11, 13, 17, 23, 31, 47, 64, 127, 128, 129, 256, 512], label: "geoPacked")
 
             // Root packed array and tail packed array (where the last interior boundary
             // lands inside the final packable array near EOF).
             let rootPacked = Data("[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]".utf8)
-            for chunk in [1, 2, 3, 4, 5, 8, 13, 20] {
-                expectExactParity(rootPacked, chunkSize: chunk, label: "rootPacked")
-            }
+            expectExactParity(rootPacked, chunkSizes: [1, 2, 3, 4, 5, 8, 13, 20], label: "rootPacked")
 
             let tailPacked = Data(("[" + (0..<10).map { "[\($0),\($0 + 1),\($0 + 2)]" }.joined(separator: ",") + "]").utf8)
-            for chunk in [2, 3, 4, 5, 6, 7, 9, 11, 15, 21, 30] {
-                expectExactParity(tailPacked, chunkSize: chunk, label: "tailPacked")
-            }
+            expectExactParity(tailPacked, chunkSizes: [2, 3, 4, 5, 6, 7, 9, 11, 15, 21, 30], label: "tailPacked")
 
             // Verify packing actually happened on the generated GeoJSON document.
             let seq = try! JSONDocument.parseSequential(geoDoc).get()
@@ -921,18 +929,13 @@ extension AllTests {
                 "[1,2",
             ]
             for (idx, text) in cases.enumerated() {
-                let data = Data(text.utf8)
-                for chunk in [2, 3, 5, 7, 13, 29, 64] {
-                    expectExactParity(data, chunkSize: chunk, label: "invalidPacked_\(idx)")
-                }
+                expectExactParity(Data(text.utf8), chunkSizes: [2, 3, 5, 7, 13, 29, 64], label: "invalidPacked_\(idx)")
             }
         }
     }
-}
 
-extension AllTests {
-    /// Which rows show as values open and close.
-    @Suite struct JSONFoldingTests {
+/// Which rows show as values open and close.
+@Suite struct JSONFoldingTests {
         func folding(_ text: String) throws -> JSONFolding {
             JSONFolding(document: try JSONDocument.parse(Data(text.utf8)).get())
         }
@@ -1044,7 +1047,7 @@ extension AllTests {
         @Test func randomOpeningMatchesBuildingFresh() throws {
             let text = #"{"a": [1, [2, [3, {"x": [4]}]], {}], "b": {"c": {"d": [5, 6]}, "e": [[], [7]]}, "f": [[[[8]]]]}"#
             var f = try folding(text)
-            var generator = SystemRandomNumberGenerator()
+            var generator = SplitMix64(state: 0xF01D_2026)
             for _ in 0..<400 {
                 let node = Int.random(in: f.document.nodes.indices, using: &generator)
                 switch Int.random(in: 0..<4, using: &generator) {
@@ -1098,4 +1101,3 @@ extension AllTests {
             #expect(describe(rootPacked) == ["$"])
         }
     }
-}

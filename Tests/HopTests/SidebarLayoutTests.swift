@@ -2,9 +2,8 @@ import Foundation
 import Testing
 @testable import Hop
 
-extension AllTests {
-    /// Where a dragged row lands, from the layout model alone.
-    @Suite struct SidebarLayoutTests {
+/// Where a dragged row lands, from the layout model alone.
+@Suite struct SidebarLayoutTests {
         // pinned: A | [F] | >B | >C ; today: T1 | T2
         let a = UUID(), f = UUID(), b = UUID(), c = UUID(), t1 = UUID(), t2 = UUID()
 
@@ -309,4 +308,3 @@ extension AllTests {
             #expect(HighlightMath.offset(index: 4, row: CommandRow.height, spacing: 2, inset: 6) == 198)
         }
     }
-}

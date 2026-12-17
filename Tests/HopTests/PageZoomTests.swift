@@ -56,6 +56,7 @@ extension AllTests {
             let (tab, page) = try await open("https://source.test/", in: browser)
             browser.zoom(to: 1.3)
             let source = WKWebView(frame: .zero, configuration: .forTests)
+            defer { source.closePage() }
             browser.source = SourcePage(tabID: tab.id, url: tab.url, text: "", truncated: false, live: false)
             browser.sourceWebView = source
             browser.zoom(by: -0.1)

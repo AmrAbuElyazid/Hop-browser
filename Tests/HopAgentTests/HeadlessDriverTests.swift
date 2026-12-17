@@ -143,7 +143,21 @@ private nonisolated final class LoopbackHTTPServer: @unchecked Sendable {
 
 @MainActor @Suite(.serialized)
 struct HeadlessDriverTests {
-    private static func makeFixtureServer() throws -> LoopbackHTTPServer {
+    private static func waitUntil(
+        timeout: Duration = .seconds(3),
+        _ check: () async -> Bool
+    ) async -> Bool {
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            if await check() { return true }
+            try? await Task.sleep(for: .milliseconds(15))
+        }
+        return await check()
+    }
+
+    private static func makeFixtureServer(
+        onSlowRequest: (@Sendable () -> Void)? = nil
+    ) throws -> LoopbackHTTPServer {
         try LoopbackHTTPServer { path in
             switch path {
             case "/":
@@ -436,6 +450,7 @@ struct HeadlessDriverTests {
                 return .redirect(to: "https://blocked.test/secret")
 
             case "/slow":
+                onSlowRequest?()
                 return .html("<!doctype html><html><head><title>Slow Page</title></head><body>slow</body></html>", delayMs: 600)
 
             case "/subframe-denied":
@@ -578,7 +593,9 @@ struct HeadlessDriverTests {
         // Headless page sees visibilityState === "visible" and runs requestAnimationFrame.
         let vis = await session.handle(AgentRequest(method: "eval", params: ["expression": .string("document.visibilityState")]))
         #expect(vis.result?["value"]?.stringValue == "visible")
-        let rafFired = await session.handle(AgentRequest(method: "eval", params: ["expression": .string("await new Promise(r => requestAnimationFrame(() => r(true)))")]))
+        let rafFired = await session.handle(AgentRequest(method: "eval", params: [
+            "expression": .string("await Promise.race([new Promise(r => requestAnimationFrame(() => r(true))), new Promise(r => setTimeout(() => r(false), 3000))])"),
+        ]))
         #expect(rafFired.result?["value"]?.boolValue == true)
 
         // PDF text extraction
@@ -661,19 +678,27 @@ struct HeadlessDriverTests {
         #expect(hits.result?["value"]?.intValue == 1)
     }
 
+    private nonisolated final class AtomicCounter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = 0
+        func increment() { lock.withLock { value += 1 } }
+        var count: Int { lock.withLock { value } }
+    }
+
     @Test func supersededNavigationFragmentJumpXHRThrowAndNonFileUpload() async throws {
-        let server = try Self.makeFixtureServer()
+        let slowHits = AtomicCounter()
+        let server = try Self.makeFixtureServer { slowHits.increment() }
         defer { server.stop() }
 
         let session = HeadlessSession(sessionName: "unit-nav", policy: .headlessDefault)
         defer { session.stop() }
 
-        // Start a slow navigation, then immediately supersede it with `/next`:
+        // Start a slow navigation, wait until the server actually receives /slow, then supersede it with `/next`:
         // the second navigation must succeed cleanly without the first one's `-999 cancelled` corrupting it.
         let slowTask = Task { @MainActor in
             await session.handle(AgentRequest(method: "open", params: ["url": .string(server.baseURL + "/slow")]))
         }
-        try await Task.sleep(for: .milliseconds(80))
+        try #require(await Self.waitUntil(timeout: .seconds(5)) { slowHits.count >= 1 })
         let fastResp = await session.handle(AgentRequest(method: "goto", params: ["url": .string(server.baseURL + "/next")]))
         _ = await slowTask.value
         #expect(fastResp.ok)
@@ -757,9 +782,11 @@ struct HeadlessDriverTests {
         // Lexical-style controlled contenteditable (cancels beforeinput and updates asynchronously) must not double-insert.
         let lexFill = await session.handle(AgentRequest(method: "fill", params: ["target": .string("#lexical"), "value": .string("LexicalText")]))
         #expect(lexFill.ok)
-        try await Task.sleep(for: .milliseconds(40))
-        let lexText = await session.handle(AgentRequest(method: "eval", params: ["expression": .string("document.getElementById('lexical').textContent")]))
-        #expect(lexText.result?["value"]?.stringValue == "LexicalText")
+        let lexUpdated = await Self.waitUntil(timeout: .seconds(2)) {
+            let resp = await session.handle(AgentRequest(method: "eval", params: ["expression": .string("document.getElementById('lexical').textContent")]))
+            return resp.result?["value"]?.stringValue == "LexicalText"
+        }
+        #expect(lexUpdated)
 
         // 3. Synthetic press edge cases: Shift+Enter, forward Delete, textarea readOnly & maxLength.
         _ = await session.handle(AgentRequest(method: "eval", params: ["expression": .string("const el = document.getElementById('del-field'); el.focus(); el.setSelectionRange(1, 1); true")]))
@@ -968,11 +995,12 @@ struct HeadlessDriverTests {
 
         // 5. Uncaught exceptions preserve `Error: message` in console capture (not just JSC stack frames).
         _ = await session.handle(AgentRequest(method: "click", params: ["target": .string("#throw-btn")]))
-        try await Task.sleep(for: .milliseconds(80))
-        let consoleResp = await session.handle(AgentRequest(method: "console", params: ["level": .string("error")]))
-        #expect(consoleResp.ok)
-        let errTexts = (consoleResp.result?["entries"]?.arrayValue ?? []).compactMap { $0["text"]?.stringValue }
-        #expect(errTexts.contains { $0.contains("uncaught-boom-42") })
+        let sawUncaught = await Self.waitUntil(timeout: .seconds(3)) {
+            let resp = await session.handle(AgentRequest(method: "console", params: ["level": .string("error")]))
+            let errTexts = (resp.result?["entries"]?.arrayValue ?? []).compactMap { $0["text"]?.stringValue }
+            return errTexts.contains { $0.contains("uncaught-boom-42") }
+        }
+        #expect(sawUncaught)
 
         // 6. `eval` errors omit bogus `(line 0, col 0)`.
         let evalErr = await session.handle(AgentRequest(method: "eval", params: ["expression": .string("throw new Error('clean-err')")]))
@@ -983,10 +1011,11 @@ struct HeadlessDriverTests {
 
         // 7. Screenshots default to 1x logical pixels (800x600 matching viewport) to save agent context.
         let shot1x = await session.handle(AgentRequest(method: "screenshot"))
+        let shot1xPath = shot1x.result?["path"]?.stringValue
+        defer { if let p = shot1xPath { try? FileManager.default.removeItem(atPath: p) } }
         #expect(shot1x.ok)
         #expect(shot1x.result?["width"]?.intValue == 800)
         #expect(shot1x.result?["height"]?.intValue == 600)
-        if let p = shot1x.result?["path"]?.stringValue { try? FileManager.default.removeItem(atPath: p) }
 
         // 8. `wait --url` waits until slow destination actually commits & parses so immediate `text` succeeds,
         //    and `back` returns cleanly to `/feedback` (never skipping it!).

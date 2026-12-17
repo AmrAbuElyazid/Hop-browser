@@ -48,7 +48,7 @@ enum Passkeys {
                         handler: (any WKScriptMessageHandlerWithReply)? = nil) {
         guard isAvailable || handler != nil else { return }
         controller.addScriptMessageHandler(handler ?? PasskeysHandler(), contentWorld: .defaultClient, name: handlerName)
-        if !isAvailable { makeScripts().forEach(controller.addUserScript) }
+        if handler != nil { makeScripts().forEach(controller.addUserScript) }
     }
 
     /// Hop's world: carries requests from the page's script to Hop, and the answers back.

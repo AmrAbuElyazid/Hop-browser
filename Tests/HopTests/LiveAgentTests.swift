@@ -10,16 +10,21 @@ private nonisolated final class LiveTestHTTPServer: @unchecked Sendable {
     let port: UInt16
     private let listenFD: Int32
     private let queue = DispatchQueue(label: "sh.amr.hop.tests.live-http", attributes: .concurrent)
-    private let lock = NSLock()
-    private var stopped = false
     private let routes: [String: (status: Int, contentType: String, body: Data, delayMs: Int)]
+    private let onRequest: (@Sendable (String) -> Void)?
+    private var source: DispatchSourceRead?
 
-    init(routes: [String: (status: Int, contentType: String, body: Data, delayMs: Int)]) throws {
+    init(
+        routes: [String: (status: Int, contentType: String, body: Data, delayMs: Int)],
+        onRequest: (@Sendable (String) -> Void)? = nil
+    ) throws {
         self.routes = routes
+        self.onRequest = onRequest
         let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
         guard fd >= 0 else { throw NSError(domain: "LiveTestHTTPServer", code: Int(errno)) }
         var one: Int32 = 1
         _ = setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, socklen_t(MemoryLayout<Int32>.size))
+        _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
         var addr = sockaddr_in()
         addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         addr.sin_family = sa_family_t(AF_INET)
@@ -30,6 +35,8 @@ private nonisolated final class LiveTestHTTPServer: @unchecked Sendable {
                 Darwin.bind(fd, sa, socklen_t(MemoryLayout<sockaddr_in>.size))
             }
         }
+        let flags = fcntl(fd, F_GETFL, 0)
+        if flags >= 0 { _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK) }
         guard bound == 0, Darwin.listen(fd, 16) == 0 else {
             Darwin.close(fd)
             throw NSError(domain: "LiveTestHTTPServer", code: Int(errno))
@@ -43,36 +50,40 @@ private nonisolated final class LiveTestHTTPServer: @unchecked Sendable {
         }
         self.port = UInt16(bigEndian: actual.sin_port)
         self.listenFD = fd
-        self.startAcceptLoop()
+        let src = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+        src.setEventHandler { [weak self] in self?.acceptAll() }
+        src.setCancelHandler { Darwin.close(fd) }
+        self.source = src
+        src.resume()
     }
 
     var baseURL: String { "http://127.0.0.1:\(port)" }
 
-    func stop() {
-        lock.withLock {
-            guard !stopped else { return }
-            stopped = true
-            Darwin.close(listenFD)
-        }
+    deinit {
+        stop()
     }
 
-    private func startAcceptLoop() {
-        queue.async { [weak self] in
-            while let self {
-                var clientAddr = sockaddr_in()
-                var clientLen = socklen_t(MemoryLayout<sockaddr_in>.size)
-                let cfd = withUnsafeMutablePointer(to: &clientAddr) { ptr in
-                    ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
-                        Darwin.accept(self.listenFD, sa, &clientLen)
-                    }
+    func stop() {
+        source?.cancel()
+        source = nil
+    }
+
+    private func acceptAll() {
+        while true {
+            var clientAddr = sockaddr_in()
+            var clientLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+            let cfd = withUnsafeMutablePointer(to: &clientAddr) { ptr in
+                ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                    Darwin.accept(self.listenFD, sa, &clientLen)
                 }
-                if cfd < 0 {
-                    if self.lock.withLock({ self.stopped }) { break }
-                    continue
-                }
-                self.queue.async { [weak self] in
-                    self?.serve(cfd)
-                }
+            }
+            if cfd < 0 { break }
+            let cflags = fcntl(cfd, F_GETFL, 0)
+            if cflags >= 0 { _ = fcntl(cfd, F_SETFL, cflags & ~O_NONBLOCK) }
+            var one: Int32 = 1
+            _ = setsockopt(cfd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+            self.queue.async { [weak self] in
+                self?.serve(cfd)
             }
         }
     }
@@ -88,6 +99,7 @@ private nonisolated final class LiveTestHTTPServer: @unchecked Sendable {
         let rawPath = parts.count >= 2 ? String(parts[1]) : "/"
         let path = rawPath.split(separator: "?", maxSplits: 1).first.map(String.init) ?? "/"
 
+        onRequest?(path)
         let response = routes[path] ?? (404, "text/plain; charset=utf-8", Data("Not Found".utf8), 0)
         if response.delayMs > 0 {
             usleep(useconds_t(response.delayMs * 1000))
@@ -362,7 +374,10 @@ extension AllTests {
             let waitingTask = Task.detached {
                 try client.send(AgentRequest(method: "tabs", token: rwToken), timeout: 10)
             }
-            try await Task.sleep(for: .milliseconds(120))
+            for _ in 0..<120 where server.pauseWaiterCount(for: sessionID) == 0 {
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            try #require(server.pauseWaiterCount(for: sessionID) == 1)
             server.resume(sessionID: sessionID)
             let resumedTabs = try await waitingTask.value
             #expect(resumedTabs.ok)
@@ -379,7 +394,10 @@ extension AllTests {
             let stopWaitTask = Task.detached {
                 try client.send(AgentRequest(method: "tabs", token: rwToken), timeout: 10)
             }
-            try await Task.sleep(for: .milliseconds(120))
+            for _ in 0..<120 where server.pauseWaiterCount(for: sessionID) == 0 {
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            try #require(server.pauseWaiterCount(for: sessionID) == 1)
             server.stop(sessionID: sessionID)
             let stoppedResp = try await stopWaitTask.value
             #expect(!stoppedResp.ok)
@@ -590,11 +608,21 @@ extension AllTests {
             #expect(!listedIDs.contains(userSecretTab.id.uuidString))
         }
 
+        private nonisolated final class AtomicCounter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = 0
+            func increment() { lock.withLock { value += 1 } }
+            var count: Int { lock.withLock { value } }
+        }
+
         @Test func supersededNavigationAndStopCancellationAndAbandonedConnect() async throws {
+            let slowHits = AtomicCounter()
             let http = try LiveTestHTTPServer(routes: [
                 "/slow": (200, "text/html; charset=utf-8", Data("<html><title>Slow</title><body>slow</body></html>".utf8), 900),
                 "/fast": (200, "text/html; charset=utf-8", Data("<html><title>Fast</title><body>fast</body></html>".utf8), 0),
-            ])
+            ], onRequest: { path in
+                if path == "/slow" { slowHits.increment() }
+            })
             defer { http.stop() }
 
             let browser = Scratch.browser()
@@ -611,7 +639,11 @@ extension AllTests {
             server.approvalHandler = nil
             server.approvalTimeoutSeconds = 30
             let rawFD = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
-            #expect(rawFD >= 0)
+            try #require(rawFD >= 0)
+            var rawClosed = false
+            defer { if !rawClosed { Darwin.close(rawFD) } }
+            var one: Int32 = 1
+            _ = setsockopt(rawFD, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
             var addr = sockaddr_un()
             addr.sun_family = sa_family_t(AF_UNIX)
             let pathBytes = Array(sockURL.path.utf8)
@@ -631,12 +663,13 @@ extension AllTests {
             let reqBytes = Data("{\"id\":\"abandoned\",\"method\":\"request_session\"}\n".utf8)
             _ = reqBytes.withUnsafeBytes { Darwin.write(rawFD, $0.baseAddress, $0.count) }
             // Wait until Hop shows the pending approval, then close socket abruptly (simulating Ctrl-C).
-            for _ in 0..<40 where server.pendingApproval == nil {
+            for _ in 0..<120 where server.pendingApproval == nil {
                 try await Task.sleep(for: .milliseconds(25))
             }
-            #expect(server.pendingApproval != nil)
+            try #require(server.pendingApproval != nil)
             Darwin.close(rawFD)
-            for _ in 0..<40 where server.pendingApproval != nil {
+            rawClosed = true
+            for _ in 0..<120 where server.pendingApproval != nil {
                 try await Task.sleep(for: .milliseconds(25))
             }
             #expect(server.pendingApproval == nil)
@@ -655,11 +688,14 @@ extension AllTests {
             let firstOpen = try await sendAsync(client, AgentRequest(method: "open", params: ["url": .string(http.baseURL + "/fast")], token: token))
             #expect(firstOpen.ok)
 
-            // Start a slow navigation, then immediately supersede it with /fast on the same tab.
+            // Start a slow navigation, wait until /slow actually hits the server, then supersede with /fast.
             let slowTask = Task.detached {
                 try client.send(AgentRequest(method: "goto", params: ["url": .string(http.baseURL + "/slow"), "timeout": .double(5.0)], token: token), timeout: 10)
             }
-            try await Task.sleep(for: .milliseconds(100))
+            for _ in 0..<200 where slowHits.count < 1 {
+                try await Task.sleep(for: .milliseconds(15))
+            }
+            try #require(slowHits.count >= 1)
             let fastSupersede = try await sendAsync(client, AgentRequest(method: "goto", params: ["url": .string(http.baseURL + "/fast"), "timeout": .double(5.0)], token: token))
             #expect(fastSupersede.ok)
             #expect(fastSupersede.result?["tab"]?["title"]?.stringValue == "Fast")
@@ -670,7 +706,10 @@ extension AllTests {
             let slowBeforeStop = Task.detached {
                 try client.send(AgentRequest(method: "goto", params: ["url": .string(http.baseURL + "/slow"), "timeout": .double(5.0)], token: token), timeout: 10)
             }
-            try await Task.sleep(for: .milliseconds(100))
+            for _ in 0..<200 where slowHits.count < 2 {
+                try await Task.sleep(for: .milliseconds(15))
+            }
+            try #require(slowHits.count >= 2)
             server.stop(sessionID: sessionID)
             let stoppedNavResp = try await slowBeforeStop.value
             #expect(!stoppedNavResp.ok)

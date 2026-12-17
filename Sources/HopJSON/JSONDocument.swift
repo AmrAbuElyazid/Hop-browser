@@ -504,8 +504,10 @@ extension JSONDocument {
     package static func parse(
         _ bytes: Data,
         parallelChunkSize: Int?,
+        progressCadence: Int = 64 << 20,
         progress: ((Double) -> Bool)? = nil
     ) -> Result<JSONDocument, JSONSyntaxError> {
+        let cadence = max(progressCadence, 1)
         let useParallel: Bool
         let chunkSize: Int
         if let override = parallelChunkSize {
@@ -516,26 +518,38 @@ extension JSONDocument {
             useParallel = bytes.count >= parallelThreshold && ProcessInfo.processInfo.activeProcessorCount > 1
         }
         if useParallel {
-            if let parallel = parseParallel(bytes, chunkSize: chunkSize, progress: progress) {
+            if let parallel = parseParallel(bytes, chunkSize: chunkSize, progressCadence: cadence, progress: progress) {
                 return parallel
             }
         }
-        return parseSequential(bytes, progress: progress)
+        return parseSequential(bytes, progressCadence: cadence, progress: progress)
     }
 
     /// Single-threaded parser. Used directly for small files and as the exact
     /// fallback whenever the parallel parser hits a syntax error or limit.
-    package static func parseSequential(_ bytes: Data, progress: ((Double) -> Bool)? = nil) -> Result<JSONDocument, JSONSyntaxError> {
+    package static func parseSequential(
+        _ bytes: Data,
+        progressCadence: Int = 64 << 20,
+        progress: ((Double) -> Bool)? = nil
+    ) -> Result<JSONDocument, JSONSyntaxError> {
         // Each entry has a byte of its own (a value's first, a bracket), so a
         // file can't hold more entries than bytes.
         guard let nodes = Nodes(capacity: min(bytes.count + 1, Int(UInt32.max))) else {
             return .failure(JSONSyntaxError(message: "Not enough memory to show this file", offset: 0))
         }
+        let cadence = max(progressCadence, 1)
         let result: Result<(Int, [UInt32]), JSONSyntaxError> = bytes.withUnsafeBytes { raw in
             guard let base = raw.bindMemory(to: UInt8.self).baseAddress, raw.count > 0 else {
                 return .failure(JSONSyntaxError(message: "Empty file", offset: 0))
             }
-            var parser = Parser(p: base, count: raw.count, out: nodes.pointer, capacity: nodes.capacity, progress: progress)
+            var parser = Parser(
+                p: base,
+                count: raw.count,
+                out: nodes.pointer,
+                capacity: nodes.capacity,
+                progressCadence: cadence,
+                progress: progress
+            )
             return parser.run()
         }
         switch result {
@@ -554,6 +568,7 @@ extension JSONDocument {
         let count: Int
         let out: UnsafeMutablePointer<Node>
         let capacity: Int
+        let progressCadence: Int
         let progress: ((Double) -> Bool)?
         var i = 0
         var n = 0
@@ -564,13 +579,22 @@ extension JSONDocument {
         var objects: [Bool] = []
         var highStarts: [UInt32] = []
         var nextHigh = 1 << 32
-        var nextReport = 64 << 20
+        var nextReport: Int
 
-        init(p: UnsafePointer<UInt8>, count: Int, out: UnsafeMutablePointer<Node>, capacity: Int, progress: ((Double) -> Bool)?) {
+        init(
+            p: UnsafePointer<UInt8>,
+            count: Int,
+            out: UnsafeMutablePointer<Node>,
+            capacity: Int,
+            progressCadence: Int = 64 << 20,
+            progress: ((Double) -> Bool)?
+        ) {
             self.p = p
             self.count = count
             self.out = out
             self.capacity = capacity
+            self.progressCadence = max(progressCadence, 1)
+            self.nextReport = self.progressCadence
             self.progress = progress
         }
 
@@ -695,7 +719,7 @@ extension JSONDocument {
                 guard i < count else { return fail("Expected a value, found the end of the file") }
                 guard n + 2 < capacity else { return fail("Too many values to show") }
                 if i >= nextReport, let progress {
-                    nextReport = i + (64 << 20)
+                    nextReport = i + progressCadence
                     if !progress(Double(i) / Double(count)) { return fail("Stopped") }
                 }
                 let parent = open.last ?? JSONDocument.none
@@ -1900,6 +1924,7 @@ extension JSONDocument {
     private static func parseParallel(
         _ bytes: Data,
         chunkSize: Int,
+        progressCadence: Int,
         progress: ((Double) -> Bool)?
     ) -> Result<JSONDocument, JSONSyntaxError>? {
         guard let finalNodes = Nodes(capacity: min(bytes.count + 1, Int(UInt32.max))) else {
@@ -1929,6 +1954,7 @@ extension JSONDocument {
                 boundaries: boundaries,
                 chunkSize: chunkSize,
                 finalNodes: finalNodes,
+                progressCadence: progressCadence,
                 progress: progress
             )
             switch coordinator.run() {
@@ -2178,7 +2204,8 @@ extension JSONDocument {
         private var repairActive = false
 
         // Monotonic progress tracking.
-        private var nextReport = 64 << 20
+        private let progressCadence: Int
+        private var nextReport: Int
         private var lastReportedOffset = 0
         private var abortReason: AbortReason? = nil
 
@@ -2188,6 +2215,7 @@ extension JSONDocument {
             boundaries: [Int],
             chunkSize: Int,
             finalNodes: Nodes,
+            progressCadence: Int,
             progress: ((Double) -> Bool)?
         ) {
             self.p = p
@@ -2195,6 +2223,8 @@ extension JSONDocument {
             self.boundaries = boundaries
             self.chunkCount = boundaries.count - 1
             self.finalNodes = finalNodes
+            self.progressCadence = max(progressCadence, 1)
+            self.nextReport = self.progressCadence
             self.progress = progress
             self.frontierOffset = boundaries[0]
 
@@ -2578,7 +2608,7 @@ extension JSONDocument {
                 }
             }
             if reportOffset == nil, progress != nil, abortReason == nil, frontierOffset >= nextReport {
-                nextReport = frontierOffset + (64 << 20)
+                nextReport = frontierOffset + progressCadence
                 reportOffset = frontierOffset
             }
             wakeWaitersLocked()
@@ -2646,7 +2676,7 @@ extension JSONDocument {
                     }
                     nextToStitch += 1
                     if progress != nil, frontierOffset >= nextReport {
-                        nextReport = frontierOffset + (64 << 20)
+                        nextReport = frontierOffset + progressCadence
                         reportOffset = frontierOffset
                     }
                     if nextToStitch < chunkCount {

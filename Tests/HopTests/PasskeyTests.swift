@@ -1,6 +1,5 @@
 import AuthenticationServices
 import Foundation
-import JavaScriptCore
 import Testing
 import WebKit
 @testable import Hop
@@ -103,11 +102,15 @@ extension AllTests {
             configuration.userContentController = controller
             configuration.websiteDataStore = .nonPersistent()
             let webView = WKWebView(frame: .zero, configuration: configuration)
+            defer { webView.closePage() }
             try await PageLoader.load("<p>hi</p>", base: "https://example.com/", in: webView)
             let result = try await webView.callAsyncJavaScript("""
-                const credential = await navigator.credentials.create({ publicKey: {
-                  rp: { name: 'Example' }, user: { id: new Uint8Array([1, 2, 3]), name: 'me', displayName: 'Me' },
-                  challenge: new Uint8Array([9, 9]), pubKeyCredParams: [{ type: 'public-key', alg: -7 }] } });
+                const credential = await Promise.race([
+                  navigator.credentials.create({ publicKey: {
+                    rp: { name: 'Example' }, user: { id: new Uint8Array([1, 2, 3]), name: 'me', displayName: 'Me' },
+                    challenge: new Uint8Array([9, 9]), pubKeyCredParams: [{ type: 'public-key', alg: -7 }] } }),
+                  new Promise((_, reject) => setTimeout(() => reject(new Error('passkey timeout')), 10000))
+                ]);
                 return [credential instanceof PublicKeyCredential, credential.id, credential.type,
                         new Uint8Array(credential.rawId).length, credential.response instanceof AuthenticatorAttestationResponse,
                         credential.response.getTransports().join(','), credential.toJSON().response.attestationObject,

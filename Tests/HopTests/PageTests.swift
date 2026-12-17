@@ -123,27 +123,26 @@ extension AllTests {
         @Test func theMiddleButtonOpensBehindAndShiftInFront() {
             let browser = Scratch.browser()
             let page = browser.newTab(URL(string: "about:blank"))
-            browser.openInNewTab(URL(string: "https://example.com/")!, from: page, background: true)
+            browser.openInNewTab(URL(string: "https://bg.invalid/")!, from: page, background: true)
             #expect(browser.selectedTab === page)
             #expect(browser.currentSpace.today.count == 2)
-            browser.openInNewTab(URL(string: "https://example.org/")!, from: page, background: false)
-            #expect(browser.selectedTab?.url?.host() == "example.org")
+            browser.openInNewTab(URL(string: "https://fg.invalid/")!, from: page, background: false)
+            #expect(browser.selectedTab?.url?.host() == "fg.invalid")
         }
 
         @Test func aDownloadIsAnnouncedThenGoes() async throws {
             let downloads = DownloadManager()
-            downloads.lingering = .milliseconds(60)
+            downloads.lingering = .milliseconds(40)
             let item = DownloadItem(filename: "report.pdf")
             downloads.announce(item)
             #expect(downloads.announced === item)
-            // Running: it stays.
-            try await Task.sleep(for: .milliseconds(150))
+            // Running: it stays past the linger interval.
+            try await Task.sleep(for: .milliseconds(80))
             #expect(downloads.announced === item)
             item.state = .finished
             downloads.ended(item)
             #expect(downloads.announced === item)
-            try await Task.sleep(for: .milliseconds(200))
-            #expect(downloads.announced == nil)
+            #expect(await waitUntil { downloads.announced == nil })
 
             // The pointer on the card keeps it until it leaves.
             let next = DownloadItem(filename: "photo.jpg")
@@ -151,11 +150,10 @@ extension AllTests {
             downloads.hold(true)
             next.state = .failed
             downloads.ended(next)
-            try await Task.sleep(for: .milliseconds(200))
+            try await Task.sleep(for: .milliseconds(80))
             #expect(downloads.announced === next)
             downloads.hold(false)
-            try await Task.sleep(for: .milliseconds(200))
-            #expect(downloads.announced == nil)
+            #expect(await waitUntil { downloads.announced == nil })
 
             // A new one takes over; closing it is immediate.
             downloads.announce(item)
@@ -238,7 +236,7 @@ extension AllTests {
             return true
         }
 
-        @Test func transientZoomGuardWaitsForSettleAndPresentationFlush() async {
+        @Test func transientZoomGuardWaitsForSettleAndPresentationFlush() async throws {
             var pendingFlushes: [@MainActor () -> Void] = []
             let zoomGuard = TransientZoomGuard { done in
                 pendingFlushes.append(done)
@@ -259,7 +257,7 @@ extension AllTests {
                 await zoomGuard.waitIfNeeded()
                 waiterDone = true
             }
-            #expect(await waitUntil { pendingFlushes.count == 1 })
+            try #require(await waitUntil { pendingFlushes.count == 1 })
             #expect(!waiterDone)
 
             pendingFlushes.removeFirst()()
@@ -303,7 +301,7 @@ extension AllTests {
             }
 
             // Pass 1 flushes immediately (ordering behind CollectGeometryForSmartMagnificationGesture).
-            #expect(await waitUntil { pendingFlushes.count == 1 })
+            try #require(await waitUntil { pendingFlushes.count == 1 })
             // Simulate a busy web process replying late (120 ms).
             try await Task.sleep(for: .milliseconds(120))
             #expect(!waiterDone)
@@ -311,7 +309,7 @@ extension AllTests {
             pendingFlushes.removeFirst()()
 
             // Pass 2 must wait out pinchSettleDelay after Pass 1 completes, then flush again.
-            #expect(await waitUntil { pendingFlushes.count == 1 })
+            try #require(await waitUntil { pendingFlushes.count == 1 })
             #expect(ContinuousClock.now - pass1CompletedAt >= .milliseconds(70))
             #expect(!waiterDone)
             #expect(settled == 0)
@@ -335,12 +333,12 @@ extension AllTests {
             let waiter = Task { @MainActor in
                 await zoomGuard.waitIfNeeded()
             }
-            #expect(await waitUntil { pendingFlushes.count == 1 })
+            try #require(await waitUntil { pendingFlushes.count == 1 })
 
             // A second zoom arrives while the first flush is still in flight.
             zoomGuard.notePinchEnded()
             pendingFlushes.removeFirst()()
-            #expect(await waitUntil { pendingFlushes.count == 1 })
+            try #require(await waitUntil { pendingFlushes.count == 1 })
             pendingFlushes.removeFirst()()
             await waiter.value
             #expect(!zoomGuard.isPendingForTesting)
