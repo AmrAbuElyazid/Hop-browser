@@ -105,6 +105,8 @@ final class Browser {
             }
         }
     }
+    /// Goes up each time Find is asked for with its bar already open.
+    private(set) var findRequests = 0
     var findQuery = ""
     var findMissed = false
     var sidebarVisible = true
@@ -2016,10 +2018,11 @@ final class Browser {
         return pageTab?.webView
     }
 
+    /// Opens the find bar, or puts the keyboard back in the one that's open.
     func showFind() {
-        guard frontWebView != nil, !findVisible else { return }
+        guard frontWebView != nil else { return }
         KeyBuffer.hold(for: "find")
-        findVisible = true
+        if findVisible { findRequests += 1 } else { findVisible = true }
     }
 
     func find(backwards: Bool) {
@@ -2028,7 +2031,7 @@ final class Browser {
             guard !findQuery.isEmpty else {
                 findMissed = false
                 pdf.clearFind()
-                showFind()
+                if !findVisible { showFind() }
                 return
             }
             findMissed = !pdf.find(findQuery, backwards: backwards)
@@ -2040,7 +2043,7 @@ final class Browser {
             guard !findQuery.isEmpty else {
                 findMissed = false
                 json.clearFind()
-                showFind()
+                if !findVisible { showFind() }
                 return
             }
             json.find(findQuery, backwards: backwards) { [weak self] found in self?.findMissed = !found }
@@ -2049,7 +2052,7 @@ final class Browser {
         guard let webView = frontWebView else { return }
         guard !findQuery.isEmpty else {
             findMissed = false
-            showFind()
+            if !findVisible { showFind() }
             return
         }
         let configuration = WKFindConfiguration()

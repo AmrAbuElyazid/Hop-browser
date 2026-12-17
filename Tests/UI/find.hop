@@ -1,0 +1,41 @@
+# ⌘F and Edit › Find with the find bar already open: the keyboard goes back
+# to its field, with the text selected to type over.
+activate
+call open "{web}/article.html"
+waitfor loading false 5
+wait 0.5
+key cmd+f
+waitfor responder field:find
+type "fox"
+waitfor fieldText fox
+
+# From the page, with ⌘F; keys typed straight after go to the field.
+clickjs "h1"
+waitfor responder WKWebView
+key cmd+f
+type "brown"
+waitfor responder field:find
+waitfor fieldText brown
+
+# From the page, with the menu.
+clickjs "h1"
+waitfor responder WKWebView
+mainmenu Edit "Find…"
+waitfor responder field:find
+expect fieldSelection brown
+
+# Already in the field: its text is selected.
+key right
+expect fieldSelection ""
+key cmd+f
+waitfor fieldSelection brown
+
+# Emptying the field by hand and typing on keeps every letter.
+key delete
+type "lazy"
+waitfor fieldText lazy
+expect findBar true
+
+key escape
+expect findBar false
+waitfor responder WKWebView
