@@ -142,7 +142,12 @@ def api(path):
 
 def reusable_pr_checks(commit, tree, full, test_filter=""):
     """Return `(reuse_test, reuse_optimize)` when a single merged PR's passing run
-    verified the exact same Git tree (and step scope) on `Test and build`."""
+    verified the exact same Git tree (and step scope) on `Test and build`.
+
+    Note: on `push` to `main`, reusing a filtered PR run is only safe because
+    `push_filter` must equal the PR's exact single-target filter on the exact
+    merged tree, and skipped jobs never enter `ci-main-test` (so a reused
+    filtered merge can never displace an earlier pending full test run)."""
     # A squash, rebase or merge can change the commit ID. Require the actual
     # tree recorded by a passing unit test step, never just a green workflow.
     try:

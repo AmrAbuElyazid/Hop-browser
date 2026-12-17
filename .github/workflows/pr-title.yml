@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      # Check out the base commit's validator so PRs cannot edit the script to bypass it.
+      # Check out the base commit's validator so PRs editing only the script cannot bypass it.
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
