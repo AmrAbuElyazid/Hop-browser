@@ -39,29 +39,33 @@ click float-bring-back
 waitfor float none 3
 expect onScreen "Float fixture"
 
-# Moving: it goes exactly where it's put, nothing snaps.
+# Moving: starts inset 20pt from bottom-right of visible screen, then goes
+# exactly where it's put (nothing snaps). Uses screen-relative coordinates so
+# this runs identically on any display size.
 key cmd+shift+p
 waitfor float 420x236 3
-expect floatFrame "1072,20,420,236"
-pip dragby -300 -100
-expect floatFrame "772,120,420,236"
-pip dragby -137 -61
-expect floatFrame "635,181,420,236"
+expect floatInset "20,20"
+pip place 700 320 420
+expect floatRelFrame "700,320,420,236"
+pip dragby -100 -40
+expect floatRelFrame "600,280,420,236"
+pip dragby -100 -30
+expect floatRelFrame "500,250,420,236"
 # Resizing from an edge keeps the video's shape; the far edge stays put.
 pip resize left -100 0
-expect floatFrame "535,153,520,293"
+expect floatRelFrame "400,221,520,293"
 pip resize right -120 0
-expect floatFrame "535,187,400,225"
+expect floatRelFrame "400,255,400,225"
 pip resize top 0 -45
-expect floatFrame "495,187,480,270"
+expect floatRelFrame "360,210,480,270"
 # From a corner, the opposite corner stays.
 pip resize bottomright 80 0
-expect floatFrame "495,142,560,315"
+expect floatRelFrame "360,210,560,315"
 # Never smaller than a small window.
 pip resize right -900 0
-expect floatFrame "495,243,200,113"
+expect floatRelFrame "360,311,200,113"
 pip resize topleft -260 -60
-expect floatFrame "235,243,460,259"
+expect floatRelFrame "100,165,460,259"
 
 # The buttons show while the pointer is over it.
 expect floatControls hidden
@@ -149,19 +153,19 @@ waitfor float none 3
 key cmd+shift+p
 waitfor float 460x259 3
 pip place 100 300 460
-expect floatFrame "100,423,460,259"
+expect floatRelFrame "100,300,460,259"
 expect floatMinimized no
 pip click minimize
 wait 0.5
 expect floatMinimized left
-expect floatFrame "-438,423,460,259"
+expect floatRelFrame "-438,300,460,259"
 expectjsin "Float fixture" "document.getElementById('v').paused" 0
 pip dragby 0 -50
 expect floatMinimized left
-expect floatFrame "-438,473,460,259"
+expect floatRelFrame "-438,250,460,259"
 pip tab
 expect floatMinimized no
-expect floatFrame "100,473,460,259"
+expect floatRelFrame "100,250,460,259"
 # Ended while minimized: the next one comes back whole, where it was.
 pip click minimize
 wait 0.5
@@ -171,7 +175,7 @@ waitfor float none 3
 key cmd+shift+p
 waitfor float 460x259 3
 expect floatMinimized no
-expect floatFrame "100,473,460,259"
+expect floatRelFrame "100,250,460,259"
 key cmd+shift+p
 waitfor float none 3
 

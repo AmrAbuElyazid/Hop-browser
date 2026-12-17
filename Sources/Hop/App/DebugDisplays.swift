@@ -1,5 +1,6 @@
 #if DEBUG
 import AppKit
+import Darwin
 import SwiftUI
 
 /// Monitors coming and going, for UI scripts (see DebugDriver): each one a
@@ -22,15 +23,37 @@ enum DebugDisplays {
         process.standardOutput = output
         process.standardInput = input
         try process.run()
-        // Its first line is the display's id.
-        let line = await Task.detached { () -> String in
-            var bytes = Data()
-            while let byte = try? output.fileHandleForReading.read(upToCount: 1), let first = byte.first, first != 10 { bytes.append(first) }
-            return String(decoding: bytes, as: UTF8.self)
+        // Its first line is the display's id (bounded by a 10-second poll deadline so a wedged tool can't hang the run).
+        let readFD = output.fileHandleForReading.fileDescriptor
+        let line = await Task.detached { () -> String? in
+            withExtendedLifetime(output) {
+                var bytes = Data()
+                let deadline = ContinuousClock.now + .seconds(10)
+                while ContinuousClock.now < deadline {
+                    var pfd = pollfd(fd: readFD, events: Int16(POLLIN), revents: 0)
+                    let rc = poll(&pfd, 1, 200)
+                    if rc < 0 {
+                        if errno == EINTR { continue }
+                        return nil
+                    }
+                    if rc == 0 { continue }
+                    var ch: UInt8 = 0
+                    let n = Darwin.read(readFD, &ch, 1)
+                    if n < 0 {
+                        if errno == EINTR { continue }
+                        break
+                    }
+                    if n == 0 { break }
+                    if ch == 10 { return String(decoding: bytes, as: UTF8.self) }
+                    bytes.append(ch)
+                }
+                return bytes.isEmpty ? nil : String(decoding: bytes, as: UTF8.self)
+            }
         }.value
-        guard let id = CGDirectDisplayID(line.trimmingCharacters(in: .whitespaces)) else {
+        guard let line, let id = CGDirectDisplayID(line.trimmingCharacters(in: .whitespaces)) else {
             process.terminate()
-            throw Failure(description: "vdisplay gave no display (\(line))")
+            process.waitUntilExit()
+            throw Failure(description: "vdisplay gave no display (\(line ?? "timed out"))")
         }
         held[name] = (process, id)
         // Kept so its input stays open: closing it ends the program.

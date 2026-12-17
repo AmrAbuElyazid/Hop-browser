@@ -12,28 +12,60 @@
 # your Keychain's) and a feed served from this Mac. Hop windows open and
 # close while it runs; it needs no focus.
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 ROOT="$PWD"
 BIN=.build/artifacts/sparkle/Sparkle/bin
-if (( $# )); then PASSES=("$@"); else PASSES=(plain hardened); fi
+if (( $# )); then
+  PASSES=("$@")
+  for p in "${PASSES[@]}"; do
+    case "$p" in
+      plain|hardened) ;;
+      *) echo "usage: Scripts/test-update.sh [plain|hardened ...]" >&2; exit 2 ;;
+    esac
+  done
+else
+  PASSES=(plain hardened)
+fi
 
-WORK=$(mktemp -d /tmp/hop-update-test.XXXXXX)
+WORK=$(mktemp -d /tmp/hop-update-test.XXXXXX) || exit 1
 SERVER=""
+
+kill_work_hop() {
+  local pid alive
+  local -a pids=()
+  while IFS= read -r pid; do
+    [[ -n "$pid" ]] && pids+=("$pid")
+  done < <(pgrep -f "$WORK/app/Hop.app/Contents/MacOS/Hop" 2>/dev/null || true)
+  (( ${#pids[@]} > 0 )) || return 0
+  kill "${pids[@]}" 2>/dev/null || true
+  for _ in $(seq 1 10); do
+    alive=false
+    for pid in "${pids[@]}"; do
+      kill -0 "$pid" 2>/dev/null && alive=true
+    done
+    [[ "$alive" == false ]] && return 0
+    sleep 0.2
+  done
+  kill -9 "${pids[@]}" 2>/dev/null || true
+}
+
 cleanup() {
-  [[ -n "$SERVER" ]] && kill "$SERVER" 2>/dev/null
+  [[ -n "$SERVER" ]] && { kill "$SERVER" 2>/dev/null || true; }
+  kill_work_hop
   reset_sparkle
 }
 # build/Hop.app is left a test build with a dead feed; the next Scripts/build.sh makes a real one.
 trap 'cleanup; rm -rf build/Hop.app' EXIT
+trap 'exit 130' INT TERM
 fail() { echo "  FAIL: $*"; echo "  (kept $WORK)"; trap - EXIT; cleanup; rm -rf build/Hop.app; exit 1; }
 
 # Sparkle keeps its own state outside Hop's data folder: settings in the debug
 # app's defaults, downloads in its cache, and launchd jobs while installing.
 reset_sparkle() {
   local key
-  for key in $(defaults read sh.amr.hop.debug 2>/dev/null | sed -n 's/^ *"\{0,1\}\(SU[A-Za-z]*\)"\{0,1\} = .*/\1/p'); do
-    defaults delete sh.amr.hop.debug "$key" 2>/dev/null
-  done
+  while IFS= read -r key; do
+    [[ -n "$key" ]] && defaults delete sh.amr.hop.debug "$key" 2>/dev/null
+  done < <(defaults read sh.amr.hop.debug 2>/dev/null | sed -n 's/^ *"\{0,1\}\(SU[A-Za-z]*\)"\{0,1\} = .*/\1/p')
   rm -rf "$HOME/Library/Caches/sh.amr.hop.debug/org.sparkle-project.Sparkle"
   for job in sh.amr.hop.debug-sparkle-updater sh.amr.hop.debug-sparkle-progress; do
     launchctl remove "$job" 2>/dev/null
@@ -53,49 +85,12 @@ print(key.publicKey.rawRepresentation.base64EncodedString())
 SWIFT
 PUBLIC=$(xcrun swift "$WORK/key.swift" "$WORK/key") || exit 1
 
-PORT=$((20000 + RANDOM % 20000))
-# Mimics GitHub Releases (latest/download -> 302 -> releases/download/v0.0.2/)
-# and the legacy amr.sh redirect (/legacy/appcast.xml -> 302 -> latest/download).
-FEED="http://127.0.0.1:$PORT/releases/latest/download/appcast.xml"
-LEGACY_FEED="http://127.0.0.1:$PORT/legacy/appcast.xml"
-
-# Builds one version into $2 (a folder), with the given feed URL and key.
-# The new build, when Sparkle reopens it after Restart to Update, runs this
-# on throwaway data of its own and quits, saving.
-RELAUNCH_DATA="$WORK/relaunch-data"
-printf '%s\n' "wait 1" "quit" > "$WORK/relaunched.hop"
-
-build_version() { # version build folder feed [relaunch]
-  local relaunch_data="" relaunch_script=""
-  [[ "${5:-}" == relaunch ]] && { relaunch_data="$RELAUNCH_DATA"; relaunch_script="$WORK/relaunched.hop"; }
-  HOP_VERSION="$1" HOP_BUILD="$2" HOP_UPDATE_FEED="$4" HOP_UPDATE_KEY="$PUBLIC" \
-    HOP_HARDENED=$([[ "$PASS" == hardened ]] && echo 1 || echo 0) \
-    HOP_RELAUNCH_DATA_DIR="$relaunch_data" HOP_RELAUNCH_SCRIPT="$relaunch_script" \
-    Scripts/build.sh >"$WORK/build.log" 2>&1 || { cat "$WORK/build.log"; fail "build $1"; }
-  rm -rf "$3"; mkdir -p "$3"
-  ditto build/Hop.app "$3/Hop.app"
-}
-
-# The feed for the new version, signed, as release.sh makes it.
-make_feed() {
-  rm -rf "$WORK/feed"; mkdir -p "$WORK/feed"
-  ditto -c -k --sequesterRsrc --keepParent "$WORK/new/Hop.app" "$WORK/feed/Hop-0.0.2.zip"
-  printf '# Test notes\n\nThe new one.\n' > "$WORK/feed/Hop-0.0.2.md"
-  "$BIN/generate_appcast" --ed-key-file "$WORK/key" \
-    --download-url-prefix "http://127.0.0.1:$PORT/releases/download/v0.0.2/" \
-    --embed-release-notes --maximum-deltas 0 "$WORK/feed" >"$WORK/appcast.log" 2>&1 \
-    || { cat "$WORK/appcast.log"; fail "generate_appcast"; }
-  rm -rf "$WORK/feed/old_updates"
-  "$BIN/sign_update" --verify --ed-key-file "$WORK/key" "$WORK/feed/appcast.xml" >/dev/null 2>&1 \
-    || fail "the feed isn't signed"
-}
-
 cat > "$WORK/server.py" <<'PY'
 import http.server
 import os
 import sys
 
-port, directory = int(sys.argv[1]), sys.argv[2]
+directory, port_file = sys.argv[1], sys.argv[2]
 
 class Handler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
@@ -122,35 +117,100 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
 
-http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+tmp = port_file + ".tmp"
+with open(tmp, "w", encoding="utf-8") as f:
+    f.write(str(server.server_address[1]))
+os.replace(tmp, port_file)
+server.serve_forever()
 PY
+
+# Start the feed server once on an ephemeral port (0) before building versions so
+# the bound port is guaranteed free and ready before any build or Sparkle check.
+mkdir -p "$WORK/feed"
+PORT_FILE="$WORK/port"
+python3 "$WORK/server.py" "$WORK/feed" "$PORT_FILE" >/dev/null 2>&1 &
+SERVER=$!
+for _ in $(seq 1 100); do [[ -s "$PORT_FILE" ]] && break; sleep 0.05; done
+[[ -s "$PORT_FILE" ]] || fail "update feed HTTP server failed to start"
+PORT=$(cat "$PORT_FILE")
+
+# Mimics GitHub Releases (latest/download -> 302 -> releases/download/v0.0.2/)
+# and the legacy amr.sh redirect (/legacy/appcast.xml -> 302 -> latest/download).
+FEED="http://127.0.0.1:$PORT/releases/latest/download/appcast.xml"
+LEGACY_FEED="http://127.0.0.1:$PORT/legacy/appcast.xml"
+
+# Builds one version into $2 (a folder), with the given feed URL and key.
+# The new build, when Sparkle reopens it after Restart to Update, runs this
+# on throwaway data of its own and quits, saving.
+RELAUNCH_DATA="$WORK/relaunch-data"
+printf '%s\n' "wait 1" "quit" > "$WORK/relaunched.hop"
+
+build_version() { # version build folder feed [relaunch]
+  local relaunch_data="" relaunch_script=""
+  [[ "${5:-}" == relaunch ]] && { relaunch_data="$RELAUNCH_DATA"; relaunch_script="$WORK/relaunched.hop"; }
+  HOP_VERSION="$1" HOP_BUILD="$2" HOP_UPDATE_FEED="$4" HOP_UPDATE_KEY="$PUBLIC" \
+    HOP_HARDENED=$([[ "$PASS" == hardened ]] && echo 1 || echo 0) \
+    HOP_RELAUNCH_DATA_DIR="$relaunch_data" HOP_RELAUNCH_SCRIPT="$relaunch_script" \
+    Scripts/build.sh >"$WORK/build.log" 2>&1 || { cat "$WORK/build.log"; fail "build $1"; }
+  rm -rf "$3"; mkdir -p "$3"
+  ditto build/Hop.app "$3/Hop.app"
+}
+
+# The feed for the new version, signed, as release.sh makes it.
+make_feed() {
+  rm -rf "${WORK:?}/feed/"*
+  ditto -c -k --sequesterRsrc --keepParent "$WORK/new/Hop.app" "$WORK/feed/Hop-0.0.2.zip"
+  printf '# Test notes\n\nThe new one.\n' > "$WORK/feed/Hop-0.0.2.md"
+  "$BIN/generate_appcast" --ed-key-file "$WORK/key" \
+    --download-url-prefix "http://127.0.0.1:$PORT/releases/download/v0.0.2/" \
+    --embed-release-notes --maximum-deltas 0 "$WORK/feed" >"$WORK/appcast.log" 2>&1 \
+    || { cat "$WORK/appcast.log"; fail "generate_appcast"; }
+  rm -rf "$WORK/feed/old_updates"
+  "$BIN/sign_update" --verify --ed-key-file "$WORK/key" "$WORK/feed/appcast.xml" >/dev/null 2>&1 \
+    || fail "the feed isn't signed"
+}
 
 installed_build() { /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$WORK/app/Hop.app/Contents/Info.plist" 2>/dev/null; }
 installed_feed() { /usr/libexec/PlistBuddy -c 'Print :SUFeedURL' "$WORK/app/Hop.app/Contents/Info.plist" 2>/dev/null; }
-running_from_app() { pgrep -f "$WORK/app/Hop.app/Contents/MacOS/Hop" | head -1; }
+running_from_app() { pgrep -f "$WORK/app/Hop.app/Contents/MacOS/Hop" | head -n 1; }
 
 # Runs the old build with a driver script, on fresh data. Sparkle's own state
 # is reset by the caller (reset_sparkle), which may then set some up.
 run_old() { # name expect-in-log script-lines…
   local name="$1" expected="$2"; shift 2
   local data; data=$(mktemp -d "$WORK/data-$name.XXXX")
-  cp -R Tests/Fixtures/. "$data/"
+  cp -R Tests/Fixtures/. "$data/" || fail "$name: copy fixtures"
+  python3 - "$data/state.json" <<'PY' || fail "$name: shift fixture timestamps"
+import json, sys, time
+path = sys.argv[1]
+with open(path, encoding="utf-8") as f:
+    state = json.load(f)
+tabs = state.get("tabs") or []
+if tabs:
+    shift = time.time() - 978307200 - max(tab["lastActive"] for tab in tabs)
+    for tab in tabs:
+        tab["lastActive"] += shift
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(state, f, indent=1)
+PY
   printf '%s\n' "$@" > "$WORK/$name.hop"
-  rm -f "$WORK/$name.log"
+  rm -f "$WORK/$name.stdout.log" "$WORK/$name.stderr.log"
   open -n -W --env HOP_DATA_DIR="$data" --env HOP_SCRIPT="$WORK/$name.hop" --env HOP_UPDATE_TEST=1 \
-    --stdout "$WORK/$name.log" --stderr "$WORK/$name.log" "$WORK/app/Hop.app" &
+    --stdout "$WORK/$name.stdout.log" --stderr "$WORK/$name.stderr.log" "$WORK/app/Hop.app" &
   local opener=$!
   for _ in $(seq 1 360); do kill -0 "$opener" 2>/dev/null || break; sleep 0.25; done
   if kill -0 "$opener" 2>/dev/null; then
-    # Only the copy started here, in this run's own folder.
-    local pid; pid=$(running_from_app)
-    [[ -n "$pid" ]] && kill "$pid"
+    kill_work_hop
+    kill "$opener" 2>/dev/null || true
     fail "$name: timed out"
   fi
-  grep '\[drive\]' "$WORK/$name.log" | sed 's/^.*\[drive\] /    /'
-  ! grep -q '\[drive\].*FAIL' "$WORK/$name.log" || fail "$name"
+  wait "$opener" 2>/dev/null || true
+  touch "$WORK/$name.stdout.log"
+  grep '\[drive\]' "$WORK/$name.stdout.log" | sed 's/^.*\[drive\] /    /'
+  ! grep -q '\[drive\].*FAIL' "$WORK/$name.stdout.log" || fail "$name"
   # It ran the script to the point it should have: not a launch that failed.
-  grep -q "\[drive\] $expected" "$WORK/$name.log" || fail "$name: the run never got to “$expected”"
+  grep -q "\[drive\] $expected" "$WORK/$name.stdout.log" || fail "$name: the run never got to “$expected”"
 }
 
 fresh_old() { rm -rf "$WORK/app"; ditto "$WORK/old" "$WORK/app"; reset_sparkle; }
@@ -164,9 +224,6 @@ for PASS in "${PASSES[@]}"; do
   build_version 0.0.2 "$NEW_BUILD" "$WORK/new" "$FEED" relaunch
   build_version 0.0.1 "$OLD_BUILD" "$WORK/old" "$LEGACY_FEED"
   make_feed
-  python3 "$WORK/server.py" "$PORT" "$WORK/feed" >/dev/null 2>&1 &
-  SERVER=$!
-  sleep 0.5
 
   # A download changed after it was signed is refused, and nothing changes.
   cp "$WORK/feed/Hop-0.0.2.zip" "$WORK/good.zip"
@@ -212,16 +269,15 @@ for PASS in "${PASSES[@]}"; do
   rm -rf "$RELAUNCH_DATA"
   echo "  restart to update"
   run_old restart "ok update = ready 0.0.2" "call checkupdates" 'waitfor update "ready 0.0.2" 30' "call installnow" "wait 20" "log not-restarted"
-  ! grep -q '\[drive\] not-restarted' "$WORK/restart.log" || fail "Restart to Update didn't quit Hop"
+  ! grep -q '\[drive\] not-restarted' "$WORK/restart.stdout.log" || fail "Restart to Update didn't quit Hop"
   for _ in $(seq 1 120); do [[ "$(installed_build)" == "$NEW_BUILD" ]] && break; sleep 0.5; done
   [[ "$(installed_build)" == "$NEW_BUILD" ]] || fail "Restart to Update didn't install (still build $(installed_build))"
   for _ in $(seq 1 60); do [[ -f "$RELAUNCH_DATA/state.json" ]] && break; sleep 0.5; done
   [[ -f "$RELAUNCH_DATA/state.json" ]] || fail "the new build wasn't reopened"
   for _ in $(seq 1 40); do [[ -z "$(running_from_app)" ]] && break; sleep 0.25; done
-  pid=$(running_from_app); [[ -z "$pid" ]] || { kill "$pid"; fail "the reopened build didn't quit"; }
+  pid=$(running_from_app); [[ -z "$pid" ]] || { kill_work_hop; fail "the reopened build didn't quit"; }
   echo "    installed and reopened"
-
-  kill "$SERVER" 2>/dev/null; wait "$SERVER" 2>/dev/null; SERVER=""
 done
+kill "$SERVER" 2>/dev/null || true; wait "$SERVER" 2>/dev/null || true; SERVER=""
 echo "PASS"
 rm -rf "$WORK"

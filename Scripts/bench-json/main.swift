@@ -25,6 +25,10 @@ func footprintMB() -> Double {
 
 let compare = CommandLine.arguments.contains("--compare")
 let files = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("--") }
+guard !files.isEmpty else {
+    FileHandle.standardError.write(Data("usage: Scripts/bench-json.sh <file.json> [more.json ...] [--compare]\n".utf8))
+    exit(2)
+}
 print("file                         MB      values   parse ms    MB/s  index MB  folding ms  footprint MB", compare ? "  JSONSerialization ms   JSC ms" : "")
 for path in files {
     // Mapped, as Hop maps a large file: pages come in as the parser reaches them.
@@ -62,7 +66,11 @@ for path in files {
         let jsc = seconds {
             let text = String(decoding: data, as: UTF8.self)
             context.setObject(text, forKeyedSubscript: "text" as NSString)
+            context.exception = nil
             context.evaluateScript("JSON.parse(text).length")
+            if let exception = context.exception {
+                fatalError("\(path): JavaScriptCore JSON.parse failed: \(exception)")
+            }
         }
         line += String(format: " %18.0f %8.0f", foundation * 1000, jsc * 1000)
     }

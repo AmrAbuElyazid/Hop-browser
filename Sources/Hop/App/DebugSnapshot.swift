@@ -62,7 +62,7 @@ enum DebugSnapshot {
         guard let picture = frameView.bitmapImageRepForCachingDisplay(in: frameView.bounds) else { return }
         frameView.cacheDisplay(in: frameView.bounds, to: picture)
         do {
-            try picture.representation(using: .png, properties: [:])?.write(to: url)
+            try picture.representation(using: .png, properties: [:])?.write(to: url, options: .atomic)
             NSLog("Hop snapshot: wrote %@", url.path)
         } catch {
             NSLog("Hop snapshot: %@", error.localizedDescription)
@@ -95,7 +95,7 @@ enum DebugSnapshot {
         guard let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
             throw CaptureFailure("no PNG")
         }
-        try data.write(to: url)
+        try data.write(to: url, options: .atomic)
     }
 
     struct CaptureFailure: Error, CustomStringConvertible {

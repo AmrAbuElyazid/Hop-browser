@@ -29,3 +29,4 @@ call cast
 waitfor sheetOpen true 3
 expect cast none
 call cancelsheet
+waitfor sheetOpen false 3

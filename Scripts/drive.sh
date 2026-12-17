@@ -32,7 +32,7 @@
 #   movetodisplay NAME|main [fill|center|W H]   the window onto a monitor
 #   fullscreen on|off | minimize | restore | hideapp | unhideapp
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 [[ $# -ge 1 ]] || { sed -n '2,33p' "$0"; exit 2; }
 
 # The stand-in monitor scripts plug in and out (display add|remove).
@@ -50,60 +50,178 @@ fi
 
 # Folders kept from failed runs, after a week.
 find /private/tmp -maxdepth 1 -name 'hop-drive.*' -type d -mtime +7 -exec rm -rf {} + 2>/dev/null
-# Stopped partway (^C, a kill): its web server goes too.
-server=""; opener=""
+
+# Terminates the Hop Debug process recorded in $target_dir/hop.pid (escalating
+# SIGTERM -> SIGKILL). If hop.pid exists and its process already exited, does
+# nothing so other Hop instances are never touched. If interrupted before
+# hop.pid is written, falls back to killing build/Hop.app only when exactly
+# one such process is running.
+kill_hop() {
+  local target_dir="${1:-}" launched="${2:-false}" pid alive comm
+  [[ -n "$target_dir" ]] || return 0
+  local -a pids=()
+  if [[ -r "$target_dir/hop.pid" ]]; then
+    pid=$(tr -d '[:space:]' < "$target_dir/hop.pid" 2>/dev/null || true)
+    if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
+      comm=$(ps -p "$pid" -o comm= 2>/dev/null || true)
+      if [[ "$comm" == *Hop* ]]; then
+        pids+=("$pid")
+      fi
+    fi
+    (( ${#pids[@]} > 0 )) || return 0
+  elif [[ "$launched" == true ]]; then
+    while IFS= read -r pid; do
+      [[ -n "$pid" ]] && pids+=("$pid")
+    done < <(ps -eo pid=,args= 2>/dev/null | awk -v bin="$PWD/build/Hop.app/Contents/MacOS/Hop" 'index($0, bin) { print $1 }')
+    # Only kill the fallback target when unambiguous (a single running instance).
+    (( ${#pids[@]} == 1 )) || return 0
+  else
+    return 0
+  fi
+  kill "${pids[@]}" 2>/dev/null || true
+  for _ in $(seq 1 10); do
+    alive=false
+    for pid in "${pids[@]}"; do
+      kill -0 "$pid" 2>/dev/null && alive=true
+    done
+    [[ "$alive" == false ]] && return 0
+    sleep 0.2
+  done
+  kill -9 "${pids[@]}" 2>/dev/null || true
+}
+
+# Stopped partway (^C, a kill): its web server, Hop process, and temp folder go too.
+server=""; opener=""; current_data=""; hop_launched=false; interrupted=false
 cleanup() {
-  [[ -n "$server" ]] && kill "$server" 2>/dev/null
-  [[ -n "$opener" ]] && kill "$opener" 2>/dev/null
+  [[ -n "$server" ]] && { kill "$server" 2>/dev/null || true; }
+  [[ -n "$opener" ]] && { kill "$opener" 2>/dev/null || true; }
+  [[ -n "$current_data" ]] && kill_hop "$current_data" "$hop_launched"
+  if [[ "$interrupted" == true && -n "$current_data" ]]; then
+    rm -rf "$current_data"
+  fi
 }
 trap cleanup EXIT
-trap 'exit 130' INT TERM
+trap 'interrupted=true; exit 130' INT TERM
 
 status=0
 for script in "$@"; do
-  data=$(mktemp -d /tmp/hop-drive.XXXXXX)
-  cp -R Tests/Fixtures/. "$data/"
-  # Its tabs moved to the present, in the order they were used, whenever
-  # the fixture was saved: unpinned tabs archive after 12 hours, which
-  # would empty Today.
-  python3 -c '
-import json, sys, time
-path = sys.argv[1]
-state = json.load(open(path))
-shift = time.time() - 978307200 - max(tab["lastActive"] for tab in state["tabs"])
-for tab in state["tabs"]: tab["lastActive"] += shift
-json.dump(state, open(path, "w"), indent=1)
-' "$data/state.json"
   echo "▶ $script"
   [[ -r "$script" ]] || { echo "  can't read $script"; status=1; continue; }
   [[ "$script" = /* ]] || script="$PWD/$script"
-  # Opened the way you'd open it, so macOS lets it come to the front even
-  # when another app is there. It's the debug build ("Hop Debug"), a separate
-  # app from your Hop.
-  # A local web server over the fixtures, for pages that must be http(s).
-  port=$((20000 + RANDOM % 20000))
-  python3 -m http.server "$port" --bind 127.0.0.1 --directory "$data" >/dev/null 2>&1 &
+
+  data=$(mktemp -d /tmp/hop-drive.XXXXXX) || { echo "  mktemp failed"; status=1; continue; }
+  current_data="$data"
+  if ! cp -R Tests/Fixtures/. "$data/"; then
+    echo "  failed to copy fixtures"
+    rm -rf "$data"
+    current_data=""
+    status=1
+    continue
+  fi
+
+  # Shift fixture timestamps to the present so Today tabs don't archive after
+  # 12 hours and history recency remains realistic whenever tests run.
+  if ! python3 - "$data" <<'PY'
+import glob, json, os, sys, time
+
+data_dir = sys.argv[1]
+now_cocoa = time.time() - 978307200
+
+state_path = os.path.join(data_dir, "state.json")
+with open(state_path, encoding="utf-8") as f:
+    state = json.load(f)
+tabs = state.get("tabs") or []
+if tabs:
+    shift = now_cocoa - max(tab["lastActive"] for tab in tabs)
+    for tab in tabs:
+        tab["lastActive"] += shift
+    with open(state_path, "w", encoding="utf-8") as f:
+        json.dump(state, f, indent=1)
+
+for hist_path in glob.glob(os.path.join(data_dir, "history-*.json")):
+    with open(hist_path, encoding="utf-8") as f:
+        entries = json.load(f)
+    if entries:
+        shift = now_cocoa - max(entry["lastVisit"] for entry in entries)
+        for entry in entries:
+            entry["lastVisit"] += shift
+        with open(hist_path, "w", encoding="utf-8") as f:
+            json.dump(entries, f, indent=1)
+PY
+  then
+    echo "  failed to prepare fixture timestamps"
+    rm -rf "$data"
+    current_data=""
+    status=1
+    continue
+  fi
+
+  # Local loopback HTTP server bound to an ephemeral port (0) with a readiness
+  # file so parallel runs never collide and Hop never races server startup.
+  port_file="$data/port"
+  python3 - "$data" "$port_file" >/dev/null 2>&1 <<'PY' &
+import functools, http.server, os, sys
+
+directory, port_file = sys.argv[1], sys.argv[2]
+
+class QuietHandler(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, format, *args):
+        pass
+
+server = http.server.ThreadingHTTPServer(
+    ("127.0.0.1", 0),
+    functools.partial(QuietHandler, directory=directory),
+)
+tmp = port_file + ".tmp"
+with open(tmp, "w", encoding="utf-8") as f:
+    f.write(str(server.server_address[1]))
+os.replace(tmp, port_file)
+server.serve_forever()
+PY
   server=$!
+  for _ in $(seq 1 100); do [[ -s "$port_file" ]] && break; sleep 0.05; done
+  if [[ ! -s "$port_file" ]]; then
+    echo "  fixture HTTP server failed to start"
+    kill "$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true
+    server=""
+    rm -rf "$data"
+    current_data=""
+    status=1
+    continue
+  fi
+  port=$(cat "$port_file")
+
   # A script that starts "# background" is opened behind the app in front,
   # as Sparkle reopens Hop after an update.
-  behind=(); [[ "$(head -1 "$script")" == "# background"* ]] && behind=(-g)
+  behind=(); [[ "$(head -n 1 "$script")" == "# background"* ]] && behind=(-g)
   open -n -W ${behind[@]+"${behind[@]}"} --env HOP_DATA_DIR="$data" --env HOP_SCRIPT="$script" --env HOP_TEST_PORT="$port" \
     --env HOP_VDISPLAY="$PWD/build/vdisplay" \
-    --stdout "$data/log.txt" --stderr "$data/log.txt" build/Hop.app &
+    --stdout "$data/stdout.log" --stderr "$data/stderr.log" build/Hop.app &
   opener=$!
+  hop_launched=true
   for _ in $(seq 1 720); do kill -0 "$opener" 2>/dev/null || break; sleep 0.25; done
   if kill -0 "$opener" 2>/dev/null; then
-    # Only the copy started here: the newest debug build running, on this run's data folder.
-    pid=$(pgrep -n -f "$PWD/build/Hop.app/Contents/MacOS/Hop")
-    [[ -n "$pid" ]] && kill "$pid"
+    kill_hop "$data" true
+    kill "$opener" 2>/dev/null || true
     echo "  timed out"; status=1
   fi
-  wait "$opener" 2>/dev/null
-  kill "$server" 2>/dev/null; wait "$server" 2>/dev/null
+  wait "$opener" 2>/dev/null || true
+  hop_launched=false
+  kill "$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true
   server=""; opener=""
-  grep '\[drive\]' "$data/log.txt" | sed 's/^.*\[drive\] /  /'
-  if grep -q '\[drive\] PASS' "$data/log.txt"; then rm -rf "$data"
-  elif grep -q '\[drive\] STOPPED' "$data/log.txt"; then rm -rf "$data"; status=3; break
-  else status=1; echo "  (log kept in $data)"; fi
+  touch "$data/stdout.log"
+  grep '\[drive\]' "$data/stdout.log" | sed 's/^.*\[drive\] /  /'
+  if grep -qE '^\[drive\] PASS$' "$data/stdout.log"; then
+    rm -rf "$data"
+  elif grep -qE '^\[drive\] STOPPED:' "$data/stdout.log"; then
+    rm -rf "$data"
+    current_data=""
+    status=3
+    break
+  else
+    status=1
+    echo "  (logs kept in $data)"
+  fi
+  current_data=""
 done
-exit $status
+exit "$status"

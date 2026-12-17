@@ -68,3 +68,5 @@ call open "{web}/audio.html"
 waitfor audioPages "Audio fixture" 5
 call closewindow
 waitfor audioPages "" 3
+waitfor closedPages "" 3
+expect strayPages ""
