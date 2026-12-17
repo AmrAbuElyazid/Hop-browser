@@ -30,11 +30,24 @@ def changes(event, head, before):
     return base, paths.split("\0")[:-1]
 
 
+# Scripts the Mac job never runs: releasing, the UI driver and its snapshots,
+# the update test and the JSON benchmark. The Linux job checks them on every
+# run. Only build.sh packages the app, so it and any script not named here
+# still get every check.
+LINUX_ONLY_SCRIPTS = {
+    "Scripts/release.sh", "Scripts/release_notes.py", "Scripts/test_release_notes.py",
+    "Scripts/drive.sh", "Scripts/snapshot.sh", "Scripts/test-update.sh",
+    "Scripts/bench-json.sh", "Scripts/bench-json/main.swift",
+}
+
+
 def scope(paths):
     result = "skip"
     for path in paths:
         if path in {"README.md", "CHANGELOG.md", "CONTRIBUTING.md", "PLAN.md", "SECURITY.md",
                     ".github/pull_request_template.md", ".github/CODEOWNERS"}:
+            continue
+        if path in LINUX_ONLY_SCRIPTS:
             continue
         if path.startswith(("Docs/", ".github/assets/", ".github/ISSUE_TEMPLATE/")):
             continue

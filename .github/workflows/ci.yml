@@ -46,11 +46,13 @@ jobs:
           BEFORE: ${{ github.event.before }}
           GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
         run: python3 .github/ci/plan.py
-      - name: Test check selection and release helpers
-        if: steps.changes.outputs.scope == 'full'
+      # Every run, as it takes seconds: changes to scripts the Mac never runs
+      # (plan.py's LINUX_ONLY_SCRIPTS) are checked only here.
+      - name: Test check selection and release helpers, and check scripts parse
         run: |
           python3 -B -m unittest discover -s .github/ci
           python3 -B -m unittest discover -s Scripts
+          for script in Scripts/*.sh .github/ci/*.sh; do bash -n "$script"; done
 
   test:
     name: Test and build
