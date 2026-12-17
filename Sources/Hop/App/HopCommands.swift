@@ -34,6 +34,17 @@ struct HopCommands: Commands {
         key.performClose(nil)
     }
 
+    /// Find goes to Settings' search when Settings is in front, and to the
+    /// Library's over the Library. Over any other sheet it does nothing, as ⌘W
+    /// does: the page it would search is out of sight behind it.
+    private func find() {
+        if let settingsNavigation { return settingsNavigation.find() }
+        guard let parent = NSApp.keyWindow?.sheetParent else { return browser.showFind() }
+        if browser.showingLibrary, parent === browser.window { browser.findInLibrary() }
+    }
+
+    private var sheetInFront: Bool { NSApp.keyWindow?.sheetParent != nil }
+
     var body: some Commands {
         CommandGroup(after: .appInfo) {
             UpdatesMenuItem()
@@ -82,11 +93,11 @@ struct HopCommands: Commands {
 
         CommandGroup(after: .textEditing) {
             Divider()
-            Button("Find…") { if let settingsNavigation { settingsNavigation.find() } else { browser.showFind() } }
+            Button("Find…") { find() }
                 .shortcut(.find)
-            Button("Find Next") { browser.find(backwards: false) }
+            Button("Find Next") { if !sheetInFront { browser.find(backwards: false) } }
                 .shortcut(.findNext)
-            Button("Find Previous") { browser.find(backwards: true) }
+            Button("Find Previous") { if !sheetInFront { browser.find(backwards: true) } }
                 .shortcut(.findPrevious)
         }
 
