@@ -30,16 +30,26 @@ def changes(event, head, before):
     return base, paths.split("\0")[:-1]
 
 
-# Scripts the Mac job never runs: releasing, the UI driver and its snapshots,
-# the update test and the JSON benchmark. Changing them needs no Mac. The
-# Linux job checks that the shell scripts parse and tests the release helpers
-# on every run; nothing in CI builds the benchmark's Swift. Only build.sh
-# packages the app, so it and any script not named here get every check.
+# Files the Mac job never runs: releasing, the UI driver and its snapshots,
+# the update test, the JSON benchmark, and Linux-only CI helpers/workflows.
+# Changing them needs no Mac. The Linux job checks that the shell scripts parse
+# and pass shellcheck, validates `.hop` scripts and `Info.plist`, and runs all
+# Python helper tests on every run. Only build.sh packages the app, so it and
+# any script not named here get every check.
 LINUX_ONLY_SCRIPTS = {
     "Scripts/release.sh", "Scripts/release_notes.py", "Scripts/test_release_notes.py",
     "Scripts/drive.sh", "Scripts/snapshot.sh", "Scripts/test-update.sh",
     "Scripts/bench-json.sh", "Scripts/bench-json/main.swift",
+    ".github/workflows/pr-title.yml",
+    ".github/ci/check_pr_title.py", ".github/ci/test_check_pr_title.py",
+    ".github/ci/check_hop_scripts.py", ".github/ci/test_check_hop_scripts.py",
 }
+
+ISOLATED_TEST_TARGETS = (
+    ("Tests/HopJSONTests/", "HopJSONTests"),
+    ("Tests/HopAgentTests/", "HopAgentTests"),
+    ("Tests/HopCLITests/", "HopCLITests"),
+)
 
 
 def scope(paths):
@@ -53,7 +63,7 @@ def scope(paths):
         if path.startswith(("Docs/", ".github/assets/", ".github/ISSUE_TEMPLATE/")):
             continue
         if path.startswith("Tests/UI/") and path.endswith(".hop"):
-            continue  # The UI driver needs a real screen.
+            continue  # The UI driver needs a real screen; Linux validates syntax.
         if path == "VERSION" or (path.startswith("Releases/") and path.endswith(".md")):
             if result == "skip":
                 result = "release"
@@ -65,6 +75,25 @@ def scope(paths):
         else:
             return "full"  # Packaging, licences, CI and unknown inputs.
     return result
+
+
+def test_filter_for(selected, paths):
+    """When only one isolated SwiftPM test target changed, filter `swift test` to it."""
+    if selected != "tests":
+        return ""
+    matched = set()
+    for path in paths:
+        if not path.startswith("Tests/") or (path.startswith("Tests/UI/") and path.endswith(".hop")):
+            continue
+        target = next((name for prefix, name in ISOLATED_TEST_TARGETS if path.startswith(prefix)), None)
+        if target is None:
+            return ""
+        matched.add(target)
+    return next(iter(matched)) if len(matched) == 1 else ""
+
+
+def unit_test_step_name(tree, test_filter):
+    return f"Unit tests ({tree}, {test_filter})" if test_filter else f"Unit tests ({tree})"
 
 
 def version(value):
@@ -91,27 +120,38 @@ def api(path):
     return json.loads(subprocess.check_output(["gh", "api", endpoint], timeout=8))
 
 
-def tested_on_pr(commit, tree, full):
+def reusable_pr_checks(commit, tree, full, test_filter=""):
+    """Return `(reuse_test, reuse_optimize)` when a single merged PR's passing run
+    verified the exact same Git tree (and step scope) on `Test and build`."""
     # A squash, rebase or merge can change the commit ID. Require the actual
     # tree recorded by a passing unit test step, never just a green workflow.
     try:
         pulls = api(f"commits/{commit}/pulls")
         heads = [p["head"]["sha"] for p in pulls if p["merged_at"] and p["base"]["ref"] == "main"]
         if len(heads) != 1:
-            return False
+            return False, False
         head = heads[0]
         runs = api(f"actions/workflows/ci.yml/runs?event=pull_request&head_sha={head}&per_page=1")
         run = runs["workflow_runs"][0]
         if run["head_sha"] != head or run["event"] != "pull_request" or run["conclusion"] != "success":
-            return False
+            return False, False
         jobs = api(f"actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs")
+        expected_test = unit_test_step_name(tree, test_filter)
+        unfiltered_test = unit_test_step_name(tree, "")
         for job in jobs["jobs"]:
             if job["name"] == "Test and build" and job["conclusion"] == "success":
                 passed = {s["name"] for s in job["steps"] if s["conclusion"] == "success"}
-                return f"Unit tests ({tree})" in passed and (not full or "Package debug app" in passed)
+                # An unfiltered passing run also satisfies a filtered request on the same tree.
+                tests_ok = expected_test in passed or unfiltered_test in passed
+                reuse_test = tests_ok and (not full or "Package debug app" in passed)
+                reuse_optimize = (
+                    unfiltered_test in passed
+                    and (f"Check optimized build ({tree})" in passed or "Check optimized build" in passed)
+                )
+                return reuse_test, reuse_optimize
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, IndexError, TypeError):
-        return False  # No evidence, including API or permission failures.
-    return False
+        return False, False  # No evidence, including API or permission failures.
+    return False, False
 
 
 def plan(event, head, before):
@@ -124,12 +164,25 @@ def plan(event, head, before):
     if base:
         check_release(base, paths)
 
+    test_filter = test_filter_for(selected, paths) if base else ""
     test = selected in ("tests", "source", "full")
     optimize = event == "push" and selected in ("source", "full")
-    if event == "push" and base and test:
+    if event == "push" and base and (test or optimize):
         commit = git("rev-parse", "HEAD").strip()
-        test = not tested_on_pr(commit, tree, selected == "full")
-    return dict(scope=selected, tree=tree, test=test, optimize=optimize)
+        reuse_test, reuse_optimize = reusable_pr_checks(commit, tree, selected == "full", test_filter)
+        if test:
+            test = not reuse_test
+        if optimize:
+            optimize = not reuse_optimize
+    test_step = unit_test_step_name(tree, test_filter)
+    return dict(
+        scope=selected,
+        tree=tree,
+        test=test,
+        optimize=optimize,
+        test_filter=test_filter,
+        test_step=test_step,
+    )
 
 
 if __name__ == "__main__":
@@ -139,7 +192,8 @@ if __name__ == "__main__":
         raise SystemExit(str(error)) from error
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:
         for key, value in result.items():
-            print(f"{key}={str(value).lower()}", file=output)
+            formatted = str(value).lower() if isinstance(value, bool) else str(value)
+            print(f"{key}={formatted}", file=output)
     print(f"Check scope: {result['scope']}")
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
         print(f"### Check scope · {result['scope']}", file=summary)
@@ -148,10 +202,15 @@ if __name__ == "__main__":
         elif result["scope"] == "skip":
             print("No changes requiring a Mac.", file=summary)
         elif result["test"]:
-            print("Running unit tests on macOS.", file=summary)
+            if result["test_filter"]:
+                print(f"Running filtered unit tests (`{result['test_filter']}`) on macOS.", file=summary)
+            else:
+                print("Running unit tests on macOS.", file=summary)
         else:
             print(f"Reusing passing PR checks for tree `{result['tree']}`.", file=summary)
         if result["optimize"]:
             print("Optimized build requested for main.", file=summary)
+        elif result["scope"] == "full" and os.environ["GITHUB_EVENT_NAME"] == "push":
+            print(f"Reusing passing PR optimized build for tree `{result['tree']}`.", file=summary)
         elif result["scope"] == "full":
             print("Packaging debug and optimized apps.", file=summary)

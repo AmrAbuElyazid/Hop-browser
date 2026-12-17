@@ -32,7 +32,7 @@
 #   movetodisplay NAME|main [fill|center|W H]   the window onto a monitor
 #   fullscreen on|off | minimize | restore | hideapp | unhideapp
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 [[ $# -ge 1 ]] || { sed -n '2,33p' "$0"; exit 2; }
 
 # The stand-in monitor scripts plug in and out (display add|remove).

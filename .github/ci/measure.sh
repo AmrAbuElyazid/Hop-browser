@@ -6,5 +6,5 @@ shift
 SECONDS=0
 status=0
 "$@" || status=$?
-echo "- $label took ${SECONDS}s (exit $status)" >> "$GITHUB_STEP_SUMMARY"
+echo "- $label took ${SECONDS}s (exit $status)" >> "${GITHUB_STEP_SUMMARY:?}"
 exit "$status"

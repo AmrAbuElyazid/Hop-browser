@@ -12,7 +12,7 @@
 # your Keychain's) and a feed served from this Mac. Hop windows open and
 # close while it runs; it needs no focus.
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 ROOT="$PWD"
 BIN=.build/artifacts/sparkle/Sparkle/bin
 if (( $# )); then PASSES=("$@"); else PASSES=(plain hardened); fi

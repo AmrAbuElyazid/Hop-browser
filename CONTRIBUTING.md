@@ -130,29 +130,35 @@ extension AllTests {
 Suites in `Tests/HopAgentTests` stand on their own.
 
 CI waits until a pull request is ready for review. A new push cancels the
-previous run for that pull request. A Linux job compares the proposed merge
-with its first parent, so the check covers the whole pull request even if
-`main` has moved since it opened.
+previous run for that pull request, and a separate Linux workflow checks the
+PR title on open and edit without re-triggering macOS builds. A Linux job
+compares the proposed merge with its first parent, so the check covers the
+whole pull request even if `main` has moved since it opened.
 
 - If you change only the guides, `AGENTS.md`, changelog, screenshots, issue
   and PR templates or `.hop` UI scripts, CI skips the Mac. Run changed UI
   scripts locally.
-- Scripts CI never runs on a Mac skip it too: releasing, `drive.sh`,
-  `snapshot.sh`, `test-update.sh` and the JSON benchmark. Every run checks
-  that the shell scripts parse and runs the release helpers' tests on Linux.
-  Try a changed script locally.
+- Scripts and workflows CI never runs on a Mac skip it too: releasing,
+  `drive.sh`, `snapshot.sh`, `test-update.sh`, the JSON benchmark and the
+  Linux-only CI helpers. Every run checks that shell scripts parse and pass
+  `shellcheck`, validates `Resources/Info.plist` and `.hop` UI script syntax,
+  and runs all CI and release helper Python tests on Linux. Try a changed
+  script locally.
 - Release metadata alone stays on Linux too. CI checks that `VERSION`
   increases and has matching, nonempty notes in `Releases/`.
-- Changes to Swift sources, unit tests or fixtures run `swift test`.
+- Changes to Swift sources, unit tests or fixtures run `swift test --disable-xctest`
+  (automatically filtered on pull requests targeting `main` when only one
+  isolated test target declared in `Package.swift` — such as `HopAgentTests` —
+  changed), backed by incremental SwiftPM and `.build` caching.
 - Packaging inputs (including `Scripts/build.sh`), CI changes and
   unrecognized paths run the tests and package both debug and optimized
   apps. You can request the same checks from **Actions › CI › Run
   workflow**. CI signs ad hoc and never publishes.
 
-On `main`, CI reuses successful PR tests only when the entire Git tree
-matches. If it can't verify that, it runs the tests again. Source and
-packaging changes also get an optimized build. One build can run and one
-can wait. A newer build replaces the waiting one without interrupting tests.
+On `main`, CI reuses successful PR tests and optimized builds when the entire
+Git tree matches. If it can't verify that, it runs them again. Both `Test and
+build` and `Optimized build on main` coalesce queued runs on `main` so rapid
+merges don't saturate macOS runners.
 
 The run summary shows which checks ran, the SwiftPM download cache result
 and the time spent resolving packages, testing and packaging. To test the
