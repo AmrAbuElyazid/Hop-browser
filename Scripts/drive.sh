@@ -51,11 +51,13 @@ fi
 # Folders kept from failed runs, after a week.
 find /private/tmp -maxdepth 1 -name 'hop-drive.*' -type d -mtime +7 -exec rm -rf {} + 2>/dev/null
 
-# Terminates the Hop Debug process for a given HOP_DATA_DIR using the PID file
-# written by DebugDriver.runIfAsked() (with a fixed-string ps fallback if Hop
-# was interrupted before writing hop.pid), escalating SIGTERM -> SIGKILL.
+# Terminates the Hop Debug process recorded in $target_dir/hop.pid (escalating
+# SIGTERM -> SIGKILL). If hop.pid exists and its process already exited, does
+# nothing so other Hop instances are never touched. If interrupted before
+# hop.pid is written, falls back to killing build/Hop.app only when exactly
+# one such process is running.
 kill_hop() {
-  local target_dir="${1:-}" pid alive comm
+  local target_dir="${1:-}" launched="${2:-false}" pid alive comm
   [[ -n "$target_dir" ]] || return 0
   local -a pids=()
   if [[ -r "$target_dir/hop.pid" ]]; then
@@ -66,13 +68,16 @@ kill_hop() {
         pids+=("$pid")
       fi
     fi
-  fi
-  if (( ${#pids[@]} == 0 )); then
+    (( ${#pids[@]} > 0 )) || return 0
+  elif [[ "$launched" == true ]]; then
     while IFS= read -r pid; do
       [[ -n "$pid" ]] && pids+=("$pid")
-    done < <(ps -eo pid=,args= 2>/dev/null | awk -v bin="$PWD/build/Hop.app/Contents/MacOS/Hop" 'index($0, bin) { p = $1 } END { if (p) print p }')
+    done < <(ps -eo pid=,args= 2>/dev/null | awk -v bin="$PWD/build/Hop.app/Contents/MacOS/Hop" 'index($0, bin) { print $1 }')
+    # Only kill the fallback target when unambiguous (a single running instance).
+    (( ${#pids[@]} == 1 )) || return 0
+  else
+    return 0
   fi
-  (( ${#pids[@]} > 0 )) || return 0
   kill "${pids[@]}" 2>/dev/null || true
   for _ in $(seq 1 10); do
     alive=false
@@ -86,11 +91,11 @@ kill_hop() {
 }
 
 # Stopped partway (^C, a kill): its web server, Hop process, and temp folder go too.
-server=""; opener=""; current_data=""; interrupted=false
+server=""; opener=""; current_data=""; hop_launched=false; interrupted=false
 cleanup() {
   [[ -n "$server" ]] && { kill "$server" 2>/dev/null || true; }
   [[ -n "$opener" ]] && { kill "$opener" 2>/dev/null || true; }
-  [[ -n "$current_data" ]] && kill_hop "$current_data"
+  [[ -n "$current_data" ]] && kill_hop "$current_data" "$hop_launched"
   if [[ "$interrupted" == true && -n "$current_data" ]]; then
     rm -rf "$current_data"
   fi
@@ -193,13 +198,15 @@ PY
     --env HOP_VDISPLAY="$PWD/build/vdisplay" \
     --stdout "$data/stdout.log" --stderr "$data/stderr.log" build/Hop.app &
   opener=$!
+  hop_launched=true
   for _ in $(seq 1 720); do kill -0 "$opener" 2>/dev/null || break; sleep 0.25; done
   if kill -0 "$opener" 2>/dev/null; then
-    kill_hop "$data"
+    kill_hop "$data" true
     kill "$opener" 2>/dev/null || true
     echo "  timed out"; status=1
   fi
   wait "$opener" 2>/dev/null || true
+  hop_launched=false
   kill "$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true
   server=""; opener=""
   touch "$data/stdout.log"
