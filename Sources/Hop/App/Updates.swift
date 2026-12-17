@@ -28,8 +28,8 @@ final class Updates: NSObject, SPUUpdaterDelegate {
     /// the install.
     private(set) var problem: Problem?
 
-    struct Problem: Equatable {
-        enum Stage { case check, download, install }
+    nonisolated struct Problem: Equatable, Sendable {
+        enum Stage: Equatable, Sendable { case check, download, install }
         let stage: Stage
         let message: String
     }
@@ -156,6 +156,10 @@ final class Updates: NSObject, SPUUpdaterDelegate {
 
     /// Settings' line under the version.
     func statusLine(now: Date = .now) -> String {
+        Self.statusLine(waiting: waiting, problem: problem, lastChecked: lastChecked, now: now)
+    }
+
+    nonisolated static func statusLine(waiting: String?, problem: Problem?, lastChecked: Date?, now: Date = .now) -> String {
         if let waiting { return "Hop \(waiting) is downloaded and installs when you quit." }
         if let problem {
             let what = switch problem.stage {
@@ -202,7 +206,7 @@ final class Updates: NSObject, SPUUpdaterDelegate {
     /// Nothing new, or a cancelled authorization, isn't a problem. Sparkle
     /// numbers its errors by stage: below 2000 checking, then downloading,
     /// then unpacking (3000s) and installing.
-    private static func problem(in error: (any Error)?) -> Problem? {
+    nonisolated static func problem(in error: (any Error)?) -> Problem? {
         guard let error = error as NSError? else { return nil }
         guard error.domain == SUSparkleErrorDomain else { return Problem(stage: .check, message: error.localizedDescription) }
         if [Int(SUError.noUpdateError.rawValue), Int(SUError.installationCanceledError.rawValue)].contains(error.code) {

@@ -29,6 +29,10 @@ enum QuitGuard {
     #if DEBUG
     /// What quitting does (UI scripts check for it without quitting).
     static var quit: () -> Void = { NSApp.terminate(nil) }
+    /// Keeps unit tests from flashing the HUD panel on screen.
+    static var suppressHUDForTests = false
+    static func takeForTests(_ event: NSEvent) -> Bool { take(event) }
+    static func resetForTests() { reset() }
     #else
     private static func quit() { NSApp.terminate(nil) }
     #endif
@@ -109,6 +113,9 @@ enum QuitGuard {
     // MARK: - The panel
 
     private static func show() {
+        #if DEBUG
+        if suppressHUDForTests { return }
+        #endif
         let panel = panel ?? makePanel()
         self.panel = panel
         // Over the window in use, on its screen.

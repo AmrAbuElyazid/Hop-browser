@@ -14,7 +14,22 @@ import Testing
             // An email address is something to search for, not a site to sign in to.
             #expect(URLInput.directURL("amr@example.com") == nil)
             #expect(URLInput.directURL("javascript:alert(1)") == nil)
+            #expect(URLInput.directURL("DATA:text/html,hi") == nil)
             #expect(URLInput.directURL("hello world") == nil)
             #expect(URLInput.directURL("swiftui") == nil)
+            // IPv4, .local, file://, about:, and invalid IPv4 octets.
+            #expect(URLInput.directURL("127.0.0.1:8080/api")?.absoluteString == "http://127.0.0.1:8080/api")
+            #expect(URLInput.directURL("printer.local/status")?.absoluteString == "http://printer.local/status")
+            #expect(URLInput.directURL("about:blank")?.absoluteString == "about:blank")
+            #expect(URLInput.directURL("file:///tmp/a.html")?.absoluteString == "file:///tmp/a.html")
+            #expect(URLInput.directURL("999.0.0.1") == nil)
+            #expect(URLInput.directURL("http://") == nil)
+        }
+
+        @Test func displayStripsSchemeWwwAndTrailingSlash() {
+            #expect(URLInput.display(URL(string: "https://www.example.com/")!) == "example.com")
+            #expect(URLInput.display(URL(string: "http://www.example.com/a/b/")!) == "example.com/a/b")
+            #expect(URLInput.display(URL(string: "https://www.example.com/path?x=1")!, hostOnly: true) == "example.com")
+            #expect(URLInput.display(URL(string: "https://docs.example.com/path")!, hostOnly: true) == "docs.example.com")
         }
     }

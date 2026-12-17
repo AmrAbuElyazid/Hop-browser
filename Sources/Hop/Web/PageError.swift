@@ -89,6 +89,10 @@ enum PageError {
         }
     }
 
+    #if DEBUG
+    static func htmlForTests(_ kind: Kind, url: URL) -> String { html(kind, url: url) }
+    #endif
+
     private static func html(_ kind: Kind, url: URL) -> String {
         let host = url.host() ?? URLInput.display(url, hostOnly: true)
         let title = escape(title(kind)), message = escape(message(kind, host: host))

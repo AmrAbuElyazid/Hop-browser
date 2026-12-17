@@ -104,8 +104,12 @@ enum Forms {
 
     /// Where passwords are offered and saved: https, or this Mac.
     static func allowed(_ origin: WKSecurityOrigin) -> Bool {
-        let host = origin.host.lowercased()
-        return !host.isEmpty && (origin.protocol == "https" || host == "localhost" || host == "127.0.0.1")
+        isAllowed(scheme: origin.protocol, host: origin.host)
+    }
+
+    nonisolated static func isAllowed(scheme: String, host: String) -> Bool {
+        let host = host.lowercased()
+        return !host.isEmpty && (scheme.lowercased() == "https" || host == "localhost" || host == "127.0.0.1")
     }
 }
 

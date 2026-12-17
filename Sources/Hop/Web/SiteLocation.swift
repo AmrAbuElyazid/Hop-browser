@@ -105,6 +105,11 @@ final class SiteLocation {
     /// Told when macOS refuses Hop the location, so the page you allowed
     /// isn't simply left with an error and no reason.
     var refused: (@MainActor () -> Void)? = { SiteLocation.explainRefusal() }
+    #if DEBUG
+    var deliverPosition: (@MainActor (UnsafeRawPointer, CLLocation) -> Void)?
+    var deliverFailure: (@MainActor (UnsafeRawPointer) -> Void)?
+    var waitingCount: Int { waiting.count }
+    #endif
 
     static var testing: Bool {
         #if DEBUG
@@ -219,6 +224,12 @@ final class SiteLocation {
     }
 
     private func found(_ place: CLLocation) {
+        #if DEBUG
+        if let deliverPosition {
+            for manager in waiting { deliverPosition(manager, place) }
+            return
+        }
+        #endif
         guard let c = GeolocationC.loaded, !waiting.isEmpty else { return }
         let altitude = place.verticalAccuracy >= 0
         let heading = place.course >= 0
@@ -245,6 +256,12 @@ final class SiteLocation {
     }
 
     private func fail() {
+        #if DEBUG
+        if let deliverFailure {
+            for manager in waiting { deliverFailure(manager) }
+            return
+        }
+        #endif
         guard let c = GeolocationC.loaded else { return }
         for manager in waiting { c.failed(manager) }
     }

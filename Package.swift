@@ -67,7 +67,11 @@ let package = Package(
         ),
         .testTarget(
             name: "HopTests",
-            dependencies: ["Hop", "HopJSON"],
+            dependencies: [
+                .product(name: "Sparkle", package: "Sparkle"),
+                "Hop",
+                "HopJSON",
+            ],
             path: "Tests/HopTests",
             swiftSettings: [
                 .defaultIsolation(MainActor.self),
@@ -80,6 +84,14 @@ let package = Package(
             path: "Tests/HopAgentTests",
             swiftSettings: [
                 .defaultIsolation(MainActor.self),
+                .swiftLanguageMode(.v5),
+            ]
+        ),
+        .testTarget(
+            name: "HopCLITests",
+            dependencies: ["HopAgent", "hop-cli"],
+            path: "Tests/HopCLITests",
+            swiftSettings: [
                 .swiftLanguageMode(.v5),
             ]
         ),

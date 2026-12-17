@@ -13,6 +13,9 @@ extension AllTests {
             #expect(Passkeys.origin(scheme: "https", host: "Example.com", port: 443) == "https://example.com")
             #expect(Passkeys.origin(scheme: "https", host: "example.com", port: 8443) == "https://example.com:8443")
             #expect(Passkeys.origin(scheme: "http", host: "localhost", port: 3000) == "http://localhost:3000")
+            #expect(Passkeys.origin(scheme: "http", host: "127.0.0.1", port: 8080) == "http://127.0.0.1:8080")
+            #expect(Passkeys.origin(scheme: "http", host: "localhost", port: 80) == "http://localhost")
+            #expect(Passkeys.origin(scheme: "https", host: "example.com", port: 0) == "https://example.com")
             #expect(Passkeys.origin(scheme: "http", host: "example.com", port: 80) == nil)
             #expect(Passkeys.origin(scheme: "file", host: "", port: 0) == nil)
         }
@@ -65,6 +68,12 @@ extension AllTests {
         @Test func garbageIsNotAnAttestation() {
             #expect(AttestationObject.read(Data([0xff, 0x00, 0x13])) == nil)
             #expect(AttestationObject.read(Data([0xbf])) == nil)
+            #expect(AttestationObject.read(Data()) == nil)
+            // Truncated authData (< 37 bytes) inside a valid CBOR map parses without crashing and yields no key.
+            let shortAuth: [UInt8] = [0xa1, 0x68] + Array("authData".utf8) + [0x44, 1, 2, 3, 4]
+            let parsedShort = AttestationObject.read(Data(shortAuth))
+            #expect(parsedShort?.algorithm == nil)
+            #expect(parsedShort?.publicKey == nil)
         }
 
         @Test func requestsForMacOS() throws {
