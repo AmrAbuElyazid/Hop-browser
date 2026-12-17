@@ -14,12 +14,16 @@ class Selection(unittest.TestCase):
     def test_paths(self):
         cases = {
             "skip": ["README.md", "CHANGELOG.md", "CONTRIBUTING.md", "Docs/Releasing.md",
-                     ".github/pull_request_template.md", ".github/assets/a.png", "Tests/UI/zoom.hop"],
+                     ".github/pull_request_template.md", ".github/assets/a.png", "Tests/UI/zoom.hop",
+                     "Scripts/release.sh", "Scripts/release_notes.py", "Scripts/test_release_notes.py",
+                     "Scripts/drive.sh", "Scripts/snapshot.sh", "Scripts/test-update.sh",
+                     "Scripts/bench-json.sh", "Scripts/bench-json/main.swift"],
             "release": ["VERSION", "Releases/0.8.0.md"],
             "tests": ["Tests/Fixtures/a.pdf", "Tests/HopTests/Unit.swift"],
             "source": ["Sources/Hop/main.swift", "Sources/HopCLI/with spaces\nline2.swift"],
             "full": ["Package.resolved", "Package.swift", "LICENSE", "THIRD_PARTY_NOTICES.md",
-                     "Resources/Info.plist", "Scripts/build.sh", ".github/workflows/ci.yml", "unrecognized"],
+                     "Resources/Info.plist", "Scripts/build.sh", "Scripts/new-helper.sh",
+                     ".github/workflows/ci.yml", "unrecognized"],
         }
         paths = []
         for expected, files in cases.items():

@@ -136,12 +136,17 @@ with its first parent, so the check covers the whole pull request even if
 
 - If you change only the guides, changelog, screenshots, issue and PR
   templates or `.hop` UI scripts, CI skips the Mac. Run changed UI scripts locally.
+- Scripts CI never runs on a Mac skip it too: releasing, `drive.sh`,
+  `snapshot.sh`, `test-update.sh` and the JSON benchmark. Every run checks
+  that the shell scripts parse and runs the release helpers' tests on Linux.
+  Try a changed script locally.
 - Release metadata alone stays on Linux too. CI checks that `VERSION`
   increases and has matching, nonempty notes in `Releases/`.
 - Changes to Swift sources, unit tests or fixtures run `swift test`.
-- Packaging inputs, CI changes and unrecognized paths run the tests and
-  package both debug and optimized apps. You can request the same checks
-  from **Actions › CI › Run workflow**. CI signs ad hoc and never publishes.
+- Packaging inputs (including `Scripts/build.sh`), CI changes and
+  unrecognized paths run the tests and package both debug and optimized
+  apps. You can request the same checks from **Actions › CI › Run
+  workflow**. CI signs ad hoc and never publishes.
 
 On `main`, CI reuses successful PR tests only when the entire Git tree
 matches. If it can't verify that, it runs the tests again. Source and
