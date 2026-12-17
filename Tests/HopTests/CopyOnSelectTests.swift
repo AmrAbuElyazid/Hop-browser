@@ -55,9 +55,12 @@ extension AllTests {
             /// Sends a mouse event, and waits until the page has handled it. However slow
             /// that is, events say they're 50 ms apart from the press on: pressing on
             /// selected text for 150 ms before moving drags the text instead of selecting.
+            /// A press is never stamped before the event ahead of it, which a quick one
+            /// sent straight after the last would otherwise be.
             private func send(_ type: NSEvent.EventType, _ x: Double, row: Int, count: Int) async throws {
                 eventNumber += 1
-                timestamp = type == .leftMouseDown ? ProcessInfo.processInfo.systemUptime : timestamp + 0.05
+                timestamp = type == .leftMouseDown
+                    ? max(ProcessInfo.processInfo.systemUptime, timestamp + 0.05) : timestamp + 0.05
                 ear.handled = nil
                 let event = try #require(NSEvent.mouseEvent(
                     with: type, location: NSPoint(x: x, y: 400 - Double(row) * 40 - 10), modifierFlags: [],
