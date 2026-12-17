@@ -76,6 +76,7 @@ final class Library {
     @ObservationIgnored private var histories: [UUID: HistoryStore] = [:]
     @ObservationIgnored private var dataStores: [UUID: WKWebsiteDataStore] = [:]
     @ObservationIgnored private var saveTask: Task<Void, Never>?
+    @ObservationIgnored private var terminateObserver: NSObjectProtocol?
     @ObservationIgnored private(set) var terminating = false
     /// Spaces changed in one window, to pass on: by space, the window it changed in.
     @ObservationIgnored private var changedSpaces: [UUID: Browser] = [:]
@@ -99,11 +100,40 @@ final class Library {
         applyAppWide()
         PDFPreviewFiles.cleanUpStale()
         JSONFiles.cleanUpStale()
-        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification,
-                                               object: nil, queue: .main) { [weak self] _ in
+        terminateObserver = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification,
+                                                                   object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.willTerminate() }
         }
     }
+
+    deinit {
+        if let terminateObserver {
+            NotificationCenter.default.removeObserver(terminateObserver)
+        }
+    }
+
+    #if DEBUG
+    /// Releases observers, timers, and browser references so unit tests don't
+    /// accumulate leaked libraries, WebViews, or repeating timers across cases.
+    func teardownForTests() {
+        cancelPendingSave()
+        if let liveAgentServer {
+            liveAgentServer.stop()
+            self.liveAgentServer = nil
+        }
+        if let terminateObserver {
+            NotificationCenter.default.removeObserver(terminateObserver)
+            self.terminateObserver = nil
+        }
+        let attached = browsers
+        browsers.removeAll()
+        for browser in attached {
+            browser.teardownForTests()
+        }
+        histories.removeAll()
+        dataStores.removeAll()
+    }
+    #endif
 
     /// A site zoomed to what is now the default has no zoom of its own, so it
     /// follows the default when that changes again.

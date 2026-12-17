@@ -88,7 +88,12 @@ final class HeadlessTab: NSObject, WKNavigationDelegate, WKUIDelegate {
         webView.stopLoading()
         webView.navigationDelegate = nil
         webView.uiDelegate = nil
+        webView.configuration.userContentController.removeAllScriptMessageHandlers()
         webView.removeFromSuperview()
+        let closeSel = NSSelectorFromString("_close")
+        if webView.responds(to: closeSel) {
+            webView.perform(closeSel)
+        }
     }
 
     func navigate(to url: URL, timeout: TimeInterval = 30.0) async -> Result<Int?, AgentError> {

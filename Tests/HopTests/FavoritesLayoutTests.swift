@@ -2,9 +2,8 @@ import Foundation
 import Testing
 @testable import Hop
 
-extension AllTests {
-    /// How many favorites a row holds as the sidebar narrows.
-    @MainActor @Suite struct FavoritesLayoutTests {
+/// How many favorites a row holds as the sidebar narrows.
+@MainActor @Suite struct FavoritesLayoutTests {
         // The narrowest sidebar leaves the grid about 208 points.
         let narrow: CGFloat = 208
 
@@ -38,4 +37,3 @@ extension AllTests {
             #expect(FavoritesGrid.layout(count: 5, width: 0).columns >= 1)
         }
     }
-}

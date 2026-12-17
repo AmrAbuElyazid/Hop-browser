@@ -27,6 +27,7 @@ extension AllTests {
                 <link rel="apple-touch-icon" href="/touch.png">
                 </head><body></body></html>
                 """, base: "https://www.example.com/watch?v=1")
+            defer { webView.closePage() }
             let found = try #require(try await webView.callAsyncJavaScript(Favicons.finder, contentWorld: .defaultClient) as? [String: Any])
             #expect(found["host"] as? String == "www.example.com")
             #expect(found["hrefs"] as? [String] == ["https://www.example.com/touch.png", "https://www.example.com/big.png",
@@ -41,6 +42,7 @@ extension AllTests {
                 NSColor.systemRed.setFill(); rect.fill(); return true
             }.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) })
             Favicons.adopt(png, host: host)
+            Store.flushSavesForTests()
             #expect(Favicons.cached(host: host) != nil)
             #expect(!Favicons.isFresh(host))
         }

@@ -207,6 +207,7 @@ final class Browser {
     @ObservationIgnored private var recentlyClosed: [ClosedTab] = []
     @ObservationIgnored private var clock: Timer?
     @ObservationIgnored private var memoryPressure: DispatchSourceMemoryPressure?
+    @ObservationIgnored private var startupTask: Task<Void, Never>?
     @ObservationIgnored private var askingForCapture = false
     @ObservationIgnored private var sleepQueue: [(tabID: UUID, checkDrafts: Bool, capturePicture: Bool)] = []
     @ObservationIgnored private var sleepDrainTask: Task<Void, Never>?
@@ -315,8 +316,11 @@ final class Browser {
         library.forgetEverything()
         recentlyClosed = []
         clock?.invalidate()
+        clock = nil
         memoryPressure?.cancel()
         memoryPressure = nil
+        startupTask?.cancel()
+        startupTask = nil
         library.remove(self)
     }
 
@@ -364,9 +368,41 @@ final class Browser {
         clock = nil
         memoryPressure?.cancel()
         memoryPressure = nil
+        startupTask?.cancel()
+        startupTask = nil
         library.remove(self)
         library.scheduleSave()
     }
+
+    #if DEBUG
+    /// Tears down timers, tasks, and live WebViews so scratch test browsers
+    /// release their resources immediately instead of running behind later tests.
+    func teardownForTests() {
+        startupTask?.cancel()
+        startupTask = nil
+        clock?.invalidate()
+        clock = nil
+        memoryPressure?.cancel()
+        memoryPressure = nil
+        sleepDrainTask?.cancel()
+        sleepDrainTask = nil
+        sleepQueue = []
+        answerQuestion(.unanswered)
+        closePeek()
+        for tab in Array(littleTabs.values) {
+            teardown(tab)
+        }
+        littleTabs = [:]
+        closePageViews()
+        for tab in tabs.values {
+            tab.wakePicture = nil
+            teardown(tab)
+        }
+        KeptSession.clearAll(in: windowID)
+        KeptPlace.clearAll(in: windowID)
+        tabs = [:]
+    }
+    #endif
 
     private init(snapshot: Snapshot, library: Library, isPrivate: Bool = false, windowID: UUID = UUID()) {
         self.isPrivate = isPrivate
@@ -488,15 +524,17 @@ final class Browser {
         }
         pressure.resume()
         memoryPressure = pressure
-        Task { [weak self] in
+        startupTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
             // The command bar's search index, built before you first type,
             // and icons for pins no page has shown yet.
             if let self {
                 self.history(for: self.currentSpace.profileID).warm()
-                self.prefetchIcons()
+                if !Store.isScratch { self.prefetchIcons() }
             }
             try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled else { return }
             self?.tick()
         }
         if !isPrivate, library.main === self { removePendingProfileData() }

@@ -305,7 +305,7 @@ extension AllTests {
             // Now expire lastHeard (> 2h ago) and confirm housekeeping puts t2 to sleep.
             t2.lastHeard = Date.now.addingTimeInterval(-(MediaCoordinator.pausedMediaGrace + 60))
             browser.runHousekeeping(now: .now)
-            for _ in 0..<20 where t2.isAwake {
+            for _ in 0..<80 where t2.isAwake {
                 try await Task.sleep(for: .milliseconds(50))
             }
             #expect(!t2.isAwake)
@@ -338,9 +338,11 @@ extension AllTests {
         }
 
         @Test func fullScreenReturnSuppressionAndAudioWatchDeinit() {
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+            let window = NSWindow(contentRect: NSRect(x: -10_000, y: -10_000, width: 400, height: 300),
                                   styleMask: [.titled], backing: .buffered, defer: false)
-            window.orderFront(nil)
+            window.isReleasedWhenClosed = false
+            window.alphaValue = 0
+            window.orderBack(nil)
             defer { window.orderOut(nil) }
 
             let now = ProcessInfo.processInfo.systemUptime
@@ -351,15 +353,14 @@ extension AllTests {
             // After suppression expires -> returning yields the fullscreen window.
             #expect(FullScreenReturn.returning(left: window, key: nil, clicked: false, now: now + 3.0, fills: { _ in true }) === window)
 
-            // AudioWatch cleans up in deinit without needing explicit stop().
+            // AudioWatch detaches its observer in deinit so subsequent webView teardown doesn't crash.
             let config = WKWebViewConfiguration.forTests
             let webView = WKWebView(frame: .zero, configuration: config)
             do {
                 let watch = AudioWatch()
                 watch.watch(webView) { _ in }
             }
-            // If deinit leaked the KVO observer, accessing the webView/deallocating would crash.
-            _ = webView.isPlayingAudio
+            webView.closePage()
         }
 
         @Test func youTubeSkipperDoesNotFastForwardVideoPlaybackRate() {

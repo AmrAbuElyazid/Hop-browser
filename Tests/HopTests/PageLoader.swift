@@ -13,6 +13,15 @@ final class PageLoader: NSObject, WKNavigationDelegate {
     /// for one that never will, so it leaves a slow Mac plenty of room.
     static func load(_ html: String, base: String = "https://example.test/", in webView: WKWebView,
                      timeout: Duration = .seconds(30)) async throws {
+        let baseURL: URL?
+        if base.isEmpty {
+            baseURL = nil
+        } else {
+            guard let parsed = URL(string: base) else {
+                throw LoadError(description: "Invalid base URL: \(base)")
+            }
+            baseURL = parsed
+        }
         let loader = PageLoader()
         let previousDelegate = webView.navigationDelegate
         webView.navigationDelegate = loader
@@ -24,14 +33,24 @@ final class PageLoader: NSObject, WKNavigationDelegate {
             timer.cancel()
             webView.navigationDelegate = previousDelegate
         }
-        try await withCheckedThrowingContinuation { continuation in
-            loader.continuation = continuation
-            // A page that's been closed doesn't start loading at all: say so now
-            // rather than after the limit.
-            guard let navigation = webView.loadHTMLString(html, baseURL: URL(string: base)) else {
-                return loader.end(LoadError(description: "The page didn't start loading"))
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                loader.continuation = continuation
+                if Task.isCancelled {
+                    return loader.end(CancellationError())
+                }
+                // A page that's been closed doesn't start loading at all: say so now
+                // rather than after the limit.
+                guard let navigation = webView.loadHTMLString(html, baseURL: baseURL) else {
+                    return loader.end(LoadError(description: "The page didn't start loading"))
+                }
+                loader.expected = navigation
             }
-            loader.expected = navigation
+        } onCancel: {
+            Task { @MainActor in
+                webView.stopLoading()
+                loader.end(CancellationError())
+            }
         }
     }
 

@@ -2,9 +2,8 @@ import Foundation
 import Testing
 @testable import Hop
 
-extension AllTests {
-    /// What the command bar takes for an address, and what for a search.
-    @Suite struct URLInputTests {
+/// What the command bar takes for an address, and what for a search.
+@Suite struct URLInputTests {
         @Test func addressesAndSearches() {
             #expect(URLInput.directURL("example.com")?.absoluteString == "https://example.com")
             #expect(URLInput.directURL("example.com/a/b")?.absoluteString == "https://example.com/a/b")
@@ -19,4 +18,3 @@ extension AllTests {
             #expect(URLInput.directURL("swiftui") == nil)
         }
     }
-}

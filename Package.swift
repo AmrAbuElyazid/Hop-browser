@@ -58,6 +58,14 @@ let package = Package(
         // Logic that needs no screen: `swift test`. Interface behaviour is
         // tested by driving the app (Scripts/drive.sh Tests/UI/*.hop).
         .testTarget(
+            name: "HopJSONTests",
+            dependencies: ["HopJSON"],
+            path: "Tests/HopJSONTests",
+            swiftSettings: [
+                .swiftLanguageMode(.v5),
+            ]
+        ),
+        .testTarget(
             name: "HopTests",
             dependencies: ["Hop", "HopJSON"],
             path: "Tests/HopTests",

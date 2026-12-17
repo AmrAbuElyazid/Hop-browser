@@ -6,7 +6,11 @@ extension AllTests {
     @MainActor @Suite(.serialized) struct SpaceMoveTests {
         init() { _ = Scratch.folder }
 
-        func settle() async { try? await Task.sleep(for: .milliseconds(40)) }
+        func settle() async {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+        }
 
         @Test func moveTodayTabSameAndDifferentProfile() throws {
             let browser = Scratch.browser()
@@ -214,6 +218,10 @@ extension AllTests {
             // Disallowed (private window) or slid-out peeking sidebar clears target.
             #expect(session.aimAtSpaces(excluding: personal, allowed: false) == nil)
             #expect(session.spaceTarget == nil)
+            session.peekSlidOut = true
+            #expect(session.aimAtSpaces(excluding: personal) == nil)
+            #expect(session.spaceTarget == nil)
+            session.peekSlidOut = false
             // A hidden sidebar keeps its dots, out of sight: none is a target.
             session.sidebarFrame = .zero
             #expect(session.aimAtSpaces(excluding: personal) == nil)

@@ -68,14 +68,18 @@ extension AllTests {
         @Test func aQuestionWaitsForItsAnswer() async throws {
             let browser = Scratch.browser()
             let tab = browser.newTab(URL(string: "about:blank#ask"))
-            defer { browser.close(tab) }
+            defer {
+                browser.answerQuestion(.unanswered)
+                browser.closePeek()
+                browser.close(tab)
+            }
             // A page asks once it's there: its arrival would drop the question.
             browser.wake(tab)
-            #expect(await waitUntil { tab.webView?.url != nil && tab.webView?.isLoading == false })
+            try #require(await waitUntil { tab.webView?.url != nil && tab.webView?.isLoading == false })
 
             // Answered on the card: allowed, remembered.
             async let first = browser.ask(.location, site: "example.test", tab: tab)
-            #expect(await waitUntil { browser.pageQuestion != nil })
+            try #require(await waitUntil { browser.pageQuestion != nil })
             #expect(browser.pageQuestion?.tabID == tab.id)
             #expect(browser.pageQuestion?.remembers == true)
             browser.answerQuestion(PageAnswer(allowed: true, remember: true))
@@ -85,14 +89,14 @@ extension AllTests {
             // Another app is never remembered for the site.
             async let app = browser.ask(.openApp(name: "Mail", app: URL(fileURLWithPath: "/System/Applications/Mail.app")),
                                         site: "example.test", tab: tab)
-            #expect(await waitUntil { browser.pageQuestion != nil })
+            try #require(await waitUntil { browser.pageQuestion != nil })
             #expect(browser.pageQuestion?.remembers == false)
             browser.answerQuestion(PageAnswer(allowed: false))
             #expect(await app == PageAnswer(allowed: false))
 
             // Its page going leaves it unanswered: a no, remembered nowhere.
             async let dropped = browser.ask(.capture(.camera), site: "example.test", tab: tab)
-            #expect(await waitUntil { browser.pageQuestion != nil })
+            try #require(await waitUntil { browser.pageQuestion != nil })
             browser.teardown(tab)
             #expect(await dropped == .unanswered)
             #expect(browser.pageQuestion == nil)
@@ -101,16 +105,17 @@ extension AllTests {
             let other = browser.newTab(URL(string: "about:blank#other"))
             defer { browser.close(other) }
             browser.select(tab)
-            #expect(await waitUntil { tab.webView?.url != nil && tab.webView?.isLoading == false })
+            try #require(await waitUntil { tab.webView?.url != nil && tab.webView?.isLoading == false })
             async let left = browser.ask(.capture(.microphone), site: "example.test", tab: tab)
-            #expect(await waitUntil { browser.pageQuestion != nil })
+            try #require(await waitUntil { browser.pageQuestion != nil })
             browser.select(other)
             #expect(await left == .unanswered)
 
             // Opening a peek over the page drops its question so it isn't left behind the dimmed card.
             browser.select(tab)
+            try #require(await waitUntil { tab.webView?.url != nil && tab.webView?.isLoading == false })
             async let coveredByPeek = browser.ask(.location, site: "example.test", tab: tab)
-            #expect(await waitUntil { browser.pageQuestion != nil })
+            try #require(await waitUntil { browser.pageQuestion != nil })
             browser.peek(URL(string: "about:blank#peek")!, from: tab)
             #expect(await coveredByPeek == .unanswered)
             browser.closePeek()

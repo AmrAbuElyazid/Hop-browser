@@ -8,11 +8,14 @@ extension AllTests {
     @MainActor @Suite(.serialized) struct WindowTests {
         init() {
             _ = Scratch.folder
-            ImportSource.testBase = ImportTests.fixtures
         }
 
-        /// Changes pass between windows a moment later, all of a change at once.
-        func settle() async { try? await Task.sleep(for: .milliseconds(40)) }
+        /// Drain the main queue so `Library.passOnSoon()` (`DispatchQueue.main.async`) completes deterministically.
+        func settle() async {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+        }
 
         @Test func aWindowSharesPinsButNotToday() async throws {
             let main = Scratch.browser()
@@ -126,16 +129,17 @@ extension AllTests {
             #expect(window.spaces.count == main.spaces.count)
         }
 
-        @Test func otherWindowsAreSavedAndComeBack() async throws {
+        @Test func otherWindowsAreSavedAndComeBack() throws {
             let main = Scratch.browser()
-            let pinned = main.newTab(URL(string: "https://example.com/pinned"))
+            let pinned = main.newTab(URL(string: "https://window.invalid/pinned"))
             main.togglePin(pinned)
             let id = UUID()
             let window = try #require(Browser.makeWindow(id: id, library: main.library))
-            let tab = window.newTab(URL(string: "https://example.com/kept"))
+            defer { window.closeWindow() }
+            let tab = window.newTab(URL(string: "https://window.invalid/kept"))
             // Its copy of the pinned tab had wandered off.
             window.sleep(try #require(window.tabs[pinned.id]))
-            window.tabs[pinned.id]?.url = URL(string: "https://example.com/elsewhere")
+            window.tabs[pinned.id]?.url = URL(string: "https://window.invalid/elsewhere")
             main.saveNow()
 
             let reloaded = Browser.load()
@@ -143,10 +147,11 @@ extension AllTests {
             #expect(saved.tabs.map(\.url).contains(tab.url))
             #expect(reloaded.currentSpace.today.compactMap { reloaded.tabs[$0]?.url } != [tab.url])
             let again = try #require(Browser.makeWindow(id: id, library: reloaded.library))
+            defer { again.closeWindow() }
             #expect(again.currentSpace.today.compactMap { again.tabs[$0]?.url } == [tab.url])
             #expect(again.selectedTab?.url == tab.url)
             // Its pinned tab comes back where it was in this window, still pinned to its page.
-            #expect(again.tabs[pinned.id]?.url == URL(string: "https://example.com/elsewhere"))
+            #expect(again.tabs[pinned.id]?.url == URL(string: "https://window.invalid/elsewhere"))
             #expect(again.tabs[pinned.id]?.pinnedURL == pinned.pinnedURL)
             #expect(again.currentSpace.pinned.tabIDs.contains(pinned.id))
             #expect(reloaded.library.windowsToRestore.isEmpty)
@@ -157,13 +162,12 @@ extension AllTests {
             #expect(reloaded.library.browsers.count == 1)
             reloaded.saveNow()
             #expect(Browser.load().library.windowsToRestore.isEmpty)
-            window.closeWindow()
         }
 
         @Test func aLinkOpensInANewWindowInItsSpace() throws {
             let main = Scratch.browser()
             let id = UUID()
-            let url = URL(string: "https://example.com/linked")!
+            let url = URL(string: "https://window.invalid/linked")!
             main.library.opening[id] = Library.Opening(spaceID: main.currentSpaceID, url: url)
             let window = try #require(Browser.makeWindow(id: id, library: main.library))
             defer { window.closeWindow() }

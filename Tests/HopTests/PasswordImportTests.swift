@@ -35,9 +35,9 @@ extension AllTests {
             FileManager.default.createFile(atPath: profile.appendingPathComponent("History").path, contents: Data())
             let key = ImportPasswords.stretch("test-passphrase")
             var db: OpaquePointer?
-            sqlite3_open(profile.appendingPathComponent("Login Data").path, &db)
+            #expect(sqlite3_open(profile.appendingPathComponent("Login Data").path, &db) == SQLITE_OK)
             defer { sqlite3_close(db) }
-            sqlite3_exec(db, "CREATE TABLE logins(origin_url TEXT, username_value TEXT, password_value BLOB, blacklisted_by_user INTEGER)", nil, nil, nil)
+            #expect(sqlite3_exec(db, "CREATE TABLE logins(origin_url TEXT, username_value TEXT, password_value BLOB, blacklisted_by_user INTEGER)", nil, nil, nil) == SQLITE_OK)
             let rows: [(String, String, Data, Int)] = [
                 ("https://github.com/login", "me", v10("hunter2", key: key), 0),
                 ("http://intranet.example/", "", v10("p@ss wörd", key: key), 0),
@@ -47,17 +47,18 @@ extension AllTests {
             ]
             for (origin, user, blob, never) in rows {
                 var statement: OpaquePointer?
-                sqlite3_prepare_v2(db, "INSERT INTO logins VALUES(?, ?, ?, ?)", -1, &statement, nil)
+                #expect(sqlite3_prepare_v2(db, "INSERT INTO logins VALUES(?, ?, ?, ?)", -1, &statement, nil) == SQLITE_OK)
                 sqlite3_bind_text(statement, 1, origin, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
                 sqlite3_bind_text(statement, 2, user, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
                 _ = blob.withUnsafeBytes { sqlite3_bind_blob(statement, 3, $0.baseAddress, Int32(blob.count), unsafeBitCast(-1, to: sqlite3_destructor_type.self)) }
                 sqlite3_bind_int(statement, 4, Int32(never))
-                sqlite3_step(statement)
+                #expect(sqlite3_step(statement) == SQLITE_DONE)
                 sqlite3_finalize(statement)
             }
         }
 
         @Test func readsAndDecrypts() throws {
+            defer { try? FileManager.default.removeItem(at: base) }
             try makeDia()
             ImportSource.testBase = base
             defer { ImportSource.testBase = ImportTests.fixtures }
@@ -71,6 +72,7 @@ extension AllTests {
         }
 
         @Test func movingOverSavesThemOnce() throws {
+            defer { try? FileManager.default.removeItem(at: base) }
             try makeDia()
             ImportSource.testBase = base
             defer {
@@ -95,13 +97,13 @@ extension AllTests {
             let key = ImportPasswords.stretch("test-passphrase")
             let profile = base.appendingPathComponent("Dia/User Data/Profile 2")
             var db: OpaquePointer?
-            sqlite3_open(profile.appendingPathComponent("Cookies").path, &db)
+            #expect(sqlite3_open(profile.appendingPathComponent("Cookies").path, &db) == SQLITE_OK)
             defer { sqlite3_close(db) }
-            sqlite3_exec(db, """
+            #expect(sqlite3_exec(db, """
                 CREATE TABLE meta(key TEXT, value TEXT); INSERT INTO meta VALUES('version', '24');
                 CREATE TABLE cookies(host_key TEXT, top_frame_site_key TEXT, name TEXT, value TEXT, encrypted_value BLOB, path TEXT,
                                      expires_utc INTEGER, is_secure INTEGER, is_httponly INTEGER, samesite INTEGER, has_expires INTEGER)
-                """, nil, nil, nil)
+                """, nil, nil, nil) == SQLITE_OK)
             let future = Int64((Date.now.timeIntervalSince1970 + 86_400 * 30 + 11_644_473_600) * 1_000_000)
             let past = Int64((Date.now.timeIntervalSince1970 - 86_400 + 11_644_473_600) * 1_000_000)
             func sealed(_ value: String, _ host: String) -> Data {
@@ -136,7 +138,7 @@ extension AllTests {
             ]
             for (host, top, name, value, blob, expires, secure, httpOnly, sameSite, lasts) in rows {
                 var statement: OpaquePointer?
-                sqlite3_prepare_v2(db, "INSERT INTO cookies VALUES(?, ?, ?, ?, ?, '/', ?, ?, ?, ?, ?)", -1, &statement, nil)
+                #expect(sqlite3_prepare_v2(db, "INSERT INTO cookies VALUES(?, ?, ?, ?, ?, '/', ?, ?, ?, ?, ?)", -1, &statement, nil) == SQLITE_OK)
                 let keep = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
                 sqlite3_bind_text(statement, 1, host, -1, keep)
                 sqlite3_bind_text(statement, 2, top, -1, keep)
@@ -148,12 +150,13 @@ extension AllTests {
                 sqlite3_bind_int(statement, 8, Int32(httpOnly))
                 sqlite3_bind_int(statement, 9, Int32(sameSite))
                 sqlite3_bind_int(statement, 10, Int32(lasts))
-                sqlite3_step(statement)
+                #expect(sqlite3_step(statement) == SQLITE_DONE)
                 sqlite3_finalize(statement)
             }
         }
 
         @Test func readsCookies() throws {
+            defer { try? FileManager.default.removeItem(at: base) }
             try makeDia()
             addCookies()
             ImportSource.testBase = base
@@ -179,6 +182,7 @@ extension AllTests {
 
         /// Moving over puts them in the profile's website data, where pages see them.
         @Test func movingOverSignsYouIn() async throws {
+            defer { try? FileManager.default.removeItem(at: base) }
             try makeDia()
             addCookies()
             ImportSource.testBase = base

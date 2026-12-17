@@ -32,10 +32,9 @@ extension AllTests {
             let configuration = WKWebViewConfiguration.forTests
             configuration.defaultWebpagePreferences.allowsContentJavaScript = false
             let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 400, height: 300), configuration: configuration)
+            defer { view.closePage() }
             let page = SourcePage(tabID: UUID(), url: nil, text: "<p>one</p>", truncated: false, live: false)
-            view.loadHTMLString(PageSource.document(for: page, wraps: true), baseURL: nil)
-            for _ in 0..<100 where view.isLoading || view.url == nil { try await Task.sleep(for: .milliseconds(20)) }
-            try await Task.sleep(for: .milliseconds(100))
+            try await PageLoader.load(PageSource.document(for: page, wraps: true), base: "", in: view)
             let wraps = { try await view.callAsyncJavaScript("return document.body.classList.contains('wrap')", contentWorld: .defaultClient) as? Bool }
             #expect(try await wraps() == true)
             _ = try await view.callAsyncJavaScript("document.body.classList.toggle('wrap', wraps)", arguments: ["wraps": false], contentWorld: .defaultClient)

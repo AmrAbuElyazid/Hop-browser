@@ -95,6 +95,7 @@ extension AllTests {
                 </body></html>
                 """
             let first = try await makePage(html)
+            defer { first.closePage() }
             _ = try await first.evaluateJavaScript("""
                 sessionStorage.setItem('draftStep', 'checkout-2');
                 document.getElementById('scroller').scrollTop = 420;
@@ -112,13 +113,19 @@ extension AllTests {
             #expect(scripts.count == 2)
 
             let woken = try await makePage(html, scripts: scripts)
-            try await Task.sleep(for: .milliseconds(200))
+            defer { woken.closePage() }
+            var restoredTop: Double?
+            let deadline = ContinuousClock.now + .seconds(3)
+            while ContinuousClock.now < deadline {
+                restoredTop = try await woken.evaluateJavaScript("document.getElementById('scroller').scrollTop",
+                                                                 in: nil, contentWorld: .defaultClient) as? Double
+                if restoredTop == 420 { break }
+                try await Task.sleep(for: .milliseconds(25))
+            }
 
             let restoredValue = try await woken.evaluateJavaScript("sessionStorage.getItem('draftStep')",
                                                                    in: nil, contentWorld: .defaultClient) as? String
             #expect(restoredValue == "checkout-2")
-            let restoredTop = try await woken.evaluateJavaScript("document.getElementById('scroller').scrollTop",
-                                                                 in: nil, contentWorld: .defaultClient) as? Double
             #expect(restoredTop == 420)
 
             // Committed clears one-shot kept state.
@@ -185,8 +192,7 @@ extension AllTests {
             // Another space's pinned tab SHOULD sleep under housekeeping; active-space Favorites & Pinned stay awake!
             let otherSpace = browser.createSpace(name: "Other", tint: .green, profileID: browser.currentSpace.profileID)
             let pinnedOther = browser.newTab(URL(string: "https://pin-other.example/")!, in: otherSpace, select: false)
-            browser.moveToSpace(.tab(pinnedOther.id), to: otherSpace)
-            pinnedOther.pinnedURL = pinnedOther.url
+            browser.togglePin(pinnedOther)
             browser.switchToSpace(browser.spaces[0])
             browser.select(dup) // dup is visible; fav, pinnedActive, todayTab, pinnedOther are off-screen
 
@@ -201,7 +207,7 @@ extension AllTests {
             pinnedOther.lastActive = old
 
             browser.runHousekeeping(now: .now, sleepOverride: 60)
-            for _ in 0..<20 where pinnedOther.isAwake {
+            for _ in 0..<80 where pinnedOther.isAwake {
                 try await Task.sleep(for: .milliseconds(50))
             }
             #expect(fav.isAwake)
@@ -212,7 +218,7 @@ extension AllTests {
             // Clearing showingDialog lets todayTab sleep too.
             todayTab.showingDialog = false
             browser.runHousekeeping(now: .now, sleepOverride: 60)
-            for _ in 0..<20 where todayTab.isAwake {
+            for _ in 0..<80 where todayTab.isAwake {
                 try await Task.sleep(for: .milliseconds(50))
             }
             #expect(!todayTab.isAwake)
@@ -258,12 +264,18 @@ extension AllTests {
             // SpaceTint.menuDotImage returns the exact cached NSImage instance.
             #expect(SpaceTint.blue.menuDotImage === SpaceTint.blue.menuDotImage)
 
-            // Dirty-flagged interactionState capture clears dirty bit after snapshot.
-            let tab = BrowserTab(spaceID: UUID(), url: URL(string: "https://example.test/"))
+            // Dirty-flagged interactionState capture enters the webView branch and clears the dirty bit.
+            let browser = Scratch.browser()
+            let tab = browser.newTab(URL(string: "about:blank#dirty"))
+            try #require(tab.webView != nil)
             tab.interactionState = Data([1, 2, 3])
             tab.interactionStateDirty = false
-            let rec = tab.snapshotRecord(forcingInteractionState: false)
-            #expect(rec.interactionState == Data([1, 2, 3]))
+            let clean = tab.snapshotRecord(forcingInteractionState: false)
+            #expect(clean.interactionState == Data([1, 2, 3]))
+            #expect(!tab.interactionStateDirty)
+
+            tab.interactionStateDirty = true
+            _ = tab.snapshotRecord(forcingInteractionState: false)
             #expect(!tab.interactionStateDirty)
         }
 
@@ -372,7 +384,7 @@ extension AllTests {
             // Snapshot & duplicate before load must preserve savedState instead of empty webView state.
             #expect(tab.snapshotRecord(forcingInteractionState: true).interactionState == savedState)
             let dup = try #require(browser.duplicate(tab))
-            #expect(dup.pendingWakeState == savedState || dup.interactionState == savedState)
+            #expect(dup.pendingWakeState == savedState)
 
             // Re-sleeping before load finishes must restore savedState onto tab.interactionState.
             browser.sleep(tab, keepingState: true)

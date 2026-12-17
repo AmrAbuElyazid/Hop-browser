@@ -4,10 +4,11 @@ import Testing
 @testable import HopAgent
 
 @Suite("AgentSocket Transport")
-struct AgentSocketTests {
+nonisolated struct AgentSocketTests {
     private func makeShortTempDir() throws -> URL {
         let dir = URL(fileURLWithPath: "/tmp/ha-\(UUID().uuidString.prefix(8))", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        _ = Darwin.chmod(dir.path, 0o700)
         return dir
     }
 
@@ -142,8 +143,8 @@ struct AgentSocketTests {
         defer { try? FileManager.default.removeItem(at: dir) }
         let sock = dir.appendingPathComponent("timeout.sock")
 
-        let server = AgentSocketServer(socketURL: sock, requestTimeoutSeconds: 1.0) { req, _ in
-            try? await Task.sleep(for: .seconds(10))
+        let server = AgentSocketServer(socketURL: sock, requestTimeoutSeconds: 0.25) { req, _ in
+            try? await Task.sleep(for: .seconds(5))
             return .success(id: req.id, result: .string("late"))
         }
         try server.start()

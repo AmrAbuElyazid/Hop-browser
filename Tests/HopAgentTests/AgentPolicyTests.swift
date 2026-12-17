@@ -3,7 +3,7 @@ import Testing
 @testable import HopAgent
 
 @Suite("AgentPolicy & Paths")
-struct AgentPolicyTests {
+nonisolated struct AgentPolicyTests {
     @Test func sessionNameValidation() {
         #expect(AgentPaths.isValidSessionName("default"))
         #expect(AgentPaths.isValidSessionName("test-1_a.b"))
@@ -155,12 +155,29 @@ struct AgentPolicyTests {
         }
 
         // Default upload policy must NOT treat `$HOME` as an allowed root even if cwd == $HOME.
-        let home = fm.homeDirectoryForCurrentUser
-        let fakeHomeFile = home.appendingPathComponent(".hop-upload-probe-\(UUID().uuidString.prefix(8))")
+        // Use a dedicated temp directory outside $TMPDIR's default-allowed allowlist by using `/var/tmp`?
+        // Better: verify via an isolated fake home outside tmp (`/tmp` is default-allowed, so also check
+        // with `allowWorkingDirectory` against a fake home + a real non-tmp root or existing non-tmp file).
+        let fakeHomeParent = URL(fileURLWithPath: "/private/var/tmp/hop-home-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        let fakeHome = fakeHomeParent.appendingPathComponent("user", isDirectory: true)
+        try fm.createDirectory(at: fakeHome, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: fakeHomeParent) }
+        let fakeHomeFile = fakeHome.appendingPathComponent(".probe")
         try Data("nope".utf8).write(to: fakeHomeFile)
-        defer { try? fm.removeItem(at: fakeHomeFile) }
-        if case .success = AgentPolicy.headlessDefault.validateUploadFile(fakeHomeFile.path, workingDirectory: home.path) {
+        if case .success = AgentPolicy.headlessDefault.validateUploadFile(
+            fakeHomeFile.path,
+            workingDirectory: fakeHome.path,
+            homeDirectory: fakeHome
+        ) {
             Issue.record("Expected $HOME file to be rejected when daemon started in $HOME")
+        }
+        // Ancestor of $HOME (such as parent or `/`) must also be rejected as a default cwd root.
+        if case .success = AgentPolicy.headlessDefault.validateUploadFile(
+            fakeHomeFile.path,
+            workingDirectory: fakeHomeParent.path,
+            homeDirectory: fakeHome
+        ) {
+            Issue.record("Expected ancestor of $HOME to be rejected when daemon started above $HOME")
         }
     }
 

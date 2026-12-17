@@ -2,10 +2,9 @@ import Foundation
 import Testing
 @testable import HopJSON
 
-extension AllTests {
-    /// Selecting text in the JSON viewer: each row's text as drawn, and what
-    /// a selection across rows copies (JSON, without what the tree adds).
-    @Suite struct JSONSelectionTests {
+/// Selecting text in the JSON viewer: each row's text as drawn, and what
+/// a selection across rows copies (JSON, without what the tree adds).
+@Suite struct JSONSelectionTests {
         let sample = #"{"name": "Hop", "tags": ["a", "b"], "owner": {"login": "x", "repos": [{"n": 1}, {"n": 2}]}, "point": [1.5, -2.25], "empty": {}, "ok": true}"#
 
         func folding(_ text: String, open: Bool = true) throws -> JSONFolding {
@@ -208,4 +207,3 @@ extension AllTests {
             #expect(f.text(from: at(f, 2, "😀"), to: at(f, 2, "b")) == "😀")
         }
     }
-}

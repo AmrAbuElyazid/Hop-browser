@@ -24,7 +24,7 @@ extension AllTests {
             private var timestamp = 0.0
 
             init(_ rows: String) async throws {
-                _ = Scratch.browser()
+                _ = Scratch.folder
                 let configuration = WKWebViewConfiguration.forTests
                 // A window that's never on screen is a hidden one to WebKit, which would
                 // stop the page after some seconds, with a slow test's events unheard.
@@ -41,15 +41,18 @@ extension AllTests {
                 window = NSWindow(contentRect: webView.frame, styleMask: [.borderless], backing: .buffered, defer: false)
                 window.isReleasedWhenClosed = false
                 window.contentView = webView
-                webView.loadHTMLString("""
+                try await PageLoader.load("""
                     <style>body { margin: 0; font: 16px monospace }
                     body > * { display: block; box-sizing: border-box; width: 600px; height: 40px; margin: 0; border: 0; padding: 0 }</style>
                     \(rows)<script>window.ready = true</script>
-                    """, baseURL: URL(string: "https://select.test/"))
-                for _ in 0..<500 where webView.isLoading { try await Task.sleep(for: .milliseconds(20)) }
-                try #require(!webView.isLoading)
+                    """, base: "https://select.test/", in: webView)
                 // Drawn once, so a press finds what's under it.
                 _ = try await webView.callAsyncJavaScript("await new Promise((done) => setTimeout(done, 100))", contentWorld: .defaultClient)
+            }
+
+            func close() {
+                webView.closePage()
+                window.close()
             }
 
             /// Sends a mouse event, and waits until the page has handled it. However slow
@@ -99,7 +102,7 @@ extension AllTests {
 
         @Test func draggingOverTextAndDoubleClickingAWordCount() async throws {
             let page = try await Page("<p>alpha beta gamma</p>")
-            defer { page.window.close() }
+            defer { page.close() }
             // Checked together, so a failure says what each one counted: one that's
             // missed, counted twice or heard late. An awaited call in #expect doesn't.
             let heard = try await [
@@ -118,7 +121,7 @@ extension AllTests {
                 <p>alpha beta gamma</p>
                 <p onmousedown="getSelection().selectAllChildren(this); event.preventDefault()">selected by the page</p>
                 """)
-            defer { page.window.close() }
+            defer { page.close() }
             #expect(try await page.click(row: 0) == 0)
             _ = try await page.drag(row: 0)
             // Inside what's selected, which is still selected as the button comes up.
@@ -131,14 +134,14 @@ extension AllTests {
                 <p>alpha beta gamma</p>
                 <p onmousedown="event.preventDefault()">a slider</p>
                 """)
-            defer { page.window.close() }
+            defer { page.close() }
             #expect(try await page.drag(row: 0) == 1)
             #expect(try await page.drag(row: 1) == 0)
         }
 
         @Test func selectingNoTextDoesNotCount() async throws {
             let page = try await Page("<p style='white-space: pre'>alpha          </p>")
-            defer { page.window.close() }
+            defer { page.close() }
             #expect(try await page.drag(row: 0, from: 70, to: 120) == 0)
         }
 
@@ -148,7 +151,7 @@ extension AllTests {
                 <textarea>alpha beta gamma</textarea>
                 <div contenteditable>alpha beta gamma</div>
                 """)
-            defer { page.window.close() }
+            defer { page.close() }
             for row in 0...2 {
                 #expect(try await page.drag(row: row) == 0)
                 #expect(try await page.click(row: row, times: 2) == 0)
@@ -170,7 +173,7 @@ extension AllTests {
                   line.onmousemove = () => field.select()
                 </script>
                 """)
-            defer { page.window.close() }
+            defer { page.close() }
             #expect(try await page.drag(row: 0) == 0)
             #expect(try await page.webView.evaluateJavaScript("document.activeElement.id") as? String == "buffer")
             // The same inside a web component.
@@ -184,7 +187,7 @@ extension AllTests {
                 <div id="host"></div>
                 <script>host.attachShadow({ mode: 'open' }).innerHTML = '<span>alpha beta gamma</span> <input value="alpha beta">'</script>
                 """)
-            defer { page.window.close() }
+            defer { page.close() }
             #expect(try await page.drag(row: 0) == 1)
             #expect(try await page.drag(row: 1) == 1)
             #expect(try await page.drag(row: 1, from: 190, to: 260) == 0)

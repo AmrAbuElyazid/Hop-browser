@@ -21,7 +21,12 @@ extension AllTests {
         /// A fresh browser: one empty "Personal" space, nothing saved.
         static func browser() -> Browser {
             _ = folder
-            for old in Browser.all.allObjects { old.library.cancelPendingSave() }
+            var seenLibraries: Set<ObjectIdentifier> = []
+            for old in Browser.all.allObjects {
+                if seenLibraries.insert(ObjectIdentifier(old.library)).inserted {
+                    old.library.teardownForTests()
+                }
+            }
             Store.flushSavesForTests()
             try? FileManager.default.removeItem(at: Store.stateURL)
             try? FileManager.default.removeItem(at: Store.stateBackupURL)
@@ -31,7 +36,10 @@ extension AllTests {
     }
 
     @MainActor @Suite(.serialized) struct ModelTests {
-        init() { ImportSource.testBase = ImportTests.fixtures }
+        init() {
+            _ = Scratch.folder
+            ImportSource.testBase = ImportTests.fixtures
+        }
 
         @Test func migratingFromDiaRebuildsItsSidebar() {
             let browser = Scratch.browser()
@@ -585,17 +593,22 @@ extension AllTests {
             #expect(browser.hostTabID(of: mixed, in: browser.currentSpace) == anchor.id)
             #expect(browser.sidebarOrder(in: browser.currentSpace).contains { $0 === anchor || $0 === p })
 
-            // Housekeeping treats splits as one unit: an old unfocused pane doesn't archive while its partner is fresh.
+            // Housekeeping treats splits as one unit: an old unfocused asleep pane doesn't archive while its partner is fresh.
             let old = Date.now.addingTimeInterval(-60 * 60 * 24)
-            anchor.lastActive = old
-            p.lastActive = .now
             browser.select(top) // leave the split
+            browser.sleep(anchor, keepingState: false)
+            #expect(!anchor.isAwake)
             anchor.lastActive = old
             p.lastActive = .now
             #expect(browser.effectiveLastActive(of: anchor, in: browser.currentSpace) == p.lastActive)
             browser.runHousekeeping(now: .now)
             #expect(browser.tabs[anchor.id] != nil)
             #expect(browser.split(of: anchor) != nil)
+            // Once its partner is also past the archive window, the unpinned anchor archives cleanly.
+            p.lastActive = old
+            browser.runHousekeeping(now: .now)
+            #expect(browser.tabs[anchor.id] == nil)
+            #expect(browser.archive.contains { $0.url == anchor.url })
 
             // ⌘D on an all-favorites split moves both down into Pinned while keeping them paired.
             browser.separateSplit(mixed.id)
@@ -832,8 +845,12 @@ extension AllTests {
         /// Dia names a pinned tab's space, not its profile: with two profiles,
         /// a space name both have, or a space with only pinned tabs, isn't guessed at.
         @Test func diaPinnedTabsArentGuessedAcrossProfiles() throws {
-            ImportSource.testBase = try twoProfileDia(sharedSpace: true)
-            defer { ImportSource.testBase = ImportTests.fixtures }
+            let base = try twoProfileDia(sharedSpace: true)
+            ImportSource.testBase = base
+            defer {
+                ImportSource.testBase = ImportTests.fixtures
+                try? FileManager.default.removeItem(at: base)
+            }
             let pinned = ["Home": [ArcSidebar.Item(title: "P", url: URL(string: "https://p.example/")!)],
                           "Loose": [ArcSidebar.Item(title: "L", url: URL(string: "https://l.example/")!)]]
             let sidebar = try #require(ImportSource.dia.sidebar(pinned: pinned))
@@ -846,7 +863,10 @@ extension AllTests {
         @Test func emptyFoldersSayWhoseASpaceIs() throws {
             let base = try twoProfileDia()
             ImportSource.testBase = base
-            defer { ImportSource.testBase = ImportTests.fixtures }
+            defer {
+                ImportSource.testBase = ImportTests.fixtures
+                try? FileManager.default.removeItem(at: base)
+            }
             // Profile 3 gets an empty "Home" too, and an empty "Reading" of its own.
             let file = base.appendingPathComponent("Dia/User Data/Profile 3/Bookmarks")
             var top = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
@@ -865,8 +885,12 @@ extension AllTests {
 
         /// N15, N5: a profile with only favorites, or only archived tabs, gets a space of its own.
         @Test func profilesWithoutSpacesGetOne() throws {
-            ImportSource.testBase = try twoProfileDia()
-            defer { ImportSource.testBase = ImportTests.fixtures }
+            let base = try twoProfileDia()
+            ImportSource.testBase = base
+            defer {
+                ImportSource.testBase = ImportTests.fixtures
+                try? FileManager.default.removeItem(at: base)
+            }
             let browser = Scratch.browser()
             let result = browser.migrate(ImportBundle(source: .dia, sidebar: ImportSource.dia.sidebar(), archive: Import.archive(from: .dia)))
             #expect(result.favorites == 1)
@@ -881,7 +905,7 @@ extension AllTests {
         @Test func favoritesAreTheirSpacesOwn() {
             let browser = Scratch.browser()
             let a = browser.currentSpace
-            let tab = browser.newTab(URL(string: "https://example.com/")!)
+            let tab = browser.newTab(URL(string: "https://fav.invalid/")!)
             browser.addToFavorites(tab)
             let b = browser.createSpace(name: "B", tint: .green, profileID: a.profileID)
             #expect(browser.currentFavorites.isEmpty)
@@ -892,13 +916,14 @@ extension AllTests {
             #expect(tab.spaceID == a.id)
         }
 
-        /// A space moved to another profile takes its favorites along, asleep,
+        /// A space moved to another profile takes its awake favorites along, asleep,
         /// so nothing loads under the new profile's sign-ins until opened.
         @Test func favoritesMoveWithTheirSpacesProfile() {
             let browser = Scratch.browser()
-            let tab = browser.newTab(URL(string: "https://example.com/")!)
+            let tab = browser.newTab(URL(string: "https://fav.invalid/")!)
             browser.addToFavorites(tab)
-            _ = browser.newTab(URL(string: "https://example.org/")!)
+            _ = browser.newTab(URL(string: "https://other.invalid/")!)
+            #expect(tab.webView != nil)
             let work = browser.createProfile(named: "Work")
             browser.update(browser.currentSpace, name: browser.currentSpace.name, tint: .blue, profileID: work.id)
             #expect(tab.webView == nil)
@@ -1014,25 +1039,11 @@ extension AllTests {
     }
 
     @MainActor @Suite(.serialized) struct NightReviewRound3Tests {
-        /// N22: a space's awake favorite is let go when the space changes profile.
-        @Test func favoriteLetGoWhenItsSpaceChangesProfile() {
-            let browser = Scratch.browser()
-            let tab = browser.newTab(URL(string: "https://example.com/")!)
-            browser.addToFavorites(tab)
-            browser.select(tab)
-            let other = browser.newTab(URL(string: "https://example.org/")!)
-            browser.select(other)
-            #expect(tab.webView != nil)
-            let work = browser.createProfile(named: "Work")
-            browser.update(browser.currentSpace, name: browser.currentSpace.name, tint: .blue, profileID: work.id)
-            #expect(tab.webView == nil)
-        }
-
         /// N20: tab actions aren't offered from a Little Hop window.
         @Test func littleHopOffersNoMainTabActions() {
             let browser = Scratch.browser()
-            _ = browser.newTab(URL(string: "https://example.org/")!)
-            browser.activeLittleID = browser.openLittle(URL(string: "https://example.com/")!)
+            _ = browser.newTab(URL(string: "https://main.invalid/")!)
+            browser.activeLittleID = browser.openLittle(URL(string: "https://little.invalid/")!)
             let items = CommandSearch.items(for: CommandBarModel(typed: "archive tab"), in: browser)
             #expect(!items.contains { $0.id == "c-archiveTab" })
             #expect(!CommandAction.pinTab.available(in: browser))

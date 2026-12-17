@@ -1,9 +1,8 @@
 import Testing
 @testable import Hop
 
-extension AllTests {
-    /// What Settings' search finds.
-    @MainActor @Suite struct SettingsSearchTests {
+/// What Settings' search finds.
+@MainActor @Suite struct SettingsSearchTests {
         @Test func findsSettingsByNameKeywordAndPane() {
             #expect(SettingsItem.matching("trackers") == [.blockAds])
             #expect(SettingsItem.matching("pip") == [.floatVideos])
@@ -45,4 +44,3 @@ extension AllTests {
             #expect(navigation.found == nil)
         }
     }
-}

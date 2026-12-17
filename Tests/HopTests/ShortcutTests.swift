@@ -2,9 +2,8 @@ import AppKit
 import Testing
 @testable import Hop
 
-extension AllTests {
-    /// Shortcuts as Settings › Shortcuts keeps, shows and checks them.
-    @MainActor @Suite struct ShortcutTests {
+/// Shortcuts as Settings › Shortcuts keeps, shows and checks them.
+@MainActor @Suite struct ShortcutTests {
         private func key(_ code: UInt16, _ characters: String, _ flags: NSEvent.ModifierFlags) -> NSEvent {
             NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,
                              characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!
@@ -30,15 +29,22 @@ extension AllTests {
             #expect(Shortcut(text: "cmd+nonsense") == nil)
         }
 
-        @Test func keyPressesMakeShortcuts() {
-            #expect(Shortcut(event: key(1, "s", .command)) == Shortcut("s", .command))
-            // ⇧ doesn't change which key it is: ⌘⇧] is "]" with Shift, as menus have it.
-            #expect(Shortcut(event: key(30, "}", [.command, .shift])) == Shortcut("]", [.command, .shift]))
+        @Test func keyPressesMakeShortcuts() throws {
+            let cmdS = key(1, "s", .command)
+            let baseS = try #require(cmdS.characters(byApplyingModifiers: .command)?.lowercased().first)
+            #expect(Shortcut(event: cmdS) == Shortcut(baseS, .command))
+            // ⇧ doesn't change which key it is: shifted ⌘⇧key keeps the unshifted base key
+            // for the active keyboard layout ("]" on US QWERTY), as menus have it.
+            let cmdShiftBracket = key(30, "}", [.command, .shift])
+            let baseBracket = try #require(cmdShiftBracket.characters(byApplyingModifiers: .command)?.lowercased().first)
+            #expect(Shortcut(event: cmdShiftBracket) == Shortcut(baseBracket, [.command, .shift]))
             #expect(Shortcut(event: key(123, String(Character(UnicodeScalar(NSLeftArrowFunctionKey)!)), [.command, .function, .numericPad]))
                     == Shortcut(Character(UnicodeScalar(NSLeftArrowFunctionKey)!), .command))
             // ⌘Q is ⌘Q only: with ⌥ or ⇧ it's another shortcut.
-            #expect(Shortcut(event: key(12, "q", [.command, .option])) != Shortcut("q", .command))
-            #expect(Shortcut(event: key(12, "q", [.command, .shift])) != Shortcut("q", .command))
+            let cmdQ = key(12, "q", .command)
+            let baseQ = try #require(cmdQ.characters(byApplyingModifiers: .command)?.lowercased().first)
+            #expect(Shortcut(event: key(12, "q", [.command, .option])) != Shortcut(baseQ, .command))
+            #expect(Shortcut(event: key(12, "q", [.command, .shift])) != Shortcut(baseQ, .command))
         }
 
         @Test func everyDefaultIsUsableAndDifferent() {
@@ -112,4 +118,3 @@ extension AllTests {
             #expect(!again.holdToQuit)
         }
     }
-}

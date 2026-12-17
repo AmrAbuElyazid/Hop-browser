@@ -374,6 +374,12 @@ final class LiveAgentServer {
         publishState()
     }
 
+    #if DEBUG
+    func pauseWaiterCount(for sessionID: UUID) -> Int {
+        activeSessions[sessionID]?.pauseWaiters.count ?? 0
+    }
+    #endif
+
     func stop(sessionID: UUID) {
         guard let session = activeSessions.removeValue(forKey: sessionID) else { return }
         teardownSession(session)

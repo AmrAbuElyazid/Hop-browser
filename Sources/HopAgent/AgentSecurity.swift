@@ -310,7 +310,8 @@ public nonisolated struct AgentPolicy: Codable, Equatable, Sendable {
     public func validateUploadFile(
         _ path: String,
         workingDirectory: String? = nil,
-        allowWorkingDirectory: Bool = true
+        allowWorkingDirectory: Bool = true,
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
     ) -> Result<URL, AgentError> {
         guard !path.isEmpty else {
             return .failure(.invalidParams("Upload file path is empty"))
@@ -337,7 +338,7 @@ public nonisolated struct AgentPolicy: Codable, Equatable, Sendable {
             if allowWorkingDirectory {
                 let cwd = workingDirectory ?? FileManager.default.currentDirectoryPath
                 let canonicalCWD = Self.canonicalPath(URL(fileURLWithPath: cwd, isDirectory: true))
-                let canonicalHome = Self.canonicalPath(FileManager.default.homeDirectoryForCurrentUser)
+                let canonicalHome = Self.canonicalPath(homeDirectory)
                 // Never implicitly allow `$HOME` or `/` (or ancestors of `$HOME`) as a default upload root,
                 // preventing `~/.ssh/id_rsa` uploads when a daemon happened to start in `$HOME`.
                 let cwdIsSafeDefault = canonicalCWD != "/" && !Self.isPath(canonicalHome, insideRoot: canonicalCWD)
