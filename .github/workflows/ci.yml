@@ -100,6 +100,9 @@ jobs:
 
       # The push workflow verifies this exact step and tree before reusing it.
       - name: Unit tests (${{ needs.changes.outputs.tree }})
+        # Building and testing take about 5 minutes. A test that waits forever
+        # would otherwise hold the Mac until the job's 45-minute limit.
+        timeout-minutes: 20
         run: bash .github/ci/measure.sh "Debug build and tests" swift test
       - name: Package debug app
         if: needs.changes.outputs.scope == 'full'
