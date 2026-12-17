@@ -59,6 +59,11 @@ CLI_BIN="$BIN_DIR/hop-cli"
 
 APP=build/Hop.app
 rm -rf "$APP"
+# A build that stops before it's signed (no certificate, say) takes the app
+# with it: macOS kills an app with a broken signature as it opens, which looks
+# like Hop crashing.
+decoded=""
+trap 'rm -rf "$APP" "$decoded"' EXIT
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
 cp "$BIN" "$APP/Contents/MacOS/Hop"
 cp "$CLI_BIN" "$APP/Contents/Helpers/hop"
@@ -132,7 +137,6 @@ KEYS=""
 PROFILE="${HOP_PROFILE:-$HOME/Library/Developer/Hop/$BUNDLE_ID.provisionprofile}"
 if [[ -f "$PROFILE" ]]; then
   decoded=$(mktemp)
-  trap 'rm -f "$decoded"' EXIT
   security cms -D -i "$PROFILE" > "$decoded" 2>/dev/null || true
   # A key the profile doesn't have reads as empty, rather than ending the build.
   read_profile() { local value; value=$(/usr/libexec/PlistBuddy -c "Print :$1" "$decoded" 2>/dev/null) && echo "$value" || true; }
@@ -195,6 +199,8 @@ if [[ -n "$KEYS" ]]; then
   SIGN+=(--entitlements "$plist")
 fi
 codesign "${SIGN[@]}" "$APP"
+trap - EXIT
+rm -f "$decoded"
 echo "Built $APP ($VERSION, build $BUILD, $CONFIG, signed with \"$IDENTITY\"${UPDATE_FEED:+, updates from $UPDATE_FEED})"
 
 if [[ "$MODE" == "dist" ]]; then
