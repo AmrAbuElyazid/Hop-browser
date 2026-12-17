@@ -4,6 +4,25 @@ All notable changes to Hop are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.7.3] - 2026-12-17
+
+### Changed
+- **Library:** `⌘F` searches the Library, as it searches Settings in Settings.
+  by [@AmrAbuElyazid](https://github.com/AmrAbuElyazid) in [#33](https://github.com/AmrAbuElyazid/Hop-browser/pull/33)
+- **Building:** `Scripts/build.sh` removes the app when signing fails, instead of leaving one
+  that macOS refuses to open.
+  by [@ahmed-hassan19](https://github.com/ahmed-hassan19) in [#27](https://github.com/AmrAbuElyazid/Hop-browser/pull/27)
+- **Tests:** The unit tests fail instead of hanging when a page doesn't load, the copy on select
+  test no longer fails on slow CI runs, and CI stops the unit tests after 20 minutes.
+  by [@ahmed-hassan19](https://github.com/ahmed-hassan19) in [#29](https://github.com/AmrAbuElyazid/Hop-browser/pull/29), [#30](https://github.com/AmrAbuElyazid/Hop-browser/pull/30) and [#31](https://github.com/AmrAbuElyazid/Hop-browser/pull/31), and [@AmrAbuElyazid](https://github.com/AmrAbuElyazid) in [#32](https://github.com/AmrAbuElyazid/Hop-browser/pull/32)
+
+### Fixed
+- **Find:** Pressing `⌘F` or choosing Edit › Find… while the find bar is open puts the cursor
+  back in it, with its text selected.
+  by [@ahmed-hassan19](https://github.com/ahmed-hassan19) in [#28](https://github.com/AmrAbuElyazid/Hop-browser/pull/28)
+- **Find:** Over a sheet, Find no longer opens the find bar on the page behind it.
+  by [@AmrAbuElyazid](https://github.com/AmrAbuElyazid) in [#33](https://github.com/AmrAbuElyazid/Hop-browser/pull/33)
+
 ## [0.7.2] - 2026-12-16
 
 ### Added
@@ -468,6 +487,7 @@ The first version, developed from 2026-11-17 to 2026-11-20. It has no tag.
 - **Privacy:** A built-in ad and tracker blocker, and settings per site for the blocker, zoom,
   camera, microphone and location.
 
+[0.7.3]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.6.3...v0.7.0
