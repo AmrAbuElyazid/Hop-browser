@@ -102,64 +102,12 @@ import WebKit
         #expect(HistoryStore.key(URL(string: "mailto:a@b.com")!) == nil)
     }
 
-    @Test func historyCompletionHandlesWwwPortsPathsAndPrefersHTTPS() throws {
-        let store = HistoryStore(profileID: UUID(), persistent: false)
-        store.record(URL(string: "http://example.com/old")!, title: "HTTP")
-        store.record(URL(string: "https://example.com/docs/guide")!, title: "HTTPS")
-        store.record(URL(string: "http://localhost:8080/dashboard")!, title: "Local")
-
-        // Site completion prefers HTTPS over HTTP for the same host.
-        let site = try #require(store.completion(for: "exa"))
-        #expect(site.text == "example.com")
-        #expect(site.url.scheme == "https")
-
-        // Typing `www.` preserves the `www.` prefix in the completion text.
-        let www = try #require(store.completion(for: "www.exa"))
-        #expect(www.text == "www.example.com")
-        #expect(www.url.scheme == "https")
-
-        // Typing a slash switches to full path completion.
-        let path = try #require(store.completion(for: "example.com/doc"))
-        #expect(path.text == "example.com/docs/guide")
-        #expect(path.url.absoluteString == "https://example.com/docs/guide")
-
-        // Non-standard ports are preserved.
-        let local = try #require(store.completion(for: "loc"))
-        #expect(local.text == "localhost:8080")
-        #expect(local.url.port == 8080)
-
-        // Spaces, schemes, empty, and bare `www.` never autocomplete.
-        #expect(store.completion(for: "") == nil)
-        #expect(store.completion(for: "www.") == nil)
-        #expect(store.completion(for: "https://exa") == nil)
-        #expect(store.completion(for: "exa mple") == nil)
-    }
-
     @Test func externalLinksRefusesDangerousAndWebSchemes() {
         for blocked in ["", "file", "javascript", "data", "blob", "about", "http", "https"] {
             #expect(ExternalLinks.refused.contains(blocked))
         }
         #expect(!ExternalLinks.refused.contains("mailto"))
         #expect(!ExternalLinks.refused.contains("zoommtg"))
-    }
-
-    @Test func browserFileNameSanitizesSlashesColonsDotsAndEmpty() {
-        let spaceID = UUID()
-        let tab = BrowserTab(spaceID: spaceID, url: URL(string: "https://example.com")!, title: "  ..A/B:C..  ")
-        #expect(Browser.fileName(for: tab) == "A-B-C")
-
-        let slashed = BrowserTab(spaceID: spaceID, url: URL(string: "https://example.com")!, title: "  ../A/B:C..  ")
-        #expect(Browser.fileName(for: slashed) == "-A-B-C")
-
-        let blank = BrowserTab(spaceID: spaceID, url: URL(string: "https://example.com")!, title: " ... ")
-        #expect(Browser.fileName(for: blank) == "Page")
-
-        let longTitle = BrowserTab(spaceID: spaceID, url: URL(string: "https://example.com")!, title: String(repeating: "x", count: 200))
-        #expect(Browser.fileName(for: longTitle).count == 120)
-
-        let pdf = BrowserTab(spaceID: spaceID, url: URL(string: "https://example.com/doc.pdf")!, title: "Ignored")
-        pdf.pdfName = "Annual:Report/2026.pdf"
-        #expect(Browser.fileName(for: pdf) == "Annual-Report-2026")
     }
 
     @Test func stuckProcessHelpersInspectCurrentProcessSafely() {
@@ -174,9 +122,62 @@ import WebKit
 }
 
 extension AllTests {
-    /// Stateful hygiene checks for Store setAside/kept protection and TabController HTTP auth guards.
+    /// Stateful hygiene checks for Store setAside/kept protection, HistoryStore/BrowserTab
+    /// helpers that touch Scratch/Store, and TabController HTTP auth guards.
     @MainActor @Suite(.serialized) struct CoreStatefulHygieneTests {
         init() { _ = Scratch.folder }
+
+        @Test func historyCompletionHandlesWwwPortsPathsAndPrefersHTTPS() throws {
+            let store = HistoryStore(profileID: UUID(), persistent: false, asyncLoad: false)
+            store.record(URL(string: "http://example.com/old")!, title: "HTTP")
+            store.record(URL(string: "https://example.com/docs/guide")!, title: "HTTPS")
+            store.record(URL(string: "http://localhost:8080/dashboard")!, title: "Local")
+
+            // Site completion prefers HTTPS over HTTP for the same host.
+            let site = try #require(store.completion(for: "exa"))
+            #expect(site.text == "example.com")
+            #expect(site.url.scheme == "https")
+
+            // Typing `www.` preserves the `www.` prefix in the completion text.
+            let www = try #require(store.completion(for: "www.exa"))
+            #expect(www.text == "www.example.com")
+            #expect(www.url.scheme == "https")
+
+            // Typing a slash switches to full path completion.
+            let path = try #require(store.completion(for: "example.com/doc"))
+            #expect(path.text == "example.com/docs/guide")
+            #expect(path.url.absoluteString == "https://example.com/docs/guide")
+
+            // Non-standard ports are preserved.
+            let local = try #require(store.completion(for: "loc"))
+            #expect(local.text == "localhost:8080")
+            #expect(local.url.port == 8080)
+
+            // Spaces, schemes, empty, and bare `www.` never autocomplete.
+            #expect(store.completion(for: "") == nil)
+            #expect(store.completion(for: "www.") == nil)
+            #expect(store.completion(for: "https://exa") == nil)
+            #expect(store.completion(for: "exa mple") == nil)
+        }
+
+        @Test func browserFileNameSanitizesSlashesColonsDotsAndEmpty() {
+            let spaceID = UUID()
+            let tab = BrowserTab(spaceID: spaceID, url: URL(string: "https://example.com")!, title: "  ..A/B:C..  ")
+            #expect(Browser.fileName(for: tab) == "A-B-C")
+
+            let slashed = BrowserTab(spaceID: spaceID, url: URL(string: "https://example.com")!, title: "  ../A/B:C..  ")
+            #expect(Browser.fileName(for: slashed) == "-A-B-C")
+
+            let blank = BrowserTab(spaceID: spaceID, url: URL(string: "https://example.com")!, title: " ... ")
+            #expect(Browser.fileName(for: blank) == "Page")
+
+            let longTitle = BrowserTab(spaceID: spaceID, url: URL(string: "https://example.com")!, title: String(repeating: "x", count: 200))
+            #expect(Browser.fileName(for: longTitle).count == 120)
+
+            let pdf = BrowserTab(spaceID: spaceID, url: URL(string: "https://example.com/doc.pdf")!, title: "Ignored")
+            pdf.pdfName = "Annual:Report/2026.pdf"
+            #expect(Browser.fileName(for: pdf) == "Annual-Report-2026")
+        }
 
         @Test func storeSetAsideMovesCorruptFileAndBlocksOverwriteWhenUnmovable() throws {
             let dir = FileManager.default.temporaryDirectory.appendingPathComponent("hop-store-\(UUID().uuidString.prefix(8))", isDirectory: true)

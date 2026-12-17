@@ -57,9 +57,7 @@ extension AllTests {
 
             let place = CLLocation(latitude: 37.3346, longitude: -122.0090)
             loc.found?(place)
-            #expect(delivered.count == 2)
-            #expect(delivered[0].0 == managerA)
-            #expect(delivered[1].0 == managerB)
+            #expect(delivered.map(\.0) == [managerA, managerB])
 
             // Stopping one manager keeps locator running; stopping the last stops it.
             site.stop(managerA)

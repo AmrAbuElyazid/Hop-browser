@@ -9,6 +9,8 @@ extension AllTests {
         init() { _ = Scratch.folder }
 
         @Test func blockerCompilesRulesAndAppliesPerSiteAndPrivatePolicy() async throws {
+            // `WKContentRuleListStore.default()` inside the test runner is isolated from
+            // Hop.app's WebKit container, so compiling here never disturbs user data.
             let blocker = Blocker.shared
             blocker.compile()
             await withCheckedContinuation { cont in

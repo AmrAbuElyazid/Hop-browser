@@ -67,10 +67,10 @@ import Testing
                     == "Couldn’t install the update: disk full")
             #expect(Updates.statusLine(waiting: nil, problem: nil, lastChecked: nil, now: now)
                     == "Not checked yet.")
-            // Future clock skew clamps `lastChecked` to `now` so it never reads "in 5 minutes".
+            // Future clock skew clamps `lastChecked` to `now` identically across any locale.
             let future = now.addingTimeInterval(300)
+            let atNow = Updates.statusLine(waiting: nil, problem: nil, lastChecked: now, now: now)
             let checked = Updates.statusLine(waiting: nil, problem: nil, lastChecked: future, now: now)
-            #expect(checked.hasPrefix("Checked "))
-            #expect(!checked.contains("in 5"))
+            #expect(checked == atNow)
         }
     }

@@ -67,7 +67,11 @@ let package = Package(
         ),
         .testTarget(
             name: "HopTests",
-            dependencies: ["Hop", "HopJSON"],
+            dependencies: [
+                .product(name: "Sparkle", package: "Sparkle"),
+                "Hop",
+                "HopJSON",
+            ],
             path: "Tests/HopTests",
             swiftSettings: [
                 .defaultIsolation(MainActor.self),

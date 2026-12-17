@@ -60,7 +60,7 @@ import Testing
             code: 9,
             userInfo: [NSLocalizedDescriptionKey: "<img src=x onerror=\"alert(1)\"> & <script>evil()</script>"]
         )
-        let html = PageError.html(.failed(err), url: url)
+        let html = PageError.htmlForTests(.failed(err), url: url)
 
         #expect(!html.contains("<script>evil()</script>"))
         #expect(!html.contains("<img src=x"))

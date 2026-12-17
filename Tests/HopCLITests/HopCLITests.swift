@@ -146,8 +146,8 @@ nonisolated struct HopCLIEndToEndTests {
         let port: UInt16
         private let listenFD: Int32
         private let queue = DispatchQueue(label: "sh.amr.hop.cli.http", attributes: .concurrent)
-        private var stopped = false
         private let lock = NSLock()
+        private var source: DispatchSourceRead?
 
         init() throws {
             let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
@@ -155,6 +155,8 @@ nonisolated struct HopCLIEndToEndTests {
             var one: Int32 = 1
             _ = setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, socklen_t(MemoryLayout<Int32>.size))
             _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+            let flags = fcntl(fd, F_GETFL, 0)
+            if flags >= 0 { _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK) }
 
             var addr = sockaddr_in()
             addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
@@ -186,20 +188,23 @@ nonisolated struct HopCLIEndToEndTests {
             self.port = UInt16(bigEndian: bound.sin_port)
             self.listenFD = fd
 
-            queue.async { [weak self] in
-                self?.acceptLoop()
-            }
+            let src = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+            src.setEventHandler { [weak self] in self?.acceptAll() }
+            // DispatchSource only invokes the cancel handler after all event handlers finish,
+            // preventing any close/FD-reuse race with `accept`.
+            src.setCancelHandler { Darwin.close(fd) }
+            self.source = src
+            src.resume()
         }
 
-        private func isStopped() -> Bool { lock.withLock { stopped } }
+        deinit { stop() }
 
-        private func acceptLoop() {
-            while !isStopped() {
-                var pfd = pollfd(fd: listenFD, events: Int16(POLLIN), revents: 0)
-                let rc = poll(&pfd, 1, 100)
-                if rc <= 0 { continue }
+        private func acceptAll() {
+            while true {
                 let client = Darwin.accept(listenFD, nil, nil)
-                if client < 0 { continue }
+                if client < 0 { break }
+                let cflags = fcntl(client, F_GETFL, 0)
+                if cflags >= 0 { _ = fcntl(client, F_SETFL, cflags & ~O_NONBLOCK) }
                 var one: Int32 = 1
                 _ = setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
                 queue.async { Self.handle(client) }
@@ -249,8 +254,12 @@ nonisolated struct HopCLIEndToEndTests {
         }
 
         func stop() {
-            lock.withLock { stopped = true }
-            Darwin.close(listenFD)
+            let src = lock.withLock { () -> DispatchSourceRead? in
+                let s = source
+                source = nil
+                return s
+            }
+            src?.cancel()
         }
     }
 
@@ -311,7 +320,10 @@ nonisolated struct HopCLIEndToEndTests {
         proc.standardInput = stdinData != nil ? inPipe : FileHandle.nullDevice
 
         final class DataBox: @unchecked Sendable {
-            var data = Data()
+            private let lock = NSLock()
+            private var storage = Data()
+            func set(_ data: Data) { lock.withLock { storage = data } }
+            func get() -> Data { lock.withLock { storage } }
         }
         let outBox = DataBox()
         let errBox = DataBox()
@@ -326,12 +338,12 @@ nonisolated struct HopCLIEndToEndTests {
 
         readGroup.enter()
         DispatchQueue.global(qos: .userInitiated).async {
-            outBox.data = outPipe.fileHandleForReading.readDataToEndOfFile()
+            outBox.set(outPipe.fileHandleForReading.readDataToEndOfFile())
             readGroup.leave()
         }
         readGroup.enter()
         DispatchQueue.global(qos: .userInitiated).async {
-            errBox.data = errPipe.fileHandleForReading.readDataToEndOfFile()
+            errBox.set(errPipe.fileHandleForReading.readDataToEndOfFile())
             readGroup.leave()
         }
 
@@ -354,8 +366,8 @@ nonisolated struct HopCLIEndToEndTests {
 
         return CLIResult(
             status: proc.terminationStatus,
-            stdout: String(decoding: outBox.data, as: UTF8.self),
-            stderr: String(decoding: errBox.data, as: UTF8.self)
+            stdout: String(decoding: outBox.get(), as: UTF8.self),
+            stderr: String(decoding: errBox.get(), as: UTF8.self)
         )
     }
 
@@ -473,7 +485,7 @@ nonisolated struct HopCLIEndToEndTests {
         )
         #expect(result.status == 0, "stderr: \(result.stderr)")
         let lines = result.stdout.split(separator: "\n").map(String.init)
-        #expect(lines.count == 3)
+        try #require(lines.count == 3, "stdout: \(result.stdout)")
         #expect(lines[0].contains("\"protocolVersion\""))
         #expect(lines[1].contains("\"id\":2"))
         #expect(lines[2].contains("browser_open"))
