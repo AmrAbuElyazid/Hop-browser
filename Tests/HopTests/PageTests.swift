@@ -213,11 +213,11 @@ extension AllTests {
             ])
             defer { http.stop() }
             let browser = Scratch.browser()
-            let tab = browser.newTab(URL(string: http.baseURL)!)
-            let webView = WKWebView(frame: .zero, configuration: .forTests)
-            let controller = TabController(tab: tab, browser: browser, webView: webView)
+            // The tab's own web view, so the policy runs through Hop's wiring.
+            let tab = browser.newTab(nil)
+            let webView = try #require(tab.webView)
             defer {
-                webView.closePage()
+                browser.close(tab)
                 browser.downloads.items.compactMap(\.destination).forEach { try? FileManager.default.removeItem(at: $0) }
             }
 
@@ -235,7 +235,6 @@ extension AllTests {
                 shown = try? await webView.evaluateJavaScript("document.querySelector('iframe').contentDocument.contentType") as? String
                 if shown != "text/csv" { try await Task.sleep(for: .milliseconds(50)) }
             }
-            withExtendedLifetime(controller) {}
             #expect(shown == "text/csv")
             #expect(Set(browser.downloads.items.map { "\($0.filename) \($0.state)" }) == ["report.csv finished", "report.pdf finished", "posted.csv finished"])
         }
@@ -498,4 +497,3 @@ extension AllTests {
         }
     }
 }
-
