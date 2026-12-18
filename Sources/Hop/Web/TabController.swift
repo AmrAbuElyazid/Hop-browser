@@ -334,7 +334,8 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     @objc(_webView:saveDataToFile:suggestedFilename:mimeType:originatingURL:)
     func saveData(_ webView: WKWebView, data: Data, suggestedFilename: String, mimeType: String?, originatingURL: URL?) {
         // A private window's leaves no address behind in macOS's record of downloads.
-        browser?.downloads.save(data, named: suggestedFilename, from: browser?.isPrivate == true ? nil : originatingURL)
+        browser?.downloads.save(data, named: suggestedFilename, from: browser?.isPrivate == true ? nil : originatingURL,
+                                over: webView.window)
     }
 
     /// "Download Linked File" and "Download Image" from the right-click

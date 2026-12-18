@@ -1,0 +1,55 @@
+# Settings › General › File download location: Downloads, a folder picked
+# with Other…, or a save panel for each download that Cancel stops.
+activate
+call open "{web}/links.html"
+waitfor loading false 5
+wait 0.5
+
+# Downloads, at first.
+expect downloadLocation downloads
+rightclickjs "#child"
+menupick "Download Linked File"
+waitfor announced "child.html finished" 4
+expect downloadedIn Downloads
+
+# A folder picked with Other… goes in the menu, and stays there while
+# another choice is in use.
+call downloadfolder Picked
+expect downloadLocation folder
+key cmd+,
+wait 1
+click pane-general
+wait 0.3
+popup download-location Downloads 0.95
+waitfor downloadLocation downloads
+popup download-location Picked 0.95
+waitfor downloadLocation folder
+# Other… asks for a folder; cancelled, the choice stays.
+popup download-location "Other…" 0.95
+waitfor sheetOpen true 3
+call cancelsheet
+waitfor sheetOpen false 3
+expect downloadLocation folder
+key cmd+w
+wait 0.5
+rightclickjs "#child"
+menupick "Download Linked File"
+waitfor downloads "child.html finished | child.html finished" 4
+expect downloadedIn Picked
+
+# Asked: a save panel over the window, and nothing listed until it says
+# where. Cancel stops the download.
+key cmd+,
+wait 1
+popup download-location "Ask for each download" 0.95
+waitfor downloadLocation ask
+key cmd+w
+wait 0.5
+rightclickjs "#child"
+menupick "Download Linked File"
+waitfor sheetOpen true 4
+expect downloads "child.html finished | child.html finished"
+call cancelsheet
+waitfor sheetOpen false 3
+wait 0.5
+expect downloads "child.html finished | child.html finished"

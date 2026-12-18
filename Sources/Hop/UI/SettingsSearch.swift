@@ -9,7 +9,7 @@ import SwiftUI
 /// lists those, and fails for any other in AppSettings without a case of the
 /// same name.
 enum SettingsItem: CaseIterable, Identifiable {
-    case defaultBrowser, holdToQuit, littleHop, updates
+    case defaultBrowser, holdToQuit, littleHop, downloadLocation, updates
     case searchEngine, completeAddresses, searchSuggestions, defaultZoom, copyOnSelect, blockAds, autoplay, pdfViewer, jsonViewer
     case archiveAfter, sleepAfter, floatVideos, peekFromPins, showsMiniPlayer, keepsMediaKeys
     case shortcuts, passwords, profiles
@@ -19,7 +19,7 @@ enum SettingsItem: CaseIterable, Identifiable {
 
     var pane: SettingsPane {
         switch self {
-        case .defaultBrowser, .holdToQuit, .littleHop, .updates: .general
+        case .defaultBrowser, .holdToQuit, .littleHop, .downloadLocation, .updates: .general
         case .searchEngine, .completeAddresses, .searchSuggestions, .defaultZoom, .copyOnSelect, .blockAds, .pdfViewer, .jsonViewer, .autoplay: .browsing
         case .archiveAfter, .sleepAfter, .floatVideos, .peekFromPins, .showsMiniPlayer, .keepsMediaKeys: .tabs
         case .shortcuts: .shortcuts
@@ -34,6 +34,7 @@ enum SettingsItem: CaseIterable, Identifiable {
         case .defaultBrowser: "Default browser"
         case .holdToQuit: "Hold ⌘Q to quit"
         case .littleHop: "Open links from other apps in Little Hop"
+        case .downloadLocation: "File download location"
         case .updates: "Updates"
         case .searchEngine: "Search engine"
         case .completeAddresses: "Complete addresses as you type"
@@ -68,6 +69,7 @@ enum SettingsItem: CaseIterable, Identifiable {
         case .defaultBrowser: "make"
         case .holdToQuit: "close exit cmd command"
         case .littleHop: "external window"
+        case .downloadLocation: "downloads folder directory save ask where"
         case .updates: "version upgrade automatic automatically check install"
         case .searchEngine: "google duckduckgo bing default"
         case .completeAddresses: "autocomplete autofill url"
