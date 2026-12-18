@@ -198,15 +198,18 @@ extension AllTests {
         }
 
         @Test func aFileSentToBeSavedIsSavedFromAFrameToo() async throws {
-            // Google Sheets and Docs export through a hidden frame. A CSV or PDF
-            // sent there to be saved was shown in the frame, out of sight.
+            // Google Sheets and Docs export through a hidden frame, loaded directly
+            // or by posting a form into it. A CSV or PDF sent there to be saved
+            // was shown in the frame, out of sight.
             let http = try LiveTestHTTPServer(routes: [
                 "/shown.csv": (200, "text/csv", Data("a,b\n".utf8), 0),
                 "/report.csv": (200, "text/csv", Data("a,b\n1,2\n".utf8), 0),
                 "/report.pdf": (200, "application/pdf", Data("%PDF-1.4 hop".utf8), 0),
+                "/posted.csv": (200, "text/csv", Data("c,d\n".utf8), 0),
             ], headers: [
                 "/report.csv": ["Content-Disposition": "attachment; filename=\"report.csv\""],
                 "/report.pdf": ["Content-Disposition": "Attachment; filename=report.pdf"],
+                "/posted.csv": ["Content-Disposition": "attachment; filename=\"posted.csv\""],
             ])
             defer { http.stop() }
             let browser = Scratch.browser()
@@ -219,15 +222,22 @@ extension AllTests {
             }
 
             let frames = ["/shown.csv", "/report.csv", "/report.pdf"].map { "<iframe hidden src=\"\($0)\"></iframe>" }
-            webView.loadHTMLString(frames.joined(), baseURL: URL(string: http.baseURL)!)
+            let form = "<iframe hidden name=\"sink\"></iframe><form method=\"post\" action=\"/posted.csv\" target=\"sink\"></form><script>document.forms[0].submit()</script>"
+            webView.loadHTMLString(frames.joined() + form, baseURL: URL(string: http.baseURL)!)
             let deadline = ContinuousClock.now + .seconds(15)
-            while browser.downloads.items.filter({ $0.state == .finished }).count < 2, ContinuousClock.now < deadline {
+            while browser.downloads.items.filter({ $0.state == .finished }).count < 3, ContinuousClock.now < deadline {
                 try await Task.sleep(for: .milliseconds(50))
             }
 
-            withExtendedLifetime(controller) {}
             // Only what was sent to be saved: a frame's CSV without the header still shows.
-            #expect(Set(browser.downloads.items.map { "\($0.filename) \($0.state)" }) == ["report.csv finished", "report.pdf finished"])
+            var shown: String?
+            while shown != "text/csv", ContinuousClock.now < deadline {
+                shown = try? await webView.evaluateJavaScript("document.querySelector('iframe').contentDocument.contentType") as? String
+                if shown != "text/csv" { try await Task.sleep(for: .milliseconds(50)) }
+            }
+            withExtendedLifetime(controller) {}
+            #expect(shown == "text/csv")
+            #expect(Set(browser.downloads.items.map { "\($0.filename) \($0.state)" }) == ["report.csv finished", "report.pdf finished", "posted.csv finished"])
         }
 
         @Test func pageCastSelectsLargestAllowedVideoAndDetectsBlockedOrNone() async throws {
