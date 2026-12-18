@@ -248,8 +248,10 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
             if responseTypes.count > 50 { responseTypes = [:] }
             responseTypes[url] = response.response.mimeType
         }
-        // A file sent to be saved is saved, JSON or not.
-        if response.isForMainFrame, let http = response.response as? HTTPURLResponse,
+        // A file sent to be saved is saved, JSON or not, whichever frame it
+        // arrives in. Sites such as Google Docs and Sheets export through a
+        // hidden frame, where a CSV or PDF would otherwise show out of sight.
+        if let http = response.response as? HTTPURLResponse,
            let disposition = http.value(forHTTPHeaderField: "Content-Disposition"),
            disposition.lowercased().hasPrefix("attachment") {
             return .download
