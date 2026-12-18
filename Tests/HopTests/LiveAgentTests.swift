@@ -6,19 +6,22 @@ import WebKit
 @testable import Hop
 
 /// Minimal loopback HTTP server for testing live Hop tab navigation and DOM actions.
-private nonisolated final class LiveTestHTTPServer: @unchecked Sendable {
+nonisolated final class LiveTestHTTPServer: @unchecked Sendable {
     let port: UInt16
     private let listenFD: Int32
     private let queue = DispatchQueue(label: "sh.amr.hop.tests.live-http", attributes: .concurrent)
     private let routes: [String: (status: Int, contentType: String, body: Data, delayMs: Int)]
+    private let headers: [String: [String: String]]
     private let onRequest: (@Sendable (String) -> Void)?
     private var source: DispatchSourceRead?
 
     init(
         routes: [String: (status: Int, contentType: String, body: Data, delayMs: Int)],
+        headers: [String: [String: String]] = [:],
         onRequest: (@Sendable (String) -> Void)? = nil
     ) throws {
         self.routes = routes
+        self.headers = headers
         self.onRequest = onRequest
         let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
         guard fd >= 0 else { throw NSError(domain: "LiveTestHTTPServer", code: Int(errno)) }
@@ -104,7 +107,8 @@ private nonisolated final class LiveTestHTTPServer: @unchecked Sendable {
         if response.delayMs > 0 {
             usleep(useconds_t(response.delayMs * 1000))
         }
-        let header = "HTTP/1.1 \(response.status) OK\r\nContent-Type: \(response.contentType)\r\nContent-Length: \(response.body.count)\r\nConnection: close\r\n\r\n"
+        let extra = (headers[path] ?? [:]).map { "\($0.key): \($0.value)\r\n" }.joined()
+        let header = "HTTP/1.1 \(response.status) OK\r\nContent-Type: \(response.contentType)\r\nContent-Length: \(response.body.count)\r\n\(extra)Connection: close\r\n\r\n"
         var payload = Data(header.utf8)
         payload.append(response.body)
         payload.withUnsafeBytes { raw in

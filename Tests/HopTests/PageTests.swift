@@ -197,6 +197,39 @@ extension AllTests {
             #expect(quarantine == nil)
         }
 
+        @Test func aFileSentToBeSavedIsSavedFromAFrameToo() async throws {
+            // Google Sheets and Docs export through a hidden frame. A CSV or PDF
+            // sent there to be saved was shown in the frame, out of sight.
+            let http = try LiveTestHTTPServer(routes: [
+                "/shown.csv": (200, "text/csv", Data("a,b\n".utf8), 0),
+                "/report.csv": (200, "text/csv", Data("a,b\n1,2\n".utf8), 0),
+                "/report.pdf": (200, "application/pdf", Data("%PDF-1.4 hop".utf8), 0),
+            ], headers: [
+                "/report.csv": ["Content-Disposition": "attachment; filename=\"report.csv\""],
+                "/report.pdf": ["Content-Disposition": "Attachment; filename=report.pdf"],
+            ])
+            defer { http.stop() }
+            let browser = Scratch.browser()
+            let tab = browser.newTab(URL(string: http.baseURL)!)
+            let webView = WKWebView(frame: .zero, configuration: .forTests)
+            let controller = TabController(tab: tab, browser: browser, webView: webView)
+            defer {
+                webView.closePage()
+                browser.downloads.items.compactMap(\.destination).forEach { try? FileManager.default.removeItem(at: $0) }
+            }
+
+            let frames = ["/shown.csv", "/report.csv", "/report.pdf"].map { "<iframe hidden src=\"\($0)\"></iframe>" }
+            webView.loadHTMLString(frames.joined(), baseURL: URL(string: http.baseURL)!)
+            let deadline = ContinuousClock.now + .seconds(15)
+            while browser.downloads.items.filter({ $0.state == .finished }).count < 2, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+
+            withExtendedLifetime(controller) {}
+            // Only what was sent to be saved: a frame's CSV without the header still shows.
+            #expect(Set(browser.downloads.items.map { "\($0.filename) \($0.state)" }) == ["report.csv finished", "report.pdf finished"])
+        }
+
         @Test func pageCastSelectsLargestAllowedVideoAndDetectsBlockedOrNone() async throws {
             let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 1000, height: 800), configuration: .forTests)
 
@@ -455,3 +488,4 @@ extension AllTests {
         }
     }
 }
+
