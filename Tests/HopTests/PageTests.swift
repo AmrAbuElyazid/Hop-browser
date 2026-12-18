@@ -198,9 +198,9 @@ extension AllTests {
         }
 
         @Test func aFileSentToBeSavedIsSavedFromAFrameToo() async throws {
-            // Google Sheets and Docs export through a hidden frame, loaded directly
-            // or by posting a form into it. A CSV or PDF sent there to be saved
-            // was shown in the frame, out of sight.
+            // Sites export through a hidden frame, loaded directly or by posting
+            // a form into it, as Google Sheets and Docs do. A CSV or PDF sent
+            // there to be saved was shown in the frame, out of sight.
             let http = try LiveTestHTTPServer(routes: [
                 "/shown.csv": (200, "text/csv", Data("a,b\n".utf8), 0),
                 "/report.csv": (200, "text/csv", Data("a,b\n1,2\n".utf8), 0),
