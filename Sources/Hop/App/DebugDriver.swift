@@ -302,8 +302,10 @@ enum DebugDriver {
             menu.performActionForItem(at: index)
             try await Task.sleep(for: .milliseconds(200))
         case "popup":
-            // popup LABEL TITLE: clicks a labeled pop-up button and picks from the menu it opens.
+            // popup LABEL TITLE [FX]: clicks a labeled pop-up button and picks from the menu it opens.
+            // FX: where across it to click (a Settings row's menu is at its right end).
             let title = try arg(1)
+            let fx = args.count > 2 ? Double(args[2]) ?? 0.7 : 0.7
             let watch = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { note in
                 let menu = note.object as? NSMenu
                 MainActor.assumeIsolated { popUpMenu = menu }
@@ -311,7 +313,7 @@ enum DebugDriver {
             defer { NotificationCenter.default.removeObserver(watch) }
             popUpMenu = nil
             // Toward its right end: a picker's frame starts with its title.
-            try await click(at: point(for: arg(0), fx: 0.7), count: 1)
+            try await click(at: point(for: arg(0), fx: fx), count: 1)
             guard let menu = popUpMenu else { throw Failure("“\(try arg(0))” opened no menu") }
             try await pick(title, from: menu)
         case "scrollend":
@@ -619,10 +621,12 @@ enum DebugDriver {
         case "faketranslation":
             fakeTranslation = true
         case "cancelsheet":
-            // Dismisses the sheet over the main window (the save panel runs out
-            // of the app, so keys don't reach it).
-            guard let window, let sheet = window.attachedSheet else { throw Failure("no sheet") }
-            if let panel = sheet as? NSSavePanel { panel.cancel(nil) } else { window.endSheet(sheet, returnCode: .cancel) }
+            // Dismisses the sheet over the main window, or over Settings (the
+            // save panel runs out of the app, so keys don't reach it).
+            guard let host = [window].compactMap({ $0 }).first(where: { $0.attachedSheet != nil })
+                    ?? NSApp.windows.first(where: { $0.attachedSheet != nil }),
+                  let sheet = host.attachedSheet else { throw Failure("no sheet") }
+            if let panel = sheet as? NSSavePanel { panel.cancel(nil) } else { host.endSheet(sheet, returnCode: .cancel) }
         case "openurl":
             // A link handed over by another app, the way macOS hands them.
             guard let url = args.first.map(expand).flatMap(URL.init(string:)) else { throw Failure("openurl URL") }
@@ -775,6 +779,14 @@ enum DebugDriver {
             browser.settings.pdfViewer = args.first != "webkit"
         case "jsonviewer":
             browser.settings.jsonViewer = args.first != "off"
+        case "downloadfolder":
+            // downloadfolder NAME: a folder in the run's data folder, picked as
+            // Other… picks one (its open panel runs outside the app).
+            guard let name = args.first, let data = ProcessInfo.processInfo.environment["HOP_DATA_DIR"] else { throw Failure("downloadfolder NAME") }
+            let folder = URL(fileURLWithPath: data).appendingPathComponent(name, isDirectory: true)
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            browser.settings.downloadFolder = folder.path
+            browser.settings.downloadLocation = .folder
         case "jsonforget":
             // As if the tab had let go of a large file's viewer.
             browser.pageTab?.keptJSON = nil
@@ -1105,6 +1117,9 @@ enum DebugDriver {
         out["menu"] = PageView.openMenu?.items.map(\.title).filter { !$0.isEmpty }.joined(separator: " | ") ?? "none"
         out["announced"] = browser.downloads.announced.map { "\($0.filename) \($0.state)" } ?? "none"
         out["downloads"] = browser.downloads.items.map { "\($0.filename) \($0.state)" }.joined(separator: " | ")
+        out["downloadLocation"] = browser.settings.downloadLocation.rawValue
+        // The folder the latest download went into.
+        out["downloadedIn"] = browser.downloads.items.first?.destination?.deletingLastPathComponent().lastPathComponent ?? "none"
         out["loading"] = "\(browser.selectedTab?.isLoading ?? false)"
         out["siteZoom"] = browser.prefs(for: browser.selectedTab?.url).zoom.map { String(format: "%.1f", $0) } ?? "none"
         out["pageZoom"] = browser.selectedTab?.webView.map { String(format: "%.1f", $0.pageZoom) } ?? "none"
@@ -1174,8 +1189,8 @@ enum DebugDriver {
             let served = URL(fileURLWithPath: data).appendingPathComponent(page.lastPathComponent)
             out["savedSameAsServed"] = "\(FileManager.default.contentsEqual(atPath: saved.path, andPath: served.path))"
         }
-        // A sheet over the main window: the print sheet, a save panel.
-        out["sheetOpen"] = "\(window?.attachedSheet != nil)"
+        // A sheet over a window: the print sheet, a save or open panel.
+        out["sheetOpen"] = "\(NSApp.windows.contains { $0.attachedSheet != nil })"
         // The sidebar: made once, however often it hides and shows, and
         // where drops land in it (nowhere while it's out of sight).
         out["sidebarsMade"] = "\(DebugLabels.made("sidebar"))"

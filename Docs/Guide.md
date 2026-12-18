@@ -60,7 +60,7 @@ Hold `⌘Q` or press it twice to quit. To quit with one press, turn off **Hold �
 
 **Settings › General › Make Default** asks macOS to open links in Hop. Links from other apps open in a small window called Little Hop. Press `⌘O` to move the page to the main window. You can turn off Little Hop in General.
 
-Each private window has its own temporary site data. Hop skips history, address completion and search suggestions there. Closing the window discards the session. Files you download remain in Downloads.
+Each private window has its own temporary site data. Hop skips history, address completion and search suggestions there. Closing the window discards the session. Files you download are kept.
 
 ## Reading and saving pages
 
@@ -68,7 +68,7 @@ Each private window has its own temporary site data. Hop skips history, address 
 - **Translate** uses macOS on your Mac and translates into your preferred language. macOS may offer to download a language first. Hop keeps translating new text and skips code and form fields. Choose **Show Original** to switch back.
 - **View › Cast…** opens AirPlay for the page's video or points you to Screen Mirroring. A playing video floats when you switch tabs. Change this in **Settings › Tabs**.
 - **Save Page As** offers a web archive, page source or PDF. **View Page Source** shows the HTML the server returns, before scripts change the page. Press `⌘F` to search it.
-- **Downloads** shows progress and lets you open a file or reveal it in Finder.
+- **Downloads** shows progress and lets you open a file or reveal it in Finder. Files go to your Downloads folder. To save them somewhere else, choose a folder with **Other…** in **Settings › General › File download location**, or choose **Ask for each download** to pick a folder and name each time. Cancel stops that download.
 - To copy text without pressing `⌘C`, turn on **Copy text as you select it** in **Settings › Browsing**. Hop then copies what you drag over, double-click or triple-click on web pages and in Reader. It skips text fields and editors. Each selection replaces what's on the clipboard, so it's off by default.
 
 ### PDFs and JSON

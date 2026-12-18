@@ -17,11 +17,22 @@ final class DownloadItem: Identifiable {
     init(filename: String) { self.filename = filename }
 }
 
-/// Files go to ~/Downloads. WebKit marks each one as downloaded from the web,
-/// so Gatekeeper still checks an app before it first opens.
+/// Files go to ~/Downloads, the folder picked in Settings, or where the save
+/// panel says for each. WebKit marks each one as downloaded from the web, so
+/// Gatekeeper still checks an app before it first opens.
 @Observable
 final class DownloadManager {
     var items: [DownloadItem] = []
+    /// Settings › General › File download location, as the library has it.
+    @ObservationIgnored private(set) var location = DownloadLocation.downloads
+    @ObservationIgnored private(set) var chosenFolder: URL?
+    /// Asks where to save a file: the save panel, over the window when there
+    /// is one, starting in the folder given. Nil when it's cancelled.
+    @ObservationIgnored var choose: @MainActor (_ name: String, _ folder: URL, _ window: NSWindow?) async -> URL? = DownloadManager.savePanel
+    /// Where the save panel opens next: where it last saved.
+    @ObservationIgnored private var askedFolder: URL?
+    /// Downloads waiting on the save panel: listed once you pick where they go.
+    @ObservationIgnored private var asking: [DownloadItem] = []
     /// The download the window shows a card for (DownloadAnnouncement): the
     /// latest, while it runs and for a few seconds after it ends.
     private(set) var announced: DownloadItem?
@@ -36,8 +47,27 @@ final class DownloadManager {
 
     var isBusy: Bool { items.contains { $0.state == .running } }
 
+    /// A tab downloading, or asking where to, keeps its page.
     func isDownloading(in webView: WKWebView) -> Bool {
-        items.contains { $0.state == .running && $0.download?.webView === webView }
+        (items + asking).contains { $0.state == .running && $0.download?.webView === webView }
+    }
+
+    func follow(_ settings: AppSettings) {
+        location = settings.downloadLocation
+        chosenFolder = settings.downloadFolder.map { URL(fileURLWithPath: $0, isDirectory: true) }
+    }
+
+    /// Where downloads go without asking: the folder picked in Settings while
+    /// it's there to write into (a drive can be unplugged), or Downloads.
+    var folder: URL {
+        if location == .folder, let chosenFolder, Self.canSave(in: chosenFolder) { return chosenFolder }
+        return Store.downloads
+    }
+
+    static func canSave(in folder: URL) -> Bool {
+        var isFolder: ObjCBool = false
+        return FileManager.default.fileExists(atPath: folder.path, isDirectory: &isFolder) && isFolder.boolValue
+            && FileManager.default.isWritableFile(atPath: folder.path)
     }
 
     func track(_ download: WKDownload) {
@@ -48,20 +78,65 @@ final class DownloadManager {
             Task { @MainActor in item?.fraction = fraction }
         }
         download.delegate = delegate
+        if location == .ask {
+            asking.append(item)
+        } else {
+            items.insert(item, at: 0)
+            announce(item)
+        }
+    }
+
+    /// Where a download goes: the folder, under a name not taken, or where
+    /// the save panel says. Nil, when the panel is cancelled, stops it.
+    func destination(for item: DownloadItem, named name: String, over window: NSWindow?) async -> URL? {
+        guard asking.contains(where: { $0 === item }) else { return delegate.unused(name, in: folder) }
+        let chosen = await ask(name, over: window)
+        asking.removeAll { $0 === item }
+        // It may have failed while the panel was open.
+        guard let chosen, item.state == .running else { return nil }
         items.insert(item, at: 0)
         announce(item)
+        return delegate.free(chosen)
+    }
+
+    private func ask(_ name: String, over window: NSWindow?) async -> URL? {
+        let chosen = await choose(name, askedFolder ?? folder, window ?? NSApp.keyWindow)
+        if let chosen { askedFolder = chosen.deletingLastPathComponent() }
+        return chosen
+    }
+
+    /// The save panel, as a sheet on the window. It asks before replacing a file.
+    private static func savePanel(name: String, in folder: URL, over window: NSWindow?) async -> URL? {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = name
+        panel.directoryURL = folder
+        panel.canCreateDirectories = true
+        panel.isExtensionHidden = false
+        let response = if let window { await panel.beginSheetModal(for: window) } else { await panel.begin() }
+        return response == .OK ? panel.url : nil
     }
 
     /// A file the page hands over whole (the download button on a PDF's
-    /// bar): written into Downloads under a name not taken, marked as from
-    /// the web, and listed like a download.
-    func save(_ data: Data, named name: String, from origin: URL?) {
-        let item = DownloadItem(filename: DownloadDelegate.safeName(name))
+    /// bar): written into the downloads folder under a name not taken, or
+    /// where the save panel says, marked as from the web, and listed like a
+    /// download.
+    func save(_ data: Data, named name: String, from origin: URL?, over window: NSWindow? = nil) {
+        let name = DownloadDelegate.safeName(name)
+        guard location == .ask else {
+            write(data, to: delegate.unused(name, in: folder), from: origin)
+            return
+        }
+        Task {
+            guard let chosen = await ask(name, over: window) else { return }
+            write(data, to: delegate.free(chosen), from: origin)
+        }
+    }
+
+    private func write(_ data: Data, to destination: URL, from origin: URL?) {
+        let item = DownloadItem(filename: destination.lastPathComponent)
+        item.destination = destination
         items.insert(item, at: 0)
         announce(item)
-        let destination = delegate.unused(item.filename, in: Store.downloads)
-        item.filename = destination.lastPathComponent
-        item.destination = destination
         do {
             try data.write(to: destination, options: .withoutOverwriting)
             if !Store.isScratch { Self.markFromWeb(destination, origin: origin) }
@@ -122,7 +197,7 @@ final class DownloadManager {
     }
 
     func item(for download: WKDownload) -> DownloadItem? {
-        items.first { $0.download === download }
+        items.first { $0.download === download } ?? asking.first { $0.download === download }
     }
 
     func clearFinished() {
@@ -139,13 +214,18 @@ final class DownloadDelegate: NSObject, WKDownloadDelegate {
 
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
                   suggestedFilename: String) async -> URL? {
-        let folder = Store.downloads
-        let destination = unused(Self.safeName(suggestedFilename), in: folder)
-        reserved.insert(destination.path)
-        if let item = manager?.item(for: download) {
-            item.filename = destination.lastPathComponent
-            item.destination = destination
+        let name = Self.safeName(suggestedFilename)
+        let item = manager?.item(for: download)
+        let destination: URL
+        if let manager, let item {
+            guard let decided = await manager.destination(for: item, named: name, over: download.webView?.window) else { return nil }
+            destination = decided
+        } else {
+            destination = unused(name, in: Store.downloads)
         }
+        reserved.insert(destination.path)
+        item?.filename = destination.lastPathComponent
+        item?.destination = destination
         return destination
     }
 
@@ -167,7 +247,7 @@ final class DownloadDelegate: NSObject, WKDownloadDelegate {
     }
 
     /// The page names the file; only its last part is used, so it can't
-    /// point outside the Downloads folder.
+    /// point outside the folder it's saved in.
     static func safeName(_ name: String) -> String {
         let last = (name as NSString).lastPathComponent
             .replacingOccurrences(of: ":", with: "-")
@@ -186,5 +266,24 @@ final class DownloadDelegate: NSObject, WKDownloadDelegate {
             n += 1
         }
         return candidate
+    }
+
+    /// Where the save panel said, once you agreed to replace what's there.
+    /// WebKit won't write over a file, so it goes to the Trash first (test
+    /// runs delete theirs). A file that can't be moved, or another
+    /// download's, keeps its name and this one takes a number.
+    func free(_ chosen: URL) -> URL {
+        let folder = chosen.deletingLastPathComponent()
+        let name = Self.safeName(chosen.lastPathComponent)
+        let destination = folder.appendingPathComponent(name)
+        guard !reserved.contains(destination.path) else { return unused(name, in: folder) }
+        if FileManager.default.fileExists(atPath: destination.path) {
+            if Store.isScratch {
+                try? FileManager.default.removeItem(at: destination)
+            } else {
+                try? FileManager.default.trashItem(at: destination, resultingItemURL: nil)
+            }
+        }
+        return unused(name, in: folder)
     }
 }

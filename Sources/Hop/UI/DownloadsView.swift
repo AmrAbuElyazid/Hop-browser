@@ -42,7 +42,7 @@ struct DownloadsList: View {
                     Button("Clear") { downloads.clearFinished() }
                     Spacer()
                     Button("Show Downloads Folder") {
-                        NSWorkspace.shared.open(Store.downloads)
+                        NSWorkspace.shared.open(downloads.folder)
                     }
                 }
                 .buttonStyle(.borderless)
