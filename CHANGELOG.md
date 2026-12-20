@@ -4,6 +4,36 @@ All notable changes to Hop are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.7.4] - 2026-12-20
+
+### Added
+- **Downloads:** Settings › General › File download location chooses where downloads are saved:
+  your Downloads folder, another folder, or a save panel for each download, where you pick the
+  folder and name and Cancel stops the download.
+  by [@AmrAbuElyazid](https://github.com/AmrAbuElyazid) in [#51](https://github.com/AmrAbuElyazid/Hop-browser/pull/51)
+
+### Changed
+- **Agents:** The hop skill for coding agents is shorter and sends agents to `hop help` for every
+  command and flag, so it stays accurate as Hop changes. Settings › Agents shows an installed
+  skill as out of date until you update it there or with `hop skill install`.
+  by [@AmrAbuElyazid](https://github.com/AmrAbuElyazid) in [#52](https://github.com/AmrAbuElyazid/Hop-browser/pull/52)
+- **Tests:** The unit tests never touch your real Hop data or home folder, wait for conditions
+  instead of fixed pauses, and cover more of the CLI, security checks and models. The UI driver
+  and `.hop` scripts are more reliable.
+  by [@AmrAbuElyazid](https://github.com/AmrAbuElyazid) in [#38](https://github.com/AmrAbuElyazid/Hop-browser/pull/38), [#39](https://github.com/AmrAbuElyazid/Hop-browser/pull/39) and [#41](https://github.com/AmrAbuElyazid/Hop-browser/pull/41)
+- **Contributing:** Commits, branches and pull request titles follow Conventional Commits, and
+  `AGENTS.md` sums up the rules for coding agents. CI checks PR titles, shell scripts and `.hop`
+  scripts on Linux, and caches builds so pull requests finish sooner.
+  by [@AmrAbuElyazid](https://github.com/AmrAbuElyazid) in [#37](https://github.com/AmrAbuElyazid/Hop-browser/pull/37) and [#40](https://github.com/AmrAbuElyazid/Hop-browser/pull/40)
+
+### Fixed
+- **Downloads:** CSV, PDF and other files that sites download through a hidden frame, such as
+  Google Sheets and Docs exports, now save instead of doing nothing.
+  by [@ahmed-hassan19](https://github.com/ahmed-hassan19) in [#43](https://github.com/AmrAbuElyazid/Hop-browser/pull/43)
+- **Agents:** Settings › Agents › Agent Skills shows whether the skill is installed or out of
+  date, and confirms each install.
+  by [@ahmed-hassan19](https://github.com/ahmed-hassan19) in [#47](https://github.com/AmrAbuElyazid/Hop-browser/pull/47)
+
 ## [0.7.3] - 2026-12-17
 
 ### Changed
@@ -487,6 +517,7 @@ The first version, developed from 2026-11-17 to 2026-11-20. It has no tag.
 - **Privacy:** A built-in ad and tracker blocker, and settings per site for the blocker, zoom,
   camera, microphone and location.
 
+[0.7.4]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.7.3...v0.7.4
 [0.7.3]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.7.0...v0.7.1
