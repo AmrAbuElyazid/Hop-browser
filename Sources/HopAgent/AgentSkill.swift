@@ -2,6 +2,32 @@ import Foundation
 
 /// Built-in agent skill document (`hop skill`) usable by Claude Code, Codex, and Antigravity.
 public nonisolated enum AgentSkill {
+    /// An agent that `hop skill install` and Settings › Agents install the skill for.
+    public nonisolated struct Target: Sendable {
+        /// The name `hop skill install` takes.
+        public let id: String
+        public let name: String
+        let path: String
+
+        public func url(home: URL) -> URL { home.appendingPathComponent(path) }
+    }
+
+    public static let targets = [
+        Target(id: "claude", name: "Claude Code", path: ".claude/skills/hop/SKILL.md"),
+        Target(id: "codex", name: "Codex", path: ".codex/skills/hop/SKILL.md"),
+        Target(id: "agy", name: "Antigravity", path: ".gemini/antigravity/skills/hop/SKILL.md"),
+    ]
+
+    /// Writes the skill for `target` under `home` and returns where it went.
+    @discardableResult
+    public static func install(for target: Target, home: URL) throws -> URL {
+        let url = target.url(home: home)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try markdown.write(to: url, atomically: true, encoding: .utf8)
+        return url
+    }
+
+    /// Keep this to the workflow and the rules. Commands and flags change; `hop help` lists them.
     public static let markdown = #"""
 ---
 name: hop
@@ -10,120 +36,73 @@ description: Drive Hop's native macOS WebKit browser from the command line to op
 
 # Hop Browser CLI (`hop`)
 
-`hop` controls a fast, isolated headless macOS WebKit (`WKWebView`) session by default — no Dock icon, no focus stealing, no access to the user's personal cookies or passwords.
+`hop` drives an isolated, headless macOS WebKit (`WKWebView`) session by default: no Dock icon, no focus stealing, and no access to the user's own cookies or passwords.
+
+Run `hop help` for every command and flag. It always matches the installed Hop, so check it before you use a command or flag that isn't shown here.
 
 ## Core Workflow
 
-1. **Open a URL** (auto-starts an ephemeral headless session):
+1. **Open a URL.** The first command starts a headless session:
    ```bash
    hop open http://localhost:3000
    ```
-2. **Take a compact snapshot** to get deterministic element refs (`@e1`, `@e2`, …):
+2. **Take a snapshot** to get element refs (`@e1`, `@e2`, …):
    ```bash
-   hop snapshot -i          # interactive elements only (lowest token cost)
+   hop snapshot -i          # interactive elements only (smallest output)
    hop snapshot             # full accessibility tree
-   hop snapshot --selector main
    ```
-3. **Act using refs** (always re-snapshot after navigation or major DOM changes):
+3. **Act on refs**, then wait for the result:
    ```bash
    hop fill @e1 "user@example.com"
    hop click @e2
    hop press Enter
    hop wait --text "Dashboard"
    ```
-4. **Inspect output / debug**:
+   Take a new snapshot after a navigation or a big page change, and whenever a command reports `stale_ref`.
+4. **Read or debug the page:**
    ```bash
-   hop text --reader        # clean article text
+   hop text --reader        # article text
+   hop pdf text             # text of an open PDF
    hop screenshot /tmp/page.png
    hop console --level error
    hop network --failed
-   hop pdf text
    ```
-5. **Clean up when done** (sessions also auto-exit after 15 min idle):
+5. **Close the session** when you're done (idle sessions also close on their own):
    ```bash
    hop close-session
    ```
 
-## Parallel Sessions & Debugging
+Put global flags such as `--session`, `--tab`, `--timeout`, and `--json` before the command, as in `hop --json snapshot -i`. `--json` gives structured output.
 
-- Run isolated parallel browser sessions with `--session <name>`:
-  ```bash
-  hop --session api-test open http://localhost:3000
-  hop --session api-test snapshot -i
-  hop --session api-test close-session
-  ```
-- Pop a headless session into a visible window if something looks wrong:
-  ```bash
-  hop show
-  ```
-- Change viewport size for responsive checks:
-  ```bash
-  hop viewport 390x844
-  hop screenshot /tmp/mobile.png
-  ```
+## Sessions
 
-## Command Reference
+- `hop --session <name> …` uses a separate, isolated session, so several can run in parallel.
+- `hop show` opens a headless session in a visible window when something looks wrong.
 
-| Command | Purpose |
-| :--- | :--- |
-| `hop open <url> [--new-tab] [--headed] [--viewport WxH]` | Open URL (starts headless daemon if needed) |
-| `hop goto <url>` / `back` / `forward` / `reload` | Navigate current tab |
-| `hop tabs` / `tab <id>` / `close [id]` | Manage tabs in the session |
-| `hop snapshot [-i] [-c] [--selector css] [--depth N]` | ARIA tree with `@e1` refs |
-| `hop text [--reader] [--selector css]` | Extract clean article or page text |
-| `hop screenshot [path.png] [--full] [--element @e1] [--retina]` | Capture 1× PNG screenshot (`--retina` for 2×) |
-| `hop pdf [text\|outline\|fields\|save <path>]` | Read or export PDF content |
-| `hop click <@ref\|css> [--double\|--right\|--trusted]` | Click an element |
-| `hop hover <@ref\|css>` | Hover an element |
-| `hop fill <@ref\|css> <value>` | Fill an input, textarea, or contenteditable editor (`execCommand('insertText')`) |
-| `hop type <text>` / `press <Key> [--trusted]` | Type text or press keys (`Enter`, `Tab`, `Cmd+K`; `--trusted` dispatches native NSEvent) |
-| `hop select <@ref\|css> <value>` / `check <@ref\|css> [--off]` | Select option or toggle checkbox |
-| `hop scroll <up\|down\|left\|right\|top\|bottom\|to @ref> [px]` | Scroll page or element into view |
-| `hop upload <@ref\|css> <file>` | Attach a local file to `<input type="file">` |
-| `hop dialog [accept\|dismiss [text] \| --clear]` | Arm next JS dialog response, list history, or clear history |
-| `hop wait [--load\|--idle\|--selector css\|--text str\|--url glob\|--ms N]` | Wait for page state (`--url` waits until committed & parsed) |
-| `hop console [--level error\|warn\|all] [--clear]` | Read captured console output |
-| `hop network [--failed] [--clear]` | Read captured fetch/XHR traffic |
-| `hop eval <js>` | Evaluate JavaScript in page context |
-| `hop tools` / `hop call <tool> [json]` | List or call experimental WebMCP (`navigator.modelContext` / `<form toolname>`) tools |
-| `hop cookies [list\|clear]` | Inspect or clear session cookies |
-| `hop mcp [--live \| --session <name>]` | Run stdio JSON-RPC 2.0 MCP server (ephemeral headless session auto-closes on exit; named `--session` stays alive) |
-| `hop status` / `sessions` / `show` / `close-session` | Manage session lifecycle (`show` opens headless window or reveals tab in `--live` mode) |
+## Working in the User's Hop Windows (`--live`)
 
-Add `--json` to any command for structured JSON output, and `--tab <id>` to target a specific tab.
+Only when the user asks you to work in their running Hop (signed-in tabs, Spaces, Split View):
 
-## Live Hop Attachment (`--live`)
-
-When the user asks you to work inside their running Hop browser (signed-in tabs, Spaces, Split View):
-
-1. Hop must have **Settings → Agents → Allow local AI agents to control Hop** enabled (off by default).
-2. **Preferred (Claude Code, Codex, Antigravity, Cursor):** configure the MCP server with `hop mcp --live` so one in-memory session stays alive for the whole conversation and disconnects automatically on exit.
-3. **CLI workflow:** request a scoped in-memory session token (Hop displays a consent prompt for the user to approve). Note that coding agents that run each shell command in a fresh subshell do **not** persist `eval` exports across separate tool calls — either chain commands in one shell or pass `HOP_AGENT_TOKEN` on each command:
+1. The user must turn on **Settings → Agents → Allow local AI agents to control Hop** (off by default).
+2. If your client supports MCP, prefer the MCP server `hop mcp --live`: one session lasts the whole conversation and ends when the client exits.
+3. Otherwise, request a session token. Hop asks the user to approve it:
    ```bash
-   # Single shell session:
    eval "$(hop connect --live --export)"
    hop --live tabs
    hop --live snapshot -i
    hop disconnect --live
-
-   # Separate shell invocations (pass the minted token per command; never use --token in argv):
-   HOP_AGENT_TOKEN="<token>" hop --live tabs
-   HOP_AGENT_TOKEN="<token>" hop --live open https://example.com --new-tab
-   HOP_AGENT_TOKEN="<token>" hop --live snapshot -i
-   HOP_AGENT_TOKEN="<token>" hop --live split <tab-id-or-url>
-   HOP_AGENT_TOKEN="<token>" hop disconnect --live
    ```
-   Optional `connect` flags: `--scope agent|current|all` (default: `agent`, an isolated Agent Space), `--space <name>`, `--readonly`, `--allow-eval`, `--allow-file <dir>`, `--debug` (required to enable console/network capture or `hop debug on`). Use `--timeout <sec>` (5–180s, default 60s) to control how long Hop waits for consent approval.
-4. If the user clicks **Pause for me** (e.g. for 2FA or CAPTCHA), wait for them to resume. Idle live sessions expire automatically after 30 minutes, and `hop disconnect --live` revokes the token immediately.
-- Private windows, saved passwords, and passkeys are **never** accessible in `--live` mode.
+   If each of your shell commands runs in a new shell, the export doesn't carry over. Run the commands in one shell, or put `HOP_AGENT_TOKEN="<token>"` (the token `connect` printed) before each `hop` command. Never pass the token as a command-line argument.
+
+   `hop help` lists the options for `connect`, such as the scope, read-only access, JavaScript evaluation, and console or network capture.
+4. If the user chooses **Pause for me** (for example for a two-factor code or a CAPTCHA), wait for them to resume. `hop disconnect --live` ends access at once.
+
+Private windows, saved passwords, and passkeys are never available to agents.
 
 ## Guardrails
 
-- `file://` URLs are blocked by default; pass `--allow-file <dir>` when starting a session if local HTML fixtures are needed.
-- `--allow-domain` / `--deny-domain` restrict main-frame, iframe, and popup navigations (not passive subresources).
-- `hop upload`, `hop screenshot <path.png>`, and `hop pdf save <path.pdf>` are restricted to the system temp directory, approved `--allow-file` roots, and (in headless mode) the session's starting working directory (never `$HOME` or `/`).
-- Always re-run `hop snapshot` when a command reports `stale_ref`.
-- Prefer `hop snapshot -i` over full DOM dumps or screenshots to conserve context.
-- Pass global flags (`--session`, `--tab`, `--timeout`, `--json`) **before** the subcommand (`hop --session s fill @e1 "--text"`).
+- `file://` URLs are blocked unless the session started with `--allow-file <dir>`.
+- Uploads, screenshots, and saved PDFs must be in the system temp folder, a folder allowed with `--allow-file`, or (for a headless session) the folder the session started in.
+- Prefer `hop snapshot -i` over full snapshots or screenshots to save context.
 """#
 }

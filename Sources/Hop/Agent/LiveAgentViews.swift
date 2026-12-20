@@ -273,23 +273,17 @@ enum HopCLIInstaller {
         }
     }
 
-    private static func agentSkillTargets(home: URL) -> [(String, URL)] {
-        [
-            ("Claude Code", home.appendingPathComponent(".claude/skills/hop/SKILL.md")),
-            ("Codex", home.appendingPathComponent(".codex/skills/hop/SKILL.md")),
-            ("Antigravity", home.appendingPathComponent(".gemini/antigravity/skills/hop/SKILL.md")),
-        ]
-    }
-
     /// A missing file isn't a problem: `hop skill install claude` installs for one agent only.
     static func agentSkillsStatus(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> SkillsStatus {
         var current: [String] = []
         var stale: [String] = []
-        for (name, url) in agentSkillTargets(home: home) where FileManager.default.fileExists(atPath: url.path) {
+        for target in AgentSkill.targets {
+            let url = target.url(home: home)
+            guard FileManager.default.fileExists(atPath: url.path) else { continue }
             if (try? String(contentsOf: url, encoding: .utf8)) == AgentSkill.markdown {
-                current.append(name)
+                current.append(target.name)
             } else {
-                stale.append(name)
+                stale.append(target.name)
             }
         }
         if !stale.isEmpty { return .outdated(stale) }
@@ -299,10 +293,9 @@ enum HopCLIInstaller {
     static func installAgentSkills(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Result<[String], Error> {
         do {
             var installed: [String] = []
-            for (name, url) in agentSkillTargets(home: home) {
-                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try AgentSkill.markdown.write(to: url, atomically: true, encoding: .utf8)
-                installed.append(name)
+            for target in AgentSkill.targets {
+                try AgentSkill.install(for: target, home: home)
+                installed.append(target.name)
             }
             return .success(installed)
         } catch {

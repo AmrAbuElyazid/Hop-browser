@@ -587,24 +587,18 @@ private nonisolated func runSkillCommand(_ args: [String]) throws {
         throw AgentError.invalidParams("Usage: hop skill [install [claude|codex|agy|all]]")
     }
     let home = FileManager.default.homeDirectoryForCurrentUser
-    let targets: [(String, URL)] = [
-        ("claude", home.appendingPathComponent(".claude/skills/hop/SKILL.md")),
-        ("codex", home.appendingPathComponent(".codex/skills/hop/SKILL.md")),
-        ("agy", home.appendingPathComponent(".gemini/antigravity/skills/hop/SKILL.md")),
-    ]
     let requested = args.count > 1 ? args[1].lowercased() : "all"
-    let selected: [(String, URL)]
+    let selected: [AgentSkill.Target]
     if requested == "all" {
-        selected = targets
-    } else if let found = targets.first(where: { $0.0 == requested }) {
+        selected = AgentSkill.targets
+    } else if let found = AgentSkill.targets.first(where: { $0.id == requested }) {
         selected = [found]
     } else {
         throw AgentError.invalidParams("Unknown skill target '\(requested)' (use claude, codex, agy, or all)")
     }
-    for (name, url) in selected {
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try AgentSkill.markdown.write(to: url, atomically: true, encoding: .utf8)
-        print("Installed \(name) skill -> \(url.path)")
+    for target in selected {
+        let url = try AgentSkill.install(for: target, home: home)
+        print("Installed \(target.id) skill -> \(url.path)")
     }
 }
 
