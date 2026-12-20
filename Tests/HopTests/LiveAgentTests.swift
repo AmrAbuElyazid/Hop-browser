@@ -125,6 +125,21 @@ nonisolated final class LiveTestHTTPServer: @unchecked Sendable {
 
 extension AllTests {
     @MainActor @Suite(.serialized) struct LiveAgentTests {
+        @Test func agentSkillsRowKnowsWhetherTheSkillsAreCurrent() throws {
+            let home = FileManager.default.temporaryDirectory.appendingPathComponent("hop-skills-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: home) }
+            #expect(HopCLIInstaller.agentSkillsStatus(home: home) == .notInstalled)
+            _ = try HopCLIInstaller.installAgentSkills(home: home).get()
+            #expect(HopCLIInstaller.agentSkillsStatus(home: home) == .installed(["Claude Code", "Codex", "Antigravity"]))
+            // A skill that differs asks for an update; a missing one doesn't.
+            try "old".write(to: home.appendingPathComponent(".codex/skills/hop/SKILL.md"), atomically: true, encoding: .utf8)
+            try FileManager.default.removeItem(at: home.appendingPathComponent(".gemini"))
+            #expect(HopCLIInstaller.agentSkillsStatus(home: home) == .outdated(["Codex"]))
+            // `hop skill install claude` installs for one agent only.
+            try FileManager.default.removeItem(at: home.appendingPathComponent(".codex"))
+            #expect(HopCLIInstaller.agentSkillsStatus(home: home) == .installed(["Claude Code"]))
+        }
+
         private func makeTempSocket() throws -> (dir: URL, socketURL: URL) {
             let dir = URL(fileURLWithPath: "/tmp/ha-\(UUID().uuidString.prefix(8))", isDirectory: true)
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])

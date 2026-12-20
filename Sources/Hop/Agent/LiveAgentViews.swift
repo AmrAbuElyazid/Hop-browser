@@ -249,16 +249,57 @@ enum HopCLIInstaller {
         alert.runModal()
     }
 
-    static func installAgentSkills() -> Result<[String], Error> {
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        let targets: [(String, URL)] = [
+    enum SkillsStatus: Equatable {
+        case notInstalled
+        /// This Hop's skill is installed for these agents, and no other copy differs.
+        case installed([String])
+        /// These agents have a skill file that differs from this Hop's.
+        case outdated([String])
+
+        var label: String {
+            switch self {
+            case .notInstalled: "Installs the hop skill for Claude Code, Codex, and Antigravity."
+            case .installed(let names): "Installed for \(names.formatted(.list(type: .and)))."
+            case .outdated(let names): "Out of date for \(names.formatted(.list(type: .and)))."
+            }
+        }
+
+        var buttonTitle: String {
+            switch self {
+            case .notInstalled: "Install Skills"
+            case .installed: "Reinstall Skills"
+            case .outdated: "Update Skills"
+            }
+        }
+    }
+
+    private static func agentSkillTargets(home: URL) -> [(String, URL)] {
+        [
             ("Claude Code", home.appendingPathComponent(".claude/skills/hop/SKILL.md")),
             ("Codex", home.appendingPathComponent(".codex/skills/hop/SKILL.md")),
             ("Antigravity", home.appendingPathComponent(".gemini/antigravity/skills/hop/SKILL.md")),
         ]
+    }
+
+    /// A missing file isn't a problem: `hop skill install claude` installs for one agent only.
+    static func agentSkillsStatus(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> SkillsStatus {
+        var current: [String] = []
+        var stale: [String] = []
+        for (name, url) in agentSkillTargets(home: home) where FileManager.default.fileExists(atPath: url.path) {
+            if (try? String(contentsOf: url, encoding: .utf8)) == AgentSkill.markdown {
+                current.append(name)
+            } else {
+                stale.append(name)
+            }
+        }
+        if !stale.isEmpty { return .outdated(stale) }
+        return current.isEmpty ? .notInstalled : .installed(current)
+    }
+
+    static func installAgentSkills(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Result<[String], Error> {
         do {
             var installed: [String] = []
-            for (name, url) in targets {
+            for (name, url) in agentSkillTargets(home: home) {
                 try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try AgentSkill.markdown.write(to: url, atomically: true, encoding: .utf8)
                 installed.append(name)
@@ -276,6 +317,7 @@ struct AgentsSettings: View {
     @Environment(Browser.self) private var browser
     @State private var newDomain = ""
     @State private var cliStatus: HopCLIInstaller.Status = .notInstalled
+    @State private var skillsStatus: HopCLIInstaller.SkillsStatus = .notInstalled
     @State private var skillFeedback: String?
 
     var body: some View {
@@ -423,24 +465,31 @@ struct AgentsSettings: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(SettingsItem.agentSkills.title)
-                        Text(skillFeedback ?? "Installs the hop skill for Claude Code, Codex, and Antigravity.")
+                        Text(skillFeedback ?? skillsStatus.label)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button("Install Skills") {
+                    Button(skillsStatus.buttonTitle) {
                         switch HopCLIInstaller.installAgentSkills() {
                         case .success(let names):
-                            skillFeedback = "Installed for \(names.joined(separator: ", "))."
+                            // The time changes the caption, so a second click shows too.
+                            let time = Date.now.formatted(date: .omitted, time: .standard)
+                            skillFeedback = "Installed for \(names.formatted(.list(type: .and))) at \(time)."
                         case .failure(let error):
                             skillFeedback = "Failed: \(error.localizedDescription)"
                         }
+                        skillsStatus = HopCLIInstaller.agentSkillsStatus()
                     }
                 }
                 .settingsItem(.agentSkills)
             }
         }
-        .onAppear { cliStatus = HopCLIInstaller.status() }
+        .onAppear {
+            cliStatus = HopCLIInstaller.status()
+            skillsStatus = HopCLIInstaller.agentSkillsStatus()
+            skillFeedback = nil
+        }
     }
 
     private func sessionSubtitle(_ session: LiveSessionRecord) -> String {
