@@ -294,8 +294,13 @@ struct DownloadLocationRow: View {
             let response = if let window { await panel.beginSheetModal(for: window) } else { await panel.begin() }
             if response == .OK, let url = panel.url {
                 var settings = browser.settings
-                settings.downloadFolder = url.path
-                settings.downloadLocation = .folder
+                // Downloads itself is already in the menu.
+                if url.resolvingSymlinksInPath().path == Store.downloads.resolvingSymlinksInPath().path {
+                    settings.downloadLocation = .downloads
+                } else {
+                    settings.downloadFolder = url.path
+                    settings.downloadLocation = .folder
+                }
                 browser.settings = settings
             }
             resets += 1

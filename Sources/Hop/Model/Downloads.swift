@@ -100,9 +100,18 @@ final class DownloadManager {
     }
 
     private func ask(_ name: String, over window: NSWindow?) async -> URL? {
-        let chosen = await choose(name, askedFolder ?? folder, window ?? NSApp.keyWindow)
+        let chosen = await choose(name, askedFolder ?? folder, Self.host(for: window))
         if let chosen { askedFolder = chosen.deletingLastPathComponent() }
         return chosen
+    }
+
+    /// The window a save panel goes on: the page's, or the one in front for a
+    /// tab out of sight. Never a sheet, so a second download's panel waits its
+    /// turn on the window, nor a floating video's panel.
+    private static func host(for window: NSWindow?) -> NSWindow? {
+        var host = (window is NSPanel ? nil : window) ?? NSApp.mainWindow ?? NSApp.keyWindow
+        while let parent = host?.sheetParent { host = parent }
+        return host is NSPanel ? nil : host
     }
 
     /// The save panel, as a sheet on the window. It asks before replacing a file.
@@ -170,6 +179,12 @@ final class DownloadManager {
     /// It's done, or failed: the card says so, then goes. A finished file
     /// also bounces the Downloads stack in the Dock, as Safari's do.
     func ended(_ item: DownloadItem) {
+        // Failed before asking where (the site couldn't be reached): listed, not lost.
+        if asking.contains(where: { $0 === item }) {
+            asking.removeAll { $0 === item }
+            items.insert(item, at: 0)
+            announce(item)
+        }
         if item.state == .finished, let path = item.destination?.path, !Store.isScratch {
             DistributedNotificationCenter.default().post(name: .init("com.apple.DownloadFileFinished"), object: path)
         }
@@ -271,17 +286,17 @@ final class DownloadDelegate: NSObject, WKDownloadDelegate {
     /// Where the save panel said, once you agreed to replace what's there.
     /// WebKit won't write over a file, so it goes to the Trash first (test
     /// runs delete theirs). A file that can't be moved, or another
-    /// download's, keeps its name and this one takes a number.
+    /// download's, keeps its name and this one takes a number. The name is
+    /// the panel's as it is: tidied, it could be another file's.
     func free(_ chosen: URL) -> URL {
         let folder = chosen.deletingLastPathComponent()
-        let name = Self.safeName(chosen.lastPathComponent)
-        let destination = folder.appendingPathComponent(name)
-        guard !reserved.contains(destination.path) else { return unused(name, in: folder) }
-        if FileManager.default.fileExists(atPath: destination.path) {
+        let name = chosen.lastPathComponent
+        guard !reserved.contains(chosen.path) else { return unused(name, in: folder) }
+        if FileManager.default.fileExists(atPath: chosen.path) {
             if Store.isScratch {
-                try? FileManager.default.removeItem(at: destination)
+                try? FileManager.default.removeItem(at: chosen)
             } else {
-                try? FileManager.default.trashItem(at: destination, resultingItemURL: nil)
+                try? FileManager.default.trashItem(at: chosen, resultingItemURL: nil)
             }
         }
         return unused(name, in: folder)

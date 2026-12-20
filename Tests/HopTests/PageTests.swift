@@ -274,11 +274,42 @@ extension AllTests {
             #expect(downloads.items.first?.state == .finished)
             #expect(try Data(contentsOf: existing) == data)
 
+            // A "/" typed in the panel is a ":" in the name: not the file with a "-".
+            let other = picked.appendingPathComponent("2026-04.pdf")
+            try Data("keep".utf8).write(to: other)
+            answer = picked.appendingPathComponent("2026:04.pdf")
+            downloads.save(data, named: "handed.pdf", from: nil)
+            #expect(await waitUntil { downloads.items.count == 2 })
+            #expect(downloads.items.first?.filename == "2026:04.pdf")
+            #expect(try Data(contentsOf: other) == Data("keep".utf8))
+
             // The panel opens next where it last saved.
             answer = nil
             downloads.save(data, named: "again.pdf", from: nil)
-            #expect(await waitUntil { asked.count == 3 })
+            #expect(await waitUntil { asked.count == 4 })
             #expect(asked.last?.folder.path == picked.path)
+        }
+
+        @Test func aDownloadThatFailsBeforeAskingIsListed() async throws {
+            let browser = Scratch.browser()
+            let tab = browser.newTab(nil)
+            let webView = try #require(tab.webView)
+            defer { browser.close(tab) }
+            browser.settings.downloadLocation = .ask
+            var asked = 0
+            browser.downloads.choose = { _, _, _ in
+                asked += 1
+                return nil
+            }
+            // A link to save from a server that's gone: it fails before there's
+            // a file to ask about. (Same origin, so the link's download holds.)
+            let origin = "http://127.0.0.1:\(try closedPort())"
+            webView.loadHTMLString("<a download href=\"/gone.bin\">Get</a><script>document.querySelector('a').click()</script>",
+                                   baseURL: URL(string: origin + "/"))
+            #expect(await waitUntil(timeout: .seconds(10)) { browser.downloads.items.first?.state == .failed })
+            #expect(asked == 0)
+            #expect(browser.downloads.announced === browser.downloads.items.first)
+            #expect(!browser.downloads.isDownloading(in: webView))
         }
 
         @Test func aDownloadGoesWhereSettingsSay() async throws {
@@ -410,6 +441,26 @@ extension AllTests {
             // No video (or unsourced video) reports "none".
             try await PageLoader.load("<!doctype html><html><body><p>Just text</p><video id=\"empty\" width=\"640\" height=\"360\"></video></body></html>", in: webView)
             #expect(await PageCast.run(in: webView) == "none")
+        }
+
+        /// A loopback port nothing listens on: free a moment ago, and closed
+        /// before this returns (a test server's closes later, on its queue).
+        private func closedPort() throws -> UInt16 {
+            let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+            guard fd >= 0 else { throw POSIXError(.EBADF) }
+            defer { Darwin.close(fd) }
+            var addr = sockaddr_in()
+            addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            addr.sin_family = sa_family_t(AF_INET)
+            addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+            var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+            let found = withUnsafeMutablePointer(to: &addr) { pointer in
+                pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    Darwin.bind(fd, $0, length) == 0 && getsockname(fd, $0, &length) == 0
+                }
+            }
+            guard found else { throw POSIXError(.EADDRNOTAVAIL) }
+            return UInt16(bigEndian: addr.sin_port)
         }
 
         private func waitUntil(timeout: Duration = .seconds(1), _ condition: () -> Bool) async -> Bool {
