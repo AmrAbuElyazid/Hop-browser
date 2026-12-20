@@ -29,7 +29,7 @@ Private windows, saved passwords and passkeys are always off limits. You can pau
 
 Set your MCP client's command to `hop` and its argument to `mcp`. The server uses standard input and output. By default it opens a separate session and closes it when the client exits. Use `hop mcp --live` to request access to Hop windows.
 
-`hop skill` prints the instructions for coding agents. To install them, run `hop skill install` followed by `claude`, `codex` or `agy` for Claude Code, Codex or Antigravity.
+`hop skill` prints the instructions for coding agents. To install them, run `hop skill install` followed by `claude`, `codex` or `agy` for Claude Code, Codex or Antigravity. The **Agent Skills** row in **Settings › Agents** installs them for all three and shows whether an installed copy is out of date for this version of Hop.
 
 ## How it connects
 
