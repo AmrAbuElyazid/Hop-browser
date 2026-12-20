@@ -156,7 +156,7 @@ extension Browser {
 
     func downloadPDF(_ tab: BrowserTab) {
         guard let pdf = tab.pdfViewer else { return }
-        downloads.save(pdf.currentData(), named: pdf.fileName, from: isPrivate ? nil : tab.url)
+        downloads.save(pdf.currentData(), named: pdf.fileName, from: isPrivate ? nil : tab.url, over: tab.webView?.window)
     }
 
     func openPDFInPreview(_ tab: BrowserTab) {

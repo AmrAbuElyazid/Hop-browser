@@ -197,6 +197,180 @@ extension AllTests {
             #expect(quarantine == nil)
         }
 
+        @Test func theDownloadLocationIsKeptAndReadBack() throws {
+            var settings = AppSettings()
+            #expect(settings.downloadLocation == .downloads)
+            #expect(settings.downloadFolder == nil)
+            settings.downloadLocation = .folder
+            settings.downloadFolder = "/Volumes/Archive/Inbox"
+            let decoded = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(settings))
+            #expect(decoded.downloadLocation == .folder)
+            #expect(decoded.downloadFolder == "/Volumes/Archive/Inbox")
+            // A choice this version doesn't know keeps files in Downloads, and a folder is a whole path.
+            let unknown = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"downloadLocation":"cloud","downloadFolder":"Inbox"}"#.utf8))
+            #expect(unknown.downloadLocation == .downloads)
+            #expect(unknown.downloadFolder == nil)
+        }
+
+        @Test func filesGoToTheFolderPickedWhileItsThere() throws {
+            let downloads = DownloadManager()
+            let picked = Store.folder.appendingPathComponent("Picked \(UUID().uuidString.prefix(6))", isDirectory: true)
+            try FileManager.default.createDirectory(at: picked, withIntermediateDirectories: true)
+            defer {
+                try? FileManager.default.removeItem(at: picked)
+                downloads.items.compactMap(\.destination).forEach { try? FileManager.default.removeItem(at: $0) }
+            }
+            let data = Data("%PDF-1.4 hop".utf8)
+
+            // Picked, but Downloads still chosen: the folder waits in the menu.
+            var settings = AppSettings()
+            settings.downloadFolder = picked.path
+            downloads.follow(settings)
+            #expect(downloads.folder == Store.downloads)
+
+            settings.downloadLocation = .folder
+            downloads.follow(settings)
+            #expect(downloads.folder.path == picked.path)
+            downloads.save(data, named: "picked.pdf", from: nil)
+            #expect(downloads.items.first?.destination?.deletingLastPathComponent().path == picked.path)
+            #expect(downloads.items.first?.state == .finished)
+
+            // Gone, like a drive unplugged: Downloads until it's back.
+            try FileManager.default.removeItem(at: picked)
+            #expect(downloads.folder == Store.downloads)
+            downloads.save(data, named: "picked.pdf", from: nil)
+            #expect(downloads.items.first?.destination?.deletingLastPathComponent().path == Store.downloads.path)
+        }
+
+        @Test func askingSavesAFileHandedOverWhereThePanelSays() async throws {
+            let downloads = DownloadManager()
+            let picked = Store.folder.appendingPathComponent("Picked \(UUID().uuidString.prefix(6))", isDirectory: true)
+            try FileManager.default.createDirectory(at: picked, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: picked) }
+            var settings = AppSettings()
+            settings.downloadLocation = .ask
+            downloads.follow(settings)
+            var asked: [(name: String, folder: URL)] = []
+            var answer: URL?
+            downloads.choose = { name, folder, _ in
+                asked.append((name, folder))
+                return answer
+            }
+            let data = Data("%PDF-1.4 hop".utf8)
+
+            // Cancelled: nothing written, nothing listed. The panel starts in Downloads.
+            downloads.save(data, named: "a:b.pdf", from: nil)
+            #expect(await waitUntil { asked.count == 1 })
+            #expect(asked.first?.name == "a-b.pdf")
+            #expect(asked.first?.folder == Store.downloads)
+
+            // Saved over a file the panel asked to replace (Trash, outside test runs).
+            let existing = picked.appendingPathComponent("mine.pdf")
+            try Data("old".utf8).write(to: existing)
+            answer = existing
+            downloads.save(data, named: "handed.pdf", from: nil)
+            #expect(await waitUntil { downloads.items.count == 1 })
+            #expect(downloads.items.map(\.filename) == ["mine.pdf"])
+            #expect(downloads.items.first?.state == .finished)
+            #expect(try Data(contentsOf: existing) == data)
+
+            // A "/" typed in the panel is a ":" in the name: not the file with a "-".
+            let other = picked.appendingPathComponent("2026-04.pdf")
+            try Data("keep".utf8).write(to: other)
+            answer = picked.appendingPathComponent("2026:04.pdf")
+            downloads.save(data, named: "handed.pdf", from: nil)
+            #expect(await waitUntil { downloads.items.count == 2 })
+            #expect(downloads.items.first?.filename == "2026:04.pdf")
+            #expect(try Data(contentsOf: other) == Data("keep".utf8))
+
+            // The panel opens next where it last saved.
+            answer = nil
+            downloads.save(data, named: "again.pdf", from: nil)
+            #expect(await waitUntil { asked.count == 4 })
+            #expect(asked.last?.folder.path == picked.path)
+        }
+
+        @Test func aDownloadThatFailsBeforeAskingIsListed() async throws {
+            let browser = Scratch.browser()
+            let tab = browser.newTab(nil)
+            let webView = try #require(tab.webView)
+            defer { browser.close(tab) }
+            browser.settings.downloadLocation = .ask
+            var asked = 0
+            browser.downloads.choose = { _, _, _ in
+                asked += 1
+                return nil
+            }
+            // A link to save from a server that's gone: it fails before there's
+            // a file to ask about. (Same origin, so the link's download holds.)
+            let origin = "http://127.0.0.1:\(try closedPort())"
+            webView.loadHTMLString("<a download href=\"/gone.bin\">Get</a><script>document.querySelector('a').click()</script>",
+                                   baseURL: URL(string: origin + "/"))
+            #expect(await waitUntil(timeout: .seconds(10)) { browser.downloads.items.first?.state == .failed })
+            #expect(asked == 0)
+            #expect(browser.downloads.announced === browser.downloads.items.first)
+            #expect(!browser.downloads.isDownloading(in: webView))
+        }
+
+        @Test func aDownloadGoesWhereSettingsSay() async throws {
+            let files = ["/picked.bin", "/cancelled.bin", "/renamed.bin"]
+            let http = try LiveTestHTTPServer(
+                routes: Dictionary(uniqueKeysWithValues: files.map { ($0, (200, "application/octet-stream", Data($0.utf8), 0)) }),
+                headers: Dictionary(uniqueKeysWithValues: files.map { ($0, ["Content-Disposition": "attachment; filename=\"\($0.dropFirst())\""]) }))
+            defer { http.stop() }
+            let browser = Scratch.browser()
+            let tab = browser.newTab(nil)
+            let webView = try #require(tab.webView)
+            let picked = Store.folder.appendingPathComponent("Picked \(UUID().uuidString.prefix(6))", isDirectory: true)
+            try FileManager.default.createDirectory(at: picked, withIntermediateDirectories: true)
+            defer {
+                browser.close(tab)
+                try? FileManager.default.removeItem(at: picked)
+            }
+            func load(_ path: String) { webView.load(URLRequest(url: URL(string: http.baseURL + path)!)) }
+
+            // A folder picked with Other…
+            browser.settings.downloadFolder = picked.path
+            browser.settings.downloadLocation = .folder
+            load("/picked.bin")
+            #expect(await waitUntil(timeout: .seconds(10)) { browser.downloads.items.first?.state == .finished })
+            #expect(browser.downloads.items.first?.destination?.path == picked.appendingPathComponent("picked.bin").path)
+
+            // Asked: listed once a place is picked, and the tab keeps its page meanwhile.
+            browser.settings.downloadLocation = .ask
+            var names: [String] = []
+            var pending: CheckedContinuation<URL?, Never>?
+            browser.downloads.choose = { name, _, _ in
+                names.append(name)
+                return await withCheckedContinuation { pending = $0 }
+            }
+            load("/cancelled.bin")
+            #expect(await waitUntil(timeout: .seconds(10)) { pending != nil })
+            #expect(names == ["cancelled.bin"])
+            #expect(browser.downloads.items.count == 1)
+            #expect(browser.downloads.isDownloading(in: webView))
+            // Cancel stops it, and it's never listed.
+            pending?.resume(returning: nil)
+            pending = nil
+            #expect(await waitUntil(timeout: .seconds(5)) { !browser.downloads.isDownloading(in: webView) })
+            #expect(browser.downloads.items.count == 1)
+            #expect(browser.downloads.announced?.filename != "cancelled.bin")
+
+            load("/renamed.bin")
+            #expect(await waitUntil(timeout: .seconds(10)) { pending != nil })
+            #expect(browser.downloads.items.count == 1)
+            let chosen = picked.appendingPathComponent("chosen name.bin")
+            pending?.resume(returning: chosen)
+            pending = nil
+            #expect(await waitUntil(timeout: .seconds(10)) {
+                browser.downloads.items.count == 2 && browser.downloads.items.first?.state == .finished
+            })
+            #expect(browser.downloads.items.first?.filename == "chosen name.bin")
+            #expect(browser.downloads.announced === browser.downloads.items.first)
+            #expect(try Data(contentsOf: chosen) == Data("/renamed.bin".utf8))
+            #expect(!FileManager.default.fileExists(atPath: Store.downloads.appendingPathComponent("cancelled.bin").path))
+        }
+
         @Test func aFileSentToBeSavedIsSavedFromAFrameToo() async throws {
             // Sites export through a hidden frame, loaded directly or by posting
             // a form into it, as Google Sheets and Docs do. A CSV or PDF sent
@@ -267,6 +441,26 @@ extension AllTests {
             // No video (or unsourced video) reports "none".
             try await PageLoader.load("<!doctype html><html><body><p>Just text</p><video id=\"empty\" width=\"640\" height=\"360\"></video></body></html>", in: webView)
             #expect(await PageCast.run(in: webView) == "none")
+        }
+
+        /// A loopback port nothing listens on: free a moment ago, and closed
+        /// before this returns (a test server's closes later, on its queue).
+        private func closedPort() throws -> UInt16 {
+            let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+            guard fd >= 0 else { throw POSIXError(.EBADF) }
+            defer { Darwin.close(fd) }
+            var addr = sockaddr_in()
+            addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            addr.sin_family = sa_family_t(AF_INET)
+            addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+            var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+            let found = withUnsafeMutablePointer(to: &addr) { pointer in
+                pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    Darwin.bind(fd, $0, length) == 0 && getsockname(fd, $0, &length) == 0
+                }
+            }
+            guard found else { throw POSIXError(.EADDRNOTAVAIL) }
+            return UInt16(bigEndian: addr.sin_port)
         }
 
         private func waitUntil(timeout: Duration = .seconds(1), _ condition: () -> Bool) async -> Bool {

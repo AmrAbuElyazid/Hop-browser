@@ -232,6 +232,10 @@ nonisolated struct AppSettings: Codable, Equatable, Sendable {
     var jsonViewer = true
     /// ⌘Q quits only when held or pressed twice (see QuitGuard).
     var holdToQuit = true
+    /// Where downloads go, as in Safari's General settings.
+    var downloadLocation: DownloadLocation = .downloads
+    /// The folder last picked with Other…, kept while another choice is in use.
+    var downloadFolder: String? = nil
     /// Shortcuts set in place of the defaults, as ShortcutMap keeps them.
     var shortcuts: [String: String] = [:]
     /// Safari-style autoplay policy: Stop Media with Sound by default so
@@ -266,7 +270,7 @@ nonisolated struct AppSettings: Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case searchEngine, archiveAfter, sleepAfter, searchSuggestions, completeAddresses,
              blockAds, defaultZoom, copyOnSelect, sidebarWidth, floatVideos, peekFromPins, readerFontSize, littleHop, pdfViewer, jsonViewer,
-             holdToQuit, shortcuts, autoplay, keepsMediaKeys, showsMiniPlayer,
+             holdToQuit, downloadLocation, downloadFolder, shortcuts, autoplay, keepsMediaKeys, showsMiniPlayer,
              agentEnabled, agentDefaultScope, agentAllowEval, agentDeniedDomains, agentProfileID
     }
 
@@ -297,6 +301,8 @@ nonisolated struct AppSettings: Codable, Equatable, Sendable {
         pdfViewer = (try? c.decode(Bool.self, forKey: .pdfViewer)) ?? true
         jsonViewer = (try? c.decode(Bool.self, forKey: .jsonViewer)) ?? true
         holdToQuit = (try? c.decode(Bool.self, forKey: .holdToQuit)) ?? true
+        downloadLocation = (try? c.decode(DownloadLocation.self, forKey: .downloadLocation)) ?? .downloads
+        downloadFolder = (try? c.decode(String.self, forKey: .downloadFolder)).flatMap { $0.hasPrefix("/") ? $0 : nil }
         shortcuts = (try? c.decode([String: String].self, forKey: .shortcuts)) ?? [:]
         autoplay = (try? c.decode(AutoplayPolicy.self, forKey: .autoplay)) ?? .stopWithSound
         keepsMediaKeys = (try? c.decode(Bool.self, forKey: .keepsMediaKeys)) ?? false
@@ -309,6 +315,16 @@ nonisolated struct AppSettings: Codable, Equatable, Sendable {
         sidebarWidth = min(AppSettings.widestSidebar, max(AppSettings.narrowestSidebar,
                            (try? c.decode(Double.self, forKey: .sidebarWidth)) ?? 256))
     }
+}
+
+/// Settings › General › File download location.
+nonisolated enum DownloadLocation: String, Codable, Sendable {
+    /// ~/Downloads.
+    case downloads
+    /// The folder in `AppSettings.downloadFolder`.
+    case folder
+    /// A save panel for each download, to pick its folder and name.
+    case ask
 }
 
 nonisolated enum AutoplayPolicy: String, Codable, CaseIterable, Identifiable, Sendable {

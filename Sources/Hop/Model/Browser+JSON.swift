@@ -61,7 +61,7 @@ extension Browser {
 
     func downloadJSON(_ tab: BrowserTab) {
         guard let json = tab.jsonViewer else { return }
-        downloads.save(json.originalData, named: json.fileName, from: isPrivate ? nil : tab.url)
+        downloads.save(json.originalData, named: json.fileName, from: isPrivate ? nil : tab.url, over: tab.webView?.window)
     }
 
     func retuneJSONViewers() {

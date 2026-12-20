@@ -221,7 +221,89 @@ struct GeneralSettings: View {
                 }
                 .settingsItem(.littleHop)
             }
+            Section("Downloads") { DownloadLocationRow().settingsItem(.downloadLocation) }
             UpdatesSettings()
+        }
+    }
+}
+
+/// Where downloads go, as in Safari: Downloads, the folder picked last, or a
+/// save panel for each download. Other… picks the folder.
+struct DownloadLocationRow: View {
+    @Environment(Browser.self) private var browser
+    /// Puts the menu back on what's chosen after Other…, whatever the panel did.
+    @State private var resets = 0
+
+    private enum Choice: Hashable { case downloads, folder, ask, other }
+
+    var body: some View {
+        let settings = browser.settings
+        Picker(selection: Binding(get: { Self.choice(settings) }, set: pick)) {
+            Text("Downloads").tag(Choice.downloads)
+            if let path = settings.downloadFolder { Text(FileManager.default.displayName(atPath: path)).tag(Choice.folder) }
+            Text("Ask for each download").tag(Choice.ask)
+            Divider()
+            Text("Other…").tag(Choice.other)
+        } label: {
+            Text(SettingsItem.downloadLocation.title)
+            if let detail = Self.detail(settings) { Text(detail) }
+        }
+        .id(resets)
+        .testLabel("download-location")
+    }
+
+    private static func choice(_ settings: AppSettings) -> Choice {
+        switch settings.downloadLocation {
+        case .downloads: .downloads
+        case .folder: settings.downloadFolder == nil ? .downloads : .folder
+        case .ask: .ask
+        }
+    }
+
+    private static func detail(_ settings: AppSettings) -> String? {
+        switch settings.downloadLocation {
+        case .downloads: return nil
+        case .ask: return "Choose the folder and name as each download starts. Cancel stops it."
+        case .folder:
+            guard let path = settings.downloadFolder else { return nil }
+            return DownloadManager.canSave(in: URL(fileURLWithPath: path, isDirectory: true))
+                ? (path as NSString).abbreviatingWithTildeInPath
+                : "“\(FileManager.default.displayName(atPath: path))” isn’t available, so files go to Downloads."
+        }
+    }
+
+    private func pick(_ choice: Choice) {
+        switch choice {
+        case .downloads: browser.settings.downloadLocation = .downloads
+        case .folder: browser.settings.downloadLocation = .folder
+        case .ask: browser.settings.downloadLocation = .ask
+        case .other: chooseFolder()
+        }
+    }
+
+    private func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.prompt = "Select"
+        panel.message = "Choose where Hop saves downloads."
+        panel.directoryURL = browser.downloads.folder
+        let window = NSApp.keyWindow
+        Task {
+            let response = if let window { await panel.beginSheetModal(for: window) } else { await panel.begin() }
+            if response == .OK, let url = panel.url {
+                var settings = browser.settings
+                // Downloads itself is already in the menu.
+                if url.resolvingSymlinksInPath().path == Store.downloads.resolvingSymlinksInPath().path {
+                    settings.downloadLocation = .downloads
+                } else {
+                    settings.downloadFolder = url.path
+                    settings.downloadLocation = .folder
+                }
+                browser.settings = settings
+            }
+            resets += 1
         }
     }
 }

@@ -21,7 +21,8 @@ import Testing
 
         @Test func everySettingIsFoundUnlessLeftOutOnPurpose() {
             // Not in Settings: dragged, changed in Reader, or kept by Hop for itself.
-            let leftOut: Set = ["sidebarWidth", "readerFontSize", "agentProfileID"]
+            // The folder picked for downloads is part of downloadLocation's row.
+            let leftOut: Set = ["sidebarWidth", "readerFontSize", "agentProfileID", "downloadFolder"]
             let stored = Set(Mirror(reflecting: AppSettings()).children.compactMap(\.label))
             let found = Set(SettingsItem.allCases.map { "\($0)" })
             let missing = stored.subtracting(leftOut).subtracting(found)

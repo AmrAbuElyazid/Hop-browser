@@ -20,6 +20,9 @@ final class Library {
     var profiles: [Profile]
     var settings: AppSettings {
         didSet {
+            if settings.downloadLocation != oldValue.downloadLocation || settings.downloadFolder != oldValue.downloadFolder {
+                downloads.follow(settings)
+            }
             if settings.blockAds != oldValue.blockAds { browsers.forEach { $0.retuneBlocker() } }
             if settings.pdfViewer != oldValue.pdfViewer { browsers.forEach { $0.retunePDFViewers() } }
             if settings.jsonViewer != oldValue.jsonViewer { browsers.forEach { $0.retuneJSONViewers() } }
@@ -96,6 +99,7 @@ final class Library {
         self.importedProfiles = (snapshot.importedProfiles ?? [:]).filter { profileIDs.contains($0.value) }
         self.pendingRemovals = Set(snapshot.pendingRemovals ?? [])
         self.windowsToRestore = isPrivate ? [] : snapshot.windows ?? []
+        downloads.follow(settings)
         guard !isPrivate else { return }
         applyAppWide()
         PDFPreviewFiles.cleanUpStale()
