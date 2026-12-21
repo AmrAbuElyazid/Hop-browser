@@ -1285,7 +1285,6 @@ final class JSONTreeView: NSView, NSMenuItemValidation {
             menu.addItem(.separator())
         }
         if let url = model.link(in: node) {
-            menu.addItem(item("Open Link") { [weak model] in model?.onOpenLink?(url, nil) })
             menu.addItem(item("Open Link in New Tab") { [weak model] in model?.onOpenLinkInNewTab?(url) })
             menu.addItem(.separator())
         }
