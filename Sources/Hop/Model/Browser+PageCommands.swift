@@ -135,9 +135,9 @@ extension Browser {
                 openInNewTab(url, from: tab, background: false)
             } else if peek === tab {
                 closePeek()
-                openNewTabInSplit(url)
+                openNewTabInSplit(url).followsLink = true
             } else {
-                openNewTabInSplit(url, beside: tab)
+                openNewTabInSplit(url, beside: tab).followsLink = true
             }
         case .peek:
             if peek !== tab, littleTabs[tab.id] == nil {

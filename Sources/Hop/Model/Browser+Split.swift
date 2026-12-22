@@ -250,6 +250,7 @@ extension Browser {
         let anchor = closingPeek != nil ? selectedTab : opener
         let insertion = splitInsertionIndex(beside: anchor, in: space)
         let tab = BrowserTab(spaceID: space.id, url: url)
+        tab.followsLink = true
         withAnimation(.snappy(duration: 0.25)) {
             if let closingPeek {
                 closePageViews(of: closingPeek)
