@@ -4,6 +4,19 @@ All notable changes to Hop are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.7.8] - 2026-12-22
+
+### Security
+- **Downloads:** A site can no longer make Hop save a download as a hidden file, such as `.zshenv`,
+  by starting its name with a space or a character that doesn't show. Reported by
+  [@ahmed-hassan19](https://github.com/ahmed-hassan19). See
+  [GHSA-2jjp-fgpf-xmp3](https://github.com/AmrAbuElyazid/Hop-browser/security/advisories/GHSA-2jjp-fgpf-xmp3).
+  by [@AmrAbuElyazid](https://github.com/AmrAbuElyazid) in [#67](https://github.com/AmrAbuElyazid/Hop-browser/pull/67)
+- **Downloads:** A site can no longer disguise a download as another kind of file, such as a script
+  that looks like a PDF, with line breaks, right-to-left controls or blank characters in its name.
+  See [GHSA-fgrh-mj7w-f8xm](https://github.com/AmrAbuElyazid/Hop-browser/security/advisories/GHSA-fgrh-mj7w-f8xm).
+  by [@AmrAbuElyazid](https://github.com/AmrAbuElyazid) in [#68](https://github.com/AmrAbuElyazid/Hop-browser/pull/68)
+
 ## [0.7.7] - 2026-12-22
 
 ### Fixed
@@ -549,6 +562,7 @@ The first version, developed from 2026-11-17 to 2026-11-20. It has no tag.
 - **Privacy:** A built-in ad and tracker blocker, and settings per site for the blocker, zoom,
   camera, microphone and location.
 
+[0.7.8]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.7.7...v0.7.8
 [0.7.7]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.7.6...v0.7.7
 [0.7.6]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.7.5...v0.7.6
 [0.7.5]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.7.4...v0.7.5
