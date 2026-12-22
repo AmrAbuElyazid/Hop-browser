@@ -262,25 +262,57 @@ final class DownloadDelegate: NSObject, WKDownloadDelegate {
     }
 
     /// The page names the file; only its last part is used, so it can't
-    /// point outside the folder it's saved in.
+    /// point outside the folder it's saved in. One too long to save is
+    /// shortened, keeping its extension.
     static func safeName(_ name: String) -> String {
         let last = (name as NSString).lastPathComponent
             .replacingOccurrences(of: ":", with: "-")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        return ["", ".", ".."].contains(last) ? "download" : last
+        guard !["", ".", ".."].contains(last) else { return "download" }
+        guard last.utf8.count > longestName else { return last }
+        let (base, ext) = parts(of: last)
+        return fitted(base, ext)
     }
 
-    /// WebKit won't overwrite a file, so a taken name gains a number.
+    /// WebKit won't overwrite a file, so a taken name gains a number, and
+    /// loses what it must of the rest to make room.
     func unused(_ name: String, in folder: URL) -> URL {
-        let base = (name as NSString).deletingPathExtension
-        let ext = (name as NSString).pathExtension
+        let (base, ext) = Self.parts(of: name)
         var candidate = folder.appendingPathComponent(name)
         var n = 2
         while FileManager.default.fileExists(atPath: candidate.path) || reserved.contains(candidate.path) {
-            candidate = folder.appendingPathComponent(ext.isEmpty ? "\(base) \(n)" : "\(base) \(n).\(ext)")
+            candidate = folder.appendingPathComponent(Self.fitted(base, ext, number: n))
             n += 1
         }
         return candidate
+    }
+
+    /// The longest name a file can have. macOS's own disks count UTF-16
+    /// units and some file shares count UTF-8 bytes; bytes are never fewer,
+    /// so names are kept to 255 of them.
+    static let longestName = 255
+
+    /// A name's extension, when it's short enough to be one, and the rest.
+    private static func parts(of name: String) -> (base: String, ext: String) {
+        let ext = (name as NSString).pathExtension
+        guard !ext.isEmpty, ext.utf8.count <= 16 else { return (name, "") }
+        return ((name as NSString).deletingPathExtension, ext)
+    }
+
+    /// The name with its number and extension, keeping as much of its start
+    /// as fits beside them, in whole characters.
+    private static func fitted(_ base: String, _ ext: String, number: Int? = nil) -> String {
+        let tail = (number.map { " \($0)" } ?? "") + (ext.isEmpty ? "" : ".\(ext)")
+        let room = longestName - tail.utf8.count
+        guard base.utf8.count > room else { return base + tail }
+        var used = 0
+        let end = base.firstIndex { character in
+            used += character.utf8.count
+            return used > room
+        } ?? base.endIndex
+        var start = base[..<end]
+        while start.last?.isWhitespace == true { start.removeLast() }
+        return (start.isEmpty ? "download" : String(start)) + tail
     }
 
     /// Where the save panel said, once you agreed to replace what's there.

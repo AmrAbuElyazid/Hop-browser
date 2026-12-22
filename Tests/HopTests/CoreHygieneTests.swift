@@ -92,6 +92,39 @@ import WebKit
         #expect(delegate.unused("README", in: dir).lastPathComponent == "README 2")
     }
 
+    @Test func downloadNamesTooLongToSaveAreShortened() throws {
+        func a(_ count: Int) -> String { String(repeating: "a", count: count) }
+        // A name that fits is left as it is.
+        #expect(DownloadDelegate.safeName(a(251) + ".csv") == a(251) + ".csv")
+        // One that doesn't loses the end of its name and keeps its extension.
+        #expect(DownloadDelegate.safeName(a(300) + ".csv") == a(251) + ".csv")
+        // Counted in UTF-8 bytes and cut between characters: Arabic letters
+        // take two, and a family emoji is one character of 25.
+        #expect(DownloadDelegate.safeName(String(repeating: "ع", count: 300) + ".csv") == String(repeating: "ع", count: 125) + ".csv")
+        #expect(DownloadDelegate.safeName(String(repeating: "👨‍👩‍👧‍👦", count: 20) + ".png") == String(repeating: "👨‍👩‍👧‍👦", count: 10) + ".png")
+        // No space is left hanging before the extension.
+        #expect(DownloadDelegate.safeName(a(250) + " " + a(20) + ".pdf") == a(250) + ".pdf")
+        // Too long to be an extension, so it's cut like the rest.
+        #expect(DownloadDelegate.safeName("x." + a(300)) == "x." + a(253))
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("hop-dl-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        // A taken name that only just fits makes room for its number.
+        let delegate = DownloadDelegate()
+        let longest = a(251) + ".csv"
+        try Data("1".utf8).write(to: delegate.unused(longest, in: dir))
+        let second = delegate.unused(longest, in: dir)
+        #expect(second.lastPathComponent == a(249) + " 2.csv")
+        try Data("2".utf8).write(to: second)
+        for n in 3...10 { try Data("\(n)".utf8).write(to: dir.appendingPathComponent(a(n < 10 ? 249 : 248) + " \(n).csv")) }
+        #expect(delegate.unused(longest, in: dir).lastPathComponent == a(248) + " 11.csv")
+        let extensionless = a(255)
+        try Data("1".utf8).write(to: delegate.unused(extensionless, in: dir))
+        #expect(delegate.unused(extensionless, in: dir).lastPathComponent == a(253) + " 2")
+    }
+
     @Test func historyKeyStripsCredentialsAndFragmentAndRejectsNonWebSchemes() throws {
         let dirty = try #require(URL(string: "https://user:secret@example.com/a/b?x=1#section"))
         #expect(HistoryStore.key(dirty)?.absoluteString == "https://example.com/a/b?x=1")
