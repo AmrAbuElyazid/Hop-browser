@@ -540,6 +540,16 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     var isTranslated: Bool { tab?.translation != nil }
 
+    var searchEngine: SearchEngine { browser?.settings.searchEngine ?? .google }
+
+    /// Text picked on the page, searched for in a new tab in front, as a
+    /// link opened with ⇧⌘ is: in the page's space, and private in a
+    /// private window.
+    func search(_ text: String) {
+        guard let browser, let tab, let url = browser.settings.searchEngine.url(for: text) else { return }
+        browser.openInNewTab(url, from: tab, background: false)
+    }
+
     /// A page's own Print button (`window.print()`). WebKit asks this through
     /// a method that isn't public on the Mac; unanswered, nothing happens.
     /// The page waits, as in Safari, until printing is over (it may undo

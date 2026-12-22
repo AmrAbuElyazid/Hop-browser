@@ -281,11 +281,18 @@ final class PageView: WKWebView {
     /// briefly and only once.
     private var menuOpen: (kind: MenuOpen, at: Date)?
 
+    /// What the page last said was selected as a right-click menu opened,
+    /// and when (see MenuSelection). Only what it said just now is for the
+    /// menu opening: a page may show a menu of its own instead.
+    var menuSelection: (text: String, at: Date)?
+
     override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
         super.willOpenMenu(menu, with: event)
         menuOpen = nil
-        Self.arrange(menu, target: self, offersPrivate: !isPrivate)
-        Self.addPageCommands(to: menu, target: self, translated: (navigationDelegate as? TabController)?.isTranslated ?? false)
+        let controller = navigationDelegate as? TabController
+        Self.arrange(menu, target: self, offersPrivate: !isPrivate,
+                     search: (controller?.searchEngine ?? .google, takeMenuSelection()))
+        Self.addPageCommands(to: menu, target: self, translated: controller?.isTranslated ?? false)
         #if DEBUG
         Self.openMenu = menu
         #endif
@@ -295,6 +302,14 @@ final class PageView: WKWebView {
     /// The right-click menu on screen, for UI scripts to pick from.
     static weak var openMenu: NSMenu?
     #endif
+
+    /// What the page said was selected for the menu opening now, if it said
+    /// so just now; only once.
+    func takeMenuSelection() -> String? {
+        defer { menuSelection = nil }
+        guard let menuSelection, Date.now.timeIntervalSince(menuSelection.at) < 2 else { return nil }
+        return menuSelection.text
+    }
 
     /// The pick from the menu that asked for the window being opened, if any.
     func takeMenuOpen() -> MenuOpen? {
@@ -359,6 +374,12 @@ final class PageView: WKWebView {
         if index < menu.numberOfItems, !menu.items[index].isSeparatorItem { menu.insertItem(.separator(), at: index) }
     }
 
+    /// "Search with …": the selection, in a new tab in front.
+    @objc func searchSelection(_ sender: NSMenuItem) {
+        guard let text = sender.representedObject as? String else { return }
+        (navigationDelegate as? TabController)?.search(text)
+    }
+
     @objc func pageCommand(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let command = PageCommand(rawValue: raw) else { return }
         (navigationDelegate as? TabController)?.perform(command)
@@ -366,10 +387,23 @@ final class PageView: WKWebView {
 
     /// Swaps WebKit's items for Hop's, in their place. "New Tab" opens it
     /// behind the page, as ⌘-click does. WebKit's plain "Open Link" goes: a
-    /// click does that, and other browsers leave it out too.
-    static func arrange(_ menu: NSMenu, target: PageView?, offersPrivate: Bool) {
+    /// click does that, and other browsers leave it out too. WebKit's
+    /// "Search with Google" hands the selection to macOS, which searches in
+    /// the default browser; Hop's searches here, with the engine in Settings,
+    /// for the text the page said was selected. Without that, WebKit's stays.
+    static func arrange(_ menu: NSMenu, target: PageView?, offersPrivate: Bool,
+                        search: (engine: SearchEngine, selection: String?) = (.google, nil)) {
         if let openLink = menu.items.first(where: { $0.identifier?.rawValue == "WKMenuItemIdentifierOpenLink" }) {
             menu.removeItem(openLink)
+        }
+        if let searchWeb = menu.items.first(where: { $0.identifier?.rawValue == "WKMenuItemIdentifierSearchWeb" }),
+           let selection = search.selection, search.engine.url(for: selection) != nil {
+            let index = menu.index(of: searchWeb)
+            menu.removeItem(searchWeb)
+            let item = NSMenuItem(title: "Search with \(search.engine.name)", action: #selector(searchSelection(_:)), keyEquivalent: "")
+            item.target = target
+            item.representedObject = selection
+            menu.insertItem(item, at: index)
         }
         for (identifier, title) in newWindowItems {
             guard let original = menu.items.first(where: { $0.identifier?.rawValue == identifier }) else { continue }
