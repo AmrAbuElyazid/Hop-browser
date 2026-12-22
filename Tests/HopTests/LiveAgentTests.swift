@@ -974,15 +974,28 @@ extension AllTests {
             let bank = "<!doctype html><title>Bank</title><h1>Balance 1234</h1><a id=\"file\" href=\"/statement.zip\" download>Statement</a>"
             let export = """
             <!doctype html><title>Export</title><a id="blob" download="export.csv">Export</a>
+            <a id="redirect" href="/redirect" download>Redirected</a>
             <script>document.getElementById('blob').href = URL.createObjectURL(new Blob(['a,b\\n'], {type: 'text/csv'}))</script>
             """
-            let http = try LiveTestHTTPServer(routes: [
+            // Two sites: localhost gets blocked, 127.0.0.1 stays allowed.
+            let statementHits = AtomicCounter()
+            let bankSite = try LiveTestHTTPServer(routes: [
                 "/bank": (200, "text/html; charset=utf-8", Data(bank.utf8), 0),
+                "/statement.zip": (200, "application/zip", Data("PK".utf8), 0),
+            ], headers: [
+                "/statement.zip": ["Content-Disposition": "attachment; filename=\"statement.zip\""],
+            ], onRequest: { path in
+                if path == "/statement.zip" { statementHits.increment() }
+            })
+            defer { bankSite.stop() }
+            let blocked = "http://localhost:\(bankSite.port)"
+            let http = try LiveTestHTTPServer(routes: [
                 "/export": (200, "text/html; charset=utf-8", Data(export.utf8), 0),
+                "/redirect": (302, "text/plain", Data(), 0),
+            ], headers: [
+                "/redirect": ["Location": blocked + "/statement.zip"],
             ])
             defer { http.stop() }
-            // One server, two sites: 127.0.0.1 stays allowed, localhost gets blocked.
-            let blocked = "http://localhost:\(http.port)"
 
             let browser = Scratch.browser()
             let (dir, sockURL) = try makeTempSocket()
@@ -1052,6 +1065,29 @@ extension AllTests {
             #expect(exported.ok)
             #expect(await eventually { browser.downloads.items.contains { $0.filename == "export.csv" && $0.state == .finished } })
 
+            // A `download` link that redirects to the blocked domain gets nothing
+            // from it: WebKit hands a redirect to another site back as a
+            // navigation, which the policy stops, and the download fails.
+            let redirected = try await sendAsync(client, AgentRequest(method: "click", params: ["target": .string("#redirect")], token: token))
+            #expect(redirected.ok)
+            #expect(await eventually { browser.downloads.items.contains { $0.filename == "redirect" && $0.state == .failed } })
+            #expect(statementHits.count == 0)
+
+            // A `wait` already running stops as soon as its tab's domain is
+            // blocked, rather than going on looking at the page.
+            var waitChecked = false
+            server.onWaitCheckForTesting = { waitChecked = true }
+            let waiting = Task.detached {
+                try client.send(AgentRequest(method: "wait", params: ["kind": .string("text"), "value": .string("never shown"),
+                                                                      "timeout": .double(20)], token: token), timeout: 30)
+            }
+            try #require(await eventually { waitChecked })
+            browser.settings.agentDeniedDomains = ["localhost", "127.0.0.1"]
+            let waited = try await waiting.value
+            #expect(waited.error?.code == "policy_blocked")
+            server.onWaitCheckForTesting = nil
+            browser.settings.agentDeniedDomains = ["localhost"]
+
             // The agent's own tab, taken to a blocked domain while paused: commands
             // for it stop, rather than moving on to another of your tabs.
             server.pause(sessionID: sessionID)
@@ -1060,6 +1096,10 @@ extension AllTests {
             server.resume(sessionID: sessionID)
             let stranded = try await sendAsync(client, AgentRequest(method: "snapshot", token: token))
             #expect(stranded.error?.code == "policy_blocked")
+            // Its dialogs are yours, even with a rule armed for the next one.
+            let armed = try await sendAsync(client, AgentRequest(method: "dialog", params: ["action": .string("accept")], token: token))
+            #expect(armed.ok)
+            #expect(server.handleDialog(kind: "confirm", message: "Transfer?", defaultText: nil, tab: agentTab, in: browser) == nil)
 
             // The page there can't fetch from its blocked domain through a
             // `download` link, which used to skip the policy. A file it makes

@@ -378,6 +378,9 @@ final class LiveAgentServer {
     func pauseWaiterCount(for sessionID: UUID) -> Int {
         activeSessions[sessionID]?.pauseWaiters.count ?? 0
     }
+
+    /// Called each time a running `wait` checks its tab is still allowed.
+    var onWaitCheckForTesting: (() -> Void)?
     #endif
 
     func stop(sessionID: UUID) {
@@ -630,7 +633,10 @@ final class LiveAgentServer {
     /// Returns `nil` when the tab is user-controlled, paused, or (in shared spaces) when no agent
     /// command is actively running and no dialog rule was armed — preventing silent draft loss on user tabs.
     func handleDialog(kind: String, message: String, defaultText: String?, tab: BrowserTab, in browser: Browser) -> (accepted: Bool, text: String?)? {
-        guard let session = activeControllingSessionState(for: tab, in: browser), !session.paused, !session.revoked else {
+        // A page on a blocked domain keeps its dialogs to you: never answered
+        // for you, nor kept where the agent could read them.
+        guard let session = activeControllingSessionState(for: tab, in: browser), !session.paused, !session.revoked,
+              !isBlockedByPolicy(tab, session: session) else {
             return nil
         }
         let recentlyActive = session.inFlightCommands > 0
@@ -2121,7 +2127,20 @@ final class LiveAgentServer {
         let kind = params["kind"]?.stringValue ?? "load"
         let value = params["value"]?.stringValue
         let timeout = clampedTimeout(params["timeout"]?.doubleValue ?? 20.0)
-        return try await driver.wait(on: webView, kind: kind, value: value, timeoutSeconds: timeout)
+        // Asked before every look at the page and once more at the end: the tab
+        // may move to a blocked domain, or its domain be blocked, mid-wait. It
+        // stops at once, so nothing found there, nor how long it took, goes back.
+        let stillAllowed: () throws -> Void = {
+            #if DEBUG
+            self.onWaitCheckForTesting?()
+            #endif
+            if self.isBlockedByPolicy(resolved.tab, session: session) {
+                throw AgentError.policyBlocked("The tab is now on a domain blocked by policy.")
+            }
+        }
+        let result = try await driver.wait(on: webView, kind: kind, value: value, timeoutSeconds: timeout, check: stillAllowed)
+        try stillAllowed()
+        return result
     }
 
     private func handleConsole(params: [String: JSONValue], session: LiveSessionState) async throws -> JSONValue {

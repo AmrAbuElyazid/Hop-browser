@@ -643,7 +643,10 @@ public final class AgentPageDriver {
 
     // MARK: - Waiting
 
-    public func wait(on webView: WKWebView, kind: String, value: String?, timeoutSeconds: TimeInterval) async throws -> JSONValue {
+    /// `check` runs before each look at the page; throwing ends the wait with
+    /// that error (a live tab now on a blocked domain, say).
+    public func wait(on webView: WKWebView, kind: String, value: String?, timeoutSeconds: TimeInterval,
+                     check: (() throws -> Void)? = nil) async throws -> JSONValue {
         let safeTimeout = timeoutSeconds.isFinite ? timeoutSeconds : 15.0
         let bounded = max(0.1, min(60.0, safeTimeout))
         if kind == "ms" {
@@ -657,6 +660,7 @@ public final class AgentPageDriver {
         var idleSince: ContinuousClock.Instant?
 
         while ContinuousClock.now < deadline {
+            try check?()
             switch kind {
             case "load":
                 if !webView.isLoading {
