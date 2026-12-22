@@ -62,6 +62,96 @@ extension AllTests {
             #expect(privateMenu.items.contains { $0.title == "Open Link in New Window" })
         }
 
+        /// WebKit's menu for selected text, as it comes. Its "Search with
+        /// Google" hands the text to macOS, which opens the default browser.
+        func selectionMenu() -> NSMenu {
+            let menu = NSMenu()
+            for (title, id) in [("Look Up “Hop”", "WKMenuItemIdentifierLookUp"),
+                                ("Search with Google", "WKMenuItemIdentifierSearchWeb"),
+                                ("", ""), ("Copy", "WKMenuItemIdentifierCopy")] {
+                if title.isEmpty { menu.addItem(.separator()); continue }
+                let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+                item.identifier = NSUserInterfaceItemIdentifier(id)
+                menu.addItem(item)
+            }
+            return menu
+        }
+
+        @Test func aSelectionIsSearchedWithTheEngineInSettings() {
+            let page = PageView(frame: .zero, configuration: WKWebViewConfiguration())
+            let menu = selectionMenu()
+            PageView.arrange(menu, target: page, offersPrivate: true, search: (.duckDuckGo, "Hop browser"))
+            #expect(menu.items.map(\.title) == ["Look Up “Hop”", "Search with DuckDuckGo", "", "Copy"])
+            let search = menu.items[1]
+            #expect(search.identifier?.rawValue != "WKMenuItemIdentifierSearchWeb")
+            #expect(search.action == #selector(PageView.searchSelection(_:)))
+            #expect(search.target === page)
+            #expect(search.representedObject as? String == "Hop browser")
+
+            // Without text the page said was selected, WebKit's item stays as it came.
+            for selection in [nil, "", " \n "] {
+                let kept = selectionMenu()
+                PageView.arrange(kept, target: page, offersPrivate: true, search: (.duckDuckGo, selection))
+                #expect(kept.items[1].identifier?.rawValue == "WKMenuItemIdentifierSearchWeb")
+            }
+            // A link's menu has nothing to search.
+            let link = webKitMenu()
+            PageView.arrange(link, target: page, offersPrivate: true, search: (.google, "Hop"))
+            #expect(!link.items.contains { $0.title.hasPrefix("Search with") })
+
+            // Only what the page said just now is for the menu opening, and only once.
+            page.menuSelection = ("just now", .now)
+            #expect(page.takeMenuSelection() == "just now")
+            #expect(page.takeMenuSelection() == nil)
+            page.menuSelection = ("a while ago", .now.addingTimeInterval(-5))
+            #expect(page.takeMenuSelection() == nil)
+            #expect(page.menuSelection == nil)
+        }
+
+        @Test func thePageSaysWhatsSelectedAsTheMenuOpens() async throws {
+            let browser = Scratch.browser()
+            let tab = browser.newTab(nil)
+            let page = try #require(tab.webView as? PageView)
+            defer { browser.close(tab) }
+            try await PageLoader.load("""
+                <p id="text">Hop searches what you pick</p>
+                <input id="field" value="a field's words">
+                <input id="secret" type="password" value="hunter2 hunter2">
+                <iframe id="frame" srcdoc="<p id='inner'>words in a frame</p>"></iframe>
+                <p id="long">\(String(repeating: "word ", count: 600))</p>
+                """, in: page)
+            // A right-click, as far as the page can tell: WebKit has already
+            // selected the word under the pointer by the time it's told.
+            func rightClick(_ setUp: String) async throws -> String? {
+                page.menuSelection = nil
+                _ = try await page.callAsyncJavaScript("""
+                    \(setUp)
+                    document.activeElement.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }));
+                    """, contentWorld: .page)
+                _ = await waitUntil(timeout: .seconds(5)) { page.menuSelection != nil }
+                return page.menuSelection?.text
+            }
+            #expect(try await rightClick("getSelection().selectAllChildren(document.getElementById('text'))") == "Hop searches what you pick")
+            // A text field's selection, which isn't the page's.
+            #expect(try await rightClick("const f = document.getElementById('field'); f.focus(); f.setSelectionRange(2, 7)") == "field")
+            // Never a password's.
+            #expect(try await rightClick("const s = document.getElementById('secret'); s.focus(); s.select()") == "")
+            // In a frame, which has the script too.
+            #expect(try await rightClick("""
+                document.activeElement.blur();
+                const frame = document.getElementById('frame');
+                while (!frame.contentDocument?.getElementById('inner')) await new Promise(r => setTimeout(r, 10));
+                const inner = frame.contentDocument;
+                inner.getSelection().selectAllChildren(inner.getElementById('inner'));
+                inner.body.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }));
+                await new Promise(r => setTimeout(r, 50));
+                return;
+                """) == "words in a frame")
+            // Long enough for any search, and no longer.
+            let long = try await rightClick("document.activeElement.blur(); getSelection().selectAllChildren(document.getElementById('long'))")
+            #expect(long?.count == MenuSelection.longest)
+        }
+
         @Test func thePageMenuOffersThePagesCommands() {
             let menu = NSMenu()
             for (title, id) in [("Back", "WKMenuItemIdentifierGoBack"), ("Reload", "WKMenuItemIdentifierReload"),

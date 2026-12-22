@@ -45,6 +45,7 @@ Hover over **Today** and click **Archive…** to archive all unpinned tabs in th
 | Option-click a link | Open it beside the current page in Split View. |
 | Command-click or middle-click a link | Open a background tab. Add Shift to switch to it. |
 | Right-click a link | Open it in a new tab, Split View, a new window or a private window. |
+| Right-click selected text | Choose **Search with** to search for it in a new tab, using the search engine in **Settings › Browsing**. |
 | Middle-click a tab | Close it. If it was active, Hop returns to the last tab you used. |
 
 Links from a pinned tab to another site open in Peek by default. Change this in **Settings › Tabs**. A mouse's side buttons go back and forward in the pane under the pointer.
