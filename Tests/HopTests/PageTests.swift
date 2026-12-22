@@ -506,6 +506,50 @@ extension AllTests {
             #expect(browser.downloads.items.first?.state == .finished)
         }
 
+        @Test func aDownloadIsNeverSavedAsAHiddenFile() async throws {
+            // macOS drops the dot from ".zshenv", but not with a space before
+            // it. In the home folder, zsh would run that file.
+            let http = try LiveTestHTTPServer(routes: [
+                "/space": (200, "application/octet-stream", Data("true\n".utf8), 0),
+                "/zero-width": (200, "application/octet-stream", Data("true\n".utf8), 0),
+                "/mark": (200, "application/octet-stream", Data("true\n".utf8), 0),
+            ], headers: [
+                "/space": ["Content-Disposition": "attachment; filename=\" .zshenv\""],
+                "/zero-width": ["Content-Disposition": "attachment; filename*=UTF-8''%E2%80%8B.zprofile"],
+                "/mark": ["Content-Disposition": "attachment; filename*=UTF-8''%20%EF%BB%BF.zlogin"],
+            ])
+            defer { http.stop() }
+            let browser = Scratch.browser()
+            let tab = browser.newTab(nil)
+            let webView = try #require(tab.webView)
+            let picked = Store.folder.appendingPathComponent("Picked \(UUID().uuidString.prefix(6))", isDirectory: true)
+            try FileManager.default.createDirectory(at: picked, withIntermediateDirectories: true)
+            defer {
+                browser.close(tab)
+                try? FileManager.default.removeItem(at: picked)
+            }
+            browser.settings.downloadLocation = .folder
+            browser.settings.downloadFolder = picked.path
+            func saved(_ path: String, _ count: Int) async {
+                webView.load(URLRequest(url: URL(string: http.baseURL + path)!))
+                #expect(await waitUntil(timeout: .seconds(10)) {
+                    browser.downloads.items.count == count && browser.downloads.items.first?.state == .finished
+                }, "\(path)")
+            }
+            await saved("/space", 1)
+            await saved("/zero-width", 2)
+            await saved("/mark", 3)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: picked.path).sorted() == ["zlogin", "zprofile", "zshenv"])
+
+            // The save panel offers the same name, and saving it as offered keeps it.
+            let asked = picked.appendingPathComponent("Asked", isDirectory: true)
+            try FileManager.default.createDirectory(at: asked, withIntermediateDirectories: true)
+            browser.settings.downloadLocation = .ask
+            browser.downloads.choose = { name, _, _ in asked.appendingPathComponent(name) }
+            await saved("/mark", 4)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: asked.path) == ["zlogin"])
+        }
+
         @Test func aFileSentToBeSavedIsSavedFromAFrameToo() async throws {
             // Sites export through a hidden frame, loaded directly or by posting
             // a form into it, as Google Sheets and Docs do. A CSV or PDF sent

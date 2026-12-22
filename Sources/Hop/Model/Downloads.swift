@@ -262,16 +262,31 @@ final class DownloadDelegate: NSObject, WKDownloadDelegate {
     }
 
     /// The page names the file; only its last part is used, so it can't
-    /// point outside the folder it's saved in. One too long to save is
-    /// shortened, keeping its extension.
+    /// point outside the folder it's saved in, and without the dots it
+    /// starts with, so it can't be a hidden file (".zshenv", which zsh runs
+    /// from the home folder). One too long to save is shortened, keeping its
+    /// extension.
     static func safeName(_ name: String) -> String {
-        let last = (name as NSString).lastPathComponent
+        // All that can't lead goes together, so no dot is left leading once
+        // the rest is gone; by scalar, as a dot with an accent is a dot on disk.
+        let last = String((name as NSString).lastPathComponent
             .replacingOccurrences(of: ":", with: "-")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !["", ".", ".."].contains(last) else { return "download" }
+            .unicodeScalars.drop(while: cannotLead))
+        // Of a name that's only slashes, the last part is a slash.
+        guard !last.isEmpty, last != "/" else { return "download" }
         guard last.utf8.count > longestName else { return last }
         let (base, ext) = parts(of: last)
         return fitted(base, ext)
+    }
+
+    /// What a name can't start with: a dot, or anything that doesn't show and
+    /// could stand before one. Foundation drops a byte order mark from the
+    /// front of a name, and HFS+ disks pass over most of the others.
+    private static func cannotLead(_ scalar: Unicode.Scalar) -> Bool {
+        let properties = scalar.properties
+        return scalar == "." || properties.isWhitespace || properties.isDefaultIgnorableCodePoint
+            || properties.generalCategory == .control
     }
 
     /// WebKit won't overwrite a file, so a taken name gains a number, and
