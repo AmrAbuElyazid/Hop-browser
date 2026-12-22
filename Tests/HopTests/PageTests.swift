@@ -269,6 +269,23 @@ extension AllTests {
             #expect(PDFPages.fileName(nil, url: URL(string: "https://example.com/")) == "download.pdf")
         }
 
+        @Test func aPDFWithALongNameOpensInPreview() throws {
+            // ".pdf" made it too long to write, and nothing opened.
+            var opened: [URL] = []
+            PDFPreviewFiles.debugOpenHook = { opened.append($0) }
+            defer {
+                PDFPreviewFiles.debugOpenHook = nil
+                PDFPreviewFiles.cleanUp()
+            }
+            let data = Data("%PDF-1.4 hop".utf8)
+            for name in [String(repeating: "a", count: 255), String(repeating: "ع", count: 127), String(repeating: "b", count: 300) + ".pdf"] {
+                let url = try #require(PDFPreviewFiles.open(data, named: name))
+                #expect(try Data(contentsOf: url) == data)
+                #expect(url.pathExtension == "pdf")
+                #expect(opened.last == url)
+            }
+        }
+
         @Test func aFileHandedOverIsSavedAsADownload() throws {
             let downloads = DownloadManager()
             let data = Data("%PDF-1.4 hop".utf8)

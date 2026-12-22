@@ -548,9 +548,7 @@ enum PDFPreviewFiles {
         let dir = folder.appendingPathComponent(UUID().uuidString, isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            let safe = DownloadDelegate.safeName(fileName)
-            let name = safe.lowercased().hasSuffix(".pdf") ? safe : safe + ".pdf"
-            let url = dir.appendingPathComponent(name)
+            let url = dir.appendingPathComponent(DownloadDelegate.safeName(fileName, endingIn: "pdf"))
             try data.write(to: url, options: .atomic)
             #if DEBUG
             if let hook = debugOpenHook {

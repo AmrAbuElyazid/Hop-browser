@@ -407,13 +407,16 @@ extension Browser {
         }
     }
 
-    /// The tab's title as a file name, without what file names can't hold.
-    /// A PDF keeps its own name, and so does JSON.
+    /// The tab's title as a file name, without what file names can't hold,
+    /// and short enough to save in any format. A PDF keeps its own name, and
+    /// so does JSON.
     static func fileName(for tab: BrowserTab) -> String {
         let name = (tab.pdfName ?? tab.jsonViewer?.fileName).map { ($0 as NSString).deletingPathExtension } ?? tab.displayTitle
-        let title = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
-            .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
-        return title.isEmpty ? "Page" : String(title.prefix(120))
+        let title = DownloadDelegate.tidied(name.replacingOccurrences(of: "/", with: "-"))
+        let room = DownloadDelegate.longestName - ".webarchive".utf8.count
+        let short = DownloadDelegate.shortened(String(title.prefix(120)), to: room)
+            .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".\u{2800}")))
+        return short.isEmpty ? "Page" : short
     }
 }
 

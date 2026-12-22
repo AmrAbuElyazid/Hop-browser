@@ -138,7 +138,7 @@ import WebKit
         #expect(DownloadDelegate.safeName("report.pdf" + String(repeating: "\u{2800}", count: 40) + ".command") == "report.pdf\u{2800}.command")
         // Hangul fillers are wide and blank in the fonts that have them, and
         // voicing marks are after Hangul.
-        for filler in ["\u{115F}", "\u{1160}", "\u{3164}", "\u{FFA0}", "\u{3099}", "\u{309A}", "\u{F850}", "\u{FFF9}", "\u{FFFC}", "\u{AD}", "\u{200B}", "\u{2060}"] {
+        for filler in ["\u{115F}", "\u{1160}", "\u{3164}", "\u{FFA0}", "\u{3099}", "\u{309A}", "\u{F850}", "\u{FFF9}", "\u{FFFC}", "\u{AD}", "\u{200B}", "\u{2060}", "\u{180E}", "\u{34F}"] {
             for (start, kept) in [("report.pdf", "report.pdf"), ("report.pdf\u{3099}", "report.pdf"), ("보고서", "보고서"), ("ⴀ", "ⴀ")] {
                 let name = DownloadDelegate.safeName(start + String(repeating: filler, count: 40) + ".command")
                 #expect(name == kept + ".command", "\(start.debugDescription) \(filler.debugDescription)")
@@ -147,6 +147,8 @@ import WebKit
         // Two letters macOS can't draw become the codes it can (Swift, like
         // APFS, takes them for the same name).
         #expect(Array(DownloadDelegate.safeName("\u{FA2E}\u{FA2F}⇐.pdf").unicodeScalars) == Array("\u{90DE}\u{96B7}⇐.pdf".unicodeScalars))
+        // Mongolian's own selectors go with its letters, and its separator with them.
+        #expect(DownloadDelegate.safeName("report.pdf" + String(repeating: "\u{180B}\u{180E}", count: 38) + ".command") == "report.pdf.command")
         // Codes with no character yet can be blank, and APFS refuses them.
         #expect(DownloadDelegate.safeName("report.pdf" + String(repeating: "\u{A48D}", count: 40) + ".command") == "report.pdf.command")
         for unseen in ["\u{FEFF}", "\u{FFF9}", "\u{2800}", "\u{2800}\u{FFF9}"] {
@@ -158,7 +160,10 @@ import WebKit
             #expect(DownloadDelegate.safeName(blank) == "download", "\(blank.debugDescription)")
         }
         // One space of any kind stays, and so do characters that shape the one before.
-        for name in ["議事録\u{3000}4月.pdf", "10\u{A0}km.pdf", "❤️ list ❤️.pdf", "🏴󠁧󠁢󠁥󠁮󠁧󠁿 map 🏴󠁧󠁢󠁥󠁮󠁧󠁿.png", "メモ か\u{3099}き ハ\u{309A}ン.txt", "👩🏽‍💻❤️‍🔥 1️⃣.png", "葛\u{E0100}飾区.txt", "⠓⠕⠏\u{2800}⠓⠕⠏.txt"] {
+        for name in ["議事録\u{3000}4月.pdf", "10\u{A0}km.pdf", "❤️ list ❤️.pdf", "🏴󠁧󠁢󠁥󠁮󠁧󠁿 map 🏴󠁧󠁢󠁥󠁮󠁧󠁿.png", "メモ か\u{3099}き ハ\u{309A}ン.txt", "👩🏽‍💻❤️‍🔥 1️⃣.png", "葛\u{E0100}飾区.txt",
+                     // Ainu's small kana, Mongolian's vowel separator (after a letter or
+                     // its variant), and the joiner that orders Hebrew points.
+                     "\u{31F7}\u{309A}.txt", "ᠬᠠᠨ\u{180E}ᠠ.txt", "ᠨ\u{180B}\u{180E}ᠠ.txt", "\u{5DC}\u{5B4}\u{34F}\u{5BD}.pdf", "⠓⠕⠏\u{2800}⠓⠕⠏.txt"] {
             #expect(DownloadDelegate.safeName(name) == name)
         }
         // Nothing is left hanging at either end once they're gone.
@@ -168,6 +173,21 @@ import WebKit
         // Arabic and Hebrew names read right to left without them.
         #expect(DownloadDelegate.safeName("تقرير 2026.pdf") == "تقرير 2026.pdf")
         #expect(DownloadDelegate.safeName("דוח\u{200F} 2026.pdf") == "דוח 2026.pdf")
+    }
+
+    @Test func aNameGivenItsExtensionStillFits() {
+        func a(_ count: Int) -> String { String(repeating: "a", count: count) }
+        #expect(PDFPages.fileName(a(300), url: nil) == a(251) + ".pdf")
+        #expect(PDFPages.fileName(a(251), url: nil) == a(251) + ".pdf")
+        #expect(PDFPages.fileName(a(300) + ".pdf", url: nil) == a(251) + ".pdf")
+        #expect(PDFPages.fileName(String(repeating: "ع", count: 200), url: nil) == String(repeating: "ع", count: 125) + ".pdf")
+        #expect(PDFPages.fileName(nil, url: URL(string: "https://example.com/" + a(300))) == a(251) + ".pdf")
+        #expect(JSONViewerModel.fileName(a(300), url: nil) == a(250) + ".json")
+        #expect(JSONViewerModel.fileName(nil, url: URL(string: "https://example.com/" + a(300))) == a(250) + ".json")
+        // The extension it came with isn't the file's, so it can be cut.
+        #expect(JSONViewerModel.fileName(a(251) + ".php", url: nil) == a(250) + ".json")
+        // Nor is its dot left behind.
+        #expect(PDFPages.fileName(a(250) + ".html", url: nil) == a(250) + ".pdf")
     }
 
     @Test func downloadNamesTooLongToSaveAreShortened() throws {
@@ -292,6 +312,34 @@ extension AllTests {
             let pdf = BrowserTab(spaceID: spaceID, url: URL(string: "https://example.com/doc.pdf")!, title: "Ignored")
             pdf.pdfName = "Annual:Report/2026.pdf"
             #expect(Browser.fileName(for: pdf) == "Annual-Report-2026")
+        }
+
+        @Test func aLongTitleMakesANameThatSaves() throws {
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("hop-title-\(UUID().uuidString.prefix(8))", isDirectory: true)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            func name(_ title: String) -> String {
+                Browser.fileName(for: BrowserTab(spaceID: UUID(), url: URL(string: "https://example.com")!, title: title))
+            }
+            // Fewer than 120 characters, or no more, can still be too many bytes.
+            for title in ["👨‍👩‍👧‍👦", "ع", "語", "🏴󠁧󠁢󠁥󠁮󠁧󠁿 "].map({ String(repeating: $0, count: 200) }) {
+                let file = dir.appendingPathComponent(name(title) + ".webarchive")
+                #expect(file.lastPathComponent.utf8.count <= 255)
+                #expect(file.lastPathComponent.hasPrefix(String(title.prefix(9))))
+                // As Save As writes it.
+                #expect(throws: Never.self) { try Data("1".utf8).write(to: file, options: .atomic) }
+            }
+            #expect(name(String(repeating: "語", count: 200)) == String(repeating: "語", count: 81))
+            // One character too long to keep any of.
+            #expect(name("a" + String(repeating: "\u{301}", count: 200)) == "Page")
+            // Cleaned as a download's name is.
+            #expect(name("Invoice\n\u{202E}fdp") == "Invoice fdp")
+            #expect(name("\u{FEFF}.zshenv") == "zshenv")
+            // Nothing is left hanging where it's cut.
+            #expect(name(String(repeating: "x", count: 118) + ". more") == String(repeating: "x", count: 118))
+            #expect(name(String(repeating: "x", count: 119) + "\u{2800}more") == String(repeating: "x", count: 119))
+            #expect(name(String(repeating: "語", count: 80) + "\u{2800}.語") == String(repeating: "語", count: 80))
+            #expect(name("Report\u{2800}.") == "Report")
         }
 
         @Test func storeSetAsideMovesCorruptFileAndBlocksOverwriteWhenUnmovable() throws {

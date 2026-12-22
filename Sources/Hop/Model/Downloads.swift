@@ -268,17 +268,30 @@ final class DownloadDelegate: NSObject, WKDownloadDelegate {
     /// from the home folder). It shows the extension it has. One too long to
     /// save is shortened, keeping its extension.
     static func safeName(_ name: String) -> String {
-        // All that can't lead goes together, so no dot is left leading once
-        // the rest is gone; by scalar, as a dot with an accent is a dot on disk.
-        let last = String(plain((name as NSString).lastPathComponent)
-            .replacingOccurrences(of: ":", with: "-")
-            .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{2800}")))
-            .unicodeScalars.drop(while: cannotLead))
+        let last = tidied((name as NSString).lastPathComponent)
         // Of a name that's only slashes, the last part is a slash.
         guard !last.isEmpty, last != "/" else { return "download" }
         guard last.utf8.count > longestName else { return last }
         let (base, ext) = parts(of: last)
         return fitted(base, ext)
+    }
+
+    /// The same, ending in the extension of what's in the file: added when it
+    /// isn't there, with the rest shortened to make room.
+    static func safeName(_ name: String, endingIn ext: String) -> String {
+        let safe = safeName(name)
+        return safe.lowercased().hasSuffix("." + ext) ? safe : fitted(safe, ext)
+    }
+
+    /// A name without what it can't hold, start or end with, however long.
+    /// It may still have a slash, which is for the caller to take out.
+    static func tidied(_ name: String) -> String {
+        // All that can't lead goes together, so no dot is left leading once
+        // the rest is gone; by scalar, as a dot with an accent is a dot on disk.
+        String(plain(name)
+            .replacingOccurrences(of: ":", with: "-")
+            .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{2800}")))
+            .unicodeScalars.drop(while: cannotLead))
     }
 
     /// The name without what could make it read as another kind of file: a
@@ -334,16 +347,25 @@ final class DownloadDelegate: NSObject, WKDownloadDelegate {
         }
     }
 
-    /// Whether a character that doesn't show by itself changes how the one
-    /// before it does: joiners (in emoji and Persian), variation selectors, the
-    /// tags that make up a flag, and voicing marks on kana.
+    /// Whether a character that doesn't show by itself changes how the ones
+    /// around it do: joiners (in emoji and Persian), variation selectors, the
+    /// tags that make up a flag, voicing marks on kana, Mongolian's own
+    /// selectors and vowel separator, and the joiner that keeps Hebrew points
+    /// in order.
     private static func shapes(_ scalar: Unicode.Scalar, _ last: Unicode.Scalar) -> Bool {
         switch scalar {
         case "\u{3099}", "\u{309A}":
             switch last {
-            case "\u{3041}"..."\u{3096}", "\u{309D}", "\u{30A1}"..."\u{30FA}", "\u{30FD}": true
+            case "\u{3041}"..."\u{3096}", "\u{309D}", "\u{30A1}"..."\u{30FA}", "\u{30FD}", "\u{31F0}"..."\u{31FF}": true
             default: false
             }
+        case "\u{180B}"..."\u{180D}", "\u{180F}": ("\u{1820}"..."\u{1878}").contains(last)
+        case "\u{180E}":
+            switch last {
+            case "\u{180B}"..."\u{180D}", "\u{180F}", "\u{1820}"..."\u{1878}": true
+            default: false
+            }
+        case "\u{34F}": ("\u{591}"..."\u{5C7}").contains(last)
         case "\u{200C}", "\u{200D}", "\u{E0020}"..."\u{E007F}": !isSpace(last)
         default: scalar.properties.isVariationSelector && !isSpace(last)
         }
@@ -378,16 +400,23 @@ final class DownloadDelegate: NSObject, WKDownloadDelegate {
     /// as fits beside them, in whole characters.
     private static func fitted(_ base: String, _ ext: String, number: Int? = nil) -> String {
         let tail = (number.map { " \($0)" } ?? "") + (ext.isEmpty ? "" : ".\(ext)")
-        let room = longestName - tail.utf8.count
-        guard base.utf8.count > room else { return base + tail }
+        let start = shortened(base, to: longestName - tail.utf8.count)
+        return (start.isEmpty ? "download" : start) + tail
+    }
+
+    /// As much of a name's start as fits in so many bytes, in whole
+    /// characters. Where it's cut, no space or dot is left at the end.
+    /// Nothing, when even its first character doesn't fit.
+    static func shortened(_ name: String, to room: Int) -> String {
+        guard name.utf8.count > room else { return name }
         var used = 0
-        let end = base.firstIndex { character in
+        let end = name.firstIndex { character in
             used += character.utf8.count
             return used > room
-        } ?? base.endIndex
-        var start = base[..<end]
-        while let last = start.last, last.isWhitespace || last == "\u{2800}" { start.removeLast() }
-        return (start.isEmpty ? "download" : String(start)) + tail
+        } ?? name.endIndex
+        var start = name[..<end]
+        while let last = start.last, last.isWhitespace || last == "\u{2800}" || last == "." { start.removeLast() }
+        return String(start)
     }
 
     /// Where the save panel said, once you agreed to replace what's there.
