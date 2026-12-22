@@ -365,8 +365,12 @@ final class PageView: WKWebView {
     }
 
     /// Swaps WebKit's items for Hop's, in their place. "New Tab" opens it
-    /// behind the page, as ⌘-click does.
+    /// behind the page, as ⌘-click does. WebKit's plain "Open Link" goes: a
+    /// click does that, and other browsers leave it out too.
     static func arrange(_ menu: NSMenu, target: PageView?, offersPrivate: Bool) {
+        if let openLink = menu.items.first(where: { $0.identifier?.rawValue == "WKMenuItemIdentifierOpenLink" }) {
+            menu.removeItem(openLink)
+        }
         for (identifier, title) in newWindowItems {
             guard let original = menu.items.first(where: { $0.identifier?.rawValue == identifier }) else { continue }
             var index = menu.index(of: original)
