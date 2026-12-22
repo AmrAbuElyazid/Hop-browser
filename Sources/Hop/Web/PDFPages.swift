@@ -17,13 +17,11 @@ enum PDFPages {
     /// it, else the address's last part), ending in .pdf, as WebKit names it
     /// when it's downloaded.
     static func fileName(_ suggested: String?, url: URL?) -> String {
-        var name = suggested.map(DownloadDelegate.safeName) ?? ""
-        if name.isEmpty || name == "download" {
+        var name = suggested ?? ""
+        if DownloadDelegate.safeName(name) == "download" {
             name = url.map { $0.lastPathComponent.removingPercentEncoding ?? $0.lastPathComponent } ?? ""
-            name = DownloadDelegate.safeName(name == "/" ? "" : name)
         }
-        if !name.lowercased().hasSuffix(".pdf") { name += ".pdf" }
-        return name
+        return DownloadDelegate.safeName(name, endingIn: "pdf")
     }
 
     /// The page's file: for a PDF, the PDF that arrived, with whatever's

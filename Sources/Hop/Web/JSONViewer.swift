@@ -220,14 +220,11 @@ final class JSONViewerModel {
 
     /// A file name for the JSON, as the response named it, ending in .json.
     static func fileName(_ suggested: String?, url: URL?) -> String {
-        var name = suggested.map(DownloadDelegate.safeName) ?? ""
-        if name.isEmpty || name == "download" {
-            let last = url?.lastPathComponent ?? ""
-            name = DownloadDelegate.safeName(last == "/" ? "" : last.removingPercentEncoding ?? last)
+        var name = suggested ?? ""
+        if DownloadDelegate.safeName(name) == "download" {
+            name = url.map { $0.lastPathComponent.removingPercentEncoding ?? $0.lastPathComponent } ?? ""
         }
-        if name.isEmpty { name = url?.host() ?? "data" }
-        if !name.lowercased().hasSuffix(".json") { name += ".json" }
-        return name
+        return DownloadDelegate.safeName(name, endingIn: "json")
     }
 
     // MARK: Opening and closing
