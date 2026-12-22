@@ -371,6 +371,51 @@ extension AllTests {
             #expect(!FileManager.default.fileExists(atPath: Store.downloads.appendingPathComponent("cancelled.bin").path))
         }
 
+        @Test func aDownloadNamedTooLongToSaveIsShortened() async throws {
+            // Exports are named for the document, so a long title, in any
+            // script, made a name the disk refused and the download failed.
+            let arabic = String(repeating: "ع", count: 300) + ".csv"
+            let longest = String(repeating: "b", count: 251) + ".csv"
+            let encoded = arabic.addingPercentEncoding(withAllowedCharacters: CharacterSet(charactersIn: ".csv")) ?? arabic
+            let http = try LiveTestHTTPServer(routes: [
+                "/ascii.csv": (200, "text/csv", Data("a,b\n".utf8), 0),
+                "/arabic.csv": (200, "text/csv", Data("a,b\n".utf8), 0),
+                "/longest.csv": (200, "text/csv", Data("a,b\n".utf8), 0),
+            ], headers: [
+                "/ascii.csv": ["Content-Disposition": "attachment; filename=\"\(String(repeating: "a", count: 300)).csv\""],
+                "/arabic.csv": ["Content-Disposition": "attachment; filename*=UTF-8''\(encoded)"],
+                "/longest.csv": ["Content-Disposition": "attachment; filename=\"\(longest)\""],
+            ])
+            defer { http.stop() }
+            let browser = Scratch.browser()
+            let tab = browser.newTab(nil)
+            let webView = try #require(tab.webView)
+            defer {
+                browser.close(tab)
+                browser.downloads.items.compactMap(\.destination).forEach { try? FileManager.default.removeItem(at: $0) }
+            }
+            var expected: [String] = []
+            func download(_ path: String, as name: String) async {
+                expected.insert(name, at: 0)
+                webView.load(URLRequest(url: URL(string: http.baseURL + path)!))
+                #expect(await waitUntil(timeout: .seconds(10)) {
+                    browser.downloads.items.count == expected.count && browser.downloads.items.first?.state != .running
+                }, "\(path)")
+            }
+            await download("/ascii.csv", as: String(repeating: "a", count: 251) + ".csv")
+            await download("/arabic.csv", as: String(repeating: "ع", count: 125) + ".csv")
+            // It fits, but its copy needs room for the number.
+            await download("/longest.csv", as: longest)
+            await download("/longest.csv", as: String(repeating: "b", count: 249) + " 2.csv")
+            #expect(browser.downloads.items.map(\.filename) == expected)
+            #expect(browser.downloads.items.allSatisfy { $0.state == .finished })
+
+            // A file handed over whole, from a PDF's bar, is named the same way.
+            browser.downloads.save(Data("%PDF-1.4 hop".utf8), named: String(repeating: "p", count: 300) + ".pdf", from: nil)
+            #expect(browser.downloads.items.first?.filename == String(repeating: "p", count: 251) + ".pdf")
+            #expect(browser.downloads.items.first?.state == .finished)
+        }
+
         @Test func aFileSentToBeSavedIsSavedFromAFrameToo() async throws {
             // Sites export through a hidden frame, loaded directly or by posting
             // a form into it, as Google Sheets and Docs do. A CSV or PDF sent
