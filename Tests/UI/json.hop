@@ -200,6 +200,8 @@ call jsonselect "items"
 expect jsonSpoken "items, array, 658833 items, closed"
 call makejson big.json 34
 key cmd+r
+# The old viewer stays until the page answers: its pick gone, it is too.
+waitfor jsonSelected none 20
 waitfor json hop 20
 call jsonselect "items"
 expect jsonSpoken "items, array, 560529 items, closed"
