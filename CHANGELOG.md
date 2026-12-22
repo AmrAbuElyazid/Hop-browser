@@ -4,6 +4,15 @@ All notable changes to Hop are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.7.6] - 2026-12-22
+
+### Security
+- **Hop Agent:** Live agents can no longer see or use a tab that's open on one of your Blocked
+  Domains (Settings › Agents), whether it was open before the session or got there since, and a
+  `download` link can't fetch from a blocked domain either. See
+  [GHSA-6p28-f3xj-9cwf](https://github.com/AmrAbuElyazid/Hop-browser/security/advisories/GHSA-6p28-f3xj-9cwf).
+  by [@AmrAbuElyazid](https://github.com/AmrAbuElyazid) in [#59](https://github.com/AmrAbuElyazid/Hop-browser/pull/59)
+
 ## [0.7.5] - 2026-12-22
 
 ### Changed
@@ -524,6 +533,7 @@ The first version, developed from 2026-11-17 to 2026-11-20. It has no tag.
 - **Privacy:** A built-in ad and tracker blocker, and settings per site for the blocker, zoom,
   camera, microphone and location.
 
+[0.7.6]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.7.5...v0.7.6
 [0.7.5]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.7.4...v0.7.5
 [0.7.4]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.7.3...v0.7.4
 [0.7.3]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.7.2...v0.7.3
