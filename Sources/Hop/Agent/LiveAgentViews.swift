@@ -435,7 +435,7 @@ struct AgentsSettings: View {
             } header: {
                 Text(SettingsItem.agentDeniedDomains.title)
             } footer: {
-                Text("Live agents can never navigate to these domains or their subdomains. Private windows, saved passwords, and passkeys are always inaccessible.")
+                Text("Live agents can never open these domains or their subdomains, or see or use a tab that's on one. Private windows, saved passwords, and passkeys are always inaccessible.")
                     .foregroundStyle(.secondary)
             }
 

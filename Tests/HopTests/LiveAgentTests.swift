@@ -153,6 +153,15 @@ extension AllTests {
             }.value
         }
 
+        private func eventually(_ timeout: Duration = .seconds(10), _ condition: () -> Bool) async -> Bool {
+            let deadline = ContinuousClock.now + timeout
+            while !condition() {
+                guard ContinuousClock.now < deadline else { return false }
+                try? await Task.sleep(for: .milliseconds(25))
+            }
+            return true
+        }
+
         @Test func disabledByDefaultAndToggleLifecycle() async throws {
             let browser = Scratch.browser()
             let (dir, sockURL) = try makeTempSocket()
@@ -958,5 +967,137 @@ extension AllTests {
             #expect(dCur.ok)
             #expect(server.sessions.isEmpty)
         }
+
+        @Test func tabsOnABlockedDomainAreOutOfReach() async throws {
+            // A tab already on a blocked domain, in a space the session may use,
+            // used to be listed, read and clicked in like any other.
+            let bank = "<!doctype html><title>Bank</title><h1>Balance 1234</h1><a id=\"file\" href=\"/statement.zip\" download>Statement</a>"
+            let export = """
+            <!doctype html><title>Export</title><a id="blob" download="export.csv">Export</a>
+            <script>document.getElementById('blob').href = URL.createObjectURL(new Blob(['a,b\\n'], {type: 'text/csv'}))</script>
+            """
+            let http = try LiveTestHTTPServer(routes: [
+                "/bank": (200, "text/html; charset=utf-8", Data(bank.utf8), 0),
+                "/export": (200, "text/html; charset=utf-8", Data(export.utf8), 0),
+            ])
+            defer { http.stop() }
+            // One server, two sites: 127.0.0.1 stays allowed, localhost gets blocked.
+            let blocked = "http://localhost:\(http.port)"
+
+            let browser = Scratch.browser()
+            let (dir, sockURL) = try makeTempSocket()
+            defer {
+                browser.settings.agentEnabled = false
+                browser.settings.agentDeniedDomains = []
+                try? FileManager.default.removeItem(at: dir)
+                for tab in Array(browser.tabs.values) { browser.close(tab) }
+                browser.downloads.items.compactMap(\.destination).forEach { try? FileManager.default.removeItem(at: $0) }
+            }
+            let bankTab = browser.newTab(URL(string: blocked + "/bank")!)
+            let bankView = try #require(bankTab.webView)
+            try #require(await eventually { bankView.url?.path == "/bank" && !bankView.isLoading })
+
+            browser.library.liveAgentSocketOverride = sockURL
+            browser.settings.agentEnabled = true
+            let server = try #require(browser.liveAgentServer)
+            server.approvalHandler = { _ in
+                AgentApprovalDecision(approved: true, scope: .currentSpace, readOnly: false, allowEval: false, allowFiles: false, debug: false)
+            }
+            let client = AgentSocketClient(socketURL: sockURL)
+            let connect = try await sendAsync(client, AgentRequest(method: "request_session"))
+            let token = try #require(connect.result?["token"]?.stringValue)
+            let sessionID = try #require(UUID(uuidString: connect.result?["sessionId"]?.stringValue ?? ""))
+            let bankID = bankTab.id.uuidString
+            func listed() async throws -> Set<String> {
+                let tabs = try await sendAsync(client, AgentRequest(method: "tabs", token: token))
+                return Set((tabs.result?["tabs"]?.arrayValue ?? []).compactMap { $0["id"]?.stringValue })
+            }
+
+            // Listed until its domain is blocked, which a running session follows at once.
+            let before = try await listed()
+            #expect(before.contains(bankID))
+            browser.settings.agentDeniedDomains = ["localhost"]
+            let after = try await listed()
+            #expect(!after.contains(bankID))
+
+            // Every way to it finds nothing, as for a tab out of scope.
+            let probes: [(String, [String: JSONValue])] = [
+                ("snapshot", ["tab": .string(bankID)]),
+                ("text", ["tab": .string(bankID)]),
+                ("click", ["tab": .string(bankID), "target": .string("#file")]),
+                ("cookies", ["tab": .string(bankID)]),
+                ("tab", ["id": .string(bankID)]),
+                ("snapshot", ["tab": .string(String(bankID.prefix(8)))]),
+            ]
+            for (method, params) in probes {
+                let response = try await sendAsync(client, AgentRequest(method: method, params: params, token: token))
+                #expect(response.error?.code == "not_found", "\(method) \(params)")
+            }
+            let spaces = try await sendAsync(client, AgentRequest(method: "spaces", token: token))
+            let space = try #require(browser.space(bankTab.spaceID))
+            let counted = spaces.result?["spaces"]?.arrayValue?.first { $0["id"]?.stringValue == space.id.uuidString }?["tabCount"]?.intValue
+            #expect(counted == space.allTabIDs.count - 1)
+
+            // `open` never takes the blocked tab over, though it's the one selected.
+            let opened = try await sendAsync(client, AgentRequest(method: "open", params: ["url": .string(http.baseURL + "/export")], token: token))
+            try #require(opened.ok)
+            let agentID = try #require(opened.result?["tab"]?["id"]?.stringValue)
+            #expect(agentID != bankID)
+            #expect(bankView.url?.host() == "localhost")
+            let agentTab = try #require(browser.tabs.values.first { $0.id.uuidString == agentID })
+            let agentView = try #require(agentTab.webView)
+
+            // A file the page makes itself still saves: it asks no site for anything.
+            let exported = try await sendAsync(client, AgentRequest(method: "click", params: ["target": .string("#blob")], token: token))
+            #expect(exported.ok)
+            #expect(await eventually { browser.downloads.items.contains { $0.filename == "export.csv" && $0.state == .finished } })
+
+            // The agent's own tab, taken to a blocked domain while paused: commands
+            // for it stop, rather than moving on to another of your tabs.
+            server.pause(sessionID: sessionID)
+            agentView.load(URLRequest(url: URL(string: blocked + "/bank")!))
+            try #require(await eventually { agentView.url?.path == "/bank" && !agentView.isLoading })
+            server.resume(sessionID: sessionID)
+            let stranded = try await sendAsync(client, AgentRequest(method: "snapshot", token: token))
+            #expect(stranded.error?.code == "policy_blocked")
+
+            // The page there can't fetch from its blocked domain through a
+            // `download` link, which used to skip the policy. A file it makes
+            // itself, and a download in your own tab, go ahead as before.
+            let agentController = try #require(agentTab.controller)
+            let fetched = await agentController.webView(agentView, decidePolicyFor: DownloadLinkAction(blocked + "/statement.zip"),
+                                                        preferences: WKWebpagePreferences()).0
+            #expect(fetched == .cancel)
+            let madeThere = await agentController.webView(agentView, decidePolicyFor: DownloadLinkAction("blob:\(blocked)/\(UUID().uuidString)"),
+                                                          preferences: WKWebpagePreferences()).0
+            #expect(madeThere == .download)
+            let yourController = try #require(bankTab.controller)
+            let yours = await yourController.webView(bankView, decidePolicyFor: DownloadLinkAction(blocked + "/statement.zip"),
+                                                     preferences: WKWebpagePreferences()).0
+            #expect(yours == .download)
+
+            // `open` then starts a tab of its own, leaving that page where it is.
+            let reopened = try await sendAsync(client, AgentRequest(method: "open", params: ["url": .string(http.baseURL + "/export")], token: token))
+            #expect(reopened.ok)
+            #expect(reopened.result?["tab"]?["id"]?.stringValue != agentID)
+            #expect(agentView.url?.host() == "localhost")
+        }
     }
+}
+
+/// A click on a link with `download`, as WebKit hands it to Hop: only what
+/// `TabController` asks of it.
+private final class DownloadLinkAction: WKNavigationAction {
+    private let link: URL
+
+    init(_ address: String) {
+        link = URL(string: address)!
+        super.init()
+    }
+
+    override var request: URLRequest { URLRequest(url: link) }
+    override var shouldPerformDownload: Bool { true }
+    override var navigationType: WKNavigationType { .linkActivated }
+    /// None named: Hop takes it as the page's own frame.
+    override var targetFrame: WKFrameInfo? { nil }
 }
