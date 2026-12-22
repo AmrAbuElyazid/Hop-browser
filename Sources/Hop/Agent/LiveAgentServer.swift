@@ -378,6 +378,9 @@ final class LiveAgentServer {
     func pauseWaiterCount(for sessionID: UUID) -> Int {
         activeSessions[sessionID]?.pauseWaiters.count ?? 0
     }
+
+    /// Called each time a running `wait` checks its tab is still allowed.
+    var onWaitCheckForTesting: (() -> Void)?
     #endif
 
     func stop(sessionID: UUID) {
@@ -530,12 +533,20 @@ final class LiveAgentServer {
 
     /// Enforces agent navigation policy when an unpaused agent controls `tab`.
     /// Returns `nil` for normal user tabs or paused sessions so Hop's default policy runs untouched.
-    func policyForNavigation(url: URL, isMainFrame: Bool, tab: BrowserTab, in browser: Browser) -> Result<Void, AgentError>? {
+    /// `isDownload`: a link that saves what it points to (`download`), which
+    /// asks that address for it all the same.
+    func policyForNavigation(url: URL, isMainFrame: Bool, isDownload: Bool = false,
+                             tab: BrowserTab, in browser: Browser) -> Result<Void, AgentError>? {
         guard let session = activeControllingSessionState(for: tab, in: browser), !session.paused, !session.revoked else {
             return nil
         }
         let scheme = (url.scheme ?? "").lowercased()
         if !isMainFrame, scheme == "about" || scheme == "blob" {
+            return .success(())
+        }
+        // A file the page made itself (an export saved from a blob: or data:
+        // link) asks no site for anything.
+        if isDownload, scheme == "blob" || scheme == "data" {
             return .success(())
         }
         let key = LiveTabKey(windowID: browser.windowID, tabID: tab.id)
@@ -622,7 +633,10 @@ final class LiveAgentServer {
     /// Returns `nil` when the tab is user-controlled, paused, or (in shared spaces) when no agent
     /// command is actively running and no dialog rule was armed — preventing silent draft loss on user tabs.
     func handleDialog(kind: String, message: String, defaultText: String?, tab: BrowserTab, in browser: Browser) -> (accepted: Bool, text: String?)? {
-        guard let session = activeControllingSessionState(for: tab, in: browser), !session.paused, !session.revoked else {
+        // A page on a blocked domain keeps its dialogs to you: never answered
+        // for you, nor kept where the agent could read them.
+        guard let session = activeControllingSessionState(for: tab, in: browser), !session.paused, !session.revoked,
+              !isBlockedByPolicy(tab, session: session) else {
             return nil
         }
         let recentlyActive = session.inFlightCommands > 0
@@ -1280,7 +1294,29 @@ final class LiveAgentServer {
         var key: LiveTabKey { LiveTabKey(windowID: browser.windowID, tabID: tab.id) }
     }
 
+    /// Tabs in the session's scope that it may see and use: none on a domain
+    /// its policy blocks. Asked again for every command, so a tab that moved
+    /// to a blocked domain (while paused, say) or whose domain was blocked
+    /// since drops out at once.
     private func allowedTabs(for session: LiveSessionState) -> [ResolvedTab] {
+        scopeTabs(for: session).filter { !isBlockedByPolicy($0.tab, session: session) }
+    }
+
+    /// Whether the tab's page is on an http(s) address the session's policy
+    /// blocks: Blocked Domains, or outside an allow-list. Both the page's
+    /// address and the tab's own count, so a tab still asleep, or one partway
+    /// through a load, is judged by either.
+    private func isBlockedByPolicy(_ tab: BrowserTab, session: LiveSessionState) -> Bool {
+        [tab.webView?.url, tab.url].contains { url in
+            guard let url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return false }
+            if case .failure = session.policy.validateNavigation(url) { return true }
+            return false
+        }
+    }
+
+    /// Every tab in the session's scope, blocked or not. Only for deciding
+    /// what to use; never list or act on these directly (see `allowedTabs`).
+    private func scopeTabs(for session: LiveSessionState) -> [ResolvedTab] {
         var result: [ResolvedTab] = []
         var seenTabIDs = Set<UUID>()
         // Prioritize target (frontmost non-private) browser first so shared pinned/favorite tabs
@@ -1303,14 +1339,20 @@ final class LiveAgentServer {
         return result
     }
 
+    /// The tab the session last used, while it's still in scope, blocked or not.
+    private func lastActiveTab(for session: LiveSessionState, in scope: [ResolvedTab]) -> ResolvedTab? {
+        guard let activeKey = session.activeTabKey else { return nil }
+        return scope.first(where: { $0.key == activeKey }) ?? scope.first(where: { $0.tab.id == activeKey.tabID })
+    }
+
     private func resolveActiveTab(for session: LiveSessionState) -> ResolvedTab? {
-        let allowed = allowedTabs(for: session)
-        if let activeKey = session.activeTabKey, let match = allowed.first(where: { $0.key == activeKey }) {
-            return match
+        let scope = scopeTabs(for: session)
+        if let last = lastActiveTab(for: session, in: scope) {
+            // Now on a blocked domain: not used, and not swapped for one of
+            // your other tabs either, which commands meant for it would then hit.
+            return isBlockedByPolicy(last.tab, session: session) ? nil : last
         }
-        if let activeKey = session.activeTabKey, let match = allowed.first(where: { $0.tab.id == activeKey.tabID }) {
-            return match
-        }
+        let allowed = scope.filter { !isBlockedByPolicy($0.tab, session: session) }
         if let allowedSpaceID = session.allowedSpaceID {
             if let browser = targetNonPrivateBrowser(),
                let space = browser.space(allowedSpaceID),
@@ -1341,6 +1383,9 @@ final class LiveAgentServer {
         }
         if let active = resolveActiveTab(for: session) {
             return active
+        }
+        if let last = lastActiveTab(for: session, in: scopeTabs(for: session)), isBlockedByPolicy(last.tab, session: session) {
+            throw AgentError.policyBlocked("The current tab is on a domain blocked by policy. Pick another tab with 'hop tab <id>' or open one with 'hop open <url> --live'.")
         }
         throw AgentError.notFound("No open tab in allowed scope. Open one with 'hop open <url> --live'.")
     }
@@ -1444,7 +1489,8 @@ final class LiveAgentServer {
                 name: space.name,
                 tint: space.tint.rawValue,
                 active: space.id == browser.currentSpaceID,
-                tabCount: space.allTabIDs.count
+                // Tabs on a blocked domain aren't there for the agent (see `allowedTabs`).
+                tabCount: space.allTabIDs.filter { id in browser.tabs[id].map { !isBlockedByPolicy($0, session: session) } ?? true }.count
             )
         }
         return .object(["spaces": try JSONValue.fromEncodable(spaces)])
@@ -2081,7 +2127,20 @@ final class LiveAgentServer {
         let kind = params["kind"]?.stringValue ?? "load"
         let value = params["value"]?.stringValue
         let timeout = clampedTimeout(params["timeout"]?.doubleValue ?? 20.0)
-        return try await driver.wait(on: webView, kind: kind, value: value, timeoutSeconds: timeout)
+        // Asked before every look at the page and once more at the end: the tab
+        // may move to a blocked domain, or its domain be blocked, mid-wait. It
+        // stops at once, so nothing found there, nor how long it took, goes back.
+        let stillAllowed: () throws -> Void = {
+            #if DEBUG
+            self.onWaitCheckForTesting?()
+            #endif
+            if self.isBlockedByPolicy(resolved.tab, session: session) {
+                throw AgentError.policyBlocked("The tab is now on a domain blocked by policy.")
+            }
+        }
+        let result = try await driver.wait(on: webView, kind: kind, value: value, timeoutSeconds: timeout, check: stillAllowed)
+        try stillAllowed()
+        return result
     }
 
     private func handleConsole(params: [String: JSONValue], session: LiveSessionState) async throws -> JSONValue {

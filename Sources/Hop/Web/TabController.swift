@@ -178,13 +178,16 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     private func decidePolicy(for action: WKNavigationAction, in webView: WKWebView) async -> WKNavigationActionPolicy {
-        if action.shouldPerformDownload { return .download }
-        guard let url = action.request.url else { return .allow }
+        guard let url = action.request.url else { return action.shouldPerformDownload ? .download : .allow }
         let isMainFrame = action.targetFrame?.isMainFrame ?? true
+        // A download asks its address for the file like any link, so an
+        // agent's limits come first for it too.
         if let tab, let browser,
-           let verdict = browser.liveAgentServer?.policyForNavigation(url: url, isMainFrame: isMainFrame, tab: tab, in: browser) {
+           let verdict = browser.liveAgentServer?.policyForNavigation(url: url, isMainFrame: isMainFrame,
+                                                                      isDownload: action.shouldPerformDownload, tab: tab, in: browser) {
             if case .failure = verdict { return .cancel }
         }
+        if action.shouldPerformDownload { return .download }
         let scheme = url.scheme?.lowercased() ?? ""
         let clicked = action.navigationType == .linkActivated
 
