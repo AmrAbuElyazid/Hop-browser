@@ -71,7 +71,8 @@ final class DownloadManager {
     }
 
     func track(_ download: WKDownload) {
-        let item = DownloadItem(filename: download.originalRequest?.url?.lastPathComponent ?? "Download")
+        // Its address names it until the server does.
+        let item = DownloadItem(filename: DownloadDelegate.safeName(download.originalRequest?.url?.lastPathComponent ?? "Download"))
         item.download = download
         item.watch = download.progress.observe(\.fractionCompleted, options: [.new]) { [weak item] progress, _ in
             let fraction = progress.fractionCompleted
@@ -264,14 +265,14 @@ final class DownloadDelegate: NSObject, WKDownloadDelegate {
     /// The page names the file; only its last part is used, so it can't
     /// point outside the folder it's saved in, and without the dots it
     /// starts with, so it can't be a hidden file (".zshenv", which zsh runs
-    /// from the home folder). One too long to save is shortened, keeping its
-    /// extension.
+    /// from the home folder). It shows the extension it has. One too long to
+    /// save is shortened, keeping its extension.
     static func safeName(_ name: String) -> String {
         // All that can't lead goes together, so no dot is left leading once
         // the rest is gone; by scalar, as a dot with an accent is a dot on disk.
-        let last = String((name as NSString).lastPathComponent
+        let last = String(plain((name as NSString).lastPathComponent)
             .replacingOccurrences(of: ":", with: "-")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{2800}")))
             .unicodeScalars.drop(while: cannotLead))
         // Of a name that's only slashes, the last part is a slash.
         guard !last.isEmpty, last != "/" else { return "download" }
@@ -280,13 +281,72 @@ final class DownloadDelegate: NSObject, WKDownloadDelegate {
         return fitted(base, ext)
     }
 
+    /// The name without what could make it read as another kind of file: a
+    /// right-to-left override shows "fdp.command" as "dnammoc.pdf", a line
+    /// break leaves ".command" on a line that isn't shown, and a run of
+    /// spaces pushes it out of sight. Line breaks and other control characters
+    /// become spaces, and a run of spaces one. Characters that don't show go,
+    /// unless they shape the one before, as some are wide in some fonts. So do
+    /// codes with no character yet: they can be blank, and APFS won't save a
+    /// name with one. Arabic and Hebrew letters read right to left on their own.
+    private static func plain(_ name: String) -> String {
+        var scalars = String.UnicodeScalarView()
+        for scalar in name.unicodeScalars {
+            let category = scalar.properties.generalCategory
+            if scalar.properties.isBidiControl || category == .unassigned { continue }
+            let next: Unicode.Scalar = switch scalar {
+            // The same two letters under codes macOS can't draw, which also
+            // leave symbols after them blank.
+            case "\u{FA2E}": "\u{90DE}"
+            case "\u{FA2F}": "\u{96B7}"
+            default: [.control, .lineSeparator, .paragraphSeparator].contains(category) ? " " : scalar
+            }
+            if isUnseen(next) {
+                guard let last = scalars.last, shapes(next, last) else { continue }
+            } else if isSpace(next), let last = scalars.last, isSpace(last) {
+                continue
+            }
+            scalars.append(next)
+        }
+        return String(scalars)
+    }
+
     /// What a name can't start with: a dot, or anything that doesn't show and
     /// could stand before one. Foundation drops a byte order mark from the
     /// front of a name, and HFS+ disks pass over most of the others.
     private static func cannotLead(_ scalar: Unicode.Scalar) -> Bool {
-        let properties = scalar.properties
-        return scalar == "." || properties.isWhitespace || properties.isDefaultIgnorableCodePoint
-            || properties.generalCategory == .control
+        scalar == "." || isSpace(scalar) || isUnseen(scalar)
+    }
+
+    /// A space of any kind, or a blank Braille cell, which looks like one.
+    private static func isSpace(_ scalar: Unicode.Scalar) -> Bool {
+        scalar.properties.isWhitespace || scalar == "\u{2800}"
+    }
+
+    /// What doesn't show by itself: characters Unicode says to leave out, and
+    /// the others macOS draws nothing for. Those are kana voicing marks with
+    /// no kana before them, Apple's own transcoding hints, annotation marks
+    /// and the object placeholder.
+    private static func isUnseen(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar {
+        case "\u{3099}", "\u{309A}", "\u{F850}"..."\u{F87F}", "\u{FFF9}"..."\u{FFFC}": true
+        default: scalar.properties.isDefaultIgnorableCodePoint
+        }
+    }
+
+    /// Whether a character that doesn't show by itself changes how the one
+    /// before it does: joiners (in emoji and Persian), variation selectors, the
+    /// tags that make up a flag, and voicing marks on kana.
+    private static func shapes(_ scalar: Unicode.Scalar, _ last: Unicode.Scalar) -> Bool {
+        switch scalar {
+        case "\u{3099}", "\u{309A}":
+            switch last {
+            case "\u{3041}"..."\u{3096}", "\u{309D}", "\u{30A1}"..."\u{30FA}", "\u{30FD}": true
+            default: false
+            }
+        case "\u{200C}", "\u{200D}", "\u{E0020}"..."\u{E007F}": !isSpace(last)
+        default: scalar.properties.isVariationSelector && !isSpace(last)
+        }
     }
 
     /// WebKit won't overwrite a file, so a taken name gains a number, and
@@ -326,7 +386,7 @@ final class DownloadDelegate: NSObject, WKDownloadDelegate {
             return used > room
         } ?? base.endIndex
         var start = base[..<end]
-        while start.last?.isWhitespace == true { start.removeLast() }
+        while let last = start.last, last.isWhitespace || last == "\u{2800}" { start.removeLast() }
         return (start.isEmpty ? "download" : String(start)) + tail
     }
 
