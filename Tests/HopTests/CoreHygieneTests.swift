@@ -116,6 +116,60 @@ import WebKit
         #expect(delegate.unused("README", in: dir).lastPathComponent == "README 2")
     }
 
+    @Test func downloadNamesShowTheExtensionTheyHave() {
+        // Right-to-left controls turned "fdp.command" around, to read as a PDF.
+        for control in ["\u{61C}", "\u{200E}", "\u{200F}", "\u{202A}", "\u{202B}", "\u{202C}", "\u{202D}", "\u{202E}", "\u{2066}", "\u{2067}", "\u{2068}", "\u{2069}"] {
+            let name = DownloadDelegate.safeName("invoice" + control + "fdp.command")
+            #expect(name == "invoicefdp.command", "\(control.debugDescription)")
+        }
+        // A line break left the extension on a line the card doesn't show.
+        for lineBreak in ["\n", "\r", "\u{B}", "\u{C}", "\u{85}", "\u{2028}", "\u{2029}", "\t", "\u{0}"] {
+            let name = DownloadDelegate.safeName("report.pdf" + lineBreak + ".command")
+            #expect(name == "report.pdf .command", "\(lineBreak.debugDescription)")
+        }
+        // A run of spaces pushed it out of the save panel's field, with or
+        // without characters that don't show between them.
+        for space in [" ", "\n", "\r\n", "\u{A0}", "\u{2003}", " \u{200B}", " \u{2060}", " \u{200D}", "\u{202E} ",
+                      "\u{2003}\u{3099}", " \u{309A}", "\u{2003}\u{FFF9}", " \u{FFFA}", " \u{FFFB}", " \u{FFFC}", " \u{2800}", " \u{F850}", " \u{A48D}"] {
+            let name = DownloadDelegate.safeName("report.pdf " + String(repeating: space, count: 40) + ".command")
+            #expect(name == "report.pdf .command", "\(space.debugDescription)")
+        }
+        #expect(DownloadDelegate.safeName("report.pdf" + String(repeating: "\u{2003}", count: 40) + ".command") == "report.pdf\u{2003}.command")
+        #expect(DownloadDelegate.safeName("report.pdf" + String(repeating: "\u{2800}", count: 40) + ".command") == "report.pdf\u{2800}.command")
+        // Hangul fillers are wide and blank in the fonts that have them, and
+        // voicing marks are after Hangul.
+        for filler in ["\u{115F}", "\u{1160}", "\u{3164}", "\u{FFA0}", "\u{3099}", "\u{309A}", "\u{F850}", "\u{FFF9}", "\u{FFFC}", "\u{AD}", "\u{200B}", "\u{2060}"] {
+            for (start, kept) in [("report.pdf", "report.pdf"), ("report.pdf\u{3099}", "report.pdf"), ("보고서", "보고서"), ("ⴀ", "ⴀ")] {
+                let name = DownloadDelegate.safeName(start + String(repeating: filler, count: 40) + ".command")
+                #expect(name == kept + ".command", "\(start.debugDescription) \(filler.debugDescription)")
+            }
+        }
+        // Two letters macOS can't draw become the codes it can (Swift, like
+        // APFS, takes them for the same name).
+        #expect(Array(DownloadDelegate.safeName("\u{FA2E}\u{FA2F}⇐.pdf").unicodeScalars) == Array("\u{90DE}\u{96B7}⇐.pdf".unicodeScalars))
+        // Codes with no character yet can be blank, and APFS refuses them.
+        #expect(DownloadDelegate.safeName("report.pdf" + String(repeating: "\u{A48D}", count: 40) + ".command") == "report.pdf.command")
+        for unseen in ["\u{FEFF}", "\u{FFF9}", "\u{2800}", "\u{2800}\u{FFF9}"] {
+            #expect(DownloadDelegate.safeName("report.pdf " + unseen) == "report.pdf", "\(unseen.debugDescription)")
+        }
+        #expect(DownloadDelegate.safeName("report.pdf\u{2800}") == "report.pdf")
+        // Nor is a name all blank.
+        for blank in ["\u{2800}", "\u{2800}\u{2800}", ".\u{2800}.", "\u{FFF9}", ".\u{FFF9}.", "\u{F850}", "\u{3099}", "\u{A48D}"] {
+            #expect(DownloadDelegate.safeName(blank) == "download", "\(blank.debugDescription)")
+        }
+        // One space of any kind stays, and so do characters that shape the one before.
+        for name in ["議事録\u{3000}4月.pdf", "10\u{A0}km.pdf", "❤️ list ❤️.pdf", "🏴󠁧󠁢󠁥󠁮󠁧󠁿 map 🏴󠁧󠁢󠁥󠁮󠁧󠁿.png", "メモ か\u{3099}き ハ\u{309A}ン.txt", "👩🏽‍💻❤️‍🔥 1️⃣.png", "葛\u{E0100}飾区.txt", "⠓⠕⠏\u{2800}⠓⠕⠏.txt"] {
+            #expect(DownloadDelegate.safeName(name) == name)
+        }
+        // Nothing is left hanging at either end once they're gone.
+        #expect(DownloadDelegate.safeName("report.pdf \u{202C}\n") == "report.pdf")
+        #expect(DownloadDelegate.safeName("\u{202E}\n.\u{202E}zshenv") == "zshenv")
+        #expect(DownloadDelegate.safeName("\u{202E}") == "download")
+        // Arabic and Hebrew names read right to left without them.
+        #expect(DownloadDelegate.safeName("تقرير 2026.pdf") == "تقرير 2026.pdf")
+        #expect(DownloadDelegate.safeName("דוח\u{200F} 2026.pdf") == "דוח 2026.pdf")
+    }
+
     @Test func downloadNamesTooLongToSaveAreShortened() throws {
         func a(_ count: Int) -> String { String(repeating: "a", count: count) }
         // A name that fits is left as it is.
@@ -128,6 +182,10 @@ import WebKit
         #expect(DownloadDelegate.safeName(String(repeating: "👨‍👩‍👧‍👦", count: 20) + ".png") == String(repeating: "👨‍👩‍👧‍👦", count: 10) + ".png")
         // No space is left hanging before the extension.
         #expect(DownloadDelegate.safeName(a(250) + " " + a(20) + ".pdf") == a(250) + ".pdf")
+        // A single character too long to keep any of.
+        #expect(DownloadDelegate.safeName("a" + String(repeating: "\u{301}", count: 150) + ".zshenv") == "download.zshenv")
+        // Nor a blank Braille cell, which looks like one.
+        #expect(DownloadDelegate.safeName(a(244) + "\u{2800}bbb.command") == a(244) + ".command")
         // Too long to be an extension, so it's cut like the rest.
         #expect(DownloadDelegate.safeName("x." + a(300)) == "x." + a(253))
 

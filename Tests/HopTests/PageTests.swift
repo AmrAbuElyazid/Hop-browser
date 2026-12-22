@@ -550,6 +550,41 @@ extension AllTests {
             #expect(try FileManager.default.contentsOfDirectory(atPath: asked.path) == ["zlogin"])
         }
 
+        @Test func aDownloadShowsTheExtensionItHas() async throws {
+            // Both read as PDFs in the download card, and are scripts.
+            let http = try LiveTestHTTPServer(routes: [
+                "/turned": (200, "application/octet-stream", Data("true\n".utf8), 0),
+                "/broken": (200, "application/octet-stream", Data("true\n".utf8), 0),
+            ], headers: [
+                "/turned": ["Content-Disposition": "attachment; filename*=UTF-8''invoice%E2%80%AEfdp.command"],
+                "/broken": ["Content-Disposition": "attachment; filename*=UTF-8''report.pdf%E2%80%A8.command"],
+            ])
+            defer { http.stop() }
+            let browser = Scratch.browser()
+            let tab = browser.newTab(nil)
+            let webView = try #require(tab.webView)
+            defer {
+                browser.close(tab)
+                browser.downloads.items.compactMap(\.destination).forEach { try? FileManager.default.removeItem(at: $0) }
+            }
+            for (n, path) in ["/turned", "/broken"].enumerated() {
+                webView.load(URLRequest(url: URL(string: http.baseURL + path)!))
+                #expect(await waitUntil(timeout: .seconds(10)) {
+                    browser.downloads.items.count == n + 1 && browser.downloads.items.first?.state == .finished
+                }, "\(path)")
+            }
+            #expect(browser.downloads.items.map(\.filename) == ["report.pdf .command", "invoicefdp.command"])
+            #expect(browser.downloads.items.allSatisfy { FileManager.default.fileExists(atPath: $0.destination?.path ?? "") })
+
+            // One that fails before the server names it is listed by its
+            // address, which can be made to read the same way.
+            let origin = "http://127.0.0.1:\(try closedPort())"
+            webView.loadHTMLString("<a download href=\"/report.pdf%E2%80%A8.command\">Get</a><script>document.querySelector('a').click()</script>",
+                                   baseURL: URL(string: origin + "/"))
+            #expect(await waitUntil(timeout: .seconds(10)) { browser.downloads.items.first?.state == .failed })
+            #expect(browser.downloads.items.first?.filename == "report.pdf .command")
+        }
+
         @Test func aFileSentToBeSavedIsSavedFromAFrameToo() async throws {
             // Sites export through a hidden frame, loaded directly or by posting
             // a form into it, as Google Sheets and Docs do. A CSV or PDF sent
