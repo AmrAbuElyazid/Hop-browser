@@ -193,20 +193,23 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
 
         if clicked, scheme == "http" || scheme == "https", let tab, let browser {
             let click = LinkClick(buttons: action.buttonNumber, flags: action.modifierFlags)
+            // The click is cancelled and the link opened again elsewhere: with
+            // the Referer WebKit gave it, by the page's referrer policy.
+            let referer = action.request.value(forHTTPHeaderField: "Referer")
             switch click {
             case .backgroundTab, .foregroundTab:
-                browser.openInNewTab(url, from: tab, background: click == .backgroundTab)
+                browser.openInNewTab(url, from: tab, background: click == .backgroundTab, referer: referer)
                 return .cancel
             case .split:
                 // ⌥-click opens the link in split view beside the current pane (Arc's behavior).
                 // In Little Hop there's no split view, so open as a tab.
                 if browser.littleTabs[tab.id] != nil {
-                    browser.openInNewTab(url, from: tab, background: false)
+                    browser.openInNewTab(url, from: tab, background: false, referer: referer)
                 } else if browser.peek === tab {
                     browser.closePeek()
-                    browser.openNewTabInSplit(url).followsLink = true
+                    browser.openNewTabInSplit(url, referer: referer).followsLink = true
                 } else {
-                    browser.openNewTabInSplit(url, beside: tab).followsLink = true
+                    browser.openNewTabInSplit(url, beside: tab, referer: referer).followsLink = true
                 }
                 return .cancel
             case .peek, .plain:
@@ -216,7 +219,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
                 if action.targetFrame?.isMainFrame ?? true, browser.peek !== tab,
                    !browser.littleTabs.values.contains(where: { $0 === tab }),
                    click == .peek || (!suppressPinPeek && browser.peeksFromPin(url, in: tab, on: webView.url)) {
-                    browser.peek(url, from: tab)
+                    browser.peek(url, from: tab, referer: referer)
                     return .cancel
                 }
             }

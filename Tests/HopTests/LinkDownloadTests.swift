@@ -117,9 +117,70 @@ nonisolated final class LinkTestServer: @unchecked Sendable {
     }
 }
 
+/// A page of links, one 36-point row each, in a tab whose page is in a
+/// window of its own, and real clicks on them, which go through WebKit to
+/// TabController.
+@MainActor final class LinkPage {
+    let browser = AllTests.Scratch.browser()
+    let tab: BrowserTab
+    let webView: WKWebView
+    private let window: NSWindow
+    private let rows: [String]
+    private var eventNumber = 0
+
+    init(_ url: URL, rows: [String]) async throws {
+        self.rows = rows
+        tab = browser.newTab(url)
+        webView = try #require(tab.webView)
+        webView.frame = NSRect(x: 0, y: 0, width: 600, height: Double(rows.count) * 36 + 8)
+        window = NSWindow(contentRect: webView.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = webView
+        let deadline = ContinuousClock.now + .seconds(10)
+        while webView.url != url || webView.isLoading {
+            guard ContinuousClock.now < deadline else { throw CancellationError() }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        // Drawn once, so a press finds what's under it.
+        _ = try await webView.callAsyncJavaScript("await new Promise((done) => setTimeout(done, 200))", contentWorld: .defaultClient)
+    }
+
+    func click(_ id: String, flags: NSEvent.ModifierFlags = [], middle: Bool = false) async throws {
+        let row = try #require(rows.firstIndex(of: id))
+        // WebKit lets a page that's never on screen doze off after a few
+        // seconds, and clicks then go nowhere; asking it something wakes it.
+        _ = try await webView.callAsyncJavaScript("return 1", contentWorld: .defaultClient)
+        let point = NSPoint(x: 20, y: webView.frame.height - Double(row) * 36 - 18)
+        for type in middle ? [NSEvent.EventType.otherMouseDown, .otherMouseUp] : [.leftMouseDown, .leftMouseUp] {
+            eventNumber += 1
+            var event = try #require(NSEvent.mouseEvent(
+                with: type, location: point, modifierFlags: flags,
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                eventNumber: eventNumber, clickCount: 1, pressure: type == .leftMouseDown || type == .otherMouseDown ? 1 : 0))
+            // The middle button is button 2, which an event made this way doesn't say.
+            if middle, let cgEvent = event.cgEvent {
+                cgEvent.setIntegerValueField(.mouseEventButtonNumber, value: 2)
+                event = NSEvent(cgEvent: cgEvent) ?? event
+            }
+            switch type {
+            case .leftMouseDown: webView.mouseDown(with: event)
+            case .leftMouseUp: webView.mouseUp(with: event)
+            case .otherMouseDown: webView.otherMouseDown(with: event)
+            default: webView.otherMouseUp(with: event)
+            }
+        }
+    }
+
+    func close() {
+        browser.closePeek()
+        for tab in Array(browser.tabs.values) { browser.close(tab) }
+        window.close()
+        browser.downloads.items.compactMap(\.destination).forEach { try? FileManager.default.removeItem(at: $0) }
+    }
+}
+
 extension AllTests {
-    /// Links opened in a new tab, a split or a peek, with real clicks that
-    /// go through WebKit to TabController.
+    /// Links opened in a new tab, a split or a peek, with real clicks.
     @MainActor @Suite(.serialized) struct LinkDownloadTests {
         private func eventually(_ timeout: Duration = .seconds(10), _ condition: () -> Bool) async -> Bool {
             let deadline = ContinuousClock.now + timeout
@@ -130,37 +191,33 @@ extension AllTests {
             return true
         }
 
-        /// The page's links, one 36-point row each, in a window of their own.
-        struct Links {
-            static let rows = ["cmd", "middle", "opt", "shift", "cmdShift", "blank", "ask", "page", "starts", "pinPeek", "pinBlank", "pinOpen"]
-            static let height = 440.0
-
-            /// Links to "another site" go to the same server as localhost.
-            static let page = """
-                <!doctype html><title>Links</title>
-                <style>body { margin: 0; font: 16px monospace } a { display: block; height: 36px; width: 600px }</style>
-                <a id="cmd" href="/cmd.csv">cmd</a>
-                <a id="middle" href="/middle.csv">middle</a>
-                <a id="opt" href="/opt.csv">opt</a>
-                <a id="shift" href="/shift.csv">shift</a>
-                <a id="cmdShift" href="/cmd-shift.csv">cmd shift</a>
-                <a id="blank" href="/blank.csv" target="_blank">blank</a>
-                <a id="ask" href="/ask.csv">asked where</a>
-                <a id="page" href="/page.html">page</a>
-                <a id="starts" href="/starts.html">starts a download once shown</a>
-                <a id="pinPeek" data-other="/pin-peek.csv">pinned: to another site</a>
-                <a id="pinBlank" data-other="/pin-blank.csv" target="_blank">pinned: target=_blank to another site</a>
-                <a id="pinOpen" href="#" onclick="window.open(other + '/pin-open.csv'); return false">pinned: window.open to another site</a>
-                <script>
-                  const other = 'http://localhost:' + location.port;
-                  for (const a of document.querySelectorAll('[data-other]')) a.href = other + a.dataset.other;
-                </script>
-                """
-        }
+        /// Links to "another site" go to the same server as localhost.
+        private static let otherSite = """
+            <script>
+              const other = 'http://localhost:' + location.port;
+              for (const a of document.querySelectorAll('[data-other]')) a.href = other + a.dataset.other;
+            </script>
+            """
+        private static let style = "<style>body { margin: 0; font: 16px monospace } a { display: block; height: 36px; width: 600px }</style>"
 
         @Test func aTabOpenedOnlyForAFileToSaveGoes() async throws {
             let server = try LinkTestServer(pages: [
-                "/": Links.page,
+                "/": """
+                    <!doctype html><title>Links</title>\(Self.style)
+                    <a id="cmd" href="/cmd.csv">cmd</a>
+                    <a id="middle" href="/middle.csv">middle</a>
+                    <a id="opt" href="/opt.csv">opt</a>
+                    <a id="shift" href="/shift.csv">shift</a>
+                    <a id="cmdShift" href="/cmd-shift.csv">cmd shift</a>
+                    <a id="blank" href="/blank.csv" target="_blank">blank</a>
+                    <a id="ask" href="/ask.csv">asked where</a>
+                    <a id="page" href="/page.html">page</a>
+                    <a id="starts" href="/starts.html">starts a download once shown</a>
+                    <a id="pinPeek" data-other="/pin-peek.csv">pinned: to another site</a>
+                    <a id="pinBlank" data-other="/pin-blank.csv" target="_blank">pinned: target=_blank to another site</a>
+                    <a id="pinOpen" href="#" onclick="window.open(other + '/pin-open.csv'); return false">pinned: window.open to another site</a>
+                    \(Self.otherSite)
+                    """,
                 "/page.html": "<title>Page</title><p>A page",
                 "/starts.html": """
                     <title>Starts</title><p>Your download starts in a moment.
@@ -168,50 +225,14 @@ extension AllTests {
                     """,
             ])
             defer { server.stop() }
-
-            let browser = Scratch.browser()
-            let opener = browser.newTab(URL(string: server.baseURL + "/")!)
-            let webView = try #require(opener.webView)
-            webView.frame = NSRect(x: 0, y: 0, width: 600, height: Links.height)
-            let window = NSWindow(contentRect: webView.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.contentView = webView
-            defer {
-                browser.closePeek()
-                for tab in Array(browser.tabs.values) { browser.close(tab) }
-                window.close()
-                browser.downloads.items.compactMap(\.destination).forEach { try? FileManager.default.removeItem(at: $0) }
-            }
-            #expect(await eventually { webView.url?.path == "/" && !webView.isLoading })
-            // Drawn once, so a press finds what's under it.
-            _ = try await webView.callAsyncJavaScript("await new Promise((done) => setTimeout(done, 200))", contentWorld: .defaultClient)
+            let links = try await LinkPage(URL(string: server.baseURL + "/")!, rows: [
+                "cmd", "middle", "opt", "shift", "cmdShift", "blank", "ask", "page", "starts", "pinPeek", "pinBlank", "pinOpen",
+            ])
+            defer { links.close() }
+            let browser = links.browser, opener = links.tab
             let space = try #require(browser.space(opener.spaceID))
-
-            var eventNumber = 0
             func click(_ id: String, flags: NSEvent.ModifierFlags = [], middle: Bool = false) async throws {
-                let row = try #require(Links.rows.firstIndex(of: id))
-                // WebKit lets a page that's never on screen doze off after a few
-                // seconds, and clicks then go nowhere; asking it something wakes it.
-                _ = try await webView.callAsyncJavaScript("return 1", contentWorld: .defaultClient)
-                let point = NSPoint(x: 20, y: Links.height - Double(row) * 36 - 18)
-                for type in middle ? [NSEvent.EventType.otherMouseDown, .otherMouseUp] : [.leftMouseDown, .leftMouseUp] {
-                    eventNumber += 1
-                    var event = try #require(NSEvent.mouseEvent(
-                        with: type, location: point, modifierFlags: flags,
-                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-                        eventNumber: eventNumber, clickCount: 1, pressure: type == .leftMouseDown || type == .otherMouseDown ? 1 : 0))
-                    // The middle button is button 2, which an event made this way doesn't say.
-                    if middle, let cgEvent = event.cgEvent {
-                        cgEvent.setIntegerValueField(.mouseEventButtonNumber, value: 2)
-                        event = NSEvent(cgEvent: cgEvent) ?? event
-                    }
-                    switch type {
-                    case .leftMouseDown: webView.mouseDown(with: event)
-                    case .leftMouseUp: webView.mouseUp(with: event)
-                    case .otherMouseDown: webView.otherMouseDown(with: event)
-                    default: webView.otherMouseUp(with: event)
-                    }
-                }
+                try await links.click(id, flags: flags, middle: middle)
             }
 
             /// The click saves the file, and leaves nothing behind: no tab,
@@ -274,6 +295,58 @@ extension AllTests {
             // ⇧⌘T brings back the last page closed, not a tab that only saved a file.
             browser.reopenClosed()
             #expect(browser.selectedTab?.url?.path == "/page.html")
+        }
+
+        @Test func aLinkOpenedElsewhereSendsTheRefererItsClickWould() async throws {
+            let targets = ["cmd", "middle", "opt", "shift", "cmd-shift", "no-referrer", "pin-peek", "pin-blank", "plain"]
+            var pages = Dictionary(uniqueKeysWithValues: targets.map { ("/\($0).html", "<title>\($0)</title><p>\($0)") })
+            pages["/links/page.html"] = """
+                <!doctype html><title>Links</title>\(Self.style)
+                <a id="cmd" href="/cmd.html">cmd</a>
+                <a id="middle" href="/middle.html">middle</a>
+                <a id="opt" href="/opt.html">opt</a>
+                <a id="shift" href="/shift.html">shift</a>
+                <a id="cmdShift" href="/cmd-shift.html">cmd shift</a>
+                <a id="noReferrer" href="/no-referrer.html" rel="noreferrer">no referrer</a>
+                <a id="pinPeek" data-other="/pin-peek.html">pinned: to another site</a>
+                <a id="pinBlank" data-other="/pin-blank.html" target="_blank">pinned: target=_blank to another site</a>
+                <a id="plain" href="/plain.html">plain</a>
+                \(Self.otherSite)
+                """
+            let server = try LinkTestServer(pages: pages)
+            defer { server.stop() }
+            // Not just the site, so a full Referer and the site alone differ.
+            let address = server.baseURL + "/links/page.html?from=links"
+            let links = try await LinkPage(URL(string: address)!, rows: [
+                "cmd", "middle", "opt", "shift", "cmdShift", "noReferrer", "pinPeek", "pinBlank", "plain",
+            ])
+            defer { links.close() }
+            let browser = links.browser
+
+            /// What the link's page was asked for with, once it was.
+            func referer(after id: String, flags: NSEvent.ModifierFlags = [], middle: Bool = false, for path: String) async throws -> String?? {
+                let tabsBefore = Set(browser.tabs.keys)
+                try await links.click(id, flags: flags, middle: middle)
+                _ = await eventually { !server.referers(for: path).isEmpty }
+                browser.closePeek()
+                browser.tabs.values.filter { !tabsBefore.contains($0.id) }.forEach { browser.close($0) }
+                return server.referers(for: path).first
+            }
+            // Opened in a new tab, a split or a peek: what a plain click sends, by the
+            // page's policy (WebKit's default: the whole address on the same site).
+            #expect(try await referer(after: "cmd", flags: .command, for: "/cmd.html") == address)
+            #expect(try await referer(after: "middle", middle: true, for: "/middle.html") == address)
+            #expect(try await referer(after: "opt", flags: .option, for: "/opt.html") == address)
+            #expect(try await referer(after: "shift", flags: .shift, for: "/shift.html") == address)
+            #expect(try await referer(after: "cmdShift", flags: [.command, .shift], for: "/cmd-shift.html") == address)
+            // A link that asks for none sends none.
+            #expect(try await referer(after: "noReferrer", flags: .command, for: "/no-referrer.html") == .some(nil))
+            // A pinned tab's links to another site, in a peek: only the site, by default.
+            browser.togglePin(links.tab)
+            #expect(try await referer(after: "pinPeek", for: "/pin-peek.html") == server.baseURL + "/")
+            #expect(try await referer(after: "pinBlank", for: "/pin-blank.html") == server.baseURL + "/")
+            // A plain click, which WebKit loads itself, for comparison.
+            #expect(try await referer(after: "plain", for: "/plain.html") == address)
         }
     }
 }

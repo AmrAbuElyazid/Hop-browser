@@ -598,6 +598,9 @@ final class Browser {
         let state = tab.pendingWakeState ?? tab.interactionState
         tab.pendingWakeState = state
         let url = tab.url ?? tab.pinnedURL
+        // Only ever for the tab's first load (see BrowserTab.referer).
+        let referer = tab.referer
+        tab.referer = nil
         let beginLoad: @MainActor () -> Void = { [weak tab, weak webView] in
             guard let tab, let webView, tab.webView === webView, tab.wakeLoadGeneration == loadGen else { return }
             let pending = tab.pendingWakeState
@@ -607,7 +610,7 @@ final class Browser {
                 webView.interactionState = pending
                 tab.interactionStateDirty = true
             } else if let url {
-                WebFactory.load(url, in: webView)
+                WebFactory.load(url, in: webView, referer: referer)
             }
         }
         let loadAfterReady: @MainActor () -> Void = {
@@ -820,9 +823,11 @@ final class Browser {
     }
 
     @discardableResult
-    func newTab(_ url: URL?, in space: Space? = nil, select shouldSelect: Bool = true, at index: Int? = nil) -> BrowserTab {
+    func newTab(_ url: URL?, in space: Space? = nil, select shouldSelect: Bool = true, at index: Int? = nil,
+                referer: String? = nil) -> BrowserTab {
         let space = space ?? currentSpace
         let tab = BrowserTab(spaceID: space.id, url: url)
+        tab.referer = referer
         tabs[tab.id] = tab
         let slot = min(max(index ?? 0, 0), space.today.count)
         space.today.insert(tab.id, at: slot)
@@ -899,10 +904,11 @@ final class Browser {
     func openExternal(_ url: URL) { newTab(url) }
 
     /// ⌘-click or the middle button: a new tab in the link's space, which
-    /// loads behind the page; with ⇧, in front.
-    func openInNewTab(_ url: URL, from opener: BrowserTab, background: Bool) {
+    /// loads behind the page; with ⇧, in front. `referer` is what the
+    /// click would have sent.
+    func openInNewTab(_ url: URL, from opener: BrowserTab, background: Bool, referer: String? = nil) {
         guard let space = space(opener.spaceID) else { return }
-        let tab = newTab(url, in: space, select: !background)
+        let tab = newTab(url, in: space, select: !background, referer: referer)
         tab.followsLink = true
         if background { space.openedBehind(tab.id) }
     }

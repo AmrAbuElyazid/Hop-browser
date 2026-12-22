@@ -15,11 +15,12 @@ extension Browser {
         return peek ?? selectedTab
     }
 
-    func peek(_ url: URL, from opener: BrowserTab) {
+    func peek(_ url: URL, from opener: BrowserTab, referer: String? = nil) {
         closePeek()
         answerQuestion(.unanswered)
         let tab = BrowserTab(spaceID: opener.spaceID, url: url)
         tab.followsLink = true
+        tab.referer = referer
         withAnimation(.snappy(duration: 0.22)) { peek = tab }
         wake(tab)
     }
