@@ -45,6 +45,7 @@ extension Browser {
     func keepPeek() {
         guard let tab = peek, let space = space(tab.spaceID) else { return }
         withAnimation(.snappy(duration: 0.22)) {
+            tab.openedFrom = space.selectedTabID
             tabs[tab.id] = tab
             space.today.insert(tab.id, at: 0)
             peek = nil

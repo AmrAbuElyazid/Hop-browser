@@ -1054,18 +1054,121 @@ extension AllTests {
     @MainActor @Suite(.serialized) struct TabFlowTests {
         init() { ImportSource.testBase = ImportTests.fixtures }
 
-        /// Closing the tab in front goes back to the one you were on before.
-        @Test func closingGoesBackToTheLastTab() {
+        /// Closing the tab in front shows the next one down, whichever tab you
+        /// were on before; closing the last shows the one above.
+        @Test func closingShowsTheTabBelowThenAbove() {
             let browser = Scratch.browser()
-            let a = browser.newTab(URL(string: "https://a.example/")!)
-            let b = browser.newTab(URL(string: "https://b.example/")!)
-            let c = browser.newTab(URL(string: "https://c.example/")!)
-            browser.select(a)
-            browser.select(c)
-            browser.close(c)
-            #expect(browser.selectedTab === a)
-            browser.close(a)
-            #expect(browser.selectedTab === b)
+            let last = browser.newTab(URL(string: "https://last.example/")!)
+            let below = browser.newTab(URL(string: "https://below.example/")!)
+            let closing = browser.newTab(URL(string: "https://closing.example/")!)
+            let before = browser.newTab(URL(string: "https://before.example/")!)
+            browser.select(before)
+            browser.select(closing)
+            browser.close(closing)
+            #expect(browser.selectedTab === below)
+            browser.select(before)
+            browser.select(last)
+            browser.close(last)
+            #expect(browser.selectedTab === below)
+        }
+
+        /// A tab opened from another (⌘T, or a link in front or behind) goes
+        /// back to it, even after you've been elsewhere.
+        @Test func closingGoesBackToWhereItWasOpenedFrom() throws {
+            let browser = Scratch.browser()
+            _ = browser.newTab(URL(string: "https://below.example/")!)
+            let page = browser.newTab(URL(string: "https://page.example/")!)
+            let other = browser.newTab(URL(string: "https://other.example/")!)
+            let link = URL(string: "https://link.example/")!
+            let ways: [(String, () -> Void)] = [
+                ("⌘T", { browser.open(link, mode: .newTab) }),
+                ("link in front", { browser.openInNewTab(link, from: page, background: false) }),
+                ("link behind", { browser.openInNewTab(link, from: page, background: true) }),
+                ("duplicate", { browser.duplicate(page) }),
+            ]
+            for (way, open) in ways {
+                browser.select(page)
+                let had = Set(browser.tabs.keys)
+                open()
+                let id = try #require(browser.tabs.keys.first { !had.contains($0) })
+                let opened = try #require(browser.tabs[id])
+                browser.select(opened)
+                browser.select(other)
+                browser.select(opened)
+                browser.close(opened)
+                #expect(browser.selectedTab === page, "\(way)")
+            }
+        }
+
+        /// Closing a page shows the link just opened behind it, unless the
+        /// page has somewhere of its own to go back to.
+        @Test func closingShowsALinkOpenedBehindAfterItsOrigin() throws {
+            let browser = Scratch.browser()
+            _ = browser.newTab(URL(string: "https://below.example/")!)
+            let page = browser.newTab(URL(string: "https://page.example/")!)
+            _ = browser.newTab(URL(string: "https://above.example/")!)
+            let link = URL(string: "https://link.example/")!
+            browser.select(page)
+            browser.openInNewTab(link, from: page, background: false)
+            let opened = try #require(browser.selectedTab)
+            browser.openInNewTab(link, from: opened, background: true)
+            browser.close(opened)
+            #expect(browser.selectedTab === page)
+            browser.openInNewTab(link, from: page, background: true)
+            let behind = try #require(browser.currentSpace.today.first.flatMap { browser.tabs[$0] })
+            browser.close(page)
+            #expect(browser.selectedTab === behind)
+        }
+
+        /// A link opened from a peek goes back to the page under it: the peek is gone.
+        @Test func closingATabOpenedFromAPeekGoesBackUnderIt() throws {
+            let browser = Scratch.browser()
+            let page = browser.newTab(URL(string: "https://page.example/")!)
+            _ = browser.newTab(URL(string: "https://other.example/")!)
+            let link = URL(string: "https://link.example/")!
+            browser.select(page)
+            browser.peek(link, from: page)
+            browser.openInNewTab(link, from: try #require(browser.peek), background: false)
+            browser.close(try #require(browser.selectedTab))
+            #expect(browser.selectedTab === page)
+            // One kept as a tab, too.
+            browser.peek(link, from: page)
+            browser.keepPeek()
+            browser.close(try #require(browser.selectedTab))
+            #expect(browser.selectedTab === page)
+        }
+
+        /// Where it was opened from is gone: the next one down, as for any tab.
+        @Test func closingAfterItsOriginClosedShowsTheTabBelow() throws {
+            let browser = Scratch.browser()
+            let below = browser.newTab(URL(string: "https://below.example/")!)
+            let origin = browser.newTab(URL(string: "https://origin.example/")!)
+            let next = browser.newTab(URL(string: "https://before.example/")!)
+            browser.select(origin)
+            browser.open(URL(string: "https://opened.example/")!, mode: .newTab)
+            let opened = try #require(browser.selectedTab)
+            browser.close(origin)
+            // Not simply the last one visited.
+            browser.select(below)
+            browser.select(opened)
+            browser.close(opened)
+            #expect(browser.selectedTab === next)
+        }
+
+        /// The next one down is one you've opened: a sleeping bookmark between
+        /// is passed over, not loaded.
+        @Test func closingPassesOverAnUntouchedBookmark() throws {
+            let browser = Scratch.browser()
+            _ = browser.migrate(ImportBundle(source: .dia, sidebar: ImportSource.dia.sidebar()))
+            let bookmark = try #require(browser.currentSpace.pinned.visibleTabIDs.first.flatMap { browser.tabs[$0] })
+            let below = browser.newTab(URL(string: "https://below.example/")!)
+            let above = browser.newTab(URL(string: "https://above.example/")!)
+            browser.addToFavorites(above)
+            browser.select(below)
+            browser.select(above)
+            browser.close(above)
+            #expect(browser.selectedTab === below)
+            #expect(!bookmark.isAwake)
         }
 
         /// Closing the last tab you opened leaves the space empty: imported

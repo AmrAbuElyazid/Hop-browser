@@ -27,7 +27,7 @@ final class Space: Identifiable {
     var splits: [SplitRecord]
     /// The tabs you've been on, most recent first, and those you opened
     /// from a link behind the page. ⌃Tab walks back through them, and
-    /// closing a tab goes back to the one before; a tab you've never opened
+    /// closing a tab shows only one of these; a tab you've never opened
     /// (an imported bookmark, say) is never brought up for you.
     var recent: [UUID]
 
@@ -79,7 +79,7 @@ final class Space: Identifiable {
     }
 
     /// A tab opened from a link behind the page: next in line after the one
-    /// you're on, so one ⌃Tab (or closing this one) goes there.
+    /// you're on, so one ⌃Tab goes there.
     func openedBehind(_ id: UUID) {
         recent.removeAll { $0 == id }
         let current = selectedTabID.map { recent.first == $0 } ?? false

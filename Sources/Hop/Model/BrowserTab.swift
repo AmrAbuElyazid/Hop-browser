@@ -19,6 +19,9 @@ final class BrowserTab: Identifiable {
     /// link turns out to be a file to save, the tab goes once the download
     /// starts, as in other browsers (see TabController).
     @ObservationIgnored var followsLink = false
+    /// The tab this one was opened from (⌘T, a link, a popup): closing it
+    /// goes back there (see Browser.nextTab). Not saved.
+    @ObservationIgnored var openedFrom: UUID?
     /// The `Referer` the link's own click would have sent, for the tab's
     /// first load: Hop opens the link again itself, which would send none.
     @ObservationIgnored var referer: String?

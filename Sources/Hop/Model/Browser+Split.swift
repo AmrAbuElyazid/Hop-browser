@@ -535,18 +535,20 @@ extension Browser {
         let before = shownTabs(in: currentSpace)
         let focusedBefore = selectedTab?.id
         let members = split.tabIDs.compactMap { tabs[$0] }
-        let wasSelected = space.selectedTabID.map { split.tabIDs.contains($0) } ?? false
+        let front = members.first { $0.id == space.selectedTabID }
+        let neighbor = front.flatMap { nextTab(closing: $0, in: space) }
         for tab in members {
             space.recent.removeAll { $0 == tab.id }
             sleep(tab, keepingState: false)
             tab.url = tab.pinnedURL
         }
-        if wasSelected {
+        if front != nil {
             space.selectedTabID = nil
-            if space.id == currentSpaceID, let next = previousTab(in: space) {
+            let next = neighbor ?? previousTab(in: space)
+            if space.id == currentSpaceID, let next {
                 select(next)
             } else {
-                space.selectedTabID = previousTab(in: space)?.id
+                space.selectedTabID = next?.id
             }
         }
         GlassPanes.unsettle(window)
