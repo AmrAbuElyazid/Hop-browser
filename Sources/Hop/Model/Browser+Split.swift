@@ -225,12 +225,13 @@ extension Browser {
     /// Creates a new unpinned tab at `url` and opens it straight into a split beside `anchor`.
     @discardableResult
     func openNewTabInSplit(_ url: URL, beside anchor: BrowserTab? = nil,
-                           placement: SplitPlacement = .trailing, focusIncoming: Bool = true) -> BrowserTab {
+                           placement: SplitPlacement = .trailing, focusIncoming: Bool = true,
+                           referer: String? = nil) -> BrowserTab {
         let anchor = anchor ?? selectedTab
         let space = anchor.flatMap { self.space($0.spaceID) } ?? currentSpace
         let insertion = splitInsertionIndex(beside: anchor, in: space)
         return withAnimation(.snappy(duration: 0.25)) {
-            let tab = newTab(url, in: space, select: false, at: insertion)
+            let tab = newTab(url, in: space, select: false, at: insertion, referer: referer)
             if let anchor {
                 openInSplit(tab, beside: anchor, placement: placement, focusIncoming: focusIncoming)
             } else if focusIncoming {

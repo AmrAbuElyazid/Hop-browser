@@ -102,11 +102,13 @@ enum WebFactory {
     }
 
     @discardableResult
-    static func load(_ url: URL, in webView: WKWebView) -> WKNavigation? {
+    static func load(_ url: URL, in webView: WKWebView, referer: String? = nil) -> WKNavigation? {
         if url.isFileURL {
             return webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
         } else {
-            return webView.load(URLRequest(url: url))
+            var request = URLRequest(url: url)
+            request.setValue(referer, forHTTPHeaderField: "Referer")
+            return webView.load(request)
         }
     }
 
