@@ -69,6 +69,30 @@ import WebKit
         #expect(DownloadDelegate.safeName(".") == "download")
         #expect(DownloadDelegate.safeName("..") == "download")
         #expect(DownloadDelegate.safeName("   ") == "download")
+        // Never a hidden file, whatever comes before, between or after the dots.
+        for hidden in [".zshenv", " .zshenv", "\t.zshenv", "\u{A0}.zshenv", "\u{200B}.zshenv", ". .zshenv", " .\u{200B}. .zshenv", "folder/ .zshenv"] {
+            #expect(DownloadDelegate.safeName(hidden) == "zshenv", "\(hidden.debugDescription)")
+        }
+        // Nor behind a character that doesn't show: Foundation drops a leading
+        // byte order mark, and HFS+ disks pass over most of these.
+        for unseen in ["\u{FEFF}", " \u{FEFF}", "\u{0}", "\u{1}", "\u{7F}", "\u{AD}", "\u{200C}", "\u{200F}", "\u{202E}", "\u{2060}", "\u{206A}"] {
+            let name = DownloadDelegate.safeName(unseen + ".zshenv")
+            #expect(name == "zshenv", "\(unseen.debugDescription)")
+        }
+        #expect(DownloadDelegate.safeName(" .\u{301}zshenv") == "\u{301}zshenv")
+        #expect(DownloadDelegate.safeName(" . . ") == "download")
+        #expect(DownloadDelegate.safeName(" ." + String(repeating: "a", count: 300)) == String(repeating: "a", count: 255))
+        // Dots and joiners anywhere else are the name's own.
+        #expect(DownloadDelegate.safeName("archive.tar.gz") == "archive.tar.gz")
+        #expect(DownloadDelegate.safeName("👨‍👩‍👧‍👦 می‌خواهم.txt") == "👨‍👩‍👧‍👦 می‌خواهم.txt")
+        // A slash alone is no name.
+        for slashes in ["/", "//", "///"] {
+            #expect(DownloadDelegate.safeName(slashes) == "download")
+            #expect(PDFPages.fileName(slashes, url: nil) == "download.pdf")
+            #expect(JSONViewerModel.fileName(slashes, url: nil) == "download.json")
+        }
+        #expect(PDFPages.fileName(nil, url: URL(string: "https://example.com/%2F%2F")) == "download.pdf")
+        #expect(JSONViewerModel.fileName(nil, url: URL(string: "https://example.com/%252F")) == "download.json")
 
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("hop-dl-\(UUID().uuidString.prefix(8))", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
