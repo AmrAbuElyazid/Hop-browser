@@ -4,6 +4,13 @@ All notable changes to Hop are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.7.5] - 2026-12-22
+
+### Changed
+- **Pages:** The right-click menu for links, on pages and in the JSON viewer, starts with "Open
+  Link in New Tab", as in Safari. The plain "Open Link" is gone: click the link to open it.
+  by [@ahmed-hassan19](https://github.com/ahmed-hassan19) in [#55](https://github.com/AmrAbuElyazid/Hop-browser/pull/55)
+
 ## [0.7.4] - 2026-12-20
 
 ### Added
@@ -517,6 +524,7 @@ The first version, developed from 2026-11-17 to 2026-11-20. It has no tag.
 - **Privacy:** A built-in ad and tracker blocker, and settings per site for the blocker, zoom,
   camera, microphone and location.
 
+[0.7.5]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.7.4...v0.7.5
 [0.7.4]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.7.3...v0.7.4
 [0.7.3]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.7.1...v0.7.2
