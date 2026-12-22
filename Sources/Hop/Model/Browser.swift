@@ -903,6 +903,7 @@ final class Browser {
     func openInNewTab(_ url: URL, from opener: BrowserTab, background: Bool) {
         guard let space = space(opener.spaceID) else { return }
         let tab = newTab(url, in: space, select: !background)
+        tab.followsLink = true
         if background { space.openedBehind(tab.id) }
     }
 
@@ -920,6 +921,7 @@ final class Browser {
     func adopt(_ webView: WKWebView, openedBy opener: BrowserTab, url: URL?, background: Bool) -> BrowserTab {
         let space = space(opener.spaceID) ?? currentSpace
         let tab = BrowserTab(spaceID: space.id, url: url)
+        tab.followsLink = true
         tabs[tab.id] = tab
         space.today.insert(tab.id, at: 0)
         attach(webView, to: tab)
@@ -948,7 +950,11 @@ final class Browser {
 
     // MARK: - Closing
 
-    func close(_ tab: BrowserTab) {
+    func close(_ tab: BrowserTab) { close(tab, remembering: true) }
+
+    /// `remembering: false` leaves it out of what ⇧⌘T reopens: a tab that
+    /// only ever started a download would start it again.
+    func close(_ tab: BrowserTab, remembering: Bool) {
         if tab === peek { return closePeek() }
         if let little = littleTabs.first(where: { $0.value === tab })?.key { return closeLittle(little) }
         guard let space = space(tab.spaceID) else { return }
@@ -968,9 +974,11 @@ final class Browser {
             sleep(tab, keepingState: false)
             tab.url = tab.pinnedURL
         } else {
-            recentlyClosed.append(ClosedTab(record: tab.record, splitID: existingSplit?.id,
-                                            partnerID: otherHalf?.id, splitIndex: splitSlot))
-            if recentlyClosed.count > 30 { recentlyClosed.removeFirst() }
+            if remembering {
+                recentlyClosed.append(ClosedTab(record: tab.record, splitID: existingSplit?.id,
+                                                partnerID: otherHalf?.id, splitIndex: splitSlot))
+                if recentlyClosed.count > 30 { recentlyClosed.removeFirst() }
+            }
             space.today.removeAll { $0 == tab.id }
             tab.wakePicture = nil
             KeptSession.clear(for: tab.id, in: windowID)

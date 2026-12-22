@@ -15,6 +15,10 @@ final class BrowserTab: Identifiable {
     var progress = 0.0
     var canGoBack = false
     var canGoForward = false
+    /// Opened to follow a link, and nothing has shown in it yet. If the
+    /// link turns out to be a file to save, the tab goes once the download
+    /// starts, as in other browsers (see TabController).
+    @ObservationIgnored var followsLink = false
     /// The page looks like an article Reader can show.
     var readerAvailable = false
     /// The page is translated, or being translated (see PageTranslation).

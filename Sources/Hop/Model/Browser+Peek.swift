@@ -19,6 +19,7 @@ extension Browser {
         closePeek()
         answerQuestion(.unanswered)
         let tab = BrowserTab(spaceID: opener.spaceID, url: url)
+        tab.followsLink = true
         withAnimation(.snappy(duration: 0.22)) { peek = tab }
         wake(tab)
     }
@@ -30,6 +31,7 @@ extension Browser {
         closePeek()
         answerQuestion(.unanswered)
         let tab = BrowserTab(spaceID: opener.spaceID, url: url)
+        tab.followsLink = true
         configuration.userContentController = WebFactory.makeContentController(browser: self)
         Blocker.shared.tune(configuration.userContentController, on: blocksAds(on: url))
         let webView = WebFactory.prepare(PageView(frame: .zero, configuration: configuration))

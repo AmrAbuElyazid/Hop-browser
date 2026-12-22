@@ -204,9 +204,9 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
                     browser.openInNewTab(url, from: tab, background: false)
                 } else if browser.peek === tab {
                     browser.closePeek()
-                    browser.openNewTabInSplit(url)
+                    browser.openNewTabInSplit(url).followsLink = true
                 } else {
-                    browser.openNewTabInSplit(url, beside: tab)
+                    browser.openNewTabInSplit(url, beside: tab).followsLink = true
                 }
                 return .cancel
             case .peek, .plain:
@@ -294,6 +294,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
         browser?.downloads.track(download)
+        closeIfOnlyForDownload()
     }
 
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
@@ -302,6 +303,20 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
             return
         }
         browser?.downloads.track(download)
+        closeIfOnlyForDownload()
+    }
+
+    /// A tab, pane or peek opened to follow a link that turned out to be a
+    /// file goes, as in other browsers: nothing would ever show in it, and
+    /// the download card says where the file went. The download carries on
+    /// without it. Not from inside WebKit's call.
+    private func closeIfOnlyForDownload() {
+        guard let tab, tab.followsLink, let browser else { return }
+        tab.followsLink = false
+        DispatchQueue.main.async { [weak browser, weak tab] in
+            guard let browser, let tab else { return }
+            browser.close(tab, remembering: false)
+        }
     }
 
     /// The same document wherever in it you are ("#page=3").
@@ -352,6 +367,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         dialogsShown = 0
         dialogsStopped = false
+        tab?.followsLink = false
         // The card for a page that couldn't open (its address is the failed
         // one), or a page again: one that came first takes over.
         if let page = webView as? PageView {
