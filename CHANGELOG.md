@@ -4,6 +4,22 @@ All notable changes to Hop are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.7.7] - 2026-12-22
+
+### Fixed
+- **Downloads:** A file whose name is too long for the disk, such as an export named after a long
+  document title, saves under a shortened name that keeps its extension, instead of failing.
+  by [@AmrAbuElyazid](https://github.com/AmrAbuElyazid) in [#62](https://github.com/AmrAbuElyazid/Hop-browser/pull/62)
+- **Downloads:** A link that turns out to be a file to save no longer leaves an empty tab, split
+  pane or Peek behind.
+  by [@AmrAbuElyazid](https://github.com/AmrAbuElyazid) in [#64](https://github.com/AmrAbuElyazid/Hop-browser/pull/64)
+- **Links:** Links opened in a new tab, a split or Peek send the same `Referer` as a plain click,
+  so sites that check it no longer refuse them.
+  by [@AmrAbuElyazid](https://github.com/AmrAbuElyazid) in [#65](https://github.com/AmrAbuElyazid/Hop-browser/pull/65)
+- **Search:** Right-click › "Search with …" on selected text searches in a new Hop tab, with the
+  search engine chosen in Settings › Browsing, instead of opening Safari.
+  by [@AmrAbuElyazid](https://github.com/AmrAbuElyazid) in [#63](https://github.com/AmrAbuElyazid/Hop-browser/pull/63)
+
 ## [0.7.6] - 2026-12-22
 
 ### Security
@@ -533,6 +549,7 @@ The first version, developed from 2026-11-17 to 2026-11-20. It has no tag.
 - **Privacy:** A built-in ad and tracker blocker, and settings per site for the blocker, zoom,
   camera, microphone and location.
 
+[0.7.7]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.7.6...v0.7.7
 [0.7.6]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.7.5...v0.7.6
 [0.7.5]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.7.4...v0.7.5
 [0.7.4]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.7.3...v0.7.4
