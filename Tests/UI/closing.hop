@@ -25,8 +25,12 @@ call select "Popup child"
 key cmd+w
 waitfor selected "Links fixture" 2
 
-# The last one open has none below it: ⌘W shows the one above.
+# Down to the last one open, which has none below it: ⌘W shows the one above.
 call select "Popup opener"
 call select "Wikipedia"
+key cmd+w
+waitfor selected "Example Domain" 2
+key cmd+w
+waitfor selected "Hacker News" 2
 key cmd+w
 waitfor selected "Links fixture" 2
