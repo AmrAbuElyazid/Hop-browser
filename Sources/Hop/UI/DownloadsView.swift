@@ -146,14 +146,18 @@ private struct DownloadCard: View {
         .padding(.vertical, 8)
         .noticeSurface(cornerRadius: 14)
         .contentShape(Rectangle())
-        .onTapGesture {
-            guard done, let destination = item.destination else { return }
-            NSWorkspace.shared.open(destination)
-            downloads.dismissAnnouncement()
-        }
+        .onTapGesture { openFile() }
+        .accessibilityElement(children: .contain)
+        .accessibilityActions { if done { Button("Open") { openFile() } } }
         .onHover { downloads.hold($0) }
         .help(done ? "Open \(item.filename)" : "")
         .testLabel("download-card")
+    }
+
+    private func openFile() {
+        guard item.state == .finished, let destination = item.destination else { return }
+        NSWorkspace.shared.open(destination)
+        downloads.dismissAnnouncement()
     }
 
     private var kindIcon: NSImage {

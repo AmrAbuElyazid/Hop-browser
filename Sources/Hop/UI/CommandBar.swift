@@ -408,6 +408,9 @@ struct CommandBar: View {
                                     CommandRow(item: item, selected: index == selection, splitHint: willSplit(item))
                                         .id(item.id)
                                         .onTapGesture { run(item, asSplit: opensInSplit) }
+                                        .accessibilityElement(children: .combine)
+                                        .accessibilityAddTraits(index == selection ? [.isButton, .isSelected] : .isButton)
+                                        .accessibilityAction { run(item, asSplit: opensInSplit) }
                                 }
                             }
                             .padding(6)

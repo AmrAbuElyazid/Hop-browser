@@ -340,8 +340,15 @@ struct FavoriteTile: View {
             if tab.isAwake { Button("Unload") { browser.askToClose(tab) } }
             Button("Remove from Favorites", role: .destructive) { browser.remove(tab) }
         }
+        .accessibilityElement(children: .combine)
         .accessibilityLabel(tab.displayTitle)
-        .accessibilityAddTraits(.isButton)
+        .accessibilityAddTraits(browser.selectedTab === tab ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { browser.select(tab) }
+        .accessibilityActions {
+            if tab.isMuted || tab.isPlayingAudio {
+                Button(tab.isMuted ? "Unmute Tab" : "Mute Tab") { browser.toggleMute(tab) }
+            }
+        }
         .testLabel(lifted ? "lifted" : "fav:" + tab.displayTitle)
     }
 }

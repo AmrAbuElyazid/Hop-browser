@@ -258,6 +258,9 @@ struct SplitRow: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Split View: " + tabs.map(\.displayTitle).joined(separator: ", "))
+        .accessibilityActions {
+            if allPinned { Button("Unload Split View") { browser.askToUnload(split, in: space) } }
+        }
         .testLabel(lifted ? "lifted" : "split:" + tabs.map(\.displayTitle).joined(separator: "|"))
     }
 
@@ -365,6 +368,19 @@ private struct SplitSegment: View {
             onHoverChanged(inside)
         }
         .contextMenu { SplitRowMenu(split: split, tab: tab) }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(tab.displayTitle)
+        .accessibilityAddTraits(focused ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { browser.select(tab) }
+        // Its own buttons, which only show under the pointer.
+        .accessibilityActions {
+            if tab.isMuted || tab.isPlayingAudio {
+                Button(tab.isMuted ? "Unmute Tab" : "Mute Tab") { browser.toggleMute(tab) }
+            }
+            if !browser.isAllPinned(split, in: browser.currentSpace) {
+                Button(tab.isPinned ? "Unload" : "Close Tab") { browser.askToClose(tab) }
+            }
+        }
         // Its title slides along to show itself (see SweepingTitle); a
         // segment showing only its icon says it here.
         .help(showTitle ? "" : tab.displayTitle)
@@ -524,8 +540,9 @@ struct FolderRow: View {
             Button("Delete Folder", role: .destructive) { browser.deleteFolder(folder.id) }
         }
         .accessibilityElement(children: renaming ? .contain : .combine)
-        .accessibilityAddTraits(activeTab == nil ? [] : .isSelected)
-        .accessibilityValue(activeTab.map { "Contains current tab, \($0.displayTitle)" } ?? "")
+        .accessibilityAddTraits(renaming ? [] : activeTab == nil ? .isButton : [.isButton, .isSelected])
+        .accessibilityValue((folder.isOpen ? "Open" : "Closed") + (activeTab.map { ", contains current tab, \($0.displayTitle)" } ?? ""))
+        .accessibilityAction { if !renaming { browser.toggleFolder(folder.id) } }
         .testLabel(lifted ? "lifted" : "folder:" + folder.name)
     }
 
