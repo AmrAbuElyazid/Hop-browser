@@ -842,6 +842,7 @@ final class Browser {
     func duplicate(_ tab: BrowserTab) -> BrowserTab? {
         guard let space = space(tab.spaceID), let url = tab.url ?? tab.pinnedURL else { return nil }
         let copy = BrowserTab(spaceID: space.id, url: url)
+        copy.openedFrom = tab.id
         copy.title = tab.title
         copy.favicon = tab.favicon
         copy.interactionState = tab.pendingWakeState
@@ -877,7 +878,8 @@ final class Browser {
             // ⌘L changes the page in front: the peek's, while one is open.
             if let tab = pageTab { load(url, in: tab) } else { newTab(url) }
         case .newTab:
-            newTab(url)
+            let origin = selectedTab?.id
+            newTab(url).openedFrom = origin
         case .split(let replacing):
             let placement: SplitPlacement = replacing.map { .replace($0) } ?? .trailing
             openNewTabInSplit(url, placement: placement)
@@ -908,9 +910,17 @@ final class Browser {
     /// click would have sent.
     func openInNewTab(_ url: URL, from opener: BrowserTab, background: Bool, referer: String? = nil) {
         guard let space = space(opener.spaceID) else { return }
+        let origin = origin(of: opener, in: space)
         let tab = newTab(url, in: space, select: !background, referer: referer)
+        tab.openedFrom = origin
         tab.followsLink = true
         if background { space.openedBehind(tab.id) }
+    }
+
+    /// Where a tab opened from `opener` goes back to. A peek or Little Hop
+    /// isn't in the sidebar: the space's own tab in front stands in for it.
+    private func origin(of opener: BrowserTab, in space: Space) -> UUID? {
+        tabs[opener.id] == nil ? space.selectedTabID : opener.id
     }
 
     /// A link in a new private window of its own.
@@ -927,6 +937,7 @@ final class Browser {
     func adopt(_ webView: WKWebView, openedBy opener: BrowserTab, url: URL?, background: Bool) -> BrowserTab {
         let space = space(opener.spaceID) ?? currentSpace
         let tab = BrowserTab(spaceID: space.id, url: url)
+        tab.openedFrom = origin(of: opener, in: space)
         tab.followsLink = true
         tabs[tab.id] = tab
         space.today.insert(tab.id, at: 0)
@@ -974,11 +985,14 @@ final class Browser {
         // It leaves its split (a pinned tab too, or its companion would
         // wake it straight back up); the neighbor shows on its own.
         let otherHalf = leaveSplit(tab)
+        let next = wasSelected && otherHalf == nil ? nextTab(closing: tab, in: space) : nil
         if tab.isPinned {
             // As in Arc, a pinned tab or favorite stays: closing it unloads
             // it and sends it back to its pinned page.
             sleep(tab, keepingState: false)
             tab.url = tab.pinnedURL
+            // Opened again from the sidebar, it has nowhere to go back to.
+            tab.openedFrom = nil
         } else {
             if remembering {
                 recentlyClosed.append(ClosedTab(record: tab.record, splitID: existingSplit?.id,
@@ -993,7 +1007,7 @@ final class Browser {
             tabs[tab.id] = nil
             liveAgentServer?.tabClosed(tab.id, in: windowID)
         }
-        if wasSelected { reselect(otherHalf ?? previousTab(in: space), in: space) }
+        if wasSelected { reselect(otherHalf ?? next ?? previousTab(in: space), in: space) }
         let after = shownTabs(in: currentSpace)
         let now = Date.now
         for id in before.subtracting(after) { tabs[id]?.lastActive = now }
@@ -1053,6 +1067,8 @@ final class Browser {
     func adoptMoved(_ tab: BrowserTab) {
         let space = space(tab.spaceID) ?? currentSpace
         tab.spaceID = space.id
+        // Where it was opened from is in the window it left.
+        tab.openedFrom = nil
         tabs[tab.id] = tab
         space.today.insert(tab.id, at: 0)
         if let webView = tab.webView {
@@ -1092,10 +1108,38 @@ final class Browser {
         }
     }
 
-    /// The tab to go back to when the one in front goes: the last one you
-    /// were on (a popup's opener, usually). Never a tab you haven't opened,
-    /// or a pinned tab you've closed since: with none left, the space shows
-    /// nothing rather than loading an old bookmark.
+    /// The tab to show when the one in front closes, as in Safari: the one it
+    /// was opened from, else one you just opened from it, else the next one
+    /// down the sidebar, else the one above. Only tabs you've opened count,
+    /// as in `previousTab`. Ask before `tab` leaves its lists: its place in
+    /// the sidebar decides.
+    func nextTab(closing tab: BrowserTab, in space: Space) -> BrowserTab? {
+        let leaving = split(containing: tab.id, in: space)?.tabIDs ?? [tab.id]
+        let opened = Set(space.recent).intersection(space.allTabIDs).subtracting(leaving)
+        if let origin = tab.openedFrom, opened.contains(origin) { return tabs[origin] }
+        // Safari puts these beside the page; here they're at the top of Today.
+        if let last = space.recent.first(where: opened.contains),
+           let origin = tabs[last]?.openedFrom, leaving.contains(origin) { return tabs[last] }
+        let stops = sidebarStops(in: space)
+        let above, below: Int
+        if let index = stops.firstIndex(where: { leaving.contains($0.tab.id) }) {
+            (above, below) = (index, index + 1)
+        } else {
+            // In a closed folder: where it would be with the folder open.
+            let places = space.favorites + space.pinned.tabIDs + space.today
+            guard let place = places.firstIndex(where: leaving.contains) else { return nil }
+            let after = Set(places[place...])
+            above = stops.firstIndex { after.contains($0.place) } ?? stops.count
+            below = above
+        }
+        return (stops[below...].first { opened.contains($0.tab.id) } ?? stops[..<above].last { opened.contains($0.tab.id) })?.tab
+    }
+
+    /// The last tab you were on, for when the one in front goes some other
+    /// way than closing (it moved, or another window removed it), or nothing
+    /// near it will do. Never a tab you haven't opened, or a pinned tab
+    /// you've closed since: with none left, the space shows nothing rather
+    /// than loading an old bookmark.
     func previousTab(in space: Space) -> BrowserTab? {
         let mine = Set(space.allTabIDs)
         return space.recent.lazy.filter { $0 != space.selectedTabID && mine.contains($0) }.compactMap { self.tabs[$0] }.first
@@ -1147,6 +1191,7 @@ final class Browser {
         guard let space = space(tab.spaceID) else { return }
         let wasSelected = space.selectedTabID == tab.id
         let otherHalf = leaveSplit(tab)
+        let next = wasSelected && otherHalf == nil ? nextTab(closing: tab, in: space) : nil
         space.forget(tab.id)
         tab.wakePicture = nil
         KeptSession.clear(for: tab.id, in: windowID)
@@ -1154,7 +1199,7 @@ final class Browser {
         teardown(tab)
         tabs[tab.id] = nil
         liveAgentServer?.tabClosed(tab.id, in: windowID)
-        if wasSelected { reselect(otherHalf ?? previousTab(in: space), in: space) }
+        if wasSelected { reselect(otherHalf ?? next ?? previousTab(in: space), in: space) }
         GlassPanes.unsettle(window)
         scheduleSave()
     }
@@ -1196,6 +1241,7 @@ final class Browser {
         }
         let wasSelected = space.selectedTabID == tab.id
         let otherHalf = leaveSplit(tab)
+        let next = wasSelected && reselecting && otherHalf == nil ? nextTab(closing: tab, in: space) : nil
         space.forget(tab.id)
         tab.wakePicture = nil
         KeptSession.clear(for: tab.id, in: windowID)
@@ -1203,7 +1249,7 @@ final class Browser {
         teardown(tab)
         tabs[tab.id] = nil
         liveAgentServer?.tabClosed(tab.id, in: windowID)
-        if wasSelected, reselecting { reselect(otherHalf ?? previousTab(in: space), in: space) }
+        if wasSelected, reselecting { reselect(otherHalf ?? next ?? previousTab(in: space), in: space) }
         if wasSelected { GlassPanes.unsettle(window) }
         if save { scheduleSave() }
     }
@@ -1226,7 +1272,8 @@ final class Browser {
     func restore(_ archived: ArchivedTab) {
         archive.removeAll { $0.id == archived.id }
         commandBar = nil
-        newTab(archived.url, in: space(archived.spaceID) ?? currentSpace)
+        let origin = selectedTab?.id
+        newTab(archived.url, in: space(archived.spaceID) ?? currentSpace).openedFrom = origin
     }
 
     // MARK: - Pinning, folders, dragging

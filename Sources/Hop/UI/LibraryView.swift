@@ -162,7 +162,7 @@ struct LibraryView: View {
 
     private func open(_ url: URL) {
         dismiss()
-        browser.newTab(url)
+        browser.open(url, mode: .newTab)
     }
 
     private func copy(_ url: URL) {

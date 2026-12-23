@@ -1,0 +1,36 @@
+# ⌘W shows the tab below, or the one above when the last closes; a tab
+# opened from a link goes back to its page, even after a visit elsewhere.
+activate
+call open "{web}/links.html"
+waitfor loading false 5
+call open "{web}/welcome.html"
+waitfor loading false 5
+call open "{web}/article.html"
+waitfor loading false 5
+call open "{web}/popup.html"
+waitfor loading false 5
+wait 0.5
+
+# From the top one to the third: ⌘W shows the one below it, not the top one.
+call select "Popup opener"
+call select "Welcome fixture"
+key cmd+w
+waitfor selected "Links fixture" 2
+
+# A link in front, then away and back: ⌘W goes back to its page.
+clickjs "#child" cmdshift
+waitfor selected "Popup child" 3
+call select "Popup opener"
+call select "Popup child"
+key cmd+w
+waitfor selected "Links fixture" 2
+
+# Down to the last one open, which has none below it: ⌘W shows the one above.
+call select "Popup opener"
+call select "Wikipedia"
+key cmd+w
+waitfor selected "Example Domain" 2
+key cmd+w
+waitfor selected "Hacker News" 2
+key cmd+w
+waitfor selected "Links fixture" 2
