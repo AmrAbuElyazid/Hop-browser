@@ -469,7 +469,7 @@ struct SidebarList: View {
         let space = browser.currentSpace
         if row.isSplit, let splitID = row.splitID, let split = browser.split(id: splitID, in: space) {
             if browser.isAllPinned(split, in: space) {
-                withAnimation(.snappy(duration: 0.22)) { browser.unloadPinnedSplit(split, in: space) }
+                browser.askToUnload(split, in: space)
                 return true
             }
             let expandedIndex: Int = {
@@ -481,11 +481,11 @@ struct SidebarList: View {
             let index = SplitRow.segment(at: point.x - box.visibleFrame.minX, width: box.width, depth: row.depth,
                                          count: row.splitTabIDs.count, expandedIndex: expandedIndex)
             guard row.splitTabIDs.indices.contains(index), let tab = browser.tabs[row.splitTabIDs[index]] else { return false }
-            withAnimation(.snappy(duration: 0.22)) { browser.close(tab) }
+            browser.askToClose(tab)
             return true
         }
         guard let tab = browser.tabs[row.id] else { return false }
-        withAnimation(.snappy(duration: 0.22)) { browser.close(tab) }
+        browser.askToClose(tab)
         return true
     }
 

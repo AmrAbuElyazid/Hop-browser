@@ -118,6 +118,15 @@ final class BrowserTab: Identifiable {
     @ObservationIgnored var wakeCoverTask: Task<Void, Never>?
     /// True while this tab is presenting a JS alert/confirm/prompt/open sheet.
     @ObservationIgnored var showingDialog = false
+    /// The sheet itself, to go with the tab.
+    @ObservationIgnored weak var dialog: NSWindow?
+    /// That sheet is "Leave this page?", or it's about to be.
+    @ObservationIgnored var askingToLeave = false
+    /// You asked to close it, and its page is deciding.
+    @ObservationIgnored var closing: TabClosing?
+    /// Set while what WebKit says about closing it is out of date (see
+    /// Browser.ignoreClose).
+    @ObservationIgnored var ignoringClose: UUID?
     @ObservationIgnored var quietTimer: Timer?
     @ObservationIgnored var timerPaceTask: Task<Void, Never>?
     @ObservationIgnored var fullTimerPace = false

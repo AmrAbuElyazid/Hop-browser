@@ -21,6 +21,7 @@ extension Browser {
     /// The small window's page joins the main window, at the top of Today.
     func keepLittle(_ id: UUID) {
         guard let tab = littleTabs.removeValue(forKey: id) else { return }
+        callOffClose(of: tab)
         if activeLittleID == id { activeLittleID = nil }
         // A video floating from it comes back first: its window is going.
         if FloatWindow.shared.holds(tab.webView) { FloatWindow.shared.end() }

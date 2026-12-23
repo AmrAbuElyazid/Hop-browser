@@ -38,8 +38,23 @@ wait 0.8
 expect loading false
 expect-has selectedURL "leave.html"
 expectjs "document.getElementById('field').value.toLowerCase()" draft
+# Closing asks too. Stay keeps the tab; Close goes.
 key cmd+w
+waitfor sheetOpen true 2
+call cancelsheet
+waitfor sheetOpen false 2
 wait 0.5
+expect selected "Leave fixture"
+expectjs "document.getElementById('field').value.toLowerCase()" draft
+# From the sidebar with another tab in front: it comes to the front to ask.
+call select "Wikipedia"
+call askclose "Leave fixture"
+waitfor sheetOpen true 3
+expect selected "Leave fixture"
+call acceptsheet
+waitfor sheetOpen false 2
+wait 0.5
+expect-not today "Leave fixture"
 
 # A tab in the background can't show a dialog over the app: it gets no
 # answer, as if dismissed, and goes on.

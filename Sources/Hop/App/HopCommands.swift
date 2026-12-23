@@ -21,7 +21,9 @@ struct HopCommands: Commands {
     private func closeTabOrWindow() {
         guard let key = NSApp.keyWindow else { return browser.closeSelected() }
         // A sheet over the window (Library, Move Over): not the tab behind it.
-        if key.sheetParent != nil { return }
+        // A page's own dialog goes with its tab, so a page can't keep itself
+        // open with one after another; "Leave this page?" waits for its answer.
+        if key.sheetParent != nil { return Browser.closeTab(showing: key) }
         if let owner = FullScreenControl.owning(window: key),
            let tab = owner.fullscreenTab,
            let page = owner.fullscreenPage {

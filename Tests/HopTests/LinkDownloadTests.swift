@@ -163,7 +163,9 @@ nonisolated final class LinkTestServer: @unchecked Sendable {
         _ = try await webView.callAsyncJavaScript("await new Promise((done) => setTimeout(done, 200))", contentWorld: .defaultClient)
     }
 
-    func click(_ id: String, flags: NSEvent.ModifierFlags = [], middle: Bool = false) async throws {
+    /// `other`: another page in the same window, laid out the same.
+    func click(_ id: String, flags: NSEvent.ModifierFlags = [], middle: Bool = false, on other: WKWebView? = nil) async throws {
+        let webView = other ?? webView
         let row = try #require(rows.firstIndex(of: id))
         // WebKit lets a page that's never on screen doze off after a few
         // seconds, and clicks then go nowhere; asking it something wakes it.

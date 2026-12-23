@@ -738,6 +738,8 @@ final class Browser {
 
     func teardown(_ tab: BrowserTab) {
         dropQuestion(for: tab)
+        forgetClosing(tab)
+        endDialog(of: tab)
         tab.controller?.detach()
         tab.controller = nil
         if let webView = tab.webView {
@@ -768,6 +770,8 @@ final class Browser {
         tab.wakeCoverTask?.cancel()
         tab.wakeCoverTask = nil
         tab.showingDialog = false
+        tab.askingToLeave = false
+        tab.ignoringClose = nil
         tab.isLoading = false
         tab.progress = 0
         tab.usingCamera = false
@@ -974,6 +978,14 @@ final class Browser {
 
     // MARK: - Closing
 
+    /// Tabs whose pages have something to ask before they close, one after
+    /// another (see TabController.askBeforeLeaving).
+    @ObservationIgnored var asksToLeave: [UUID] = []
+
+    func close(_ tab: BrowserTab, animated: Bool) {
+        if animated { withAnimation(.snappy(duration: 0.22)) { close(tab) } } else { close(tab) }
+    }
+
     func close(_ tab: BrowserTab) { close(tab, remembering: true) }
 
     /// `remembering: false` leaves it out of what ⇧⌘T reopens: a tab that
@@ -981,7 +993,8 @@ final class Browser {
     func close(_ tab: BrowserTab, remembering: Bool) {
         if tab === peek { return closePeek() }
         if let little = littleTabs.first(where: { $0.value === tab })?.key { return closeLittle(little) }
-        guard let space = space(tab.spaceID) else { return }
+        // Closed already, or in another window by now.
+        guard tabs[tab.id] === tab, let space = space(tab.spaceID) else { return }
         let before = shownTabs(in: currentSpace)
         let focusedBefore = selectedTab?.id
         let wasSelected = space.selectedTabID == tab.id
@@ -1042,6 +1055,8 @@ final class Browser {
             space.today.removeAll { $0 == tab.id }
             dropQuestion(for: tab)
             // The page leaves this window without closing: the new one takes it.
+            callOffClose(of: tab)
+            endDialog(of: tab)
             tab.controller?.detach()
             tab.controller = nil
             // A floating video comes back first: the page moves with its tab.
@@ -1157,37 +1172,22 @@ final class Browser {
     /// regular tab, a peek, or a Little Hop window) rather than assuming the
     /// main window's selected tab.
     func closeFullscreenTab(_ tab: BrowserTab) {
-        if littleTabs[tab.id] === tab {
-            let pageWindow = tab.webView?.window
-            let stillFullscreen = tab.webView?.fullscreenState != .notInFullscreen
-            if !stillFullscreen, let pageWindow, pageWindow !== window, !(pageWindow is FloatPanel) {
-                pageWindow.performClose(nil)
-            }
-            closeLittle(tab.id)
-            return
-        }
-        if peek === tab {
-            closePeek()
-            return
-        }
-        if tabs[tab.id] === tab {
-            close(tab)
-        }
+        if littleTabs[tab.id] === tab || peek === tab || tabs[tab.id] === tab { askToClose(tab) }
     }
 
     func closeSelected() {
         if commandBar != nil { commandBar = nil; return }
         // The Little Hop window in front comes first; a peek in the main window waits.
         if let little = activeLittleID {
-            NSApp.keyWindow?.performClose(nil)
-            return closeLittle(little)
+            if let tab = littleTabs[little] { askToClose(tab) }
+            return
         }
-        if peek != nil { return closePeek() }
+        if let peek { return askToClose(peek) }
         if let visible = visibleSplit, let record = split(id: visible.id, in: currentSpace),
            isAllPinned(record, in: currentSpace) {
-            return unloadPinnedSplit(record, in: currentSpace)
+            return askToUnload(record, in: currentSpace)
         }
-        if let tab = selectedTab { return close(tab) }
+        if let tab = selectedTab { return askToClose(tab) }
         // An empty private or other window closes, as an empty window does
         // elsewhere. The first window stays: Little Hop and links from other
         // apps go there.
