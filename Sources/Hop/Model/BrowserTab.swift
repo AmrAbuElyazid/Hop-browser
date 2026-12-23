@@ -22,6 +22,19 @@ final class BrowserTab: Identifiable {
     /// The tab this one was opened from (⌘T, a link, a popup): closing it
     /// goes back there (see Browser.nextTab). Not saved.
     @ObservationIgnored var openedFrom: UUID?
+    /// The tab, peek or Little Hop page that link was on.
+    @ObservationIgnored private(set) weak var opener: BrowserTab?
+    /// Which downloads here are yours, and which pages start by themselves.
+    @ObservationIgnored let downloads = DownloadGate()
+
+    /// Opened for a link on `opener`'s page: clicked there, or `picked` from
+    /// a menu or viewer of Hop's.
+    func follow(from opener: BrowserTab, picked: Bool = false) {
+        followsLink = true
+        self.opener = opener
+        downloads.follow(opener.downloads, picked: picked)
+    }
+
     /// The `Referer` the link's own click would have sent, for the tab's
     /// first load: Hop opens the link again itself, which would send none.
     @ObservationIgnored var referer: String?

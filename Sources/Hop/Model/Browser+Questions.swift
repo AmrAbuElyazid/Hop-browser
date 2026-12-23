@@ -3,14 +3,16 @@ import SwiftUI
 import WebKit
 
 /// A question a page put to you, on a card in its corner (see QuestionCard):
-/// may it use the camera or microphone, know where you are, or open another
-/// app. The page waits for the answer; the window doesn't. One at a time.
+/// may it use the camera or microphone, know where you are, open another
+/// app, or save a file you didn't ask for. The page waits for the answer; the window doesn't. One at a time.
 struct PageQuestion: Identifiable {
     enum Kind: Equatable {
         case capture(WKMediaCaptureType)
         case location
         /// Another app on this Mac, by its name and where it is.
         case openApp(name: String, app: URL)
+        /// A file it started downloading by itself.
+        case download(name: String)
     }
 
     let id = UUID()
@@ -27,8 +29,10 @@ struct PageQuestion: Identifiable {
 struct PageAnswer: Equatable {
     var allowed: Bool
     var remember = false
+    /// You gave it, rather than the question going away.
+    var answered = true
 
-    static let unanswered = PageAnswer(allowed: false)
+    static let unanswered = PageAnswer(allowed: false, answered: false)
 }
 
 extension Browser {
@@ -37,7 +41,7 @@ extension Browser {
     func ask(_ kind: PageQuestion.Kind, site: String, tab: BrowserTab) async -> PageAnswer {
         answerQuestion(.unanswered)
         let remembers: Bool = switch kind {
-        case .capture, .location: !isPrivate
+        case .capture, .location, .download: !isPrivate && !site.isEmpty
         case .openApp: false
         }
         return await withCheckedContinuation { reply in
@@ -60,6 +64,12 @@ extension Browser {
     /// question goes unanswered.
     func dropQuestion(for tab: BrowserTab) {
         if pageQuestion?.tabID == tab.id { answerQuestion(.unanswered) }
+    }
+
+    /// The main window shows something else: its page's question goes, but
+    /// not one in a Little Hop window, which is still there.
+    func dropMainQuestion() {
+        if let question = pageQuestion, littleTabs[question.tabID] == nil { answerQuestion(.unanswered) }
     }
 
     /// The browser and tab a page belongs to: a window's tab, its peek or a

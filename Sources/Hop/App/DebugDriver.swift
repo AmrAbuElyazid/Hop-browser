@@ -1016,6 +1016,7 @@ enum DebugDriver {
             case .capture: "camera+microphone"
             case .location: "location"
             case .openApp(let name, _): "open:" + name
+            case .download(let name): "download \(name)"
             }
             return "\(kind):\(question.site)"
         } ?? "none"

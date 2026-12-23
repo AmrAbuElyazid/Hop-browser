@@ -254,13 +254,13 @@ extension Browser {
     /// into a split in one animation transaction. When opened from a Peek card,
     /// clears the peek without tearing down its web view inside its own delegate.
     @discardableResult
-    func adoptInSplit(_ webView: WKWebView, openedBy opener: BrowserTab, url: URL?) -> BrowserTab {
+    func adoptInSplit(_ webView: WKWebView, openedBy opener: BrowserTab, url: URL?, picked: Bool = false) -> BrowserTab {
         let space = space(opener.spaceID) ?? currentSpace
         let closingPeek: BrowserTab? = peek === opener ? peek : nil
         let anchor = closingPeek != nil ? selectedTab : opener
         let insertion = splitInsertionIndex(beside: anchor, in: space)
         let tab = BrowserTab(spaceID: space.id, url: url)
-        tab.followsLink = true
+        tab.follow(from: opener, picked: picked)
         withAnimation(.snappy(duration: 0.25)) {
             if let closingPeek {
                 closePageViews(of: closingPeek)

@@ -403,6 +403,8 @@ extension AllTests {
             let webView = try #require(tab.webView)
             defer { browser.close(tab) }
             browser.settings.downloadLocation = .ask
+            // The page's script stands in for your click.
+            browser.updateSite("127.0.0.1") { $0.downloads = true }
             var asked = 0
             browser.downloads.choose = { _, _, _ in
                 asked += 1
@@ -594,7 +596,9 @@ extension AllTests {
             #expect(browser.downloads.items.allSatisfy { FileManager.default.fileExists(atPath: $0.destination?.path ?? "") })
 
             // One that fails before the server names it is listed by its
-            // address, which can be made to read the same way.
+            // address, which can be made to read the same way. (The page's
+            // script stands in for your click.)
+            browser.updateSite("127.0.0.1") { $0.downloads = true }
             let origin = "http://127.0.0.1:\(try closedPort())"
             webView.loadHTMLString("<a download href=\"/report.pdf%E2%80%A8.command\">Get</a><script>document.querySelector('a').click()</script>",
                                    baseURL: URL(string: origin + "/"))
@@ -626,6 +630,8 @@ extension AllTests {
                 browser.downloads.items.compactMap(\.destination).forEach { try? FileManager.default.removeItem(at: $0) }
             }
 
+            // The page's script stands in for your click.
+            browser.updateSite("127.0.0.1") { $0.downloads = true }
             let frames = ["/shown.csv", "/report.csv", "/report.pdf"].map { "<iframe hidden src=\"\($0)\"></iframe>" }
             let form = "<iframe hidden name=\"sink\"></iframe><form method=\"post\" action=\"/posted.csv\" target=\"sink\"></form><script>document.forms[0].submit()</script>"
             webView.loadHTMLString(frames.joined() + form, baseURL: URL(string: http.baseURL)!)

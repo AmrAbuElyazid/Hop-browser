@@ -129,25 +129,25 @@ extension Browser {
         let click = LinkClick(buttons: buttons, flags: flags)
         switch click {
         case .backgroundTab, .foregroundTab:
-            openInNewTab(url, from: tab, background: click == .backgroundTab)
+            openInNewTab(url, from: tab, background: click == .backgroundTab, picked: true)
         case .split:
             if littleTabs[tab.id] != nil {
-                openInNewTab(url, from: tab, background: false)
+                openInNewTab(url, from: tab, background: false, picked: true)
             } else if peek === tab {
                 closePeek()
-                openNewTabInSplit(url).followsLink = true
+                openNewTabInSplit(url).follow(from: tab, picked: true)
             } else {
-                openNewTabInSplit(url, beside: tab).followsLink = true
+                openNewTabInSplit(url, beside: tab).follow(from: tab, picked: true)
             }
         case .peek:
             if peek !== tab, littleTabs[tab.id] == nil {
-                peek(url, from: tab)
+                peek(url, from: tab, picked: true)
             } else {
                 load(url, in: tab)
             }
         case .plain:
             if peek !== tab, littleTabs[tab.id] == nil, peeksFromPin(url, in: tab, on: webView.url) {
-                peek(url, from: tab)
+                peek(url, from: tab, picked: true)
             } else {
                 load(url, in: tab)
             }

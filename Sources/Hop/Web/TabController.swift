@@ -187,6 +187,13 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
                                                                       isDownload: action.shouldPerformDownload, tab: tab, in: browser) {
             if case .failure = verdict { return .cancel }
         }
+        let asker = Self.asker(of: action)
+        tab?.downloads.asks(for: url, from: asker)
+        // A tab a click opened came with that click, and no other.
+        if let tab, !tab.followsLink {
+            if Self.madeByYou(action) { tab.downloads.acted(in: asker) }
+            if isMainFrame, action.navigationType == .backForward { tab.downloads.wentBack() }
+        }
         if action.shouldPerformDownload { return .download }
         let scheme = url.scheme?.lowercased() ?? ""
         let clicked = action.navigationType == .linkActivated
@@ -207,9 +214,9 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
                     browser.openInNewTab(url, from: tab, background: false, referer: referer)
                 } else if browser.peek === tab {
                     browser.closePeek()
-                    browser.openNewTabInSplit(url, referer: referer).followsLink = true
+                    browser.openNewTabInSplit(url, referer: referer).follow(from: tab)
                 } else {
-                    browser.openNewTabInSplit(url, beside: tab, referer: referer).followsLink = true
+                    browser.openNewTabInSplit(url, beside: tab, referer: referer).follow(from: tab)
                 }
                 return .cancel
             case .peek, .plain:
@@ -245,6 +252,13 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
+        let source = response.response.url.flatMap { tab?.downloads.answered($0, isPage: response.isForMainFrame) }
+        let policy = await decidePolicy(for: response, in: webView)
+        if policy == .download, let source { tab?.downloads.brings(source) }
+        return policy
+    }
+
+    private func decidePolicy(for response: WKNavigationResponse, in webView: WKWebView) async -> WKNavigationResponsePolicy {
         if response.isForMainFrame, let http = response.response as? HTTPURLResponse, let tab, let browser {
             browser.liveAgentServer?.didReceiveHTTPStatus(http.statusCode, tab: tab, in: browser)
         }
@@ -296,8 +310,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
-        browser?.downloads.track(download)
-        closeIfOnlyForDownload()
+        track(download, from: navigationAction.request.url.map { .init(url: $0, host: Self.asker(of: navigationAction)) })
     }
 
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
@@ -305,8 +318,44 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
             browser.receiveLargeJSON(download, response: response, in: tab, webView: webView)
             return
         }
-        browser?.downloads.track(download)
+        track(download, from: navigationResponse.response.url.flatMap { tab?.downloads.file(at: $0) })
+    }
+
+    /// A download of yours starts; one a page started by itself asks first.
+    private func track(_ download: WKDownload, from source: DownloadGate.Source?) {
+        guard let tab, let browser else { return }
+        let forLink = tab.followsLink
+        var source = source ?? .init(url: download.originalRequest?.url ?? URL(string: "about:blank")!, host: "")
+        // A tab a click opened, for an address Hop loads: its page asked.
+        if forLink, source.host.isEmpty, let opener = tab.opener { source.host = opener.downloads.host }
+        let host = source.host
+        // An agent driving the tab has limits of its own.
+        if tab.downloads.takes(source, forLink: forLink)
+            || browser.downloadsAnswer(for: host, in: tab) == true
+            || browser.liveAgentServer?.shouldSuppressPinPeek(for: tab, in: browser) == true {
+            browser.downloads.track(download)
+        } else {
+            // A tab opened for the file goes: the page that opened it asks.
+            let asker = forLink ? tab.opener ?? tab : tab
+            browser.downloads.track(download) { [weak browser, weak asker] name in
+                guard let browser, let asker else { return false }
+                return await browser.mayDownload(name, for: host, in: asker)
+            }
+        }
         closeIfOnlyForDownload()
+    }
+
+    /// The host a page is from: a page made in one (`blob:`) is from there too.
+    private static func host(of webView: WKWebView) -> String {
+        guard let url = webView.url else { return "" }
+        if url.scheme == "blob" { return URL(string: String(url.absoluteString.dropFirst("blob:".count)))?.host() ?? "" }
+        return url.host() ?? ""
+    }
+
+    /// The host of the frame behind what a page does, which WebKit may not
+    /// give (so not asked for as something that's always there).
+    private static func asker(of action: WKNavigationAction) -> String {
+        (action.value(forKey: "sourceFrame") as? WKFrameInfo)?.securityOrigin.host ?? ""
     }
 
     /// A tab, pane or peek opened to follow a link that turned out to be a
@@ -370,6 +419,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         dialogsShown = 0
         dialogsStopped = false
+        tab?.downloads.showed(host: Self.host(of: webView), navigation, forLink: tab?.followsLink == true)
         tab?.followsLink = false
         // The card for a page that couldn't open (its address is the failed
         // one), or a page again: one that came first takes over.
@@ -432,6 +482,10 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     /// A page that couldn't open says why, instead of staying blank.
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        tab?.downloads.started(navigation)
+    }
+
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         if let tab, let browser { browser.liveAgentServer?.didFailNavigation(tab: tab, in: browser, navigation: navigation, error: error, isProvisional: true) }
         guard PageError.shouldShow(error) else { return }
@@ -566,7 +620,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// private window.
     func search(_ text: String) {
         guard let browser, let tab, let url = browser.settings.searchEngine.url(for: text) else { return }
-        browser.openInNewTab(url, from: tab, background: false)
+        browser.openInNewTab(url, from: tab, background: false, picked: true)
     }
 
     /// A page's own Print button (`window.print()`). WebKit asks this through
@@ -610,6 +664,8 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
             browser.openNewWindow(with: url, in: tab.spaceID)
             return nil
         }
+        // The click is the frame's that opens it, or one the page's view never saw.
+        if picked == nil, !tab.followsLink, Self.madeByYou(action) { tab.downloads.acted(in: Self.asker(of: action)) }
         // A pinned tab's link that opens a window, to another site: Peek, as a plain link would.
         if !agentDriven, picked == nil, let url, browser.peeksFromPin(url, in: tab, on: webView.url) {
             return browser.peekPopup(configuration, from: tab, url: url)
@@ -619,14 +675,14 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         Blocker.shared.tune(configuration.userContentController, on: browser.blocksAds(on: url))
         let popup = WebFactory.prepare(PageView(frame: .zero, configuration: configuration))
         if picked == .split, browser.littleTabs[tab.id] == nil {
-            let adopted = browser.adoptInSplit(popup, openedBy: tab, url: url)
+            let adopted = browser.adoptInSplit(popup, openedBy: tab, url: url, picked: true)
             browser.liveAgentServer?.didAdoptPopup(adopted, opener: tab, in: browser)
             return popup
         }
         let openInBackground = picked == .backgroundTab
             || action.modifierFlags.contains(.command)
             || (agentDriven && tab.spaceID != browser.currentSpaceID)
-        let adopted = browser.adopt(popup, openedBy: tab, url: url, background: openInBackground)
+        let adopted = browser.adopt(popup, openedBy: tab, url: url, background: openInBackground, picked: picked != nil)
         browser.liveAgentServer?.didAdoptPopup(adopted, opener: tab, in: browser)
         return popup
     }
