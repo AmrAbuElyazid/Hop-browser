@@ -8,6 +8,10 @@
 #   Scripts/test-update.sh plain       only the first
 #   Scripts/test-update.sh hardened    only the second (Developer ID, hardened runtime)
 #
+# HOP_UPDATE_FROM=<folder> builds the old version from that checkout instead of
+# this one: the last release's, to test that it updates to this (after moving
+# to a new Sparkle, say).
+#
 # Debug builds ("Hop Debug") on throwaway data, with a throwaway key (never
 # your Keychain's) and a feed served from this Mac. Hop windows open and
 # close while it runs; it needs no focus.
@@ -146,15 +150,16 @@ LEGACY_FEED="http://127.0.0.1:$PORT/legacy/appcast.xml"
 RELAUNCH_DATA="$WORK/relaunch-data"
 printf '%s\n' "wait 1" "quit" > "$WORK/relaunched.hop"
 
-build_version() { # version build folder feed [relaunch]
+build_version() { # version build folder feed [relaunch [checkout]]
+  local checkout="${6:-$ROOT}"
   local relaunch_data="" relaunch_script=""
   [[ "${5:-}" == relaunch ]] && { relaunch_data="$RELAUNCH_DATA"; relaunch_script="$WORK/relaunched.hop"; }
   HOP_VERSION="$1" HOP_BUILD="$2" HOP_UPDATE_FEED="$4" HOP_UPDATE_KEY="$PUBLIC" \
     HOP_HARDENED=$([[ "$PASS" == hardened ]] && echo 1 || echo 0) \
     HOP_RELAUNCH_DATA_DIR="$relaunch_data" HOP_RELAUNCH_SCRIPT="$relaunch_script" \
-    Scripts/build.sh >"$WORK/build.log" 2>&1 || { cat "$WORK/build.log"; fail "build $1"; }
+    "$checkout/Scripts/build.sh" >"$WORK/build.log" 2>&1 || { cat "$WORK/build.log"; fail "build $1"; }
   rm -rf "$3"; mkdir -p "$3"
-  ditto build/Hop.app "$3/Hop.app"
+  ditto "$checkout/build/Hop.app" "$3/Hop.app"
 }
 
 # The feed for the new version, signed, as release.sh makes it.
@@ -222,7 +227,7 @@ NEW_BUILD=20261120000002
 for PASS in "${PASSES[@]}"; do
   echo "▶ $PASS"
   build_version 0.0.2 "$NEW_BUILD" "$WORK/new" "$FEED" relaunch
-  build_version 0.0.1 "$OLD_BUILD" "$WORK/old" "$LEGACY_FEED"
+  build_version 0.0.1 "$OLD_BUILD" "$WORK/old" "$LEGACY_FEED" "" "${HOP_UPDATE_FROM:-$ROOT}"
   make_feed
 
   # A download changed after it was signed is refused, and nothing changes.

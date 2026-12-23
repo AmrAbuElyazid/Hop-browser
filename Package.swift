@@ -7,7 +7,7 @@ let package = Package(
     dependencies: [
         // Updates (see Sources/Hop/App/Updates.swift). Pinned: build.sh trims and
         // re-signs the framework, and release.sh uses this release's own tools.
-        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1"),
+        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.11.1"),
     ],
     targets: [
         // Hop's JSON viewer's index: pure Foundation, off the main thread.

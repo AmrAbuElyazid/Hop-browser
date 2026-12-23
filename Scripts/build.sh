@@ -96,6 +96,8 @@ if [[ -n "$UPDATE_FEED" && -n "$UPDATE_KEY" ]]; then
   # And never stops requiring it: by default Sparkle accepts an unsigned feed
   # again after 20 days of signature failures.
   pb "Add :SUSignedFeedFailureExpirationInterval integer 0"
+  # Hop only ships as an app: never an installer package, which can run as root.
+  pb "Add :SUAllowsPackageUpdates bool false"
   # A test feed on this Mac is plain http (Scripts/test-update.sh).
   [[ "$CONFIG" == "debug" ]] && pb "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true"
 fi
