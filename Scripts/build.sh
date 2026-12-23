@@ -98,6 +98,10 @@ if [[ -n "$UPDATE_FEED" && -n "$UPDATE_KEY" ]]; then
   pb "Add :SUSignedFeedFailureExpirationInterval integer 0"
   # Hop only ships as an app: never an installer package, which can run as root.
   pb "Add :SUAllowsPackageUpdates bool false"
+  # Sparkle logs that SURequireFeedBundleIdentifier (only take a feed that
+  # names this app) should be on too. It can be once the live feed names Hop,
+  # which it does from the first release made with Sparkle 2.11: a copy that
+  # requires it can't update from a feed without it.
   # A test feed on this Mac is plain http (Scripts/test-update.sh).
   [[ "$CONFIG" == "debug" ]] && pb "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true"
 fi

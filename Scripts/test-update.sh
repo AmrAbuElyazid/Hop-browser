@@ -16,6 +16,11 @@
 # your Keychain's) and a feed served from this Mac. Hop windows open and
 # close while it runs; it needs no focus.
 set -uo pipefail
+if [[ -n "${HOP_UPDATE_FROM:-}" ]]; then
+  # A relative folder is relative to where this was run.
+  HOP_UPDATE_FROM=$(cd "$HOP_UPDATE_FROM" && pwd) && [[ -x "$HOP_UPDATE_FROM/Scripts/build.sh" ]] \
+    || { echo "HOP_UPDATE_FROM isn't a checkout of Hop" >&2; exit 2; }
+fi
 cd "$(dirname "$0")/.." || exit 1
 ROOT="$PWD"
 BIN=.build/artifacts/sparkle/Sparkle/bin
@@ -160,6 +165,7 @@ build_version() { # version build folder feed [relaunch [checkout]]
     "$checkout/Scripts/build.sh" >"$WORK/build.log" 2>&1 || { cat "$WORK/build.log"; fail "build $1"; }
   rm -rf "$3"; mkdir -p "$3"
   ditto "$checkout/build/Hop.app" "$3/Hop.app"
+  [[ "$checkout" == "$ROOT" ]] || rm -rf "$checkout/build/Hop.app"
 }
 
 # The feed for the new version, signed, as release.sh makes it.
