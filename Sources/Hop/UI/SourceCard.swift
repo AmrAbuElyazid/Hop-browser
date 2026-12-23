@@ -53,6 +53,8 @@ struct SourceWeb: NSViewRepresentable {
     final class Coordinator {
         var shown = ""
         var wraps = true
+        /// Working out how the source looks, until its view has it.
+        var preparing: Task<Void, Never>?
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -72,10 +74,17 @@ struct SourceWeb: NSViewRepresentable {
     func updateNSView(_ webView: WKWebView, context: Context) {
         let coordinator = context.coordinator
         let key = "\(page.tabID)|\(page.text.utf8.count)|\(page.text.hashValue)"
-        if coordinator.shown != key {
+        if coordinator.shown != key || (coordinator.preparing != nil && coordinator.wraps != wraps) {
             coordinator.shown = key
             coordinator.wraps = wraps
-            webView.loadHTMLString(PageSource.document(for: page, wraps: wraps), baseURL: nil)
+            coordinator.preparing?.cancel()
+            let page = page, wraps = wraps
+            coordinator.preparing = Task { [weak webView, weak coordinator] in
+                let html = await Task.detached(priority: .userInitiated) { PageSource.document(for: page, wraps: wraps) }.value
+                guard !Task.isCancelled, let webView else { return }
+                webView.loadHTMLString(html, baseURL: nil)
+                coordinator?.preparing = nil
+            }
         } else if coordinator.wraps != wraps {
             // In place, so the place you're reading and your selection stay.
             // The page runs no scripts of its own; this one is Hop's.
@@ -83,5 +92,9 @@ struct SourceWeb: NSViewRepresentable {
             webView.callAsyncJavaScript("document.body.classList.toggle('wrap', wraps)", arguments: ["wraps": wraps],
                                         in: nil, in: .defaultClient)
         }
+    }
+
+    static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
+        coordinator.preparing?.cancel()
     }
 }
