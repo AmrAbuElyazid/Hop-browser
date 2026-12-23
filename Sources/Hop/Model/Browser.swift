@@ -1272,7 +1272,8 @@ final class Browser {
     func restore(_ archived: ArchivedTab) {
         archive.removeAll { $0.id == archived.id }
         commandBar = nil
-        newTab(archived.url, in: space(archived.spaceID) ?? currentSpace)
+        let origin = selectedTab?.id
+        newTab(archived.url, in: space(archived.spaceID) ?? currentSpace).openedFrom = origin
     }
 
     // MARK: - Pinning, folders, dragging

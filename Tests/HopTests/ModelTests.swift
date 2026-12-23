@@ -1082,6 +1082,9 @@ extension AllTests {
             let link = URL(string: "https://link.example/")!
             let ways: [(String, () -> Void)] = [
                 ("⌘T", { browser.open(link, mode: .newTab) }),
+                ("archived tab in ⌘T", {
+                    browser.restore(ArchivedTab(url: link, title: "Link", archivedAt: .now, spaceID: browser.currentSpaceID))
+                }),
                 ("link in front", { browser.openInNewTab(link, from: page, background: false) }),
                 ("link behind", { browser.openInNewTab(link, from: page, background: true) }),
                 ("duplicate", { browser.duplicate(page) }),
