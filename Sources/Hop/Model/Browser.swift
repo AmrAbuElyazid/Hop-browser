@@ -148,10 +148,11 @@ final class Browser {
     var reader: ReaderPage?
     /// The page's HTML in front, in View Page Source.
     var source: SourcePage?
-    /// Asks macOS for a translation session (see `MainView`'s translation
-    /// task); changing it, or invalidating it, asks again.
-    var translationRequest: TranslationSession.Configuration?
-    @ObservationIgnored var translatingTabID: UUID?
+    /// The page macOS is being asked about: whether its languages may be
+    /// downloaded. The window showing it asks (see `translationRequest(in:)`).
+    var translationConsent: TranslationConsent?
+    /// Pages waiting for the same: one is asked about at a time.
+    @ObservationIgnored var consentsWaiting: [TranslationConsent] = []
     /// Counts Reader and Source requests: only the last one asked for shows.
     @ObservationIgnored var pageViewRequest = 0
     /// The password card over the page, if it's offering something.
@@ -338,6 +339,8 @@ final class Browser {
             closeWindow()
         } else {
             for tab in Array(tabs.values) + [peek].compactMap({ $0 }) {
+                // It can't ask to download a language now; Little Hop can.
+                if tab.translation?.finished == false, tab.liveTranslation == nil { endTranslation(of: tab) }
                 if FloatWindow.shared.holds(tab.webView) { FloatWindow.shared.end(pausing: true) }
                 tab.webView?.closeAllMediaPresentations {}
                 tab.webView?.pauseAllMediaPlayback {}
@@ -778,7 +781,7 @@ final class Browser {
         tab.usingMicrophone = false
         tab.isFullscreen = false
         tab.readerAvailable = false
-        tab.translation = nil
+        endTranslation(of: tab)
         tab.floatGeneration += 1
         tab.floatPending = false
         tab.videoFloating = false
@@ -1054,6 +1057,8 @@ final class Browser {
             let otherHalf = leaveSplit(tab)
             space.today.removeAll { $0 == tab.id }
             dropQuestion(for: tab)
+            // Still waiting to be translated: this window can't ask for it now.
+            if tab.translation?.finished == false, tab.liveTranslation == nil { endTranslation(of: tab) }
             // The page leaves this window without closing: the new one takes it.
             callOffClose(of: tab)
             endDialog(of: tab)

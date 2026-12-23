@@ -485,7 +485,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         browser.dropQuestion(for: tab)
         if tab.hoveredLink != nil { tab.hoveredLink = nil }
         if tab.zoomPercent != nil { tab.zoomPercent = nil }
-        tab.translation = nil
+        browser.endTranslation(of: tab)
         Task { await PageTranslation.restore(webView) }
     }
 
@@ -533,7 +533,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// go back to it; one on screen reloads, unless it keeps crashing, when
     /// it says so (and Reload tries again).
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        tab?.translation = nil
+        if let tab { browser?.endTranslation(of: tab) }
         let now = Date.now
         crashes = crashes.filter { now.timeIntervalSince($0) < 60 } + [now]
         guard let tab, let browser else { return }

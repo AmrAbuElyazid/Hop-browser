@@ -467,12 +467,20 @@ final class SaveChooser: NSObject {
     }
 }
 
+/// A page waiting for macOS to say its languages may be downloaded.
+struct TranslationConsent: Equatable {
+    let tabID: UUID
+    /// The translation it's for (`PageTranslation.State.id`).
+    let run: UUID
+    var request: TranslationSession.Configuration
+}
+
 extension Browser {
     /// Translate Page, or Show Original on a page that's translated.
     func toggleTranslation(for tab: BrowserTab? = nil) {
         guard let tab = tab ?? pageTab, let webView = tab.webView, tab.pdfName == nil || tab.translation != nil else { return }
         if tab.translation != nil {
-            tab.translation = nil
+            endTranslation(of: tab)
             Task { await PageTranslation.restore(webView) }
             return
         }
@@ -502,29 +510,75 @@ extension Browser {
                 return
             }
             guard tab.webView === webView, tab.translation?.id == state.id else { return }
-            translatingTabID = tab.id
-            // A request like the last one runs again only once invalidated.
-            if translationRequest?.source == from, translationRequest?.target == to {
-                translationRequest?.invalidate()
-            } else {
-                translationRequest = TranslationSession.Configuration(source: from, target: to)
-            }
+            askForLanguages(of: tab, run: state.id, from: from, to: to)
         }
+    }
+
+    /// A page's languages aren't on this Mac: macOS asks whether to download
+    /// them, for one page at a time.
+    func askForLanguages(of tab: BrowserTab, run: UUID, from: Locale.Language, to: Locale.Language) {
+        consentsWaiting.append(TranslationConsent(tabID: tab.id, run: run,
+                                                  request: TranslationSession.Configuration(source: from, target: to)))
+        // One whose page has since moved on doesn't hold up the rest.
+        if translationConsent.map({ !isWanted($0) }) ?? true { askForNextLanguages() }
+    }
+
+    /// Asks for the next page still waiting to be translated, if any.
+    func askForNextLanguages() {
+        var next: TranslationConsent?
+        while next == nil, !consentsWaiting.isEmpty {
+            next = consentsWaiting.removeFirst()
+            if let waiting = next, !isWanted(waiting) { next = nil }
+        }
+        // A request like the last one runs again only once invalidated.
+        if var again = translationConsent?.request, again.source == next?.request.source, again.target == next?.request.target {
+            again.invalidate()
+            next?.request = again
+        }
+        translationConsent = next
+    }
+
+    private func isWanted(_ consent: TranslationConsent) -> Bool {
+        readerTab(consent.tabID)?.translation?.id == consent.run
+    }
+
+    /// What a window has to ask macOS: a Little Hop window for its own page,
+    /// the main one for the rest. A page kept from Little Hop takes its
+    /// question along.
+    func translationRequest(in littleID: UUID?) -> TranslationSession.Configuration? {
+        guard let consent = translationConsent else { return nil }
+        return littleID == (littleTabs[consent.tabID] == nil ? nil : consent.tabID) ? consent.request : nil
+    }
+
+    /// `tab`'s page is no longer one to translate: if macOS was being asked
+    /// about it, the next page's turn comes.
+    func endTranslation(of tab: BrowserTab) {
+        tab.translation = nil
+        consentsWaiting.removeAll { $0.tabID == tab.id }
+        if translationConsent?.tabID == tab.id { askForNextLanguages() }
     }
 
     /// SwiftUI's `.translationTask` session is used only for download consent
     /// (`prepareTranslation`); once the pair is installed, Hop owns an independent
     /// `TranslationSession(installedSource:target:)` so dynamic updates outlive the view task.
-    func runTranslation(_ session: TranslationSession) async {
-        guard let id = translatingTabID, let tab = readerTab(id), let webView = tab.webView,
-              let state = tab.translation else { return }
-        let run = state.id
-        translatingTabID = nil
+    /// `littleID`: the window asking, whose question may have gone to another.
+    func runTranslation(_ session: TranslationSession, in littleID: UUID?) async {
+        guard let consent = translationConsent, translationRequest(in: littleID) != nil else { return }
+        let run = consent.run
+        // Then the next page's, unless another took this one's place
+        // meanwhile, or this window went and another asks.
+        defer { if translationConsent?.run == run, !Task.isCancelled { askForNextLanguages() } }
+        guard let tab = readerTab(consent.tabID), let webView = tab.webView,
+              let state = tab.translation, state.id == run else { return }
         do {
             try await session.prepareTranslation()
         } catch {
-            guard tab.translation?.id == run else { return }
+            guard !Task.isCancelled, tab.translation?.id == run else { return }
             tab.translation = nil
+            // You said no to the download.
+            if error is CancellationError { return }
+            if case TranslationError.alreadyCancelled = error { return }
+            if (error as? CocoaError)?.code == .userCancelled { return }
             return await tell("Hop couldn’t translate this page.", detail: error.localizedDescription, over: webView)
         }
         guard tab.webView === webView, tab.translation?.id == run else { return }
