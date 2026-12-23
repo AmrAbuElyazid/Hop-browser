@@ -243,6 +243,14 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         return .cancel
     }
 
+    /// Whether a window a page opens can reach the page back: `window.open`'s
+    /// can, a link's to a new tab can't. WebKit says so only outside its
+    /// public interface; asked for before use, and taken as no without it.
+    private static func hasOpener(_ action: WKNavigationAction) -> Bool {
+        guard action.responds(to: NSSelectorFromString("_hasOpener")) else { return false }
+        return (action.value(forKey: "_hasOpener") as? Bool) ?? false
+    }
+
     /// Whether a link was followed because of something you did, not a
     /// page's script clicking it. WebKit says so only outside its public
     /// interface; asked for before use, and taken as no without it.
@@ -682,6 +690,12 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         let openInBackground = picked == .backgroundTab
             || action.modifierFlags.contains(.command)
             || (agentDriven && tab.spaceID != browser.currentSpaceID)
+        // A peek whose page can hear back from the window (to sign in, say)
+        // stays, as a tab. Otherwise one that comes in front closes it, but
+        // not from inside WebKit's call: its page is the one asking.
+        if browser.peek === tab, picked == nil {
+            if Self.hasOpener(action) { browser.keepPeek() } else if !openInBackground { browser.closePeek(later: true) }
+        }
         let adopted = browser.adopt(popup, openedBy: tab, url: url, background: openInBackground, picked: picked != nil)
         browser.liveAgentServer?.didAdoptPopup(adopted, opener: tab, in: browser)
         return popup

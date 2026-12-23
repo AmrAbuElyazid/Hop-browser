@@ -73,11 +73,16 @@ extension Browser {
         }
     }
 
-    func closePeek() {
+    /// `later`: its page goes in a moment, for a call from the page itself.
+    func closePeek(later: Bool = false) {
         guard let tab = peek else { return }
         closePageViews(of: tab)
         withAnimation(.snappy(duration: 0.22)) { peek = nil }
-        sleep(tab, keepingState: false)
+        if later {
+            DispatchQueue.main.async { [weak self] in self?.sleep(tab, keepingState: false) }
+        } else {
+            sleep(tab, keepingState: false)
+        }
         flushPendingTranslations(for: shownTabs(in: currentSpace))
         focusPage()
     }

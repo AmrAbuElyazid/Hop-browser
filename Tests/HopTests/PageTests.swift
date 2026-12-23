@@ -541,6 +541,45 @@ extension AllTests {
             }
         }
 
+        /// A window a peeked page opens, to sign in say, can report back to
+        /// it: the peek becomes a tab. A plain link to a new tab needs none.
+        @Test func aWindowOpenedFromAPeekKeepsItsOpener() async throws {
+            let browser = Scratch.browser()
+            let under = browser.newTab(URL(string: "about:blank#under"))
+            defer {
+                browser.closePeek()
+                for tab in Array(browser.tabs.values) { browser.close(tab) }
+            }
+            func peek() async throws -> (BrowserTab, WKWebView) {
+                browser.select(under)
+                browser.peek(try #require(URL(string: "about:blank#peek")), from: under)
+                let tab = try #require(browser.peek), page = try #require(tab.webView)
+                try #require(await waitUntil(timeout: .seconds(10)) { page.url != nil && !page.isLoading })
+                page.loadHTMLString("<title>Peeked</title><a target=_blank href='about:blank#link'>link</a>", baseURL: URL(string: "http://127.0.0.1/"))
+                try #require(await waitUntil(timeout: .seconds(10)) { !page.isLoading && tab.title == "Peeked" })
+                return (tab, page)
+            }
+
+            let (opener, page) = try await peek()
+            _ = try await page.evaluateJavaScript("addEventListener('message', (e) => document.title = e.data); !!window.open('about:blank#popup')")
+            #expect(await waitUntil { browser.selectedTab !== under })
+            let popup = try #require(browser.selectedTab)
+            #expect(browser.peek == nil)
+            #expect(browser.tabs[opener.id] === opener)
+            #expect(opener.webView === page)
+            _ = try await popup.webView?.evaluateJavaScript("opener.postMessage('signed in', '*')")
+            #expect(await waitUntil { opener.title == "signed in" })
+            browser.close(popup)
+            #expect(browser.selectedTab === opener)
+
+            // No opener to go back to: the peek closes, as for a link in a tab.
+            let (gone, second) = try await peek()
+            _ = try await second.evaluateJavaScript("document.querySelector('a').click()")
+            #expect(await waitUntil { browser.selectedTab !== under && browser.peek == nil })
+            #expect(browser.tabs[gone.id] == nil)
+            #expect(await waitUntil { gone.webView == nil })
+        }
+
         @Test func aPDFWithALongNameOpensInPreview() throws {
             // ".pdf" made it too long to write, and nothing opened.
             var opened: [URL] = []
