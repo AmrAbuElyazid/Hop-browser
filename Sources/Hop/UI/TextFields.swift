@@ -27,6 +27,9 @@ struct FocusField: NSViewRepresentable {
     /// Keys the field would otherwise handle itself (arrows, Return, Escape).
     /// Return true to take the key.
     var onCommand: (Selector) -> Bool = { _ in false }
+    /// What Tab puts in place of the field's text, to go on editing; nil
+    /// leaves the text. With this set, Tab never moves the keyboard elsewhere.
+    var tabText: (() -> String?)?
     /// The field lost the keyboard.
     var onEnd: () -> Void = {}
 
@@ -81,6 +84,14 @@ struct FocusField: NSViewRepresentable {
             let name = NSStringFromSelector(selector)
             deleting = name.hasPrefix("delete")
             if parent.onCommand(selector) { return true }
+            let isTab = selector == #selector(NSResponder.insertTab(_:))
+            if isTab, let text = parent.tabText?() {
+                // As if typed, so ⌘Z brings back what was there; whole already, so not completed further.
+                deleting = true
+                textView.breakUndoCoalescing()
+                textView.insertText(text, replacementRange: NSRange(location: 0, length: (textView.string as NSString).length))
+                return true
+            }
             // Moving right or to the end takes the completion as typed.
             if [#selector(NSResponder.moveRight(_:)), #selector(NSResponder.moveToEndOfLine(_:)),
                 #selector(NSResponder.moveToEndOfDocument(_:)), #selector(NSResponder.insertTab(_:))].contains(selector),
@@ -91,7 +102,7 @@ struct FocusField: NSViewRepresentable {
             }
             // Any other move keeps the text as it shows.
             if name.hasPrefix("move") { accept(textView.string) }
-            return false
+            return isTab && parent.tabText != nil
         }
 
         /// The completion becomes what's typed, as when you click in it. It

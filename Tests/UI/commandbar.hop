@@ -106,6 +106,45 @@ key return
 wait 0.5
 expect selectedURL http://legacy.example.net:8080/
 
+# Tab puts the chosen row's address in the field to edit; Return goes to what it became.
+key cmd+t
+type "gacy"
+key down
+expect commandSelection 1
+key tab
+expect commandBar newTab
+expect responder field:commandbar
+expect fieldText http://legacy.example.net:8080/
+expect fieldSelection ""
+expect commandSelection 0
+# ⌘Z brings back what was typed.
+key cmd+z
+expect fieldText gacy
+key down
+key tab
+type "edited"
+expect fieldText http://legacy.example.net:8080/edited
+key return
+wait 0.5
+expect commandBar none
+expect selectedURL http://legacy.example.net:8080/edited
+# On the address already in the field, Tab takes its completion; on a command it does nothing.
+key cmd+t
+type "leg"
+key tab
+expect fieldText legacy.example.net:8080
+expect fieldSelection ""
+key tab
+expect responder field:commandbar
+expect fieldText legacy.example.net:8080
+key escape
+key cmd+t
+type "copy url"
+key tab
+expect responder field:commandbar
+expect fieldText "copy url"
+key escape
+
 # A middle-click doesn't reach the sidebar through the command bar.
 key cmd+t
 middleclick "tab:Example Domain"

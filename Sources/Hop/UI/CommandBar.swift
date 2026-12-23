@@ -15,6 +15,23 @@ struct CommandItem: Identifiable {
     let subtitle: String
     let symbol: String
     var icon: NSImage?
+
+    /// What Tab puts in the field, to edit before going there: the row's whole
+    /// address, or its search. Nil for a command, which has neither, and for
+    /// the address already in the field.
+    var editableText: String? {
+        let url: URL?
+        switch kind {
+        case .go, .command, .moveToSpace: return nil
+        case .search, .suggestion: return title
+        case .history(let address): url = address
+        case .tab(let tab): url = tab.url ?? tab.pinnedURL
+        case .archived(let archived): url = archived.url
+        }
+        // Return would search for an address the field can't open (data:), sending it to the engine.
+        guard let text = url?.absoluteString, URLInput.directURL(text) != nil else { return nil }
+        return text
+    }
 }
 
 /// What's been typed, and what the search engine suggests for it.
@@ -392,7 +409,11 @@ struct CommandBar: View {
                                },
                                onChange: { typed, completed in model.update(typed: typed, completed: completed, browser: browser) },
                                // Keys typed fast can arrive before a redraw, so they read the results afresh.
-                               onCommand: { selector in handle(selector, items: model.items(in: browser, mode: mode)) })
+                               onCommand: { selector in handle(selector, items: model.items(in: browser, mode: mode)) },
+                               tabText: {
+                                   let items = model.items(in: browser, mode: mode)
+                                   return items.isEmpty ? nil : items[model.selection(in: items)].editableText
+                               })
                         .testLabel("commandfield")
                 }
                 .padding(.horizontal, 16)
