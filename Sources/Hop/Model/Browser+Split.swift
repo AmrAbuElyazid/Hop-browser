@@ -84,31 +84,40 @@ extension Browser {
     /// Tabs in `space` in visual sidebar order, with each split collapsed to one
     /// entry at its visible host position (resolving to its most recently focused
     /// pane). Used by ⌘1–9 and ⇧⌘[ / ⇧⌘] so keyboard order matches what's on screen.
-    func sidebarOrder(in space: Space) -> [BrowserTab] {
-        var result: [BrowserTab] = []
-        var seenSplits = Set<UUID>()
+    func sidebarOrder(in space: Space) -> [BrowserTab] { sidebarStops(in: space).map(\.tab) }
 
-        func emit(_ id: UUID) {
-            if let split = split(containing: id, in: space) {
-                guard seenSplits.insert(split.id).inserted,
-                      let tab = preferredTab(in: split, of: space) else { return }
-                result.append(tab)
-            } else if let tab = tabs[id] {
-                result.append(tab)
+    /// The same, with the tab whose place in the sidebar each one has: its
+    /// own, or its split's host.
+    func sidebarStops(in space: Space) -> [(place: UUID, tab: BrowserTab)] {
+        let rows = space.pinned.visibleTabIDs + space.today
+        // Each split and its host (see hostTabID), found once: this runs on
+        // every close, and looking them up tab by tab is slow with many.
+        var splits: [UUID: SplitRecord] = [:]
+        var hosts: [UUID: UUID] = [:]
+        if !space.splits.isEmpty {
+            let rank = Dictionary(rows.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: min)
+            for split in space.splits {
+                for id in split.tabIDs where splits[id] == nil { splits[id] = split }
+                hosts[split.id] = split.tabIDs.filter { tabs[$0] != nil && rank[$0] != nil }
+                    .min { rank[$0, default: .max] < rank[$1, default: .max] }
             }
         }
 
+        var result: [(place: UUID, tab: BrowserTab)] = []
+        var seenSplits = Set<UUID>()
+        func emit(_ id: UUID) {
+            if let split = splits[id] {
+                guard seenSplits.insert(split.id).inserted,
+                      let tab = preferredTab(in: split, of: space) else { return }
+                result.append((id, tab))
+            } else if let tab = tabs[id] {
+                result.append((id, tab))
+            }
+        }
         // Favorites that have no visible Pinned/Today split host appear in the favorites row.
-        for id in space.favorites {
-            if let split = split(containing: id, in: space), hostTabID(of: split, in: space) != nil { continue }
-            emit(id)
-        }
-        for id in space.pinned.visibleTabIDs {
-            if let split = split(containing: id, in: space), hostTabID(of: split, in: space) != id { continue }
-            emit(id)
-        }
-        for id in space.today {
-            if let split = split(containing: id, in: space), hostTabID(of: split, in: space) != id { continue }
+        for id in space.favorites where splits[id].flatMap({ hosts[$0.id] }) == nil { emit(id) }
+        for id in rows {
+            if let split = splits[id], hosts[split.id] != id { continue }
             emit(id)
         }
         return result
@@ -541,6 +550,7 @@ extension Browser {
             space.recent.removeAll { $0 == tab.id }
             sleep(tab, keepingState: false)
             tab.url = tab.pinnedURL
+            tab.openedFrom = nil
         }
         if front != nil {
             space.selectedTabID = nil

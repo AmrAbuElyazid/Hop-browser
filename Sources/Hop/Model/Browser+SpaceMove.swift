@@ -127,6 +127,8 @@ extension Browser {
 
             for id in memberIDs {
                 tabs[id]?.spaceID = dest.id
+                // Where it was opened from stays behind, unless it's moving too.
+                if let origin = tabs[id]?.openedFrom, !memberSet.contains(origin) { tabs[id]?.openedFrom = nil }
                 tabs[id]?.lastActive = now
             }
 

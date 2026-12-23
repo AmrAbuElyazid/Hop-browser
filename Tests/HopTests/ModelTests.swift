@@ -1171,6 +1171,89 @@ extension AllTests {
             #expect(!bookmark.isAwake)
         }
 
+        /// A pinned tab in a closed folder has no row of its own: the next one
+        /// down is the first below the folder, else the one above it.
+        @Test func closingInAClosedFolderShowsTheTabBelowTheFolder() throws {
+            let browser = Scratch.browser()
+            let space = browser.currentSpace
+            let today = browser.newTab(URL(string: "https://today.example/")!)
+            let above = browser.newTab(URL(string: "https://above.example/")!)
+            let inside = browser.newTab(URL(string: "https://inside.example/")!)
+            let below = browser.newTab(URL(string: "https://below.example/")!)
+            let folder = Folder(id: UUID(), name: "Folder", isOpen: true, children: [])
+            space.today = [today.id]
+            space.pinned = [.tab(above.id), .folder(folder), .tab(below.id)]
+            space.pinned.insert(.tab(inside.id), parent: folder.id, at: 0)
+            for tab in [above, inside, below] { tab.pinnedURL = tab.url }
+            space.pinned.updateFolder(folder.id) { $0.isOpen = false }
+            for tab in [above, below, today, inside] { browser.select(tab) }
+            #expect(!browser.sidebarOrder(in: space).contains { $0 === inside })
+            browser.close(inside)
+            #expect(browser.selectedTab === below)
+            // With nothing open below it.
+            space.today = []
+            space.pinned.remove(id: below.id)
+            for tab in [above, inside] { browser.select(tab) }
+            browser.close(inside)
+            #expect(browser.selectedTab === above)
+        }
+
+        /// A pinned tab stays when it's closed. Opened again from the sidebar,
+        /// it has nowhere to go back to.
+        @Test func aPinnedTabClosedForgetsWhereItWasOpenedFrom() throws {
+            let browser = Scratch.browser()
+            let origin = browser.newTab(URL(string: "https://origin.example/")!)
+            let below = browser.newTab(URL(string: "https://below.example/")!)
+            browser.select(origin)
+            browser.open(URL(string: "https://pin.example/")!, mode: .newTab)
+            let pin = try #require(browser.selectedTab)
+            browser.move(below.id, to: .pinnedEnd)
+            browser.move(pin.id, to: .before(below.id))
+            browser.close(pin)
+            #expect(browser.selectedTab === origin)
+            browser.select(below)
+            browser.select(pin)
+            browser.close(pin)
+            #expect(browser.selectedTab === below)
+        }
+
+        /// Moved to another space, a tab leaves where it was opened from behind.
+        @Test func aMovedTabForgetsWhereItWasOpenedFrom() throws {
+            let browser = Scratch.browser()
+            let home = browser.currentSpace
+            let origin = browser.newTab(URL(string: "https://origin.example/")!)
+            let below = browser.newTab(URL(string: "https://below.example/")!)
+            browser.select(origin)
+            browser.open(URL(string: "https://moved.example/")!, mode: .newTab)
+            let moved = try #require(browser.selectedTab)
+            let away = browser.createSpace(name: "Away", tint: .green, profileID: home.profileID)
+            browser.moveToSpace(.tab(moved.id), to: away)
+            browser.moveToSpace(.tab(moved.id), to: home)
+            browser.switchToSpace(home)
+            home.today = [origin.id, moved.id, below.id]
+            browser.select(below)
+            browser.select(moved)
+            browser.close(moved)
+            #expect(browser.selectedTab === below)
+        }
+
+        /// ⌘W on two pinned panes shows a link just opened behind either.
+        @Test func unloadingAPinnedSplitShowsALinkOpenedBehindEitherPane() throws {
+            let browser = Scratch.browser()
+            let below = browser.newTab(URL(string: "https://below.example/")!)
+            let left = browser.newTab(URL(string: "https://left.example/")!)
+            let right = browser.newTab(URL(string: "https://right.example/")!)
+            for tab in [left, right, below] { browser.move(tab.id, to: .pinnedEnd) }
+            browser.select(below)
+            browser.select(left)
+            browser.openInSplit(right, beside: left, focusIncoming: false)
+            browser.openInNewTab(URL(string: "https://link.example/")!, from: right, background: true)
+            let link = try #require(browser.currentSpace.today.first.flatMap { browser.tabs[$0] })
+            let split = try #require(browser.split(containing: left.id, in: browser.currentSpace))
+            browser.unloadPinnedSplit(split, in: browser.currentSpace)
+            #expect(browser.selectedTab === link)
+        }
+
         /// Closing the last tab you opened leaves the space empty: imported
         /// bookmarks and favorites stay asleep.
         @Test func closingNeverWakesAnUntouchedBookmark() {

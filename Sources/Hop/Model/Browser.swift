@@ -980,17 +980,19 @@ final class Browser {
         let wasSelected = space.selectedTabID == tab.id
         let existingSplit = split(containing: tab.id, in: space)
         let splitSlot = existingSplit?.tabIDs.firstIndex(of: tab.id)
-        let next = wasSelected ? nextTab(closing: tab, in: space) : nil
         // Closed is closed: it's no longer a tab to go back to.
         space.recent.removeAll { $0 == tab.id }
         // It leaves its split (a pinned tab too, or its companion would
         // wake it straight back up); the neighbor shows on its own.
         let otherHalf = leaveSplit(tab)
+        let next = wasSelected && otherHalf == nil ? nextTab(closing: tab, in: space) : nil
         if tab.isPinned {
             // As in Arc, a pinned tab or favorite stays: closing it unloads
             // it and sends it back to its pinned page.
             sleep(tab, keepingState: false)
             tab.url = tab.pinnedURL
+            // Opened again from the sidebar, it has nowhere to go back to.
+            tab.openedFrom = nil
         } else {
             if remembering {
                 recentlyClosed.append(ClosedTab(record: tab.record, splitID: existingSplit?.id,
@@ -1065,6 +1067,8 @@ final class Browser {
     func adoptMoved(_ tab: BrowserTab) {
         let space = space(tab.spaceID) ?? currentSpace
         tab.spaceID = space.id
+        // Where it was opened from is in the window it left.
+        tab.openedFrom = nil
         tabs[tab.id] = tab
         space.today.insert(tab.id, at: 0)
         if let webView = tab.webView {
@@ -1114,11 +1118,21 @@ final class Browser {
         let opened = Set(space.recent).intersection(space.allTabIDs).subtracting(leaving)
         if let origin = tab.openedFrom, opened.contains(origin) { return tabs[origin] }
         // Safari puts these beside the page; here they're at the top of Today.
-        if let last = space.recent.first(where: opened.contains), tabs[last]?.openedFrom == tab.id { return tabs[last] }
-        let order = sidebarOrder(in: space)
-        guard let index = order.firstIndex(where: { leaving.contains($0.id) }) else { return nil }
-        return order[(index + 1)...].first { opened.contains($0.id) }
-            ?? order[..<index].last { opened.contains($0.id) }
+        if let last = space.recent.first(where: opened.contains),
+           let origin = tabs[last]?.openedFrom, leaving.contains(origin) { return tabs[last] }
+        let stops = sidebarStops(in: space)
+        let above, below: Int
+        if let index = stops.firstIndex(where: { leaving.contains($0.tab.id) }) {
+            (above, below) = (index, index + 1)
+        } else {
+            // In a closed folder: where it would be with the folder open.
+            let places = space.favorites + space.pinned.tabIDs + space.today
+            guard let place = places.firstIndex(where: leaving.contains) else { return nil }
+            let after = Set(places[place...])
+            above = stops.firstIndex { after.contains($0.place) } ?? stops.count
+            below = above
+        }
+        return (stops[below...].first { opened.contains($0.tab.id) } ?? stops[..<above].last { opened.contains($0.tab.id) })?.tab
     }
 
     /// The last tab you were on, for when the one in front goes some other
@@ -1176,8 +1190,8 @@ final class Browser {
     func remove(_ tab: BrowserTab) {
         guard let space = space(tab.spaceID) else { return }
         let wasSelected = space.selectedTabID == tab.id
-        let next = wasSelected ? nextTab(closing: tab, in: space) : nil
         let otherHalf = leaveSplit(tab)
+        let next = wasSelected && otherHalf == nil ? nextTab(closing: tab, in: space) : nil
         space.forget(tab.id)
         tab.wakePicture = nil
         KeptSession.clear(for: tab.id, in: windowID)
@@ -1226,8 +1240,8 @@ final class Browser {
             if archive.count > 500 { archive.removeLast(archive.count - 500) }
         }
         let wasSelected = space.selectedTabID == tab.id
-        let next = wasSelected && reselecting ? nextTab(closing: tab, in: space) : nil
         let otherHalf = leaveSplit(tab)
+        let next = wasSelected && reselecting && otherHalf == nil ? nextTab(closing: tab, in: space) : nil
         space.forget(tab.id)
         tab.wakePicture = nil
         KeptSession.clear(for: tab.id, in: windowID)

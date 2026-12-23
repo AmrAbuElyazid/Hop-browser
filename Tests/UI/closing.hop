@@ -2,8 +2,11 @@
 # opened from a link goes back to its page, even after a visit elsewhere.
 activate
 call open "{web}/links.html"
+waitfor loading false 5
 call open "{web}/welcome.html"
+waitfor loading false 5
 call open "{web}/article.html"
+waitfor loading false 5
 call open "{web}/popup.html"
 waitfor loading false 5
 wait 0.5
@@ -19,5 +22,11 @@ clickjs "#child" cmdshift
 waitfor selected "Popup child" 3
 call select "Popup opener"
 call select "Popup child"
+key cmd+w
+waitfor selected "Links fixture" 2
+
+# The last one open has none below it: ⌘W shows the one above.
+call select "Popup opener"
+call select "Wikipedia"
 key cmd+w
 waitfor selected "Links fixture" 2
