@@ -47,7 +47,7 @@ SOFTWARE.
 
 ## Sparkle
 
-https://sparkle-project.org — version 2.10.1, embedded as `Contents/Frameworks/Sparkle.framework`
+https://sparkle-project.org — version 2.11.1, embedded as `Contents/Frameworks/Sparkle.framework`
 (trimmed and re-signed by `Scripts/build.sh`), used by `Sources/Hop/App/Updates.swift`.
 
 ```
