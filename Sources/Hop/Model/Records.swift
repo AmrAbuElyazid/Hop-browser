@@ -140,6 +140,8 @@ nonisolated struct SitePrefs: Codable, Equatable, Sendable {
     var camera: Bool?
     var microphone: Bool?
     var location: Bool?
+    /// Whether its pages may save files on their own; nil asks.
+    var downloads: Bool?
     /// Don't offer to save passwords here.
     var neverSavePasswords = false
 
@@ -154,6 +156,7 @@ nonisolated struct SitePrefs: Codable, Equatable, Sendable {
         camera = try? c.decode(Bool.self, forKey: .camera)
         microphone = try? c.decode(Bool.self, forKey: .microphone)
         location = try? c.decode(Bool.self, forKey: .location)
+        downloads = try? c.decode(Bool.self, forKey: .downloads)
         neverSavePasswords = (try? c.decode(Bool.self, forKey: .neverSavePasswords)) ?? false
     }
 }

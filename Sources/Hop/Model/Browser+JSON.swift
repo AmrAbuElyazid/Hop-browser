@@ -48,7 +48,7 @@ extension Browser {
         }
         model.onOpenLinkInNewTab = { [weak self, weak tab, weak pageView] url in
             guard let tab, let browser = pageView.flatMap(Browser.owning) ?? self else { return }
-            browser.openInNewTab(url, from: tab, background: false)
+            browser.openInNewTab(url, from: tab, background: false, picked: true)
         }
         model.onZoom = { [weak tab] scale in tab?.showZoom(scale) }
         let container = JSONViewerContainer(model: model, host: pageView)

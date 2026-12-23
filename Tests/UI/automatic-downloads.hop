@@ -1,0 +1,32 @@
+# A page that starts a download by itself asks on a card, and a no stops it;
+# a click of yours is good for one file, and the rest ask.
+activate
+call open "{web}/autodownload.html#now"
+waitfor loading false 5
+waitfor pageQuestion "download itself.html:localhost" 4
+expect downloads ""
+wait 1
+click question-remember
+click question-deny
+waitfor pageQuestion none 2
+wait 0.5
+expect downloads ""
+
+# A link you click starts at once, and isn't asked about.
+clickjs "#one"
+waitfor downloads "one.html finished" 4
+expect pageQuestion none
+
+# Opened again, it may ask again. Allowed for now, not remembered.
+call open "{web}/autodownload.html"
+waitfor loading false 5
+clickjs "#several"
+waitfor pageQuestion "download part2.html:localhost" 4
+wait 1
+click question-remember
+click question-allow
+wait 1.5
+expect pageQuestion none
+expect-has downloads "part1.html finished"
+expect-has downloads "part2.html finished"
+expect-has downloads "part3.html finished"

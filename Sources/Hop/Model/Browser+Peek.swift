@@ -15,11 +15,11 @@ extension Browser {
         return peek ?? selectedTab
     }
 
-    func peek(_ url: URL, from opener: BrowserTab, referer: String? = nil) {
+    func peek(_ url: URL, from opener: BrowserTab, referer: String? = nil, picked: Bool = false) {
         closePeek()
-        answerQuestion(.unanswered)
+        dropMainQuestion()
         let tab = BrowserTab(spaceID: opener.spaceID, url: url)
-        tab.followsLink = true
+        tab.follow(from: opener, picked: picked)
         tab.referer = referer
         withAnimation(.snappy(duration: 0.22)) { peek = tab }
         wake(tab)
@@ -30,9 +30,9 @@ extension Browser {
     /// the one that asked keeps it as its opener.
     func peekPopup(_ configuration: WKWebViewConfiguration, from opener: BrowserTab, url: URL?) -> WKWebView {
         closePeek()
-        answerQuestion(.unanswered)
+        dropMainQuestion()
         let tab = BrowserTab(spaceID: opener.spaceID, url: url)
-        tab.followsLink = true
+        tab.follow(from: opener)
         configuration.userContentController = WebFactory.makeContentController(browser: self)
         Blocker.shared.tune(configuration.userContentController, on: blocksAds(on: url))
         let webView = WebFactory.prepare(PageView(frame: .zero, configuration: configuration))
@@ -105,15 +105,28 @@ extension Browser {
         guard settings.peekFromPins, tab.isPinned, peek == nil,
               ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
               let there = url.host()?.lowercased(), let here = page?.host()?.lowercased() else { return false }
-        return Self.site(of: there) != Self.site(of: here)
+        return Self.site(of: Self.siteKey(host: there)) != Self.site(of: Self.siteKey(host: here))
     }
+
+    /// Where anyone can put up a page under a name of their own: the common
+    /// ones, as with `site(of:)` itself.
+    nonisolated private static let sharedHosts: Set<String> = [
+        "github.io", "gitlab.io", "pages.dev", "workers.dev", "r2.dev", "vercel.app", "netlify.app", "web.app", "firebaseapp.com",
+        "herokuapp.com", "onrender.com", "fly.dev", "surge.sh", "glitch.me", "replit.app", "blogspot.com", "wordpress.com",
+        "azurewebsites.net", "cloudfront.net", "s3.amazonaws.com", "ngrok.io", "ngrok-free.app", "neocities.org",
+    ]
 
     /// The part of a host a site is known by: "mail.google.com" → "google.com",
     /// "news.bbc.co.uk" → "bbc.co.uk". A short rule, not the full public
     /// suffix list: good enough to tell one site's links from another's.
     nonisolated static func site(of host: String) -> String {
         let labels = host.split(separator: ".")
-        guard labels.count > 2 else { return host }
+        // An address in numbers is a site of its own.
+        guard labels.count > 2, labels.last.flatMap({ Int($0) }) == nil else { return host }
+        // Whoever has a page under one of these is a site of their own.
+        for count in [2, 3] where labels.count > count && sharedHosts.contains(labels.suffix(count).joined(separator: ".")) {
+            return labels.suffix(count + 1).joined(separator: ".")
+        }
         let twoPart: Set<String> = ["co", "com", "org", "net", "ac", "gov", "edu", "ne", "or"]
         let keep = labels[labels.count - 2].count <= 3 && twoPart.contains(String(labels[labels.count - 2])) ? 3 : 2
         return labels.suffix(keep).joined(separator: ".")

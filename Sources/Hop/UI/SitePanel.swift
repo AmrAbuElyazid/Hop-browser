@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// What Hop does on the site in front: the blocker, zoom, camera and
-/// microphone, and its stored data. Opened from the lock in the address pill.
+/// What Hop does on the site in front: the blocker, zoom, what it may use or
+/// do without asking, and its stored data. Opened from the lock in the address pill.
 struct SitePanel: View {
     @Environment(Browser.self) private var browser
     let url: URL
@@ -52,6 +52,8 @@ struct SitePanel: View {
             permission("Camera", value: prefs.camera) { value in browser.setCapture(camera: value, for: key) }
             permission("Microphone", value: prefs.microphone) { value in browser.setCapture(microphone: value, for: key) }
             permission("Location", value: prefs.location) { value in browser.setLocation(value, for: key) }
+            permission("Automatic downloads", value: prefs.downloads) { value in browser.setDownloads(value, for: key) }
+                .help("Files a page starts saving by itself, without a click")
             Divider()
             Button(cleared ? "Cookies and Site Data Cleared" : "Clear Cookies and Site Data…") { confirmingClear = true }
                 .disabled(cleared)

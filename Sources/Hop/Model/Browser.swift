@@ -330,7 +330,8 @@ final class Browser {
     /// opens again, and fall silent.
     func windowWillClose() {
         liveAgentServer?.windowClosed(windowID)
-        answerQuestion(.unanswered)
+        // A Little Hop window's question is still there to answer.
+        dropMainQuestion()
         if isPrivate {
             closeEverything()
         } else if library.main !== self {
@@ -641,7 +642,11 @@ final class Browser {
 
     func attach(_ webView: WKWebView, to tab: BrowserTab) {
         tab.controller = TabController(tab: tab, browser: self, webView: webView)
-        (webView as? PageView)?.isPrivate = isPrivate
+        if let page = webView as? PageView {
+            page.isPrivate = isPrivate
+            page.onInput = { [weak tab] in tab?.downloads.input() }
+            page.onOpen = { [weak tab] in tab?.downloads.opened($0) }
+        }
         tab.webView = webView
         tab.controller?.syncAudio()
         if tab.isMuted { PageMuter.set(true, on: webView) }
@@ -804,7 +809,7 @@ final class Browser {
         // Wake all companions if it's in a split.
         if let split = split(of: tab) { split.tabIDs.compactMap { tabs[$0] }.forEach(wake) }
         let after = shownTabs(in: space)
-        if let question = pageQuestion, !after.contains(question.tabID) { answerQuestion(.unanswered) }
+        if let question = pageQuestion, !after.contains(question.tabID) { dropMainQuestion() }
         for id in before.subtracting(after) { tabs[id]?.lastActive = now }
         for id in after {
             if let shown = tabs[id] {
@@ -863,6 +868,8 @@ final class Browser {
 
     func load(_ url: URL, in tab: BrowserTab) {
         closePageViews(of: tab)
+        // Whatever it was opened for, it's for this now.
+        tab.followsLink = false
         tab.url = url
         tab.wakeLoadGeneration += 1
         tab.pendingWakeState = nil
@@ -908,12 +915,12 @@ final class Browser {
     /// ⌘-click or the middle button: a new tab in the link's space, which
     /// loads behind the page; with ⇧, in front. `referer` is what the
     /// click would have sent.
-    func openInNewTab(_ url: URL, from opener: BrowserTab, background: Bool, referer: String? = nil) {
+    func openInNewTab(_ url: URL, from opener: BrowserTab, background: Bool, referer: String? = nil, picked: Bool = false) {
         guard let space = space(opener.spaceID) else { return }
         let origin = origin(of: opener, in: space)
         let tab = newTab(url, in: space, select: !background, referer: referer)
         tab.openedFrom = origin
-        tab.followsLink = true
+        tab.follow(from: opener, picked: picked)
         if background { space.openedBehind(tab.id) }
     }
 
@@ -934,11 +941,11 @@ final class Browser {
     /// A popup the page opened becomes a tab, keeping its link to its opener
     /// (sign-in windows need it).
     @discardableResult
-    func adopt(_ webView: WKWebView, openedBy opener: BrowserTab, url: URL?, background: Bool) -> BrowserTab {
+    func adopt(_ webView: WKWebView, openedBy opener: BrowserTab, url: URL?, background: Bool, picked: Bool = false) -> BrowserTab {
         let space = space(opener.spaceID) ?? currentSpace
         let tab = BrowserTab(spaceID: space.id, url: url)
         tab.openedFrom = origin(of: opener, in: space)
-        tab.followsLink = true
+        tab.follow(from: opener, picked: picked)
         tabs[tab.id] = tab
         space.today.insert(tab.id, at: 0)
         attach(webView, to: tab)
@@ -1033,6 +1040,7 @@ final class Browser {
             space.recent.removeAll { $0 == tab.id }
             let otherHalf = leaveSplit(tab)
             space.today.removeAll { $0 == tab.id }
+            dropQuestion(for: tab)
             // The page leaves this window without closing: the new one takes it.
             tab.controller?.detach()
             tab.controller = nil
@@ -1427,7 +1435,7 @@ final class Browser {
         // The password card and any question were for a page in the space left.
         passwordOffer = nil
         fillTarget = nil
-        answerQuestion(.unanswered)
+        dropMainQuestion()
         let before = shownTabs(in: currentSpace)
         let focusedBefore = selectedTab?.id
         let now = Date.now
@@ -1753,6 +1761,8 @@ final class Browser {
     func screenChanged(from leavingIDs: Set<UUID>, to arrivingIDs: Set<UUID>, focusedLeaving: UUID? = nil) {
         let left = leavingIDs.subtracting(arrivingIDs)
         let arrived = arrivingIDs.subtracting(leavingIDs)
+        // A question on a page that's out of sight now would wait for good.
+        for id in left { if let tab = tabs[id] { dropQuestion(for: tab) } }
         for id in arrived {
             guard let tab = tabs[id] else { continue }
             // A float still being decided for it is called off.
@@ -1822,9 +1832,19 @@ final class Browser {
     /// The key a site's choices are kept under: its host, without "www.".
     static func siteKey(_ url: URL?) -> String? {
         guard let url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
-              var host = url.host()?.lowercased(), !host.isEmpty else { return nil }
-        if host.hasPrefix("www.") { host.removeFirst(4) }
-        return host
+              let host = url.host(), !host.isEmpty else { return nil }
+        return siteKey(host: host)
+    }
+
+    static func siteKey(host: String) -> String {
+        let host = host.lowercased()
+        return host.hasPrefix("www.") && host.count > 4 ? String(host.dropFirst(4)) : host
+    }
+
+    /// The site a page is part of ("example.com" for docs.example.com), or
+    /// nothing for one that has none (a blank page, a file).
+    static func siteName(_ url: URL?) -> String {
+        siteKey(url).map { site(of: $0) } ?? ""
     }
 
     func prefs(for url: URL?) -> SitePrefs {
@@ -1951,12 +1971,13 @@ final class Browser {
 
     func reload() {
         guard let tab = pageTab else { return }
-        if let webView = tab.webView { Self.reload(webView, of: tab) } else { wake(tab) }
+        if let webView = tab.webView { Self.reload(webView, of: tab, byYou: true) } else { wake(tab) }
     }
 
     /// Reloads a page, or loads it again if there's nothing to reload: one
     /// whose first load failed has no page in WebKit at all.
-    static func reload(_ webView: WKWebView, of tab: BrowserTab, fromOrigin: Bool = false) {
+    /// `byYou`: you asked for it, rather than Hop needing to.
+    static func reload(_ webView: WKWebView, of tab: BrowserTab, fromOrigin: Bool = false, byYou: Bool = false) {
         // A large JSON file's page is a stand-in with nothing in it: reloading
         // it would bring back the stand-in. The address is loaded again
         // instead, so whatever is there now (the file changed, or isn't
@@ -1975,10 +1996,9 @@ final class Browser {
         }
         if webView.url == nil, let url = (webView as? PageView)?.failedURL ?? tab.url {
             WebFactory.load(url, in: webView)
-        } else if fromOrigin {
-            webView.reloadFromOrigin()
         } else {
-            webView.reload()
+            let navigation = fromOrigin ? webView.reloadFromOrigin() : webView.reload()
+            if byYou { tab.downloads.opened(navigation) }
         }
     }
 
@@ -2019,7 +2039,7 @@ final class Browser {
     /// Reloads without anything from the cache.
     func reloadFromOrigin() {
         guard let tab = pageTab else { return }
-        if let webView = tab.webView { Self.reload(webView, of: tab, fromOrigin: true) } else { wake(tab) }
+        if let webView = tab.webView { Self.reload(webView, of: tab, fromOrigin: true, byYou: true) } else { wake(tab) }
     }
 
     /// Zoom is remembered per site, as in Safari. A PDF's zoom is its own:

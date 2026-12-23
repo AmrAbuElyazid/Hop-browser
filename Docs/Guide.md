@@ -70,7 +70,7 @@ Each private window has its own temporary site data. Hop skips history, address 
 - **Translate** uses macOS on your Mac and translates into your preferred language. macOS may offer to download a language first. Hop keeps translating new text and skips code and form fields. Choose **Show Original** to switch back.
 - **View › Cast…** opens AirPlay for the page's video or points you to Screen Mirroring. A playing video floats when you switch tabs. Change this in **Settings › Tabs**.
 - **Save Page As** offers a web archive, page source or PDF. **View Page Source** shows the HTML the server returns, before scripts change the page. Press `⌘F` to search it.
-- **Downloads** shows progress and lets you open a file or reveal it in Finder. Files go to your Downloads folder. To save them somewhere else, choose a folder with **Other…** in **Settings › General › File download location**, or choose **Ask for each download** to pick a folder and name each time. Cancel stops that download.
+- **Downloads** shows progress and lets you open a file or reveal it in Finder. Files go to your Downloads folder. To save them somewhere else, choose a folder with **Other…** in **Settings › General › File download location**, or choose **Ask for each download** to pick a folder and name each time. Cancel stops that download. A page that starts a download without a click from you, or several from one click, asks first.
 - To copy text without pressing `⌘C`, turn on **Copy text as you select it** in **Settings › Browsing**. Hop then copies what you drag over, double-click or triple-click on web pages and in Reader. It skips text fields and editors. Each selection replaces what's on the clipboard, so it's off by default.
 
 ### PDFs and JSON
@@ -85,7 +85,7 @@ To use WebKit's viewer for either format, turn off the corresponding viewer in *
 
 ## Site settings
 
-Click the lock by the address to control the blocker, camera, microphone and location for that site, reset its zoom or clear its cookies and data.
+Click the lock by the address to control the blocker, camera, microphone, location and automatic downloads for that site, reset its zoom or clear its cookies and data.
 
 Press `⌘+` or `⌘−` to zoom. The percentage appears briefly at the bottom of the page. Hop remembers each site’s zoom until you press `⌘0` to return to the default set in **Settings › Browsing**. A pinch shows the combined magnification without changing the saved zoom.
 

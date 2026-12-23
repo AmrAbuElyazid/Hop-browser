@@ -18,6 +18,39 @@ final class PageView: WKWebView {
     /// (see `PageLife`).
     nonisolated(unsafe) static let all = NSHashTable<PageView>.weakObjects()
 
+    /// Told of each click and key on the page, and of each address Hop
+    /// opens in it (see DownloadGate).
+    var onInput: (@MainActor () -> Void)?
+    var onOpen: (@MainActor (WKNavigation?) -> Void)?
+
+    override func mouseDown(with event: NSEvent) {
+        onInput?()
+        super.mouseDown(with: event)
+    }
+
+    override func otherMouseDown(with event: NSEvent) {
+        onInput?()
+        super.otherMouseDown(with: event)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        // Not Escape, a held key or a shortcut: those aren't for the page's
+        // links. ⌘Return is: it opens one in a new tab.
+        let isReturn = [36, 76].contains(event.keyCode)
+        if !event.isARepeat, event.keyCode != 53, isReturn || !event.modifierFlags.contains(.command) { onInput?() }
+        super.keyDown(with: event)
+    }
+
+    override func load(_ request: URLRequest) -> WKNavigation? { opening(super.load(request)) }
+    override func loadFileURL(_ url: URL, allowingReadAccessTo readAccessURL: URL) -> WKNavigation? {
+        opening(super.loadFileURL(url, allowingReadAccessTo: readAccessURL))
+    }
+
+    private func opening(_ navigation: WKNavigation?) -> WKNavigation? {
+        onOpen?(navigation)
+        return navigation
+    }
+
     private var initialized = false
     /// Deferred wake/load work waiting for this view to enter a window and lay out.
     private var pendingWindowWork: [@MainActor () -> Void] = []

@@ -214,6 +214,7 @@ struct QuestionCard: View {
         case .capture: .symbol("video.fill", .green)
         case .location: .symbol("location.fill", .blue)
         case .openApp(_, let app): .image(NSWorkspace.shared.icon(forFile: app.path))
+        case .download: .symbol("arrow.down", .indigo)
         }
     }
 
@@ -224,6 +225,7 @@ struct QuestionCard: View {
         case .capture: "Allow \(question.site) to use your camera and microphone?"
         case .location: "Allow \(question.site) to know your location?"
         case .openApp(let name, _): "Open \(name)?"
+        case .download: "Allow \(question.site.isEmpty ? "this page" : question.site) to download files?"
         }
     }
 
@@ -231,6 +233,7 @@ struct QuestionCard: View {
         switch question.kind {
         case .capture, .location: "You can change this later from the lock in the address bar."
         case .openApp(let name, _): "\(question.site.isEmpty ? "This page" : question.site) wants to open \(name)."
+        case .download(let name): "It started saving “\(name)” by itself."
         }
     }
 }

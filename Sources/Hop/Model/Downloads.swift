@@ -13,6 +13,9 @@ final class DownloadItem: Identifiable {
 
     @ObservationIgnored var download: WKDownload?
     @ObservationIgnored var watch: NSKeyValueObservation?
+    /// Asks whether a page may save this, one it started by itself. Nil for
+    /// a download of yours.
+    @ObservationIgnored var permission: (@MainActor (_ name: String) async -> Bool)?
 
     init(filename: String) { self.filename = filename }
 }
@@ -31,7 +34,8 @@ final class DownloadManager {
     @ObservationIgnored var choose: @MainActor (_ name: String, _ folder: URL, _ window: NSWindow?) async -> URL? = DownloadManager.savePanel
     /// Where the save panel opens next: where it last saved.
     @ObservationIgnored private var askedFolder: URL?
-    /// Downloads waiting on the save panel: listed once you pick where they go.
+    /// Downloads waiting on an answer: whether the page may save them, or
+    /// where, from the save panel. Listed once they have it.
     @ObservationIgnored private var asking: [DownloadItem] = []
     /// The download the window shows a card for (DownloadAnnouncement): the
     /// latest, while it runs and for a few seconds after it ends.
@@ -70,7 +74,9 @@ final class DownloadManager {
             && FileManager.default.isWritableFile(atPath: folder.path)
     }
 
-    func track(_ download: WKDownload) {
+    /// `permission` asks about one the page started by itself, once its name
+    /// is known; without a yes it stops there, and is never listed.
+    func track(_ download: WKDownload, permission: (@MainActor (_ name: String) async -> Bool)? = nil) {
         // Its address names it until the server does.
         let item = DownloadItem(filename: DownloadDelegate.safeName(download.originalRequest?.url?.lastPathComponent ?? "Download"))
         item.download = download
@@ -79,7 +85,8 @@ final class DownloadManager {
             Task { @MainActor in item?.fraction = fraction }
         }
         download.delegate = delegate
-        if location == .ask {
+        item.permission = permission
+        if location == .ask || permission != nil {
             asking.append(item)
         } else {
             items.insert(item, at: 0)
@@ -88,8 +95,23 @@ final class DownloadManager {
     }
 
     /// Where a download goes: the folder, under a name not taken, or where
-    /// the save panel says. Nil, when the panel is cancelled, stops it.
+    /// the save panel says. Nil stops it: the page may not save it, or the
+    /// panel is cancelled.
     func destination(for item: DownloadItem, named name: String, over window: NSWindow?) async -> URL? {
+        if let permission = item.permission {
+            let allowed = await permission(name)
+            // It may have failed while the question was up.
+            guard allowed, item.state == .running else {
+                asking.removeAll { $0 === item }
+                return nil
+            }
+            item.permission = nil
+            if location != .ask {
+                asking.removeAll { $0 === item }
+                items.insert(item, at: 0)
+                announce(item)
+            }
+        }
         guard asking.contains(where: { $0 === item }) else { return delegate.unused(name, in: folder) }
         let chosen = await ask(name, over: window)
         asking.removeAll { $0 === item }
@@ -180,9 +202,11 @@ final class DownloadManager {
     /// It's done, or failed: the card says so, then goes. A finished file
     /// also bounces the Downloads stack in the Dock, as Safari's do.
     func ended(_ item: DownloadItem) {
-        // Failed before asking where (the site couldn't be reached): listed, not lost.
+        // Failed before asking where (the site couldn't be reached): listed,
+        // not lost. One a page started by itself was never yours to miss.
         if asking.contains(where: { $0 === item }) {
             asking.removeAll { $0 === item }
+            guard item.permission == nil else { return }
             items.insert(item, at: 0)
             announce(item)
         }

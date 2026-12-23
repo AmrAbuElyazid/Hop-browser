@@ -157,7 +157,7 @@ struct PaneGrabber: View {
             NSPasteboard.general.setString(url.absoluteString, forType: .string)
         })
         entries.append(.item("Reload") {
-            if let page = tab.webView { Browser.reload(page, of: tab) } else { browser.wake(tab) }
+            if let page = tab.webView { Browser.reload(page, of: tab, byYou: true) } else { browser.wake(tab) }
         })
         collapsing?.cancel()
         collapsing = nil
