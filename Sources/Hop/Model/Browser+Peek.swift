@@ -18,6 +18,7 @@ extension Browser {
     func peek(_ url: URL, from opener: BrowserTab, referer: String? = nil, picked: Bool = false) {
         closePeek()
         dropMainQuestion()
+        for id in shownTabs(in: currentSpace) { if let tab = tabs[id] { dropFillOffer(for: tab) } }
         let tab = BrowserTab(spaceID: opener.spaceID, url: url)
         tab.follow(from: opener, picked: picked)
         tab.referer = referer
@@ -31,6 +32,7 @@ extension Browser {
     func peekPopup(_ configuration: WKWebViewConfiguration, from opener: BrowserTab, url: URL?) -> WKWebView {
         closePeek()
         dropMainQuestion()
+        for id in shownTabs(in: currentSpace) { if let tab = tabs[id] { dropFillOffer(for: tab) } }
         let tab = BrowserTab(spaceID: opener.spaceID, url: url)
         tab.follow(from: opener)
         configuration.userContentController = WebFactory.makeContentController(browser: self)

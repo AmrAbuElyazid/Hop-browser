@@ -738,9 +738,18 @@ extension Browser {
         }
     }
 
+    /// The window a note about a page goes over: its own, or the one its
+    /// video floated from, not the small panel it's in now. None while
+    /// something else is up there.
+    static func windowForNotes(about webView: WKWebView) -> NSWindow? {
+        guard let window = webView.window is FloatPanel ? FloatWindow.shared.origin : webView.window,
+              window.attachedSheet == nil else { return nil }
+        return window
+    }
+
     /// A short note on a sheet over the page's window.
     private func tell(_ message: String, detail: String = "", over webView: WKWebView) async {
-        guard let window = webView.window, window.attachedSheet == nil else { return }
+        guard let window = Self.windowForNotes(about: webView) else { return }
         let alert = NSAlert()
         alert.messageText = message
         alert.informativeText = detail
@@ -772,7 +781,7 @@ extension Browser {
     }
 
     private func showCastSheet(blocked: Bool, over webView: WKWebView) async {
-        guard let window = webView.window, window.attachedSheet == nil else { return }
+        guard let window = Self.windowForNotes(about: webView) else { return }
         let alert = NSAlert()
         alert.messageText = "Cast this tab"
         let prefix = blocked ? "This page doesn’t allow AirPlay for its video.\n\n" : ""

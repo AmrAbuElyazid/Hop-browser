@@ -101,6 +101,14 @@ extension Browser {
         passwordOffer = nil
     }
 
+    /// `tab`'s page is going (a peek closed, say): an offer to fill its form
+    /// goes with it. One to save what you signed in with stays.
+    func dropFillOffer(for tab: BrowserTab) {
+        guard case .fill = passwordOffer, let page = fillTarget?.webView, page === tab.webView else { return }
+        fillTarget = nil
+        dismissPasswordOffer()
+    }
+
     func dismissPasswordOffer() {
         withAnimation(.snappy(duration: 0.18)) { passwordOffer = nil }
     }

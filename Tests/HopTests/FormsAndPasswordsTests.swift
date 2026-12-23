@@ -75,6 +75,52 @@ extension AllTests {
             #expect(priv.passwordOffer == nil)
         }
 
+        private final class FrameCatcher: NSObject, WKScriptMessageHandler {
+            var frame: WKFrameInfo?
+            func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+                frame = message.frameInfo
+            }
+        }
+
+        /// The offer to fill a form in a peek goes as the peek closes: the
+        /// page under it isn't the one that asked. One to save stays.
+        @Test func aPeeksFillOfferGoesWithIt() async throws {
+            Passwords.forTests = true
+            Passwords.all().forEach(Passwords.delete)
+            defer { Passwords.all().forEach(Passwords.delete) }
+            let cred = Credential(host: "signin.example", username: "ada")
+            let browser = Scratch.browser()
+            let under = browser.newTab(URL(string: "about:blank#under"))
+            defer {
+                browser.closePeek()
+                browser.close(under)
+            }
+            browser.peek(try #require(URL(string: "about:blank#peek")), from: under)
+            let page = try #require(browser.peek?.webView)
+            let catcher = FrameCatcher()
+            page.configuration.userContentController.add(catcher, contentWorld: .defaultClient, name: "frame")
+            let deadline = ContinuousClock.now + .seconds(10)
+            while catcher.frame == nil, ContinuousClock.now < deadline {
+                _ = try? await page.evaluateJavaScript("webkit.messageHandlers.frame.postMessage(1)", in: nil, contentWorld: .defaultClient)
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            let frame = try #require(catcher.frame)
+
+            browser.signInSent(host: cred.host, username: cred.username, password: "pw", in: page)
+            #expect(browser.passwordOffer == .save(cred, password: "pw", update: false))
+            browser.savePassword()
+            browser.signInFocused(host: cred.host, frame: frame, in: page)
+            #expect(browser.passwordOffer == .fill(host: cred.host, accounts: [cred]))
+            browser.closePeek()
+            #expect(browser.passwordOffer == nil)
+            #expect(browser.fillTarget == nil)
+
+            browser.peek(try #require(URL(string: "about:blank#again")), from: under)
+            browser.signInSent(host: cred.host, username: "bob", password: "pw", in: try #require(browser.peek?.webView))
+            browser.closePeek()
+            #expect(browser.passwordOffer != nil)
+        }
+
         private final class FormRecorder: NSObject, WKScriptMessageHandler {
             var messages: [[String: Any]] = []
             func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
