@@ -504,7 +504,7 @@ extension AllTests {
             #expect(await auto.until { auto.server.hits("/again.csv") == 1 })
             #expect(await auto.quiet())
             #expect(auto.saved.count == 4)
-            #expect(!auto.browser.downloads.isDownloading(in: auto.page.webView))
+            #expect(await auto.until { !auto.browser.downloads.isDownloading(in: auto.page.webView) })
 
             // Opened by you again, or reloaded, it may ask again.
             for again in [{ try auto.open(auto.elsewhere + "/soon.html") }, { auto.browser.reload() }] {
@@ -604,6 +604,7 @@ extension AllTests {
             for (n, address) in ["/soon.html#part", "/nothing"].enumerated() {
                 try auto.open(auto.here + address)
                 try await Task.sleep(for: .milliseconds(300))
+                #expect(await auto.until { !auto.page.webView.isLoading })
                 auto.tab.downloads.answers = [:]
                 try await auto.script("save('/after\(n).csv')")
                 #expect(await auto.asked() == "127.0.0.1", "\(address)")
@@ -788,6 +789,7 @@ extension AllTests {
             // An address that showed nothing, and later has a file.
             try auto.open(auto.here + "/nothing")
             try await Task.sleep(for: .milliseconds(300))
+            #expect(await auto.until { !auto.page.webView.isLoading })
             auto.server.turnIntoFile("/nothing")
             try await auto.script("location = '/nothing'")
             #expect(await auto.asked() == "127.0.0.1")
@@ -798,7 +800,7 @@ extension AllTests {
             auto.answer(false)
             _ = await camera
             #expect(await auto.quiet())
-            #expect(!browser.downloads.isDownloading(in: auto.page.webView))
+            #expect(await auto.until { !browser.downloads.isDownloading(in: auto.page.webView) })
 
             // A frame cut off from the page's site, on a site you've blocked.
             try await auto.script("document.body.append(Object.assign(document.createElement('iframe'), { sandbox: 'allow-scripts allow-downloads', srcdoc: `<a id=a download=cut.txt href='data:text/plain,cut'></a><script>a.click()</` + `script>` }))")
@@ -858,11 +860,13 @@ extension AllTests {
             defer { page.close() }
             let hidden = page.browser.newTab(URL(string: server.baseURL + "/soon.html"), select: false)
             page.browser.wake(hidden)
-            #expect(await eventually { server.referers(for: "/soon.csv").count == 1 })
-            try await Task.sleep(for: .milliseconds(600))
+            // Held while Hop sees whether the page can ask, then stopped.
+            let webView = try #require(hidden.webView)
+            #expect(await eventually { page.browser.downloads.isDownloading(in: webView) })
+            #expect(await eventually { !page.browser.downloads.isDownloading(in: webView) })
+            #expect(server.hits("/soon.csv") == 1)
             #expect(page.browser.downloads.items.isEmpty)
             #expect(page.browser.pageQuestion == nil)
-            #expect(!page.browser.downloads.isDownloading(in: try #require(hidden.webView)))
         }
     }
 }
