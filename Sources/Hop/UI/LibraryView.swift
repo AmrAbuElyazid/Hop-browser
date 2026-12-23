@@ -69,6 +69,9 @@ struct LibraryView: View {
                         detail: [browser.space(item.spaceID)?.name, item.archivedAt.formatted(date: .omitted, time: .shortened)]
                             .compactMap { $0 }.joined(separator: " · "))
                         .onTapGesture(count: 2) { reopen(item) }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityAction { reopen(item) }
                         .contextMenu {
                             Button("Reopen") { reopen(item) }
                             Button("Copy Link") { copy(item.url) }
@@ -97,6 +100,9 @@ struct LibraryView: View {
                     row(title: entry.title.isEmpty ? URLInput.display(entry.url) : entry.title, url: entry.url,
                         detail: entry.lastVisit.formatted(date: .omitted, time: .shortened))
                         .onTapGesture(count: 2) { open(entry.url) }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityAction { open(entry.url) }
                         .contextMenu {
                             Button("Open in New Tab") { open(entry.url) }
                             Button("Copy Link") { copy(entry.url) }

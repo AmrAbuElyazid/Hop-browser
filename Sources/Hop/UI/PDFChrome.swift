@@ -344,6 +344,10 @@ private struct PDFThumbnailRow: View {
         }
         .contentShape(Rectangle())
         .onTapGesture(perform: onSelect)
+        .accessibilityElement()
+        .accessibilityLabel("Page \(pageIndex + 1)")
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction(.default, onSelect)
         .task(id: "\(pageIndex)-\(rotation)") {
             guard let page = document.page(at: pageIndex) else { return }
             thumbnail = page.thumbnail(of: CGSize(width: 240, height: 300), for: .cropBox)
@@ -388,6 +392,7 @@ private struct PDFOutlineRow: View {
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(.secondary)
+                    .accessibilityLabel(open ? "Hide Sections" : "Show Sections")
                 } else {
                     Color.clear.frame(width: 14, height: 14)
                 }
@@ -395,6 +400,8 @@ private struct PDFOutlineRow: View {
                     .font(.system(size: 12, weight: selected ? .semibold : .regular))
                     .lineLimit(1)
                     .truncationMode(.tail)
+                    .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+                    .accessibilityAction { pdf.go(to: item) }
                 Spacer(minLength: 4)
                 if let label = item.pageLabel {
                     Text(label)

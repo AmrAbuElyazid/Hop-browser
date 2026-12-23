@@ -146,7 +146,7 @@ WebKit's own page menu already has Back, Forward, Reload and Inspect Element. St
   - [ ] Move Over's reads, Keychain saves and Dia's AppleScript still on the main thread (F16, G38); cookie database copied per query (G36)
   - [x] View Source tokenizing on the main thread (F28): over a second for 8 MB
   - [ ] PDF thumbnails on the main thread (F28)
-  - [ ] Sidebar rows lack VoiceOver button traits (F30)
+  - [x] Sidebar rows lack VoiceOver button traits (F30); folders, split tabs, the Library, the command bar's results and a PDF's sidebar too
   - [x] A popup opened from a peek tears its opener down inside WebKit's callback (F31): it lost a sign-in window its way back; the peek becomes a tab when the window has one
   - [x] Little Hop has no translation consent sheet of its own (G27); a second Translate before the first starts strands the first (G60)
   - [ ] Passkey sheets aren't cancelled when their tab closes (G29; passkeys are off until Apple's entitlement)
