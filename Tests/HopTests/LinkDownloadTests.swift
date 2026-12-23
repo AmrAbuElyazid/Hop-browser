@@ -844,6 +844,8 @@ extension AllTests {
                 browser.closeLittle(id)
                 for tab in [one, two] { browser.close(tab) }
             }
+            // A page asks once it's there: its arrival would drop the question.
+            try #require(await eventually { little.webView?.url != nil && little.webView?.isLoading == false })
             async let answer = browser.ask(.download(name: "file.zip"), site: "example.test", tab: little)
             #expect(await eventually { browser.pageQuestion != nil })
             browser.select(one)

@@ -1140,4 +1140,9 @@ private final class DownloadLinkAction: WKNavigationAction {
     override var navigationType: WKNavigationType { .linkActivated }
     /// None named: Hop takes it as the page's own frame.
     override var targetFrame: WKFrameInfo? { nil }
+    /// Nor what WebKit says of who's behind it. One made here has nothing of
+    /// WebKit's inside, and asking that crashes on macOS 26.
+    override func value(forKey key: String) -> Any? {
+        ["sourceFrame", "_isUserInitiated"].contains(key) ? nil : super.value(forKey: key)
+    }
 }
