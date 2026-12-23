@@ -10,7 +10,7 @@ import WebKit
 /// cap. A page that can't be fetched again (its policy forbids it, say)
 /// shows itself as it is now, and says so. It's shown highlighted, with line
 /// numbers, in a view with JavaScript off.
-struct SourcePage: Equatable {
+nonisolated struct SourcePage: Equatable, Sendable {
     var tabID: UUID
     var url: URL?
     var text: String
@@ -142,8 +142,9 @@ enum PageSource {
 
     // MARK: - Showing it
 
-    /// The view's page: the source, one line to a row, numbered.
-    static func document(for page: SourcePage, wraps: Bool) -> String {
+    /// The view's page: the source, one line to a row, numbered. A long
+    /// source takes a second or more, so not on the main thread.
+    nonisolated static func document(for page: SourcePage, wraps: Bool) -> String {
         let lineCount = page.text.utf8.reduce(1) { $1 == 10 ? $0 + 1 : $0 }
         let gutter = max(3, String(lineCount).count)
         var notes: [String] = []
@@ -171,7 +172,7 @@ enum PageSource {
             """
     }
 
-    static func escape<S: StringProtocol>(_ text: S) -> String {
+    nonisolated static func escape<S: StringProtocol>(_ text: S) -> String {
         var out = ""
         out.reserveCapacity(text.utf8.count)
         for character in text {
@@ -187,7 +188,7 @@ enum PageSource {
 
     /// The source as rows, its markup coloured: tags, attribute names,
     /// values, comments and doctypes.
-    static func lines(highlighting source: String) -> String {
+    nonisolated static func lines(highlighting source: String) -> String {
         var html = "<div class=\"l\">"
         for (kind, text) in tokens(source) {
             for (index, piece) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
@@ -199,7 +200,7 @@ enum PageSource {
         return html + "</div>"
     }
 
-    enum Kind: Equatable {
+    nonisolated enum Kind: Equatable {
         case text, tag, attribute, value, comment, doctype
 
         var className: String? {
@@ -217,7 +218,7 @@ enum PageSource {
     /// The source cut into runs of one kind. Not a full HTML parser: enough
     /// to colour what a page's source is made of. Scripts and styles are
     /// read as text up to their closing tag.
-    static func tokens(_ source: String) -> [(Kind, String)] {
+    nonisolated static func tokens(_ source: String) -> [(Kind, String)] {
         let s = Array(source.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n").unicodeScalars)
         let n = s.count
         var out: [(Kind, String)] = []
