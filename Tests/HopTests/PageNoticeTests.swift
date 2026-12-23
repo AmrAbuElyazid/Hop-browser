@@ -65,6 +65,24 @@ extension AllTests {
             #expect(String(mail.characters) == "mailto:someone@example.test")
         }
 
+        /// A note about a page isn't put over the small panel its video floats in.
+        @Test func aNoteNeverGoesOverAFloatingVideo() {
+            let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 200, height: 100), configuration: .forTests)
+            #expect(Browser.windowForNotes(about: webView) == nil)
+            let window = NSWindow(contentRect: webView.frame, styleMask: [.borderless], backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            window.contentView = webView
+            #expect(Browser.windowForNotes(about: webView) === window)
+            let panel = FloatPanel(owner: FloatWindow.shared)
+            panel.isReleasedWhenClosed = false
+            panel.contentView = webView
+            #expect(webView.window === panel)
+            #expect(Browser.windowForNotes(about: webView) !== panel)
+            panel.contentView = nil
+            window.close()
+            panel.close()
+        }
+
         @Test func aQuestionWaitsForItsAnswer() async throws {
             let browser = Scratch.browser()
             let tab = browser.newTab(URL(string: "about:blank#ask"))

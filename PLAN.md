@@ -150,7 +150,7 @@ WebKit's own page menu already has Back, Forward, Reload and Inspect Element. St
   - [x] Little Hop has no translation consent sheet of its own (G27); a second Translate before the first starts strands the first (G60)
   - [ ] Passkey sheets aren't cancelled when their tab closes (G29; passkeys are off until Apple's entitlement)
   - [x] Drafts in iframes aren't noticed (G47); one pane of a background split can sleep while its partner has a draft (G46)
-  - [ ] Translate and Cast sheets can attach to the floating video window (G66, F49); a peek's password bar can stay after the peek closes (G68)
+  - [x] Translate and Cast sheets can attach to the floating video window (G66, F49); a peek's password bar can stay after the peek closes (G68)
   - [x] History load/indexing moved off the main thread (G35); `WebHost.focus` retries after SwiftUI settles (F46)
   - [ ] Two PageView tests still use a default WKWebViewConfiguration (G69)
 

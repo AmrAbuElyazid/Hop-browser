@@ -743,6 +743,7 @@ final class Browser {
         dropQuestion(for: tab)
         forgetClosing(tab)
         endDialog(of: tab)
+        dropFillOffer(for: tab)
         tab.controller?.detach()
         tab.controller = nil
         if let webView = tab.webView {
@@ -1059,6 +1060,7 @@ final class Browser {
             dropQuestion(for: tab)
             // Still waiting to be translated: this window can't ask for it now.
             if tab.translation?.finished == false, tab.liveTranslation == nil { endTranslation(of: tab) }
+            dropFillOffer(for: tab)
             // The page leaves this window without closing: the new one takes it.
             callOffClose(of: tab)
             endDialog(of: tab)
@@ -1767,7 +1769,12 @@ final class Browser {
         let left = leavingIDs.subtracting(arrivingIDs)
         let arrived = arrivingIDs.subtracting(leavingIDs)
         // A question on a page that's out of sight now would wait for good.
-        for id in left { if let tab = tabs[id] { dropQuestion(for: tab) } }
+        for id in left {
+            if let tab = tabs[id] {
+                dropQuestion(for: tab)
+                dropFillOffer(for: tab)
+            }
+        }
         for id in arrived {
             guard let tab = tabs[id] else { continue }
             // A float still being decided for it is called off.
