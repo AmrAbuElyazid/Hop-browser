@@ -4,6 +4,42 @@ All notable changes to Hop are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.7.9] - 2026-12-23
+
+### Added
+- **Downloads:** A page that starts a download by itself has to ask you first. A click or key press
+  is good for one download from that site. Your answer can be remembered for the site, and changed
+  under **Automatic downloads** in the panel that opens from the lock in the address bar.
+  by [@AmrAbuElyazid](https://github.com/AmrAbuElyazid) in [#74](https://github.com/AmrAbuElyazid/Hop-browser/pull/74)
+- **Tabs:** Closing a tab, split or Peek whose page has unsaved changes asks you first. ⌘W also closes
+  a tab whose page keeps showing dialogs.
+  by [@AmrAbuElyazid](https://github.com/AmrAbuElyazid) in [#75](https://github.com/AmrAbuElyazid/Hop-browser/pull/75)
+
+### Changed
+- **Tabs:** Closing a tab returns to the tab it was opened from, or shows the next one down the
+  sidebar, instead of the last tab you used.
+  by [@ahmed-hassan19](https://github.com/ahmed-hassan19) in [#71](https://github.com/AmrAbuElyazid/Hop-browser/pull/71)
+- **View Source:** Large pages no longer make Hop pause while their source is colored.
+  by [@AmrAbuElyazid](https://github.com/AmrAbuElyazid) in [#80](https://github.com/AmrAbuElyazid/Hop-browser/pull/80)
+
+### Fixed
+- **Peek:** Signing in through a pop-up window works from a page open in Peek, which becomes a tab
+  instead of closing.
+  by [@AmrAbuElyazid](https://github.com/AmrAbuElyazid) in [#76](https://github.com/AmrAbuElyazid/Hop-browser/pull/76)
+- **Translation:** A page in a Little Hop window asks about language downloads in that window, and
+  translating a second page while macOS is still asking about the first no longer leaves the first
+  one stuck.
+  by [@AmrAbuElyazid](https://github.com/AmrAbuElyazid) in [#78](https://github.com/AmrAbuElyazid/Hop-browser/pull/78)
+- **Passwords:** An offer to fill in a password goes away with the Peek that asked for it. Notes from
+  Translate and Cast show over the page's own window, not over a floating video.
+  by [@AmrAbuElyazid](https://github.com/AmrAbuElyazid) in [#79](https://github.com/AmrAbuElyazid/Hop-browser/pull/79)
+- **Accessibility:** VoiceOver can press folders, split tabs, Library entries, command bar results,
+  finished downloads and the rows of a PDF's sidebar, and says whether a folder is open.
+  by [@AmrAbuElyazid](https://github.com/AmrAbuElyazid) in [#81](https://github.com/AmrAbuElyazid/Hop-browser/pull/81)
+- **Downloads:** Save As and Open in Preview work with very long names, including page titles in
+  emoji or non-Latin scripts.
+  by [@AmrAbuElyazid](https://github.com/AmrAbuElyazid) in [#70](https://github.com/AmrAbuElyazid/Hop-browser/pull/70)
+
 ## [0.7.8] - 2026-12-22
 
 ### Security
@@ -562,6 +598,7 @@ The first version, developed from 2026-11-17 to 2026-11-20. It has no tag.
 - **Privacy:** A built-in ad and tracker blocker, and settings per site for the blocker, zoom,
   camera, microphone and location.
 
+[0.7.9]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.7.8...v0.7.9
 [0.7.8]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.7.7...v0.7.8
 [0.7.7]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.7.6...v0.7.7
 [0.7.6]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.7.5...v0.7.6
