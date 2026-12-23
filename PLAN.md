@@ -147,7 +147,7 @@ WebKit's own page menu already has Back, Forward, Reload and Inspect Element. St
   - [ ] View Source tokenizing and PDF thumbnails on the main thread (F28)
   - [ ] Sidebar rows lack VoiceOver button traits (F30)
   - [x] A popup opened from a peek tears its opener down inside WebKit's callback (F31): it lost a sign-in window its way back; the peek becomes a tab when the window has one
-  - [ ] Little Hop has no translation consent sheet of its own (G27); a second Translate before the first starts strands the first (G60)
+  - [x] Little Hop has no translation consent sheet of its own (G27); a second Translate before the first starts strands the first (G60)
   - [ ] Passkey sheets aren't cancelled when their tab closes (G29; passkeys are off until Apple's entitlement)
   - [x] Drafts in iframes aren't noticed (G47); one pane of a background split can sleep while its partner has a draft (G46)
   - [ ] Translate and Cast sheets can attach to the floating video window (G66, F49); a peek's password bar can stay after the peek closes (G68)

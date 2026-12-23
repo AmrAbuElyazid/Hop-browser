@@ -79,7 +79,7 @@ struct MainView: View {
             browser.reopenSavedWindows()
         }
         // Translate Page's session from macOS, which can ask to download languages.
-        .translationTask(browser.translationRequest) { session in await browser.runTranslation(session) }
+        .translationTask(browser.translationRequest(in: nil)) { session in await browser.runTranslation(session, in: nil) }
         .sheet(isPresented: $browser.creatingSpace) { SpaceEditor(space: nil) }
         .sheet(isPresented: $browser.importing) { ImportSheet() }
         .sheet(isPresented: $browser.showingLibrary) { LibraryView() }

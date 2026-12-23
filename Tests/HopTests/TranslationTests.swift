@@ -177,6 +177,73 @@ extension AllTests {
             #expect(try await eval("document.getElementById('edited').textContent") == "PageChanged")
         }
 
+        /// macOS is asked for one page's languages at a time, by the window
+        /// that shows it. Pages that have moved on are passed over.
+        @Test func languagesAreAskedForOnePageAtATimeInItsOwnWindow() throws {
+            let browser = Scratch.browser()
+            let first = browser.newTab(URL(string: "about:blank#first")), second = browser.newTab(URL(string: "about:blank#second"))
+            let gone = browser.newTab(URL(string: "about:blank#gone"))
+            let littleID = browser.openLittle(try #require(URL(string: "about:blank#little")))
+            let little = try #require(browser.littleTab(littleID))
+            defer {
+                browser.closeLittle(littleID)
+                for tab in [first, second, gone] { browser.close(tab) }
+            }
+            let arabic = Locale.Language(identifier: "ar"), english = Locale.Language(identifier: "en")
+            var runs: [UUID] = []
+            for tab in [first, little, gone, second] {
+                let state = PageTranslation.State(from: arabic, to: english)
+                tab.translation = state
+                runs.append(state.id)
+                browser.askForLanguages(of: tab, run: state.id, from: arabic, to: english)
+            }
+            // The first is still waiting for its answer: nobody took its place.
+            #expect(browser.translationConsent?.run == runs[0])
+            let request = try #require(browser.translationRequest(in: nil))
+            #expect(browser.translationRequest(in: littleID) == nil)
+
+            // Little Hop's is asked for there, and not taken for the same request.
+            browser.askForNextLanguages()
+            #expect(browser.translationConsent?.run == runs[1])
+            #expect(browser.translationRequest(in: nil) == nil)
+            #expect(try #require(browser.translationRequest(in: littleID)) != request)
+
+            gone.translation = nil
+            browser.askForNextLanguages()
+            #expect(browser.translationConsent?.run == runs[3])
+            #expect(browser.translationRequest(in: nil) != nil)
+            browser.askForNextLanguages()
+            #expect(browser.translationConsent == nil)
+
+            func ask(_ tab: BrowserTab) {
+                let state = PageTranslation.State(from: arabic, to: english)
+                tab.translation = state
+                browser.askForLanguages(of: tab, run: state.id, from: arabic, to: english)
+            }
+            // One nobody wants any more doesn't hold up the next.
+            ask(first)
+            first.translation = nil
+            ask(second)
+            #expect(browser.translationConsent?.tabID == second.id)
+            ask(first)
+            browser.endTranslation(of: first)
+            #expect(browser.consentsWaiting.isEmpty)
+            // Nor does one whose tab closes, with others waiting already.
+            ask(first)
+            browser.close(second)
+            #expect(browser.translationConsent?.tabID == first.id)
+
+            // Kept from Little Hop, a page is asked about in the main window.
+            browser.endTranslation(of: first)
+            ask(little)
+            #expect(browser.translationRequest(in: nil) == nil)
+            browser.keepLittle(littleID)
+            #expect(browser.translationRequest(in: nil) != nil)
+            #expect(browser.translationRequest(in: littleID) == nil)
+            browser.close(little)
+            #expect(browser.translationConsent == nil)
+        }
+
         @Test func liveTranslationBudgetAndTeardownWork() {
             let translator = PageTranslation.FakeTranslator(target: Locale.Language(identifier: "en"))
             let live = LiveTranslation(run: UUID(), translator: translator)

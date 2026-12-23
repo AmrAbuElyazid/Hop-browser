@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import Translation
 
 /// A Little Hop window: one page, a slim bar, and a way into the main window.
 struct LittleHopWindow: View {
@@ -73,6 +74,8 @@ struct LittleHopWindow: View {
                     DownloadAnnouncement(downloads: browser.downloads, width: 280).padding(12)
                 }
             }
+            // macOS asks to download languages over the window that translates.
+            .translationTask(browser.translationRequest(in: id)) { session in await browser.runTranslation(session, in: id) }
             .onAppear { if browser.openWindow == nil { browser.openWindow = openWindow } }
             .onDisappear { browser.closeLittle(id) }
         } else {
