@@ -140,7 +140,7 @@ WebKit's own page menu already has Back, Forward, Reload and Inspect Element. St
 - [x] Round 1 (72 findings), round 2 (34), round 3 (both approved): fixes in da46a14, 5083037, 6005289 and the scripts in 6714e15. Pages that fail show a card; dialogs from pages out of sight can't stop the app; leave-page question; HTTP sign-in; crash handling; saves off the main thread and only on change; unreadable files never overwritten; drafts keep tabs awake; Delete Space asks; imports read WAL logs; ⌃⇧- separates one pane; split.hop and window.hop pass whole
 - Follow-ups (minor, deferred from review):
   - [x] Ask per site before a download starts with no click, and cap repeats (F3): a click or key on a page is good for one download from its site, and an address you had Hop open needs none; the rest ask on a card, in the name of the frame WebKit says started them (`DownloadGate`)
-  - [ ] Closing a tab doesn't ask "Leave this page?" (it uses `_close`; `_tryClose` would) (F11); ⌘W can't close a tab whose page has a sheet up (F2)
+  - [x] Closing a tab doesn't ask "Leave this page?" (it uses `_close`; `_tryClose` would) (F11); ⌘W can't close a tab whose page has a sheet up (F2)
   - [ ] A lock file so a debug build opened on the real data and the daily Hop can't both save (F6)
   - [ ] Unit tests still load real sites (example.com, github.com…) (F7)
   - [ ] Move Over's reads, Keychain saves and Dia's AppleScript still on the main thread (F16, G38); cookie database copied per query (G36)

@@ -78,7 +78,7 @@ struct TabRow: View {
             .testLabel("pin:" + tab.displayTitle)
         }
         RowButton(symbol: tab.isPinned ? "minus" : "xmark", help: tab.isPinned ? "Unload" : "Close Tab") {
-            browser.close(tab)
+            browser.askToClose(tab)
         }
     }
 }
@@ -181,7 +181,7 @@ struct TabMenu: View {
         if tab.isAwake, !browser.shownTabs(in: browser.currentSpace).contains(tab.id) {
             Button("Put to Sleep") { browser.sleepGracefully(tab, byHand: true) }
         }
-        Button(tab.isPinned ? "Unload" : "Close Tab") { browser.close(tab) }
+        Button(tab.isPinned ? "Unload" : "Close Tab") { browser.askToClose(tab) }
         if tab.isPinned {
             Button("Remove from Pinned", role: .destructive) { browser.remove(tab) }
         }
@@ -235,7 +235,7 @@ struct SplitRow: View {
             }
             if hovered, allPinned {
                 RowButton(symbol: "minus", help: "Unload Split View") {
-                    withAnimation(.snappy(duration: 0.22)) { browser.unloadPinnedSplit(split, in: space) }
+                    browser.askToUnload(split, in: space)
                 }
             }
         }
@@ -333,7 +333,7 @@ private struct SplitSegment: View {
                 .help(tab.isMuted ? "Unmute Tab" : "Mute Tab")
             }
             if closable, showTitle {
-                Button { withAnimation(.snappy(duration: 0.22)) { browser.close(tab) } } label: {
+                Button { browser.askToClose(tab) } label: {
                     Image(systemName: tab.isPinned ? "minus" : "xmark")
                         .font(.system(size: 9, weight: .bold))
                         .frame(width: 16, height: 16)
@@ -398,7 +398,7 @@ struct SplitRowMenu: View {
         MoveToSpaceMenu(title: "Move “\(title)” to Space", item: .tab(tab.id), excluding: space.id)
         if !allPinned {
             Button(tab.isPinned ? "Unload “\(title)”" : "Close “\(title)”") {
-                withAnimation(.snappy(duration: 0.22)) { browser.close(tab) }
+                browser.askToClose(tab)
             }
         }
         Divider()
@@ -436,11 +436,11 @@ struct SplitRowMenu: View {
         Divider()
         if allPinned {
             Button("Unload Split View") {
-                withAnimation(.snappy(duration: 0.22)) { browser.unloadPinnedSplit(split, in: space) }
+                browser.askToUnload(split, in: space)
             }
         } else {
             Button(anyPinned ? "Close & Unload" : "Close Tabs") {
-                withAnimation(.snappy(duration: 0.22)) { members.forEach(browser.close) }
+                browser.askToClose(members)
             }
         }
     }

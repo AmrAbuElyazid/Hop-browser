@@ -269,6 +269,278 @@ extension AllTests {
             #expect(PDFPages.fileName(nil, url: URL(string: "https://example.com/")) == "download.pdf")
         }
 
+        /// Closing a tab by hand asks its page first. Only a page with
+        /// something to say takes any time, and none can refuse for good.
+        @Test func closingAsksThePageButNeverWaitsOnIt() async throws {
+            let browser = Scratch.browser()
+            func open(_ html: String) async throws -> (BrowserTab, WKWebView) {
+                let tab = browser.newTab(nil)
+                browser.wake(tab)
+                let webView = try #require(tab.webView)
+                webView.loadHTMLString(html, baseURL: URL(string: "http://127.0.0.1/"))
+                try #require(await waitUntil(timeout: .seconds(10)) { !webView.isLoading && tab.title == "Page" })
+                return (tab, webView)
+            }
+            // Nothing to ask: gone at once.
+            let (plain, _) = try await open("<title>Page</title>")
+            browser.askToClose(plain)
+            #expect(browser.tabs[plain.id] == nil)
+
+            // It listens, but you've done nothing on it: WebKit asks it, not you.
+            let listening = "<title>Page</title><script>addEventListener('beforeunload', (e) => { e.preventDefault(); e.returnValue = '' })</script>"
+            let (heard, _) = try await open(listening)
+            browser.askToClose(heard)
+            #expect(await waitUntil(timeout: .seconds(3)) { browser.tabs[heard.id] == nil })
+
+            // However often: what ⇧⌘T brings back is there once.
+            let (again, _) = try await open("<title>Page</title>")
+            browser.askToClose(again)
+            browser.askToClose(again)
+            browser.reopenClosed()
+            browser.reopenClosed()
+            #expect(Set(browser.currentSpace.today).count == browser.currentSpace.today.count)
+
+            // A page that's stuck can't answer, and goes all the same.
+            let (stuck, view) = try await open(listening)
+            var answered = false
+            view.evaluateJavaScript("for (const end = Date.now() + 9000; Date.now() < end;) {}", in: nil, in: .page) { _ in }
+            view.evaluateJavaScript("1", in: nil, in: .page) { _ in answered = true }
+            try await Task.sleep(for: .milliseconds(500))
+            try #require(!answered)
+            browser.askToClose(stuck)
+            // Not for being asked twice at once, which it may not have heard yet.
+            browser.askToClose(stuck)
+            #expect(browser.tabs[stuck.id] != nil)
+            try await Task.sleep(for: .milliseconds(1100))
+            #expect(browser.tabs[stuck.id] != nil)
+            browser.askToClose(stuck)
+            #expect(browser.tabs[stuck.id] == nil)
+        }
+
+        /// A page with something not saved, once you've done something on it:
+        /// closing it asks, and you can stay.
+        @Test func aPageWithSomethingNotSavedAsksBeforeItsTabCloses() async throws {
+            let server = try LinkTestServer(pages: ["/draft.html": """
+                <!doctype html><title>Draft</title><style>body { margin: 0 } a { display: block; height: 36px }</style>
+                <a id="row" href="#" onclick="return false">something</a>
+                <script>addEventListener('beforeunload', (e) => { e.preventDefault(); e.returnValue = '' })</script>
+                """])
+            defer { server.stop() }
+            func draft() async throws -> LinkPage {
+                let page = try await LinkPage(#require(URL(string: server.baseURL + "/draft.html")), rows: ["row"], visible: true)
+                try await page.click("row")
+                _ = try await page.webView.callAsyncJavaScript("await new Promise((done) => setTimeout(done, 100))", contentWorld: .defaultClient)
+                return page
+            }
+            func sheet(_ page: LinkPage) async throws -> NSWindow {
+                try #require(await waitUntil(timeout: .seconds(10)) { page.window.attachedSheet != nil })
+                return try #require(page.window.attachedSheet)
+            }
+            let page = try await draft()
+            defer { page.close() }
+            page.browser.askToClose(page.tab)
+            var asking = try await sheet(page)
+            // ⌘W again, or for the sheet, leaves the answer to you.
+            page.browser.askToClose(page.tab)
+            Browser.closeTab(showing: asking)
+            #expect(page.browser.tabs[page.tab.id] === page.tab)
+            page.window.endSheet(asking, returnCode: .alertSecondButtonReturn)
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(page.browser.tabs[page.tab.id] === page.tab)
+            #expect(page.tab.closing == nil)
+            // Staying, then closing again at once: it asks again, however
+            // soon after the first.
+            for _ in 0..<4 {
+                page.browser.askToClose(page.tab)
+                asking = try await sheet(page)
+                page.window.endSheet(asking, returnCode: .alertSecondButtonReturn)
+                try #require(await waitUntil { page.window.attachedSheet == nil && page.tab.closing == nil })
+            }
+            try await Task.sleep(for: .milliseconds(1100))
+            #expect(page.browser.tabs[page.tab.id] === page.tab)
+
+            // Nor for being busy when it's asked: WebKit gives it 50 ms.
+            for busy in [200, 900] {
+                page.webView.evaluateJavaScript("for (const end = Date.now() + \(busy); Date.now() < end;) {}", in: nil, in: .page) { _ in }
+                page.browser.askToClose(page.tab)
+                asking = try await sheet(page)
+                page.window.endSheet(asking, returnCode: .alertSecondButtonReturn)
+                try #require(await waitUntil { page.window.attachedSheet == nil && page.tab.closing == nil })
+            }
+            #expect(page.browser.tabs[page.tab.id] === page.tab)
+
+            // Pinned beside another, neither unloads while one wants to stay.
+            let browser = page.browser, beside = browser.newTab(URL(string: "about:blank#beside"))
+            for tab in [page.tab, beside] { browser.move(tab.id, to: .pinnedEnd) }
+            browser.select(page.tab)
+            page.window.contentView = page.webView
+            browser.openInSplit(beside, beside: page.tab, focusIncoming: false)
+            let split = try #require(browser.split(containing: beside.id, in: browser.currentSpace))
+            browser.askToUnload(split, in: browser.currentSpace)
+            asking = try await sheet(page)
+            page.window.endSheet(asking, returnCode: .alertSecondButtonReturn)
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(page.tab.isAwake && beside.isAwake)
+            browser.askToUnload(split, in: browser.currentSpace)
+            page.window.endSheet(try await sheet(page), returnCode: .alertFirstButtonReturn)
+            #expect(await waitUntil(timeout: .seconds(3)) { !page.tab.isAwake && !beside.isAwake })
+            #expect(browser.split(containing: beside.id, in: browser.currentSpace) != nil)
+
+            // Moved to another window while its page decides, it's not this one's to close.
+            let moved = try await draft()
+            defer { moved.close() }
+            moved.browser.askToClose(moved.tab)
+            moved.browser.tabs[moved.tab.id] = nil
+            moved.browser.close(moved.tab)
+            #expect(moved.tab.webView != nil)
+            moved.browser.tabs[moved.tab.id] = moved.tab
+        }
+
+        /// Tabs that aren't in front take turns, behind whatever is being
+        /// asked already, and one that's gone meanwhile isn't brought back.
+        @Test func tabsWaitTheirTurnToAskBeforeClosing() async throws {
+            let draft = """
+                <!doctype html><title>Draft</title><style>body { margin: 0 } a { display: block; height: 36px }</style>
+                <a id="row" href="#" onclick="return false">something</a>
+                <script>addEventListener('beforeunload', (e) => { e.preventDefault(); e.returnValue = '' })</script>
+                """
+            let server = try LinkTestServer(pages: ["/draft.html": draft, "/other.html": draft])
+            defer { server.stop() }
+            let page = try await LinkPage(#require(URL(string: server.baseURL + "/draft.html")), rows: ["row"], visible: true)
+            defer { page.close() }
+            let browser = page.browser
+            // What the window shows, as its pane would.
+            let frame = page.webView.frame, content = NSView(frame: frame)
+            page.window.contentView = content
+            content.addSubview(page.webView)
+            func show(_ tab: BrowserTab) {
+                for view in content.subviews { view.isHidden = view !== tab.webView }
+            }
+            func open(_ path: String) async throws -> BrowserTab {
+                let tab = browser.newTab(URL(string: server.baseURL + path))
+                let view = try #require(tab.webView)
+                view.frame = frame
+                content.addSubview(view)
+                show(tab)
+                try #require(await waitUntil(timeout: .seconds(10)) { view.url?.path() == path && !view.isLoading })
+                _ = try await view.callAsyncJavaScript("await new Promise((done) => setTimeout(done, 200))", contentWorld: .defaultClient)
+                try await page.click("row", on: view)
+                _ = try await view.callAsyncJavaScript("await new Promise((done) => setTimeout(done, 100))", contentWorld: .defaultClient)
+                return tab
+            }
+            func sheet() async throws -> NSWindow {
+                try #require(await waitUntil(timeout: .seconds(10)) { page.window.attachedSheet != nil })
+                return try #require(page.window.attachedSheet)
+            }
+            try await page.click("row")
+            let other = try await open("/other.html"), third = try await open("/other.html")
+            browser.select(page.tab)
+            show(page.tab)
+
+            browser.askToClose(page.tab)
+            let first = try await sheet()
+            browser.askToClose(other)
+            browser.askToClose(third)
+            try await Task.sleep(for: .milliseconds(1300))
+            #expect(browser.selectedTab === page.tab)
+            #expect(browser.tabs[other.id] === other && browser.tabs[third.id] === third)
+
+            // One moved away while it waits is let be.
+            browser.callOffClose(of: other)
+            #expect(await waitUntil { !other.askingToLeave && browser.asksToLeave == [page.tab.id, third.id] })
+            page.window.endSheet(first, returnCode: .alertSecondButtonReturn)
+            #expect(await waitUntil(timeout: .seconds(3)) { browser.selectedTab === third })
+            show(third)
+            let next = try await sheet()
+            #expect(browser.tabs[other.id] === other)
+            page.window.endSheet(next, returnCode: .alertFirstButtonReturn)
+            #expect(await waitUntil(timeout: .seconds(3)) { browser.tabs[third.id] == nil })
+            #expect(browser.asksToLeave.isEmpty)
+
+            // Both of a split, or neither: staying on the second keeps the
+            // first, which you'd said could go.
+            func answer(_ responses: [NSApplication.ModalResponse]) async throws {
+                for (tab, response) in zip([page.tab, other], responses) {
+                    #expect(await waitUntil(timeout: .seconds(3)) { tab.askingToLeave && browser.asksToLeave.first == tab.id })
+                    show(tab)
+                    page.window.endSheet(try await sheet(), returnCode: response)
+                    try #require(await waitUntil { page.window.attachedSheet == nil })
+                }
+                try await Task.sleep(for: .milliseconds(400))
+            }
+            show(page.tab)
+            browser.askToClose([page.tab, other])
+            try await answer([.alertFirstButtonReturn, .alertSecondButtonReturn])
+            #expect(browser.tabs[page.tab.id] === page.tab && page.tab.isAwake)
+            #expect(browser.tabs[other.id] === other && other.isAwake)
+            // Pinned, they unload together and stay a split.
+            for tab in [page.tab, other] { browser.move(tab.id, to: .pinnedEnd) }
+            browser.openInSplit(other, beside: page.tab, focusIncoming: false)
+            let split = try #require(browser.split(containing: other.id, in: browser.currentSpace))
+            show(page.tab)
+            browser.askToUnload(split, in: browser.currentSpace)
+            try await answer([.alertFirstButtonReturn, .alertSecondButtonReturn])
+            #expect(page.tab.isAwake && other.isAwake)
+            #expect(browser.split(containing: other.id, in: browser.currentSpace)?.id == split.id)
+            browser.separateSplit(split.id)
+            browser.move(page.tab.id, to: .todayStart)
+
+            // So is one put to sleep.
+            browser.move(other.id, to: .pinnedEnd)
+            browser.select(page.tab)
+            show(page.tab)
+            browser.askToClose(page.tab)
+            let last = try await sheet()
+            browser.askToClose(other)
+            #expect(await waitUntil { browser.asksToLeave.count == 2 })
+            browser.sleep(other)
+            page.window.endSheet(last, returnCode: .alertSecondButtonReturn)
+            #expect(await waitUntil { browser.asksToLeave.isEmpty })
+            #expect(browser.selectedTab === page.tab && !other.isAwake)
+
+            // Called off before the page has answered: nothing comes of it.
+            browser.askToClose(page.tab)
+            browser.callOffClose(of: page.tab)
+            try await Task.sleep(for: .milliseconds(1300))
+            #expect(page.window.attachedSheet == nil)
+            #expect(browser.tabs[page.tab.id] === page.tab)
+            // And it can still be closed, here with another.
+            let beside = browser.newTab(URL(string: "about:blank#beside"), select: false)
+            browser.askToClose([page.tab, beside])
+            page.window.endSheet(try await sheet(), returnCode: .alertFirstButtonReturn)
+            #expect(await waitUntil(timeout: .seconds(3)) { browser.tabs[page.tab.id] == nil && browser.tabs[beside.id] == nil })
+        }
+
+        /// ⌘W closes a tab whose page has a dialog up, and the dialog always
+        /// goes with its tab.
+        @Test func aPagesDialogGoesWithItsTab() async throws {
+            let server = try LinkTestServer(pages: ["/": "<!doctype html><title>Page</title><a id=row href='#'>row</a>"])
+            let guarded = try LiveTestHTTPServer(routes: ["/": (401, "text/plain", Data("no".utf8), 0)],
+                                                 headers: ["/": ["WWW-Authenticate": "Basic realm=\"test\""]])
+            defer {
+                server.stop()
+                guarded.stop()
+            }
+            for signIn in [false, true] {
+                for byKey in [true, false] {
+                    let page = try await LinkPage(#require(URL(string: server.baseURL + "/")), rows: ["row"], visible: true)
+                    defer { page.close() }
+                    if signIn {
+                        page.browser.load(try #require(URL(string: guarded.baseURL + "/")), in: page.tab)
+                    } else {
+                        _ = try await page.webView.evaluateJavaScript("setTimeout(() => { for (;;) alert('again') }, 0); 1")
+                    }
+                    try #require(await waitUntil(timeout: .seconds(5)) { page.window.attachedSheet != nil })
+                    let dialog = try #require(page.window.attachedSheet)
+                    // Another tab may be the one selected: a pane beside it, say.
+                    page.browser.currentSpace.selectedTabID = nil
+                    if byKey { Browser.closeTab(showing: dialog) } else { page.browser.close(page.tab) }
+                    #expect(page.browser.tabs[page.tab.id] == nil, "sign in \(signIn), key \(byKey)")
+                    #expect(await waitUntil(timeout: .seconds(3)) { page.window.attachedSheet == nil }, "sign in \(signIn), key \(byKey)")
+                }
+            }
+        }
+
         @Test func aPDFWithALongNameOpensInPreview() throws {
             // ".pdf" made it too long to write, and nothing opened.
             var opened: [URL] = []

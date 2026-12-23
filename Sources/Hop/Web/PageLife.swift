@@ -152,6 +152,15 @@ extension WKWebView {
         if responds(to: close) { perform(close) }
     }
 
+    /// Whether the page can go at once. If not, WebKit asks it: it closes
+    /// through `webViewDidClose` unless you choose to stay ("Leave this
+    /// page?"). Most pages have nothing to say and go at once. Outside
+    /// WebKit's public interface, so asked for before use.
+    func closesAtOnce() -> Bool {
+        guard responds(to: NSSelectorFromString("_tryClose")) else { return true }
+        return (value(forKey: "_tryClose") as? Bool) ?? true
+    }
+
     /// Whether the page is playing sound (WebKit's own count, which the
     /// speaker in Safari's tabs shows). Outside WebKit's public interface,
     /// so asked for before use.

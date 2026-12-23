@@ -142,12 +142,12 @@ struct PaneGrabber: View {
         entries.append(.item("Replace With…") { browser.showCommandBar(.split(replacing: tab.id)) })
         if allPinned, let record {
             entries.append(.item("Unload Split View") {
-                withAnimation(.snappy(duration: 0.22)) { browser.unloadPinnedSplit(record, in: space) }
+                browser.askToUnload(record, in: space)
             })
         } else {
             let shared = space.sharedTabIDs.contains(tab.id)
             entries.append(.item(shared ? "Unload" : "Close Tab") {
-                withAnimation(.snappy(duration: 0.22)) { browser.close(tab) }
+                browser.askToClose(tab)
             })
         }
         entries.append(.divider)

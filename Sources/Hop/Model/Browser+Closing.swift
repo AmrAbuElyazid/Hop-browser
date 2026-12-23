@@ -1,0 +1,128 @@
+import AppKit
+import SwiftUI
+import WebKit
+
+/// A tab you've asked to close, while its page decides whether it may go.
+final class TabClosing {
+    fileprivate let reply: (Bool) -> Void
+    fileprivate let since = ContinuousClock.now
+    /// Closes it anyway, if the page doesn't answer.
+    fileprivate var givesUp: Task<Void, Never>?
+    fileprivate var isChecking = false
+
+    fileprivate init(reply: @escaping (Bool) -> Void) { self.reply = reply }
+
+    /// The page has something to ask you: there's no hurry any more.
+    func isAsking() { givesUp?.cancel() }
+}
+
+/// Closing by hand: ⌘W, a tab's close button and the like. A page with
+/// something not saved asks first, as it does before you leave it for
+/// another. Most answer at once. One that's stuck goes after five seconds, or
+/// as you ask again after one: no sooner, as a page can be slow to answer on
+/// a busy Mac, and going then would lose what it had to ask about. What Hop
+/// closes itself uses `close`.
+extension Browser {
+    func askToClose(_ tab: BrowserTab) { askToClose([tab]) }
+
+    /// Several at once, a split's say: all of them, or none if you stay on one.
+    func askToClose(_ tabs: [BrowserTab]) {
+        askPages(of: tabs) { [weak self] in tabs.forEach { self?.close($0, animated: true) } }
+    }
+
+    /// The same for a split of pinned tabs, which unload together.
+    func askToUnload(_ split: SplitRecord, in space: Space) {
+        askPages(of: split.tabIDs.compactMap { tabs[$0] }) { [weak self] in
+            // As it is by now.
+            guard let self, let split = self.split(id: split.id, in: space), self.isAllPinned(split, in: space) else { return }
+            withAnimation(.snappy(duration: 0.22)) { self.unloadPinnedSplit(split, in: space) }
+        }
+    }
+
+    /// Asks each tab's page in turn whether it may go, then does it.
+    private func askPages(of asked: [BrowserTab], then go: @escaping () -> Void) {
+        // A question is up: it's for you to answer.
+        if asked.contains(where: \.askingToLeave) { return }
+        // Asked again: without waiting any longer, if it's had its chance.
+        if let closing = asked.lazy.compactMap(\.closing).first {
+            guard ContinuousClock.now - closing.since > .seconds(1) else { return }
+            asked.forEach(forgetClosing)
+            return go()
+        }
+        guard let next = asked.firstIndex(where: { $0.webView?.closesAtOnce() == false }) else { return go() }
+        let tab = asked[next], rest = Array(asked[(next + 1)...])
+        let closing = TabClosing { [weak self] goes in if goes { self?.askPages(of: rest, then: go) } }
+        tab.closing = closing
+        tab.ignoringClose = nil
+        closing.givesUp = Task { [weak self, weak tab] in
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled, let self, let tab, tab.closing === closing else { return }
+            self.answerClose(tab, true)
+        }
+    }
+
+    /// WebKit says the page may go. It says so when the page has nothing to
+    /// ask, but also when the page hasn't answered in 50 ms, as one that's
+    /// busy for a moment doesn't; it asks all the same once it can. So the
+    /// page is asked something else, which it only gets to after that.
+    func pageMayGo(_ tab: BrowserTab) {
+        guard let closing = tab.closing, let webView = tab.webView, !closing.isChecking, !tab.askingToLeave else { return }
+        closing.isChecking = true
+        webView.evaluateJavaScript("1", in: nil, in: .defaultClient) { [weak self, weak tab] _ in
+            guard let self, let tab, tab.closing === closing, !tab.askingToLeave else { return }
+            self.answerClose(tab, true)
+        }
+    }
+
+    /// The page may go, or you chose to stay on it.
+    func answerClose(_ tab: BrowserTab, _ goes: Bool) {
+        guard let closing = tab.closing else { return }
+        forgetClosing(tab)
+        closing.reply(goes)
+        // Still here, as another of its split is being asked: that decides
+        // for both, not WebKit saying this one may go.
+        if goes, tab.closing == nil { ignoreClose(of: tab) }
+    }
+
+    /// What WebKit has yet to say about closing a tab counts for nothing. It
+    /// can't be told, so until its page gets to something asked after that.
+    private func ignoreClose(of tab: BrowserTab) {
+        guard let webView = tab.webView else { return }
+        let ignoring = UUID()
+        tab.ignoringClose = ignoring
+        webView.evaluateJavaScript("1", in: nil, in: .defaultClient) { [weak tab] _ in
+            if tab?.ignoringClose == ignoring { tab?.ignoringClose = nil }
+        }
+    }
+
+    /// The tab isn't to be closed after all: it went to another window, or a
+    /// peek was kept.
+    func callOffClose(of tab: BrowserTab) {
+        guard tab.closing != nil else { return }
+        if !tab.askingToLeave { ignoreClose(of: tab) }
+        forgetClosing(tab)
+        endDialog(of: tab)
+        tab.askingToLeave = false
+    }
+
+    func forgetClosing(_ tab: BrowserTab) {
+        tab.closing?.givesUp?.cancel()
+        tab.closing = nil
+    }
+
+    /// A tab's dialog goes with it, not left up over the next one.
+    func endDialog(of tab: BrowserTab) {
+        guard let dialog = tab.dialog, let window = dialog.sheetParent else { return }
+        if let panel = dialog as? NSSavePanel { panel.cancel(nil) } else { window.endSheet(dialog, returnCode: .abort) }
+    }
+
+    /// ⌘W with a sheet in front: if it's a page's dialog, its tab closes,
+    /// whichever window or pane that's in.
+    static func closeTab(showing dialog: NSWindow) {
+        for browser in all.allObjects {
+            guard let tab = browser.allPages.first(where: { $0.dialog === dialog }) else { continue }
+            if !tab.askingToLeave { browser.close(tab, animated: true) }
+            return
+        }
+    }
+}

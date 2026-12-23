@@ -14,7 +14,7 @@ struct PeekCard: View {
         ZStack {
             Color.black.opacity(0.18)
                 .contentShape(Rectangle())
-                .onTapGesture { browser.closePeek() }
+                .onTapGesture { browser.askToClose(tab) }
                 .testLabel("peek-outside")
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
@@ -43,7 +43,7 @@ struct PeekCard: View {
                     }
                     .buttonStyle(.glass)
                     .testLabel("peek-keep")
-                    RowButton(symbol: "xmark", help: Shortcuts.shared.help("Close", .closeTab)) { browser.closePeek() }
+                    RowButton(symbol: "xmark", help: Shortcuts.shared.help("Close", .closeTab)) { browser.askToClose(tab) }
                         .testLabel("peek-close")
                 }
                 .padding(.horizontal, 12)

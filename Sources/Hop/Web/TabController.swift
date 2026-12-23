@@ -688,7 +688,9 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webViewDidClose(_ webView: WKWebView) {
-        if let tab { browser?.close(tab) }
+        guard let tab, let browser else { return }
+        if tab.ignoringClose != nil { return }
+        if tab.closing != nil { browser.pageMayGo(tab) } else { browser.close(tab) }
     }
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
@@ -742,6 +744,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         // Only for a page you're looking at: one in the background can't stop the app.
         guard let window = Self.windowToAsk(over: webView) else { return nil }
         tab?.showingDialog = true
+        tab?.dialog = panel
         defer { tab?.showingDialog = false }
         return await panel.beginSheetModal(for: window) == .OK ? panel.urls : nil
     }
@@ -771,6 +774,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     private func present(_ alert: NSAlert, over webView: WKWebView) async -> NSApplication.ModalResponse? {
         guard !dialogsStopped, let window = Self.windowToAsk(over: webView) else { return nil }
         tab?.showingDialog = true
+        tab?.dialog = alert.window
         defer { tab?.showingDialog = false }
         if dialogsShown > 0, Date.now.timeIntervalSince(lastDialog) < 10 {
             alert.showsSuppressionButton = true
@@ -790,22 +794,72 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     @objc(_webView:runBeforeUnloadConfirmPanelWithMessage:initiatedByFrame:completionHandler:)
     func askBeforeLeaving(_ webView: WKWebView, message: String, frame: WKFrameInfo,
                           completionHandler: @escaping (Bool) -> Void) {
+        if tab?.ignoringClose != nil { return completionHandler(false) }
         if let tab, let browser,
            let reply = browser.liveAgentServer?.handleDialog(kind: "beforeunload", message: message, defaultText: nil, tab: tab, in: browser) {
             completionHandler(reply.accepted)
+            browser.answerClose(tab, reply.accepted)
             return
         }
-        guard !dialogsStopped, let window = Self.windowToAsk(over: webView) else { return completionHandler(true) }
+        guard !dialogsStopped else { return completionHandler(true) }
+        guard let tab, let browser, let closing = tab.closing else {
+            // Leaving for another page: asked over the page, if you can see it.
+            guard let window = Self.windowToAsk(over: webView) else { return completionHandler(true) }
+            return askToLeave(webView, over: window, completionHandler)
+        }
+        // Closing: a tab that isn't in front, or whose video is off floating,
+        // comes there to ask. One at a time, and after any other sheet.
+        closing.isAsking()
+        tab.askingToLeave = true
+        let id = tab.id
+        browser.asksToLeave.append(id)
+        let answer = { [weak browser] (leaves: Bool) in
+            browser?.asksToLeave.removeAll { $0 == id }
+            completionHandler(leaves)
+        }
+        Task { [weak self, weak webView, weak browser, weak tab] in
+            var isFront = false, tries = 0
+            while let self, let webView, let browser, let tab,
+                  tab.closing === closing, tab.webView === webView, tab.controller === self {
+                let host = webView.window is FloatPanel ? FloatWindow.shared.origin : webView.window ?? browser.window
+                if browser.asksToLeave.first == id, host?.attachedSheet == nil {
+                    if let window = Self.windowToAsk(over: webView) { return self.askToLeave(webView, over: window, answer) }
+                    if !isFront {
+                        isFront = true
+                        if browser.tabs[tab.id] === tab { browser.select(tab) }
+                        if FloatWindow.shared.holds(webView) { FloatWindow.shared.end() }
+                    }
+                    // Nowhere to ask (its window is minimized, say).
+                    tries += 1
+                    if tries > 20 {
+                        tab.askingToLeave = false
+                        answer(true)
+                        return browser.answerClose(tab, true)
+                    }
+                }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            // Called off, closed or asleep by now: nothing to ask.
+            if tab?.closing == nil { tab?.askingToLeave = false }
+            answer(false)
+        }
+    }
+
+    private func askToLeave(_ webView: WKWebView, over window: NSWindow, _ completionHandler: @escaping (Bool) -> Void) {
         let alert = NSAlert()
-        alert.messageText = "Leave this page?"
+        alert.messageText = tab?.closing == nil ? "Leave this page?" : "Close this page?"
         alert.informativeText = "Changes you made may not be saved."
-        alert.addButton(withTitle: "Leave")
+        alert.addButton(withTitle: tab?.closing == nil ? "Leave" : "Close")
         alert.addButton(withTitle: "Stay").keyEquivalent = "\u{1b}"
         tab?.showingDialog = true
+        tab?.askingToLeave = true
+        tab?.dialog = alert.window
         alert.beginSheetModal(for: window) { [weak self, weak webView] response in
             self?.tab?.showingDialog = false
+            self?.tab?.askingToLeave = false
             let leave = response == .alertFirstButtonReturn
             completionHandler(leave)
+            if let tab = self?.tab { self?.browser?.answerClose(tab, leave) }
             // Staying: WebKit keeps a load Hop started (an address typed,
             // Reload, Back) as if still under way, and the tab shows its
             // address. Saying where the page is puts that right; not when
@@ -849,6 +903,9 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         alert.addButton(withTitle: "Sign In")
         alert.addButton(withTitle: "Cancel")
         alert.window.initialFirstResponder = name.stringValue.isEmpty ? name : password
+        tab?.showingDialog = true
+        tab?.dialog = alert.window
+        defer { tab?.showingDialog = false }
         guard await alert.beginSheetModal(for: window) == .alertFirstButtonReturn else { return (.cancelAuthenticationChallenge, nil) }
         return (.useCredential, URLCredential(user: name.stringValue, password: password.stringValue, persistence: .forSession))
     }

@@ -44,6 +44,7 @@ extension Browser {
     /// The peek becomes a tab at the top of Today, without loading again.
     func keepPeek() {
         guard let tab = peek, let space = space(tab.spaceID) else { return }
+        callOffClose(of: tab)
         withAnimation(.snappy(duration: 0.22)) {
             tab.openedFrom = space.selectedTabID
             tabs[tab.id] = tab
@@ -57,6 +58,7 @@ extension Browser {
     /// The peek becomes a tab and opens straight into a split beside the current tab.
     func keepPeekInSplit() {
         guard let tab = peek, let space = space(tab.spaceID) else { return }
+        callOffClose(of: tab)
         let anchor = selectedTab?.spaceID == space.id ? selectedTab : nil
         withAnimation(.snappy(duration: 0.22)) {
             tabs[tab.id] = tab
