@@ -5,20 +5,29 @@ import Testing
 import WebKit
 @testable import Hop
 
-/// A loopback server for links: pages by path, and any `.csv` as a file to
-/// save, whose body comes a moment after its headers. It keeps each
-/// request's path and `Referer`.
+/// A loopback server for links: pages by path, files a browser shows by
+/// path, and any other `.csv` as a file to save, whose body comes a moment
+/// after its headers. It keeps each request's path and `Referer`.
 nonisolated final class LinkTestServer: @unchecked Sendable {
+    struct ShownFile {
+        var type: String
+        var body: Data
+        /// Bytes promised that never come.
+        var missing = 0
+    }
+
     var port: UInt16 { listener.port }
     private let listener: LoopbackListener
     private let queue = DispatchQueue(label: "sh.amr.hop.tests.links", attributes: .concurrent)
     private let pages: [String: String]
+    private let shown: [String: ShownFile]
     private let lock = NSLock()
     private var seen: [(path: String, referer: String?)] = []
     private var files: Set<String> = []
 
-    init(pages: [String: String]) throws {
+    init(pages: [String: String], shown: [String: ShownFile] = [:]) throws {
         self.pages = pages
+        self.shown = shown
         listener = try LoopbackListener()
         listener.start(on: queue) { [weak self] client in
             guard let self else { return _ = Darwin.close(client) }
@@ -63,6 +72,8 @@ nonisolated final class LinkTestServer: @unchecked Sendable {
         lock.unlock()
         if path == "/nothing", !isFile {
             send(Data("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n".utf8), to: client)
+        } else if let file = shown[path] {
+            send(Data("HTTP/1.1 200 OK\r\nContent-Type: \(file.type)\r\nContent-Length: \(file.body.count + file.missing)\r\nConnection: close\r\n\r\n".utf8) + file.body, to: client)
         } else if path.hasSuffix(".csv") || isFile {
             let body = Data("a,b\n".utf8)
             send(Data(("HTTP/1.1 200 OK\r\nContent-Type: text/csv\r\nContent-Disposition: attachment; filename=\"\(path.dropFirst())\"\r\n"

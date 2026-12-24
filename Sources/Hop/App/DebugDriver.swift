@@ -599,12 +599,29 @@ enum DebugDriver {
             Updates.shared.installNowForTest()
         case "saveas":
             // saveas webarchive|source|pdf: what Save As writes, into this run's
-            // data folder, without the panel.
+            // data folder, without the panel. saveas file: ⇧⌘S on a file the
+            // page shows, its panel answered with that folder.
             let formats: [String: SaveFormat] = ["webarchive": .webArchive, "source": .pageSource, "pdf": .pdf]
-            guard let format = args.first.flatMap({ formats[$0] }), let tab = browser.pageTab, let webView = tab.webView,
-                  let data = ProcessInfo.processInfo.environment["HOP_DATA_DIR"] else { throw Failure("saveas webarchive|source|pdf") }
+            guard let tab = browser.pageTab, let webView = tab.webView,
+                  let data = ProcessInfo.processInfo.environment["HOP_DATA_DIR"] else { throw Failure("saveas webarchive|source|pdf|file") }
             let folder = URL(fileURLWithPath: data).appendingPathComponent("saved", isDirectory: true)
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            if args.first == "file" {
+                guard tab.fileName != nil else { throw Failure("the page isn't a file") }
+                saved = nil
+                savedError = nil
+                let downloads = browser.downloads
+                let choose = downloads.choose
+                downloads.choose = { name, _, _ in
+                    downloads.choose = choose
+                    let file = folder.appendingPathComponent(name)
+                    saved = file
+                    return file
+                }
+                browser.savePage(tab)
+                break
+            }
+            guard let format = args.first.flatMap({ formats[$0] }) else { throw Failure("saveas webarchive|source|pdf|file") }
             let file = folder.appendingPathComponent(Browser.fileName(for: tab) + "." + (format.type.preferredFilenameExtension ?? ""))
             saved = nil
             savedError = nil
@@ -1189,8 +1206,8 @@ enum DebugDriver {
             out["savedFieldValue"] = value
         }
         // Page Source saves the bytes the server sent: the fixture's own.
-        // A PDF saves as the file itself.
-        if let saved, ["html", "pdf"].contains(saved.pathExtension), let page = browser.pageTab?.url,
+        // A PDF or a CSV saves as the file itself.
+        if let saved, ["html", "pdf", "csv"].contains(saved.pathExtension), let page = browser.pageTab?.url,
            let data = ProcessInfo.processInfo.environment["HOP_DATA_DIR"] {
             let served = URL(fileURLWithPath: data).appendingPathComponent(page.lastPathComponent)
             out["savedSameAsServed"] = "\(FileManager.default.contentsEqual(atPath: saved.path, andPath: served.path))"

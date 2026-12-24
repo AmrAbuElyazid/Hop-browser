@@ -80,6 +80,10 @@ final class BrowserTab: Identifiable {
     @ObservationIgnored var pdfPositions: [URL: PDFViewerPosition] = [:]
     /// Monotonic token to drop stale async PDF data loads after navigation.
     @ObservationIgnored var pdfLoadGeneration = 0
+    /// The page is a file WebKit shows as it is (a CSV, text, an image): its name.
+    @ObservationIgnored var fileName: String?
+    /// All of that file has arrived.
+    @ObservationIgnored var fileLoaded = false
     /// The page is JSON by its type (`.json`), or plain text that might be
     /// (`.maybe`): Hop's JSON viewer looks once all of it has arrived.
     @ObservationIgnored var jsonCandidate: JSONCandidate?

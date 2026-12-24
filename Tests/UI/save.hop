@@ -30,3 +30,17 @@ expect-not savedText "added by script"
 call saveas pdf
 waitfor saved "Source fixture.pdf" 8
 expect-has savedText "Café crème"
+
+# A file the page shows (a CSV here) is saved as itself, under its own name.
+call open "{web}/table.csv"
+waitfor loading false 5
+wait 0.5
+key cmd+shift+s
+waitfor sheetOpen true 3
+call cancelsheet
+waitfor sheetOpen false 3
+expect downloads ""
+call saveas file
+waitfor downloads "table.csv finished" 5
+expect saved "table.csv"
+expect savedSameAsServed true
