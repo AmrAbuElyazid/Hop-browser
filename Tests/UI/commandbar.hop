@@ -1,86 +1,87 @@
 # ⌘T: typing lands in the field at once, addresses complete inline,
-# arrows move, Return opens, Escape closes.
+# arrows move, Return opens, Escape closes. Keys typed before the field is up
+# reach it a moment later, so what they do is waited for.
 activate
 call suggestions off
 key cmd+t
 type "git"
-expect responder field:commandbar
-expect fieldText github.com
-expect fieldSelection hub.com
+waitfor responder field:commandbar
+waitfor fieldText github.com
+waitfor fieldSelection hub.com
 expect-has commandItems "github.com | git | GitHub"
 key down
-expect commandSelection 1
+waitfor commandSelection 1
 key up
-expect commandSelection 0
+waitfor commandSelection 0
 key escape
-expect commandBar none
+waitfor commandBar none
 # An open tab chosen and left unedited is switched to, not opened again.
-expect today "Wikipedia | Example Domain | Hacker News"
+waitfor today "Wikipedia | Example Domain | Hacker News"
 key cmd+t
 type "xample"
 key down
-expect commandSelection 1
-expect fieldText https://example.com/
+waitfor commandSelection 1
+waitfor fieldText https://example.com/
 key return
-expect commandBar none
-expect selected "Example Domain"
-expect today "Wikipedia | Example Domain | Hacker News"
+waitfor commandBar none
+waitfor selected "Example Domain"
+waitfor today "Wikipedia | Example Domain | Hacker News"
 call select "Wikipedia"
 
 # A letter completes to the site visited most; the next key replaces the added part.
 key cmd+t
 type "y"
 waitfor fieldText youtube.com
-expect fieldSelection outube.com
-expect fieldAids off
+waitfor fieldSelection outube.com
+waitfor fieldAids off
 # Even if something drops that selection first (macOS's own typing aids can).
 deselect
 type "o"
-expect fieldText youtube.com
-expect fieldSelection utube.com
+waitfor fieldText youtube.com
+waitfor fieldSelection utube.com
 # Clicking in the field takes the completion as typed.
 click commandfield 0.9
 type "/feed"
-expect fieldText youtube.com/feed
+waitfor fieldText youtube.com/feed
 key escape
 
 # Keys typed in a rush right after ⌘T or ⌘L, before the field is up, arrive whole and in order.
 key cmd+t
 typefast "news"
-expect fieldText news.ycombinator.com
+waitfor fieldText news.ycombinator.com
 key escape
 key cmd+t
 typefast "intra"
-expect fieldText intranet.example.org:8443
+waitfor fieldText intranet.example.org:8443
 key escape
 key cmd+l
 typefast "wik"
-expect fieldText wikipedia.org
+waitfor fieldText wikipedia.org
 key escape
 
 # With the page holding the keyboard, ⌘T still beats keys typed right after it.
 call select "Wikipedia"
 wait 1.5
 click content 0.5 0.9
-expect responder WKWebView
+waitfor responder WKWebView
 key cmd+t
 typefast "news"
-expect commandBar newTab
-expect fieldText news.ycombinator.com
+waitfor commandBar newTab
+waitfor fieldText news.ycombinator.com
 key escape
 
 # Deleting doesn't complete again.
 key cmd+t
 type "gi"
-expect fieldText github.com
+waitfor fieldText github.com
 key delete
-expect fieldText gi
+waitfor fieldText gi
 type "t"
-expect fieldText github.com
+waitfor fieldText github.com
 # A path completes when one is being typed.
 key right
 type "/a"
-expect fieldText github.com/apple/swift
+waitfor fieldText github.com/apple/swift
 key return
 wait 0.5
 expect commandBar none
@@ -89,10 +90,10 @@ expect-has selectedURL https://github.com/
 
 # ⌘L starts with the current address, all selected; typing replaces it.
 key cmd+l
-expect responder field:commandbar
+waitfor responder field:commandbar
 expect-has fieldSelection https://github.com/
 type "news"
-expect fieldText news.ycombinator.com
+waitfor fieldText news.ycombinator.com
 key escape
 
 # Keys typed in a burst, Return included, act on what was typed.
@@ -105,14 +106,17 @@ expect-has selectedURL wikipedia.org
 # A site visited on another port completes with it.
 key cmd+t
 type "intra"
-expect fieldText intranet.example.org:8443
+waitfor fieldText intranet.example.org:8443
+# The first letter completes to it too: this is all of them.
+waitfor fieldSelection net.example.org:8443
 expect-has commandItems "intranet.example.org:8443 | intra"
 key escape
 
 # Clicking in a completion keeps where it goes: this site was visited over plain http.
 key cmd+t
 type "leg"
-expect fieldText legacy.example.net:8080
+waitfor fieldText legacy.example.net:8080
+waitfor fieldSelection acy.example.net:8080
 click commandfield 0.9
 key return
 wait 0.5
@@ -122,19 +126,19 @@ expect selectedURL http://legacy.example.net:8080/
 key cmd+t
 type "gacy"
 key down
-expect commandSelection 1
-expect fieldText http://legacy.example.net:8080/
-expect fieldSelection ""
+waitfor commandSelection 1
+waitfor fieldText http://legacy.example.net:8080/
+waitfor fieldSelection ""
 type "edited"
-expect fieldText http://legacy.example.net:8080/edited
-expect commandSelection 0
+waitfor fieldText http://legacy.example.net:8080/edited
+waitfor commandSelection 0
 # ⌘Z takes back the edit, then the address.
 key cmd+z
-expect fieldText http://legacy.example.net:8080/
+waitfor fieldText http://legacy.example.net:8080/
 key cmd+z
-expect fieldText gacy
+waitfor fieldText gacy
 key down
-expect fieldText http://legacy.example.net:8080/
+waitfor fieldText http://legacy.example.net:8080/
 type "edited"
 key return
 wait 0.5
@@ -144,35 +148,36 @@ expect selectedURL http://legacy.example.net:8080/edited
 key cmd+t
 type "git"
 key down
-expect fieldText git
+waitfor fieldText git
 key down
+waitfor commandSelection 2
 expect-has fieldText https://github.com
 key cmd+z
-expect fieldText git
+waitfor fieldText git
 key cmd+z
-expect fieldText github.com
+waitfor fieldText github.com
 key escape
 # A row with the text already in the field leaves nothing to undo.
 key cmd+t
 type "zq.example"
 key down
-expect commandSelection 1
-expect fieldText zq.example
+waitfor commandSelection 1
+waitfor fieldText zq.example
 key up
 key cmd+z
-expect fieldText ""
+waitfor fieldText ""
 key escape
 # Back on the top row the completion is as it was, and still goes where it did.
 key cmd+t
 type "leg"
-expect fieldText legacy.example.net:8080
+waitfor fieldText legacy.example.net:8080
 key down
-expect commandSelection 1
-expect fieldText leg
+waitfor commandSelection 1
+waitfor fieldText leg
 key up
-expect commandSelection 0
-expect fieldText legacy.example.net:8080
-expect fieldSelection acy.example.net:8080
+waitfor commandSelection 0
+waitfor fieldText legacy.example.net:8080
+waitfor fieldSelection acy.example.net:8080
 key return
 wait 0.5
 expect selectedURL http://legacy.example.net:8080/
@@ -182,45 +187,46 @@ key down
 waitfor commandSelection 1
 expect-has fieldText ://
 key up
-expect commandSelection 0
-expect fieldText ""
+waitfor commandSelection 0
+waitfor fieldText ""
 key escape
 # A command has no address: the field keeps what was typed. Tab takes a
 # completion, and never takes the keyboard out of the field.
 key cmd+t
 type "bar"
+waitfor fieldText bar
 expect-has commandItems "bar | Toggle Sidebar"
 key down
-expect commandSelection 1
-expect fieldText bar
+waitfor commandSelection 1
+waitfor fieldText bar
 key tab
-expect responder field:commandbar
-expect fieldText bar
+waitfor responder field:commandbar
+waitfor fieldText bar
 key escape
 key cmd+t
 type "leg"
 key tab
-expect fieldText legacy.example.net:8080
-expect fieldSelection ""
+waitfor fieldText legacy.example.net:8080
+waitfor fieldSelection ""
 key tab
-expect responder field:commandbar
+waitfor responder field:commandbar
 key escape
 
 # A middle-click doesn't reach the sidebar through the command bar.
 key cmd+t
 middleclick "tab:Example Domain"
-expect commandBar newTab
+waitfor commandBar newTab
 expect-has today "Example Domain"
 key escape
 
 # Clicking the sidebar's New Tab, and the empty-tab button, focus it too.
 click newtab
-expect commandBar newTab
-expect responder field:commandbar
+waitfor commandBar newTab
+waitfor responder field:commandbar
 key escape
 click address
-expect commandBar editCurrent
-expect responder field:commandbar
+waitfor commandBar editCurrent
+waitfor responder field:commandbar
 key escape
 
 # Live suggestions from the search engine.
@@ -244,23 +250,23 @@ call newspace Empty
 expect selected none
 expect commandBar none
 type "wik"
-expect commandBar newTab
-expect responder field:commandbar
-expect fieldText wikipedia.org
+waitfor commandBar newTab
+waitfor responder field:commandbar
+waitfor fieldText wikipedia.org
 key escape
-expect commandBar none
+waitfor commandBar none
 typefast "news"
-expect fieldText news.ycombinator.com
+waitfor fieldText news.ycombinator.com
 key escape
 # Arrows, spaces and shortcuts aren't typing.
 key down
 key space
-expect commandBar none
+waitfor commandBar none
 key cmd+r
-expect commandBar none
+waitfor commandBar none
 # Clicking the field opens it too.
 click open-something
-expect commandBar newTab
-expect responder field:commandbar
+waitfor commandBar newTab
+waitfor responder field:commandbar
 key escape
-expect commandBar none
+waitfor commandBar none
