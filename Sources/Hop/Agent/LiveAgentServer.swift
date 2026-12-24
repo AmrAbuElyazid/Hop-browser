@@ -1302,13 +1302,14 @@ final class LiveAgentServer {
         scopeTabs(for: session).filter { !isBlockedByPolicy($0.tab, session: session) }
     }
 
-    /// Whether the tab's page is on an http(s) address the session's policy
-    /// blocks: Blocked Domains, or outside an allow-list. Both the page's
+    /// Whether the tab's page is at an address the session's policy blocks:
+    /// on Blocked Domains or outside an allow-list, or a file on this Mac
+    /// outside the folders you approved. Both the page's
     /// address and the tab's own count, so a tab still asleep, or one partway
     /// through a load, is judged by either.
     private func isBlockedByPolicy(_ tab: BrowserTab, session: LiveSessionState) -> Bool {
         [tab.webView?.url, tab.url].contains { url in
-            guard let url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return false }
+            guard let url, ["http", "https", "file"].contains(url.scheme?.lowercased() ?? "") else { return false }
             if case .failure = session.policy.validateNavigation(url) { return true }
             return false
         }
@@ -1385,7 +1386,7 @@ final class LiveAgentServer {
             return active
         }
         if let last = lastActiveTab(for: session, in: scopeTabs(for: session)), isBlockedByPolicy(last.tab, session: session) {
-            throw AgentError.policyBlocked("The current tab is on a domain blocked by policy. Pick another tab with 'hop tab <id>' or open one with 'hop open <url> --live'.")
+            throw AgentError.policyBlocked("The current tab is on a page blocked by policy. Pick another tab with 'hop tab <id>' or open one with 'hop open <url> --live'.")
         }
         throw AgentError.notFound("No open tab in allowed scope. Open one with 'hop open <url> --live'.")
     }
@@ -2135,7 +2136,7 @@ final class LiveAgentServer {
             self.onWaitCheckForTesting?()
             #endif
             if self.isBlockedByPolicy(resolved.tab, session: session) {
-                throw AgentError.policyBlocked("The tab is now on a domain blocked by policy.")
+                throw AgentError.policyBlocked("The tab is now on a page blocked by policy.")
             }
         }
         let result = try await driver.wait(on: webView, kind: kind, value: value, timeoutSeconds: timeout, check: stillAllowed)
