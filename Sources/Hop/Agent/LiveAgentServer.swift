@@ -472,6 +472,12 @@ final class LiveAgentServer {
         sessions = records
         controlledTabs = tabMap
         agentSpaceSessions = spaceMap
+        // An offer already up when an agent takes the tab goes.
+        for browser in nonPrivateBrowsers() {
+            guard let page = browser.fillTarget?.webView,
+                  let tab = browser.allPages.first(where: { $0.webView === page }) else { continue }
+            if isTabControlled(tab, in: browser) { browser.dropFillOffer(for: tab) }
+        }
     }
 
     // MARK: - Tab Ownership & UI Queries
