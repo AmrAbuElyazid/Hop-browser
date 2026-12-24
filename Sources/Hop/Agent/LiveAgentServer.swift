@@ -307,9 +307,8 @@ final class LiveAgentServer {
 
     func settingsChanged() {
         guard let library, !library.isPrivate else { return }
-        let denied = normalizedDeniedDomains(library.settings.agentDeniedDomains)
         for session in activeSessions.values {
-            session.policy.deniedDomains = denied
+            session.policy.deniedDomains = library.settings.agentDeniedDomains
         }
     }
 
@@ -1054,7 +1053,7 @@ final class LiveAgentServer {
         let approvedFiles = decision.allowFiles ? approval.requestedAllowFiles : []
         let policy = AgentPolicy.liveDefault(
             allowEval: effectiveAllowEval,
-            deniedDomains: normalizedDeniedDomains(library.settings.agentDeniedDomains),
+            deniedDomains: library.settings.agentDeniedDomains,
             allowedFileRoots: approvedFiles
         )
 
@@ -2295,10 +2294,5 @@ final class LiveAgentServer {
     private func clampedTimeout(_ seconds: TimeInterval) -> TimeInterval {
         guard seconds.isFinite else { return 30.0 }
         return max(0.5, min(120.0, seconds))
-    }
-
-    private func normalizedDeniedDomains(_ raw: [String]) -> [String] {
-        raw.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-            .filter { !$0.isEmpty }
     }
 }

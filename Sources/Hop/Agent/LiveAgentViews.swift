@@ -309,6 +309,7 @@ enum HopCLIInstaller {
 struct AgentsSettings: View {
     @Environment(Browser.self) private var browser
     @State private var newDomain = ""
+    @State private var refusedDomain = false
     @State private var cliStatus: HopCLIInstaller.Status = .notInstalled
     @State private var skillsStatus: HopCLIInstaller.SkillsStatus = .notInstalled
     @State private var skillFeedback: String?
@@ -411,17 +412,33 @@ struct AgentsSettings: View {
                 HStack {
                     TextField("Add domain (e.g. bank.com)", text: $newDomain)
                         .onSubmit { addBlockedDomain() }
+                        .onChange(of: newDomain) { refusedDomain = false }
                     Button("Add") { addBlockedDomain() }
-                        .disabled(normalizedDomainInput(newDomain).isEmpty)
+                        .disabled(newDomain.allSatisfy(\.isWhitespace))
                 }
                 .settingsItem(.agentDeniedDomains)
+                if refusedDomain {
+                    Text("That isn’t a domain. Enter one like bank.com.")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
                 if browser.settings.agentDeniedDomains.isEmpty {
                     Text("No custom blocked domains.")
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(browser.settings.agentDeniedDomains, id: \.self) { domain in
                         HStack {
-                            Text(domain)
+                            if let rule = AgentDomain.rule(from: domain) {
+                                Text(AgentDomain.displayName(rule))
+                            } else {
+                                // Kept by an older Hop, which took anything.
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(domain)
+                                    Text("Not a domain, so it blocks nothing.")
+                                        .font(.caption)
+                                        .foregroundStyle(.red)
+                                }
+                            }
                             Spacer()
                             Button(role: .destructive) {
                                 browser.settings.agentDeniedDomains.removeAll { $0 == domain }
@@ -497,22 +514,11 @@ struct AgentsSettings: View {
         return parts.joined(separator: " · ")
     }
 
-    private func normalizedDomainInput(_ raw: String) -> String {
-        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if let url = URL(string: s.contains("://") ? s : "https://\(s)"), let host = url.host() {
-            s = host.lowercased()
-        }
-        if s.hasPrefix("*.") { s = String(s.dropFirst(2)) }
-        s = s.trimmingCharacters(in: CharacterSet(charactersIn: "./"))
-        return s
-    }
-
     private func addBlockedDomain() {
-        let domain = normalizedDomainInput(newDomain)
-        guard !domain.isEmpty else { return }
-        if !browser.settings.agentDeniedDomains.contains(domain) {
-            browser.settings.agentDeniedDomains.append(domain)
-            browser.settings.agentDeniedDomains.sort()
+        guard !newDomain.allSatisfy(\.isWhitespace) else { return }
+        guard browser.settings.blockAgentDomain(newDomain) else {
+            refusedDomain = true
+            return
         }
         newDomain = ""
     }
