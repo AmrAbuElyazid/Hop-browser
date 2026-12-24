@@ -284,11 +284,16 @@ PY
 step "Updating Homebrew tap to $VERSION_NEW"
 TAP_STAGED=true
 SHA256="$(shasum -a 256 "$ZIP" | awk '{print $1}')"
-python3 - "$CASK" "$VERSION_NEW" "$SHA256" "$REPO" <<'PY'
+python3 - "$CASK" "$VERSION_NEW" "$SHA256" "$REPO" "$(read_plist LSMinimumSystemVersion)" <<'PY'
 import pathlib, re, sys
 path = pathlib.Path(sys.argv[1])
-version, sha, repo = sys.argv[2], sys.argv[3], sys.argv[4]
+version, sha, repo, macos = sys.argv[2:6]
+# Homebrew goes by names: `depends_on macos: :tahoe` is macOS 26 or later.
+names = {"27.0": "golden_gate"}
+if macos not in names:
+    sys.exit(f"release: add Homebrew's name for macOS {macos} to Scripts/release.sh")
 text = path.read_text()
+text, n5 = re.subn(r'^(\s*depends_on macos:\s+):\w+', rf'\1:{names[macos]}', text, count=1, flags=re.M)
 text, n1 = re.subn(r'^(\s*version\s+)"[^"]+"', rf'\1"{version}"', text, count=1, flags=re.M)
 text, n2 = re.subn(r'^(\s*sha256\s+)"[0-9a-fA-F]{64}"', rf'\1"{sha}"', text, count=1, flags=re.M)
 text, n3 = re.subn(
@@ -305,8 +310,8 @@ livecheck_block = (
     "  end"
 )
 text, n4 = re.subn(r'^  livecheck do\n.*?\n  end', livecheck_block, text, count=1, flags=re.M | re.S)
-if n1 != 1 or n2 != 1 or n3 != 1 or n4 != 1:
-    sys.exit(f"release: unexpected cask format in {path} (version={n1}, sha256={n2}, url={n3}, livecheck={n4})")
+if n1 != 1 or n2 != 1 or n3 != 1 or n4 != 1 or n5 != 1:
+    sys.exit(f"release: unexpected cask format in {path} (version={n1}, sha256={n2}, url={n3}, livecheck={n4}, macos={n5})")
 path.write_text(text)
 PY
 ruby -c "$CASK" >/dev/null || die "the updated Homebrew cask has a syntax error"

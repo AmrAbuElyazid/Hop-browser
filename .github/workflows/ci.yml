@@ -79,11 +79,11 @@ jobs:
     concurrency:
       group: ${{ github.event_name == 'push' && 'ci-main-test' || format('ci-test-{0}-{1}', github.ref, github.run_id) }}
       cancel-in-progress: false
-    runs-on: ${{ needs.changes.result == 'success' && 'macos-26' || 'ubuntu-latest' }}
+    runs-on: ${{ needs.changes.result == 'success' && 'xcode-27' || 'ubuntu-latest' }}
     timeout-minutes: 45
     env: &mac-env
       # The oldest Xcode Hop supports. CI signs ad hoc and never publishes.
-      DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.0.app/Contents/Developer
       HOP_SIGN_IDENTITY: '-'
     steps:
       - name: Require a successful check selection
@@ -179,7 +179,7 @@ jobs:
     concurrency:
       group: ci-main-optimized
       cancel-in-progress: false
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 45
     env: *mac-env
     steps:

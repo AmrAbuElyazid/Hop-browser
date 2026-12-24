@@ -979,6 +979,6 @@ public final class HeadlessSession {
                 return "Version/\(version) Safari/605.1.15"
             }
         }
-        return "Version/26.0 Safari/605.1.15"
+        return "Version/27.0 Safari/605.1.15"
     }()
 }
