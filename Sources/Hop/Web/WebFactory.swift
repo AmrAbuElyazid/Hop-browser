@@ -64,7 +64,21 @@ enum WebFactory {
         enableInspectElement(webView.configuration.preferences)
         disableBackspaceNavigation(webView.configuration.preferences)
         disableSystemPictureInPicture(webView.configuration.preferences)
+        keepKeyboardFromPage(webView)
         return webView
+    }
+
+    /// A page that focuses one of its fields has WebKit give it the keyboard,
+    /// even while you type in the command bar or on another tab's page, and
+    /// the rest of what you type goes to it. Only you (a click, Tab) and Hop
+    /// (showing a page, closing the command bar) give a page the keyboard;
+    /// what it focused itself is where typing then lands. Outside WebKit's
+    /// public interface, so asked for before use.
+    private static func keepKeyboardFromPage(_ webView: WKWebView) {
+        let set = NSSelectorFromString("_setShouldSuppressFirstResponderChanges:")
+        guard webView.responds(to: set) else { return }
+        typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
+        unsafeBitCast(webView.method(for: set), to: Setter.self)(webView, set, true)
     }
 
     /// macOS's own picture in picture (its controls' button, a video's
