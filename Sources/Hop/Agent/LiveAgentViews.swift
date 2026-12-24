@@ -672,25 +672,25 @@ struct AgentConsentSheet: View {
 
 struct AgentTakeoverBanner: View {
     @Environment(Browser.self) private var browser
-    let session: LiveSessionRecord
+    let tab: BrowserTab
+    let agents: TabAgents
     /// How tall it is, for what goes under it.
     static let height: CGFloat = 36
 
     var body: some View {
-        let tint = session.paused ? Color.orange : Color.purple
+        let tint = agents.paused ? Color.orange : Color.purple
         HStack(spacing: 8) {
-            Image(systemName: session.paused ? "pause.fill" : "sparkles")
+            Image(systemName: agents.paused ? "pause.fill" : "sparkles")
                 .font(.system(size: 10.5, weight: .bold))
                 .foregroundStyle(.white)
                 .frame(width: 22, height: 22)
                 .background(tint.gradient, in: .circle)
-            Text(session.paused
-                 ? "\(session.clientName) is paused — you have control"
-                 : "\(session.clientName) is controlling this tab")
+            Text(agents.summary)
                 .font(.system(size: 12.5, weight: .medium))
                 .lineLimit(1)
                 .truncationMode(.middle)
-            if session.readOnly {
+                .help(agents.summary)
+            if agents.readOnly {
                 Text("Read-only")
                     .font(.system(size: 10.5, weight: .medium))
                     .padding(.horizontal, 6)
@@ -699,19 +699,19 @@ struct AgentTakeoverBanner: View {
                     .foregroundStyle(.secondary)
             }
             Group {
-                if session.paused {
+                if agents.paused {
                     Button("Resume") {
-                        browser.liveAgentServer?.resume(sessionID: session.id)
+                        browser.liveAgentServer?.resumeAgents(on: tab, in: browser)
                     }
                     .buttonStyle(.glassProminent)
                 } else {
                     Button("Pause for me") {
-                        browser.liveAgentServer?.pause(sessionID: session.id)
+                        browser.liveAgentServer?.pauseAgents(on: tab, in: browser)
                     }
                     .buttonStyle(.glass)
                 }
                 Button("Stop") {
-                    browser.liveAgentServer?.stop(sessionID: session.id)
+                    browser.liveAgentServer?.stopAgents(on: tab, in: browser)
                 }
                 .buttonStyle(.glass)
                 .foregroundStyle(.red)

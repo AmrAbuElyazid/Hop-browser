@@ -60,6 +60,42 @@ struct LiveSessionRecord: Identifiable, Equatable, Sendable {
     }
 }
 
+/// The agents on a tab, as its banner and sidebar row show them: the ones
+/// working, or all of them once every one is paused.
+struct TabAgents: Equatable, Sendable {
+    let sessions: [LiveSessionRecord]
+    let paused: Bool
+
+    /// `nil` when no agent is on the tab.
+    init?(_ all: [LiveSessionRecord]) {
+        guard !all.isEmpty else { return nil }
+        let working = all.filter { !$0.paused }
+        paused = working.isEmpty
+        sessions = paused ? all : working
+    }
+
+    /// Only when none of them can change anything.
+    var readOnly: Bool { sessions.allSatisfy(\.readOnly) }
+
+    /// "Claude", "Claude and Codex", or "Claude (2) and Codex" for two of a kind.
+    var names: String {
+        var counts: [(name: String, count: Int)] = []
+        for session in sessions {
+            if let index = counts.firstIndex(where: { $0.name == session.clientName }) {
+                counts[index].count += 1
+            } else {
+                counts.append((session.clientName, 1))
+            }
+        }
+        return counts.map { $0.count == 1 ? $0.name : "\($0.name) (\($0.count))" }.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))
+    }
+
+    var summary: String {
+        let verb = sessions.count == 1 ? "is" : "are"
+        return paused ? "\(names) \(verb) paused — you have control" : "\(names) \(verb) controlling this tab"
+    }
+}
+
 /// A live connection request currently waiting for user approval in Hop.
 struct PendingAgentApproval: Identifiable, Equatable, Sendable {
     let id: UUID
@@ -105,10 +141,13 @@ final class LiveAgentServer {
     private(set) var isRunning = false
     private(set) var lastError: String?
     private(set) var sessions: [LiveSessionRecord] = []
-    /// Window-scoped tabs explicitly controlled by an active session (mapped to session ID).
-    private(set) var controlledTabs: [LiveTabKey: UUID] = [:]
-    /// Spaces wholly owned by an active `.agentSpace` session (space ID → session ID).
-    private(set) var agentSpaceSessions: [UUID: UUID] = [:]
+    /// Window-scoped tabs explicitly controlled by active sessions (mapped to every session that used them, oldest first).
+    private(set) var controlledTabs: [LiveTabKey: [UUID]] = [:]
+    /// Agents that left while you had them paused, by the tabs that were yours
+    /// then. Those stay yours until you press Resume or Stop on one of them.
+    private var departed: [LiveTabKey: [LiveSessionRecord]] = [:]
+    /// Spaces wholly owned by active `.agentSpace` sessions (space ID → session IDs, oldest first).
+    private(set) var agentSpaceSessions: [UUID: [UUID]] = [:]
     /// Pending consent request awaiting user approval in a non-private main window.
     var pendingApproval: PendingAgentApproval?
 
@@ -176,10 +215,15 @@ final class LiveAgentServer {
         var paused = false
         var revoked = false
         var activeTabKey: LiveTabKey?
+        /// The tab its last command was for. A popup that command opened
+        /// becomes `activeTabKey`, and this stays.
+        var commandTabKey: LiveTabKey?
         var touchedTabKeys: Set<LiveTabKey> = []
         var debugTabKeys: Set<LiveTabKey> = []
         var debugDisabledTabKeys: Set<LiveTabKey> = []
         var dialogRule: DialogRule?
+        /// It had no tab when it set the rule, nor has it used one since.
+        var dialogRuleIsForAnyTab = false
         var dialogHistory: [DialogEvent] = []
         var pauseWaiters: [UUID: (CheckedContinuation<PauseWaitResult, Never>, Task<Void, Never>)] = [:]
 
@@ -208,6 +252,12 @@ final class LiveAgentServer {
             self.createdAt = .now
             self.lastActivityAt = .now
         }
+
+        /// Whether what it's doing now can be in this tab.
+        func isOn(_ key: LiveTabKey) -> Bool { activeTabKey == key || commandTabKey == key }
+
+        /// Whether it said how to answer a dialog here.
+        func hasRule(for key: LiveTabKey) -> Bool { dialogRule != nil && (dialogRuleIsForAnyTab || isOn(key)) }
     }
 
     private final class LiveNavWaiter {
@@ -364,6 +414,9 @@ final class LiveAgentServer {
     func resume(sessionID: UUID) {
         guard let session = activeSessions[sessionID], !session.revoked else { return }
         session.paused = false
+        for key in departed.keys where session.touchedTabKeys.contains(key) {
+            if let tab = findTab(for: key), session.allowedSpaceID ?? tab.spaceID == tab.spaceID { letAgentIn(on: tab, at: key) }
+        }
         session.lastActivityAt = .now
         let waiters = session.pauseWaiters
         session.pauseWaiters.removeAll()
@@ -394,6 +447,7 @@ final class LiveAgentServer {
     func stopAll() {
         let all = Array(activeSessions.values)
         activeSessions.removeAll()
+        departed.removeAll()
         for session in all {
             teardownSession(session)
         }
@@ -440,8 +494,8 @@ final class LiveAgentServer {
     private func publishState() {
         let main = primaryNonPrivateBrowser()
         var records: [LiveSessionRecord] = []
-        var tabMap: [LiveTabKey: UUID] = [:]
-        var spaceMap: [UUID: UUID] = [:]
+        var tabMap: [LiveTabKey: [UUID]] = [:]
+        var spaceMap: [UUID: [UUID]] = [:]
 
         for session in activeSessions.values.sorted(by: { $0.createdAt < $1.createdAt }) {
             let spaceName = session.allowedSpaceID.flatMap { main?.space($0)?.name }
@@ -458,16 +512,10 @@ final class LiveAgentServer {
                 paused: session.paused,
                 createdAt: session.createdAt
             ))
-            for key in session.touchedTabKeys {
-                // Only keep tabs still inside this session's allowed space (if user moved it out, drop control).
-                if let allowedID = session.allowedSpaceID,
-                   let tab = findTab(for: key), tab.spaceID != allowedID {
-                    continue
-                }
-                tabMap[key] = session.id
-            }
+            // One you moved out of the session's space is left out where this is read, as it may come back.
+            for key in session.touchedTabKeys { tabMap[key, default: []].append(session.id) }
             if session.scope == .agentSpace, let spaceID = session.allowedSpaceID {
-                spaceMap[spaceID] = session.id
+                spaceMap[spaceID, default: []].append(session.id)
             }
         }
 
@@ -484,44 +532,118 @@ final class LiveAgentServer {
 
     // MARK: - Tab Ownership & UI Queries
 
-    func controllingSession(for tab: BrowserTab, in browser: Browser) -> LiveSessionRecord? {
-        guard !browser.isPrivate else { return nil }
-        let key = LiveTabKey(windowID: browser.windowID, tabID: tab.id)
-        if let sid = controlledTabs[key],
-           let state = activeSessions[sid], !state.revoked {
-            // If the user moved a touched tab out of a single-space session's Space, drop control immediately.
-            if let allowedID = state.allowedSpaceID, tab.spaceID != allowedID {
-                return nil
-            }
-            return sessions.first { $0.id == sid }
-        }
-        if let sid = agentSpaceSessions[tab.spaceID] {
-            return sessions.first { $0.id == sid }
-        }
-        return nil
+    /// The agents on the tab, for what Hop shows about it.
+    func agents(on tab: BrowserTab, in browser: Browser) -> TabAgents? {
+        let ids = controllingSessionIDs(for: tab, in: browser)
+        return TabAgents(departedAgents(on: tab, in: browser) + sessions.filter { ids.contains($0.id) })
     }
 
     func isTabControlled(_ tab: BrowserTab, in browser: Browser) -> Bool {
-        controllingSession(for: tab, in: browser) != nil
+        !controllingSessionIDs(for: tab, in: browser).isEmpty || !departedAgents(on: tab, in: browser).isEmpty
     }
 
-    private func activeControllingSessionState(for tab: BrowserTab, in browser: Browser) -> LiveSessionState? {
-        guard !browser.isPrivate else { return nil }
+    private func departedAgents(on tab: BrowserTab, in browser: Browser) -> [LiveSessionRecord] {
+        guard !browser.isPrivate else { return [] }
+        return (departed[LiveTabKey(windowID: browser.windowID, tabID: tab.id)] ?? []).filter { $0.spaceID.map { $0 == tab.spaceID } ?? true }
+    }
+
+    /// The sessions on a tab, oldest first: every one that has used it, or
+    /// for one no agent has used yet in the Agent space, every one with that
+    /// space.
+    private func controllingSessionIDs(for tab: BrowserTab, in browser: Browser) -> [UUID] {
+        guard !browser.isPrivate else { return [] }
         let key = LiveTabKey(windowID: browser.windowID, tabID: tab.id)
-        if let sid = controlledTabs[key], let state = activeSessions[sid], !state.revoked {
-            if let allowedID = state.allowedSpaceID, tab.spaceID != allowedID {
-                return nil
-            }
-            return state
+        let used = (controlledTabs[key] ?? []).filter { id in
+            guard let state = activeSessions[id], !state.revoked else { return false }
+            // If the user moved a touched tab out of a single-space session's Space, drop control immediately.
+            return state.allowedSpaceID.map { $0 == tab.spaceID } ?? true
         }
-        if let sid = agentSpaceSessions[tab.spaceID], let state = activeSessions[sid], !state.revoked {
-            return state
+        if !used.isEmpty || !departedAgents(on: tab, in: browser).isEmpty { return used }
+        return (agentSpaceSessions[tab.spaceID] ?? []).filter { activeSessions[$0]?.revoked == false }
+    }
+
+    private func controllingStates(for tab: BrowserTab, in browser: Browser) -> [LiveSessionState] {
+        controllingSessionIDs(for: tab, in: browser).compactMap { activeSessions[$0] }
+    }
+
+    /// The ones that aren't paused, the likeliest to be behind what the page
+    /// is doing now first: one with a command running here, then one that
+    /// ran a command here last.
+    private func workingStates(for tab: BrowserTab, in browser: Browser) -> [LiveSessionState] {
+        let key = LiveTabKey(windowID: browser.windowID, tabID: tab.id)
+        func rank(_ session: LiveSessionState) -> (Int, Date) {
+            (session.isOn(key) && session.inFlightCommands > 0 ? 1 : 0, session.isOn(key) ? session.lastActivityAt : .distantPast)
         }
-        return nil
+        return controllingStates(for: tab, in: browser).filter { !$0.paused }.sorted { rank($0) > rank($1) }
+    }
+
+    /// Whether you've taken the tab back: agents were on it, and every one is
+    /// paused, or left while it was. `session`: from any other than this.
+    private func isYours(_ tab: BrowserTab, in browser: Browser, from session: LiveSessionState? = nil) -> Bool {
+        let agents = controllingStates(for: tab, in: browser)
+        return agents.allSatisfy(\.paused) && !agents.contains { $0 === session }
+            && !(agents.isEmpty && departedAgents(on: tab, in: browser).isEmpty)
+    }
+
+    /// Whether a tab on screen in the window, in any pane of a split, is one
+    /// you've taken back. Another agent then can't show a different one there,
+    /// which would take what you're typing along with it.
+    private func isViewHeld(in browser: Browser, from session: LiveSessionState? = nil) -> Bool {
+        browser.shownTabs(in: browser.currentSpace).contains { id in
+            browser.tabs[id].map { isYours($0, in: browser, from: session) } ?? false
+        }
+    }
+
+    /// Whether the session is kept off the tab until you press Resume or Stop:
+    /// it's yours, or on screen beside one that is, where a question the page
+    /// asks (a file, a password) would come over yours.
+    private func isHeld(_ tab: BrowserTab, in browser: Browser, from session: LiveSessionState) -> Bool {
+        isYours(tab, in: browser, from: session)
+            || browser.shownTabs(in: browser.currentSpace).contains(tab.id) && isViewHeld(in: browser, from: session)
+    }
+
+    /// Whether what an agent does in `tab` could come up over a tab that's
+    /// yours. Not from a tab on screen beside it: agents are kept off that
+    /// one too (see `isHeld`), so what happens there is your doing.
+    func couldCoverYours(_ tab: BrowserTab, in browser: Browser) -> Bool {
+        // A panel for a tab out of sight goes on the window in front.
+        !workingStates(for: tab, in: browser).isEmpty && !browser.shownTabs(in: browser.currentSpace).contains(tab.id)
+            && [browser, targetNonPrivateBrowser()].contains { $0.map { isViewHeld(in: $0) } ?? false }
+    }
+
+    /// "Pause for me" on a tab: every agent on it, not only the one that came last.
+    func pauseAgents(on tab: BrowserTab, in browser: Browser) {
+        for id in controllingSessionIDs(for: tab, in: browser) { pause(sessionID: id) }
+    }
+
+    func resumeAgents(on tab: BrowserTab, in browser: Browser) {
+        let agents = agents(on: tab, in: browser)?.sessions ?? []
+        forget(agents)
+        for session in agents { resume(sessionID: session.id) }
+    }
+
+    func stopAgents(on tab: BrowserTab, in browser: Browser) {
+        let agents = agents(on: tab, in: browser)?.sessions ?? []
+        forget(agents)
+        for session in agents { stop(sessionID: session.id) }
+    }
+
+    /// With an agent at work on it the tab isn't yours alone any more, so those
+    /// that left it are forgotten, but for any whose space it has moved out of.
+    private func letAgentIn(on tab: BrowserTab, at key: LiveTabKey) {
+        guard let left = departed[key] else { return }
+        let elsewhere = left.filter { $0.spaceID ?? tab.spaceID != tab.spaceID }
+        departed[key] = elsewhere.isEmpty ? nil : elsewhere
+    }
+
+    /// Lets go of the tabs held for agents that left.
+    private func forget(_ agents: [LiveSessionRecord]) {
+        let ids = Set(agents.map(\.id))
+        departed = departed.mapValues { $0.filter { !ids.contains($0.id) } }.filter { !$0.value.isEmpty }
     }
 
     /// Suppresses Hop's password fill/save bar on any tab controlled by an active agent session.
-    /// Kept suppressed even while paused (until Stop/disconnect) because resuming hands the DOM back to the agent.
+    /// Kept suppressed even while paused (until Resume or Stop frees the tab, if the agent left) because resuming hands the DOM back to the agent.
     func shouldSuppressPasswordUI(for tab: BrowserTab, in browser: Browser) -> Bool {
         isTabControlled(tab, in: browser)
     }
@@ -533,8 +655,7 @@ final class LiveAgentServer {
 
     /// Suppresses pinned-tab Peek redirection and external-app link sheets while an unpaused agent drives the tab.
     func shouldSuppressPinPeek(for tab: BrowserTab, in browser: Browser) -> Bool {
-        guard let session = activeControllingSessionState(for: tab, in: browser) else { return false }
-        return !session.paused && !session.revoked
+        !workingStates(for: tab, in: browser).isEmpty
     }
 
     // MARK: - TabController & Window Hooks
@@ -545,9 +666,8 @@ final class LiveAgentServer {
     /// asks that address for it all the same.
     func policyForNavigation(url: URL, isMainFrame: Bool, isDownload: Bool = false,
                              tab: BrowserTab, in browser: Browser) -> Result<Void, AgentError>? {
-        guard let session = activeControllingSessionState(for: tab, in: browser), !session.paused, !session.revoked else {
-            return nil
-        }
+        let working = workingStates(for: tab, in: browser)
+        guard !working.isEmpty else { return nil }
         let scheme = (url.scheme ?? "").lowercased()
         if !isMainFrame, scheme == "about" || scheme == "blob" {
             return .success(())
@@ -558,20 +678,28 @@ final class LiveAgentServer {
             return .success(())
         }
         let key = LiveTabKey(windowID: browser.windowID, tabID: tab.id)
-        let verdict = session.policy.validateNavigation(url)
+        let verdict = verdict(on: url, for: controllingStates(for: tab, in: browser))
         if case .failure(let err) = verdict, isMainFrame, navWaiters[key] != nil {
             lastPolicyErrorByTab[key] = err
         }
         return verdict
     }
 
+    /// Whether something in a tab may go to `url` with these agents on it:
+    /// only if each of them may. Blocked Domains are the same for all, but
+    /// folders you approved aren't, and what one opens there another could see.
+    private func verdict(on url: URL, for agents: [LiveSessionState]) -> Result<Void, AgentError> {
+        let refusals = agents.map { $0.policy.validateNavigation(url) }.filter { if case .failure = $0 { true } else { false } }
+        guard let refusal = refusals.first else { return .success(()) }
+        return refusals.count == agents.count ? refusal
+            : .failure(.policyBlocked("Another agent that used this tab isn't approved for '\(url.absoluteString)'; open it in a new tab"))
+    }
+
     /// Validates whether an unpaused agent-controlled tab may open a popup to `url`.
     func allowPopup(url: URL?, opener: BrowserTab, in browser: Browser) -> Bool {
-        guard let session = activeControllingSessionState(for: opener, in: browser), !session.paused, !session.revoked else {
-            return true
-        }
-        guard let url else { return true }
-        if case .failure = session.policy.validateNavigation(url) {
+        let working = workingStates(for: opener, in: browser)
+        guard !working.isEmpty, let url else { return true }
+        if case .failure = verdict(on: url, for: controllingStates(for: opener, in: browser)) {
             return false
         }
         return true
@@ -579,13 +707,18 @@ final class LiveAgentServer {
 
     /// Inherits agent tracking and opt-in debug observer onto popups opened by an agent-controlled tab.
     func didAdoptPopup(_ popupTab: BrowserTab, opener: BrowserTab, in browser: Browser) {
-        guard let session = activeControllingSessionState(for: opener, in: browser), !session.revoked else { return }
+        let agents = controllingStates(for: opener, in: browser), gone = departedAgents(on: opener, in: browser)
+        guard !agents.isEmpty || !gone.isEmpty else { return }
         let openerKey = LiveTabKey(windowID: browser.windowID, tabID: opener.id)
         let popupKey = LiveTabKey(windowID: browser.windowID, tabID: popupTab.id)
-        session.touchedTabKeys.insert(popupKey)
-        session.activeTabKey = popupKey
-        if session.debugDefault || session.debugTabKeys.contains(openerKey), let webView = popupTab.webView {
-            enableDebugObserverSync(for: popupKey, webView: webView, session: session)
+        if !gone.isEmpty { departed[popupKey] = gone }
+        // Whose commands go to the popup from now on: only the one that opened it.
+        (workingStates(for: opener, in: browser).first ?? agents.last)?.activeTabKey = popupKey
+        for session in agents {
+            session.touchedTabKeys.insert(popupKey)
+            if session.debugDefault || session.debugTabKeys.contains(openerKey), let webView = popupTab.webView {
+                enableDebugObserverSync(for: popupKey, webView: webView, session: session)
+            }
         }
         publishState()
     }
@@ -643,17 +776,18 @@ final class LiveAgentServer {
     func handleDialog(kind: String, message: String, defaultText: String?, tab: BrowserTab, in browser: Browser) -> (accepted: Bool, text: String?)? {
         // A page on a blocked domain keeps its dialogs to you: never answered
         // for you, nor kept where the agent could read them.
-        guard let session = activeControllingSessionState(for: tab, in: browser), !session.paused, !session.revoked,
-              !isBlockedByPolicy(tab, session: session) else {
-            return nil
+        let key = LiveTabKey(windowID: browser.windowID, tabID: tab.id)
+        let candidates = workingStates(for: tab, in: browser).filter { session in
+            let recentlyActive = session.inFlightCommands > 0
+                || (session.lastCommandFinishedAt.map { Date().timeIntervalSince($0) < 0.5 } ?? false)
+            // Its work in another tab, or an answer meant for there, doesn't count here.
+            return !isBlockedByPolicy(tab, session: session)
+                && (session.scope == .agentSpace || session.hasRule(for: key) || session.isOn(key) && recentlyActive)
         }
-        let recentlyActive = session.inFlightCommands > 0
-            || (session.lastCommandFinishedAt.map { Date().timeIntervalSince($0) < 0.5 } ?? false)
-        if session.scope != .agentSpace && session.dialogRule == nil && !recentlyActive {
-            return nil
-        }
-        let rule = session.dialogRule
-        session.dialogRule = nil
+        // One that can only read is the last to answer for the others.
+        guard let session = candidates.first(where: { !$0.readOnly }) ?? candidates.first else { return nil }
+        let rule = session.hasRule(for: key) ? session.dialogRule : nil
+        if rule != nil { session.dialogRule = nil }
         let accepted: Bool
         let promptText: String?
         let handledLabel: String
@@ -713,19 +847,43 @@ final class LiveAgentServer {
         pendingUploadsByTab.removeValue(forKey: key)
         lastHTTPStatusByTab.removeValue(forKey: key)
         lastPolicyErrorByTab.removeValue(forKey: key)
+        departed.removeValue(forKey: key)
         var changed = false
         for session in activeSessions.values {
             if session.touchedTabKeys.remove(key) != nil { changed = true }
             if session.debugTabKeys.remove(key) != nil { changed = true }
             if session.activeTabKey == key { session.activeTabKey = nil }
+            if session.commandTabKey == key { session.commandTabKey = nil }
         }
         if changed { publishState() }
     }
 
-    func windowClosed(_ windowID: UUID) {
+    /// A tab dragged into a new window keeps its agents, paused or not, and their limits.
+    func tabMoved(_ tabID: UUID, from oldWindowID: UUID, to newWindowID: UUID) {
+        let old = LiveTabKey(windowID: oldWindowID, tabID: tabID), new = LiveTabKey(windowID: newWindowID, tabID: tabID)
+        if let waiter = navWaiters.removeValue(forKey: old) {
+            waiter.resolve(.failure(AgentError.navigationFailed("The tab was moved to another window during navigation")))
+        }
+        pendingUploadsByTab.removeValue(forKey: old)
+        lastPolicyErrorByTab.removeValue(forKey: old)
+        lastHTTPStatusByTab[new] = lastHTTPStatusByTab.removeValue(forKey: old)
+        departed[new] = departed.removeValue(forKey: old)
+        for session in activeSessions.values {
+            for keys in [\LiveSessionState.touchedTabKeys, \.debugTabKeys, \.debugDisabledTabKeys] where session[keyPath: keys].remove(old) != nil {
+                session[keyPath: keys].insert(new)
+            }
+            if session.activeTabKey == old { session.activeTabKey = new }
+            if session.commandTabKey == old { session.commandTabKey = new }
+        }
+        publishState()
+    }
+
+    /// `keepingTabs`: the first window's pages stay for when it opens again, and so do the agents on them.
+    func windowClosed(_ windowID: UUID, keepingTabs: Bool = false) {
         if pendingApproval?.targetWindowID == windowID {
             resolvePendingApproval(.cancelled)
         }
+        if keepingTabs { return }
         let matchingNavs = navWaiters.keys.filter { $0.windowID == windowID }
         for key in matchingNavs {
             if let waiter = navWaiters.removeValue(forKey: key) {
@@ -735,6 +893,7 @@ final class LiveAgentServer {
         pendingUploadsByTab = pendingUploadsByTab.filter { $0.key.windowID != windowID }
         lastHTTPStatusByTab = lastHTTPStatusByTab.filter { $0.key.windowID != windowID }
         lastPolicyErrorByTab = lastPolicyErrorByTab.filter { $0.key.windowID != windowID }
+        departed = departed.filter { $0.key.windowID != windowID }
         var changed = false
         for session in activeSessions.values {
             let beforeTouched = session.touchedTabKeys.count
@@ -742,11 +901,13 @@ final class LiveAgentServer {
             if session.touchedTabKeys.count != beforeTouched { changed = true }
             session.debugTabKeys = session.debugTabKeys.filter { $0.windowID != windowID }
             if session.activeTabKey?.windowID == windowID { session.activeTabKey = nil }
+            if session.commandTabKey?.windowID == windowID { session.commandTabKey = nil }
         }
         if changed { publishState() }
     }
 
     func spaceDeleted(_ spaceID: UUID) {
+        departed = departed.mapValues { $0.filter { $0.spaceID != spaceID } }.filter { !$0.value.isEmpty }
         let toStop = activeSessions.values.filter { $0.allowedSpaceID == spaceID }.map(\.id)
         for id in toStop {
             stop(sessionID: id)
@@ -792,6 +953,19 @@ final class LiveAgentServer {
         session.lastActivityAt = .now
 
         if request.method == "disconnect" {
+            // Leaving while paused doesn't hand the tab you're using to the next agent.
+            if session.paused, let record = sessions.first(where: { $0.id == session.id }) {
+                for browser in nonPrivateBrowsers() {
+                    for tab in browser.tabs.values where isYours(tab, in: browser) {
+                        let key = LiveTabKey(windowID: browser.windowID, tabID: tab.id)
+                        let agents = controllingStates(for: tab, in: browser)
+                        guard agents.contains(where: { $0 === session }) else { continue }
+                        departed[key, default: []].append(record)
+                        // Those paused with it stay on the tab, one in the Agent space that none had used included.
+                        for agent in agents where agent !== session { agent.touchedTabKeys.insert(key) }
+                    }
+                }
+            }
             stop(sessionID: session.id)
             return .success(id: request.id, result: .object(["disconnected": .bool(true)]))
         }
@@ -1303,11 +1477,15 @@ final class LiveAgentServer {
     }
 
     /// Tabs in the session's scope that it may see and use: none on a domain
-    /// its policy blocks. Asked again for every command, so a tab that moved
-    /// to a blocked domain (while paused, say) or whose domain was blocked
-    /// since drops out at once.
+    /// its policy blocks, and none you've taken back from another agent. Asked
+    /// again for every command, so a tab that moved to a blocked domain (while
+    /// paused, say) or whose domain was blocked since drops out at once.
     private func allowedTabs(for session: LiveSessionState) -> [ResolvedTab] {
-        scopeTabs(for: session).filter { !isBlockedByPolicy($0.tab, session: session) }
+        scopeTabs(for: session).filter { mayUse($0.tab, in: $0.browser, session: session) }
+    }
+
+    private func mayUse(_ tab: BrowserTab, in browser: Browser, session: LiveSessionState) -> Bool {
+        !isBlockedByPolicy(tab, session: session) && !isHeld(tab, in: browser, from: session)
     }
 
     /// Whether the tab's page is somewhere the session couldn't open itself:
@@ -1360,25 +1538,25 @@ final class LiveAgentServer {
     private func resolveActiveTab(for session: LiveSessionState) -> ResolvedTab? {
         let scope = scopeTabs(for: session)
         if let last = lastActiveTab(for: session, in: scope) {
-            // Now on a blocked domain: not used, and not swapped for one of
-            // your other tabs either, which commands meant for it would then hit.
-            return isBlockedByPolicy(last.tab, session: session) ? nil : last
+            // Now on a blocked domain, or yours: not used, and not swapped for one
+            // of your other tabs either, which commands meant for it would then hit.
+            return mayUse(last.tab, in: last.browser, session: session) ? last : nil
         }
-        let allowed = scope.filter { !isBlockedByPolicy($0.tab, session: session) }
-        if let allowedSpaceID = session.allowedSpaceID {
-            if let browser = targetNonPrivateBrowser(),
-               let space = browser.space(allowedSpaceID),
-               let selID = space.selectedTabID,
-               let match = allowed.first(where: { $0.tab.id == selID && $0.browser === browser }) {
-                return match
-            }
-            return allowed.first
-        }
-        if let browser = targetNonPrivateBrowser(), let sel = browser.selectedTab,
-           let match = allowed.first(where: { $0.tab.id == sel.id && $0.browser === browser }) {
-            return match
+        let allowed = scope.filter { mayUse($0.tab, in: $0.browser, session: session) }
+        if let open = openTab(for: session, in: scope) {
+            if let match = allowed.first(where: { $0.key == open.key }) { return match }
+            // One you've taken back: nor is that swapped for another of yours.
+            if isHeld(open.tab, in: open.browser, from: session) { return nil }
         }
         return allowed.first
+    }
+
+    /// The tab open in the session's space, or in the window with no space of
+    /// its own: what a session that hasn't used a tab yet starts with.
+    private func openTab(for session: LiveSessionState, in scope: [ResolvedTab]) -> ResolvedTab? {
+        guard let browser = targetNonPrivateBrowser() else { return nil }
+        let id = session.allowedSpaceID.map { browser.space($0)?.selectedTabID } ?? browser.selectedTab?.id
+        return scope.first { $0.tab.id == id && $0.browser === browser }
     }
 
     private func resolveTab(params: [String: JSONValue], session: LiveSessionState) throws -> ResolvedTab {
@@ -1390,23 +1568,43 @@ final class LiveAgentServer {
             let lower = requested.lowercased()
             let matches = allowed.filter { $0.tab.id.uuidString.lowercased().hasPrefix(lower) }
             if matches.count == 1 { return matches[0] }
-            // Never reveal whether a tab ID exists outside this session's allowed scope.
-            throw AgentError.notFound("Tab '\(requested)' not found in allowed scope")
+            throw matches.isEmpty ? noTab(requested, for: session) : AgentError.notFound("Tab '\(requested)' not found in allowed scope")
         }
         if let active = resolveActiveTab(for: session) {
             return active
         }
-        if let last = lastActiveTab(for: session, in: scopeTabs(for: session)), isBlockedByPolicy(last.tab, session: session) {
+        let scope = scopeTabs(for: session)
+        if let last = lastActiveTab(for: session, in: scope), isBlockedByPolicy(last.tab, session: session) {
             throw AgentError.policyBlocked("The current tab is on a page blocked by policy. Pick another tab with 'hop tab <id>' or open one with 'hop open <url> --live'.")
+        }
+        if let current = lastActiveTab(for: session, in: scope) ?? openTab(for: session, in: scope),
+           isHeld(current.tab, in: current.browser, from: session) {
+            throw Self.tabHeld
         }
         throw AgentError.notFound("No open tab in allowed scope. Open one with 'hop open <url> --live'.")
     }
 
+    /// Why there's no tab to use by that ID: you've taken it back, or it isn't
+    /// there. Never reveals whether one exists outside the session's allowed scope.
+    private func noTab(_ requested: String, for session: LiveSessionState) -> AgentError {
+        let held = scopeTabs(for: session).contains {
+            $0.tab.id.uuidString.lowercased().hasPrefix(requested.lowercased()) && !isBlockedByPolicy($0.tab, session: session)
+                && isHeld($0.tab, in: $0.browser, from: session)
+        }
+        return held ? Self.tabHeld : .notFound("Tab '\(requested)' not found in allowed scope")
+    }
+
+    private static let tabHeld = AgentError.paused("The user has taken over this tab in Hop; use another tab, or wait for them to click Resume and retry")
+    private static let viewHeld = AgentError.paused("The user has taken over the tab in front in Hop; wait for them to click Resume and retry")
+
     private func markTabControlled(_ resolved: ResolvedTab, by session: LiveSessionState) {
         let key = resolved.key
         session.activeTabKey = key
+        session.commandTabKey = key
+        session.dialogRuleIsForAnyTab = false
+        letAgentIn(on: resolved.tab, at: key)
         let inserted = session.touchedTabKeys.insert(key).inserted
-        if inserted || controlledTabs[key] != session.id {
+        if inserted || controlledTabs[key]?.contains(session.id) != true {
             publishState()
         }
     }
@@ -1509,8 +1707,8 @@ final class LiveAgentServer {
                 name: space.name,
                 tint: space.tint.rawValue,
                 active: space.id == browser.currentSpaceID,
-                // Tabs on a blocked domain aren't there for the agent (see `allowedTabs`).
-                tabCount: space.allTabIDs.filter { id in browser.tabs[id].map { !isBlockedByPolicy($0, session: session) } ?? true }.count
+                // Only the ones there for the agent (see `allowedTabs`).
+                tabCount: space.allTabIDs.filter { id in browser.tabs[id].map { mayUse($0, in: browser, session: session) } ?? true }.count
             )
         }
         return .object(["spaces": try JSONValue.fromEncodable(spaces)])
@@ -1527,6 +1725,7 @@ final class LiveAgentServer {
         guard let space = findSpace(namedOrID: query, in: allowedSpaces(for: session)) else {
             throw AgentError.notFound("Space '\(query)' not found in allowed scope")
         }
+        guard space.id == browser.currentSpaceID || !isViewHeld(in: browser, from: session) else { throw Self.viewHeld }
         browser.switchToSpace(space)
         return .object([
             "id": .string(space.id.uuidString),
@@ -1540,6 +1739,10 @@ final class LiveAgentServer {
             throw AgentError.invalidParams("Missing tab ID or URL for split")
         }
         let anchor = try resolveTab(params: params, session: session)
+        // A split always comes to the front, with every tab in it.
+        let beside = (anchor.browser.split(of: anchor.tab)?.tabIDs ?? []).compactMap { anchor.browser.tabs[$0] }
+        guard !isViewHeld(in: anchor.browser, from: session),
+              !beside.contains(where: { isYours($0, in: anchor.browser, from: session) }) else { throw Self.viewHeld }
         let timeout = clampedTimeout(params["timeout"]?.doubleValue ?? 30.0)
 
         let allAllowed = allowedTabs(for: session)
@@ -1551,7 +1754,7 @@ final class LiveAgentServer {
             } else if allAllowed.contains(where: { $0.tab.id == uuid }) {
                 throw AgentError.invalidParams("Tab '\(rawTarget)' is in another Space; switch to that Space or split with a tab in '\(anchor.space.name)'")
             } else {
-                throw AgentError.notFound("Tab '\(rawTarget)' not found in allowed scope")
+                throw noTab(rawTarget, for: session)
             }
         } else {
             let lower = rawTarget.lowercased()
@@ -1564,7 +1767,7 @@ final class LiveAgentServer {
                 if allAllowed.contains(where: { $0.tab.id.uuidString.lowercased().hasPrefix(lower) }) {
                     throw AgentError.invalidParams("Tab '\(rawTarget)' is in another Space; switch to that Space or split with a tab in '\(anchor.space.name)'")
                 }
-                throw AgentError.notFound("Tab '\(rawTarget)' not found in allowed scope")
+                throw noTab(rawTarget, for: session)
             } else {
                 matchedTab = nil
             }
@@ -1666,10 +1869,11 @@ final class LiveAgentServer {
         }
         let resolved = try resolveTab(params: ["tab": .string(id)], session: session)
         markTabControlled(resolved, by: session)
-        if resolved.browser.currentSpaceID == resolved.space.id || session.scope == .allSpaces {
+        let inView = resolved.browser.currentSpaceID == resolved.space.id
+        if inView || session.scope == .allSpaces, !isViewHeld(in: resolved.browser, from: session) {
             resolved.browser.select(resolved.tab)
         } else {
-            resolved.space.selectedTabID = resolved.tab.id
+            if !inView { resolved.space.selectedTabID = resolved.tab.id }
             resolved.browser.wake(resolved.tab)
         }
         return .object(["tab": try JSONValue.fromEncodable(tabInfo(for: resolved, session: session))])
@@ -1707,9 +1911,9 @@ final class LiveAgentServer {
             } else {
                 space = browser.currentSpace
             }
-            let shouldSelect = browser.currentSpaceID == space.id
-            let created = browser.newTab(nil, in: space, select: shouldSelect)
-            if !shouldSelect {
+            let inView = browser.currentSpaceID == space.id
+            let created = browser.newTab(nil, in: space, select: inView && !isViewHeld(in: browser, from: session))
+            if !inView {
                 space.selectedTabID = created.id
             }
             target = ResolvedTab(browser: browser, space: space, tab: created)
@@ -1767,6 +1971,10 @@ final class LiveAgentServer {
         guard canMove else {
             throw AgentError.invalidParams(forward ? "Cannot go forward" : "Cannot go back")
         }
+        // As in `loadAndWait`.
+        if let page = forward ? webView.backForwardList.forwardItem : webView.backForwardList.backItem {
+            try verdict(on: page.url, for: controllingStates(for: resolved.tab, in: resolved.browser)).get()
+        }
         lastHTTPStatusByTab[resolved.key] = nil
         try await runNavigationAndWait(on: resolved, session: session, timeout: timeout) {
             forward ? webView.goForward() : webView.goBack()
@@ -1788,6 +1996,9 @@ final class LiveAgentServer {
 
     private func handleShow(params: [String: JSONValue], session: LiveSessionState) throws -> JSONValue {
         let resolved = try resolveTab(params: params, session: session)
+        // Bringing up another window would take the keyboard from the one in front.
+        let held = [resolved.browser, targetNonPrivateBrowser()].contains { $0.map { isViewHeld(in: $0, from: session) } ?? false }
+        guard !held else { throw Self.viewHeld }
         // Switch Hop to this tab/Space and surface its window without stealing keyboard focus.
         resolved.browser.select(resolved.tab)
         if !Store.isScratch {
@@ -1809,6 +2020,8 @@ final class LiveAgentServer {
         guard let webView = resolved.tab.webView else {
             throw AgentError.internalError("Tab webView is unavailable")
         }
+        // WebKit doesn't say when a load is refused before it starts.
+        try verdict(on: url, for: controllingStates(for: resolved.tab, in: resolved.browser)).get()
         let currentURL = webView.url
         let sameDoc: Bool = {
             guard let cur = currentURL else { return false }
@@ -2148,6 +2361,7 @@ final class LiveAgentServer {
                 throw AgentError.invalidParams("Invalid dialog action '\(rawAction)' (expected accept or dismiss)")
             }
             session.dialogRule = DialogRule(action: action, text: params["text"]?.stringValue)
+            session.dialogRuleIsForAnyTab = session.activeTabKey == nil && session.commandTabKey == nil
             return .object(["armed": .string(action.rawValue)])
         }
         return .object(["dialogs": try JSONValue.fromEncodable(session.dialogHistory)])
