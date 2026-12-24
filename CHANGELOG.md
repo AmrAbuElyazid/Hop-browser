@@ -4,6 +4,14 @@ All notable changes to Hop are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.7.11] - 2026-12-24
+
+### Security
+- **Typing:** A page can no longer take the keyboard while you're typing in the command bar, Find or
+  another tab, which sent the rest of what you typed to that page. See
+  [GHSA-5x25-9vf4-2q6r](https://github.com/AmrAbuElyazid/Hop-browser/security/advisories/GHSA-5x25-9vf4-2q6r).
+  by [@AmrAbuElyazid](https://github.com/AmrAbuElyazid) in [#89](https://github.com/AmrAbuElyazid/Hop-browser/pull/89)
+
 ## [0.7.10] - 2026-12-24
 
 ### Added
@@ -606,6 +614,7 @@ The first version, developed from 2026-11-17 to 2026-11-20. It has no tag.
 - **Privacy:** A built-in ad and tracker blocker, and settings per site for the blocker, zoom,
   camera, microphone and location.
 
+[0.7.11]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.7.10...v0.7.11
 [0.7.10]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.7.9...v0.7.10
 [0.7.9]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.7.8...v0.7.9
 [0.7.8]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.7.7...v0.7.8
