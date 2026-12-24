@@ -633,6 +633,71 @@ extension AllTests {
             var count: Int { lock.withLock { value } }
         }
 
+        /// Stop and Pause end a trusted click between its presses.
+        @Test func stopAndPauseEndATrustedClick() async throws {
+            func html(_ title: String) -> Data {
+                Data("""
+                <!doctype html><title>\(title)</title><style>body { margin: 0 } a { display: block; height: 36px }</style>
+                <a id="row">row</a><script>window.presses = 0; addEventListener('mousedown', () => presses++)</script>
+                """.utf8)
+            }
+            let http = try LiveTestHTTPServer(routes: ["/": (200, "text/html", html("Row"), 0)])
+            defer { http.stop() }
+            let page = try await LinkPage(try #require(URL(string: http.baseURL + "/")), rows: ["row"], visible: true)
+            let browser = page.browser
+            let (dir, sockURL) = try makeTempSocket()
+            defer {
+                browser.settings.agentEnabled = false
+                page.close()
+                try? FileManager.default.removeItem(at: dir)
+            }
+            browser.library.liveAgentSocketOverride = sockURL
+            browser.settings.agentEnabled = true
+            let server = try #require(browser.liveAgentServer)
+            server.approvalHandler = { _ in
+                AgentApprovalDecision(approved: true, scope: .currentSpace, readOnly: false, allowEval: false, allowFiles: false, debug: false)
+            }
+            let client = AgentSocketClient(socketURL: sockURL)
+            func presses() async throws -> Int? {
+                try await page.webView.evaluateJavaScript("presses", in: nil, contentWorld: .page) as? Int
+            }
+            func click(_ count: Int, token: String) async throws -> AgentResponse {
+                try await sendAsync(client, AgentRequest(method: "click", params: [
+                    "tab": .string(page.tab.id.uuidString), "target": .string("#row"),
+                    "trusted": .bool(true), "clickCount": .int(count),
+                ], token: token))
+            }
+
+            var before = 0
+            for ending in ["unauthorized", "paused"] {
+                let connect = try await sendAsync(client, AgentRequest(method: "request_session"))
+                let token = try #require(connect.result?["token"]?.stringValue)
+                let sessionID = try #require(UUID(uuidString: connect.result?["sessionId"]?.stringValue ?? ""))
+                // As many as a page has a use for, and no more.
+                #expect(try await click(3, token: token).ok)
+                before += 3
+                #expect(await eventually { page.webView.title == "Row" })
+                #expect(try await presses() == before)
+                for count in [0, 4, 200] {
+                    #expect(try await click(count, token: token).error?.code == "invalid_params")
+                }
+
+                // Stopped or paused as the first press lands.
+                server.onTrustedPressForTesting = {
+                    server.onTrustedPressForTesting = nil
+                    Task { @MainActor in
+                        if ending == "paused" { server.pause(sessionID: sessionID) } else { server.stop(sessionID: sessionID) }
+                    }
+                }
+                let ended = try await click(3, token: token)
+                #expect(ended.error?.code == ending)
+                before += 1
+                try await Task.sleep(for: .milliseconds(200))
+                #expect(try await presses() == before)
+                server.stop(sessionID: sessionID)
+            }
+        }
+
         @Test func supersededNavigationAndStopCancellationAndAbandonedConnect() async throws {
             let slowHits = AtomicCounter()
             let http = try LiveTestHTTPServer(routes: [

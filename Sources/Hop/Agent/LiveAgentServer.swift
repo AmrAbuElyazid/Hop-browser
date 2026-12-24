@@ -381,6 +381,8 @@ final class LiveAgentServer {
 
     /// Called each time a running `wait` checks its tab is still allowed.
     var onWaitCheckForTesting: (() -> Void)?
+    /// Called as each press of a trusted click is about to land.
+    var onTrustedPressForTesting: (() -> Void)?
     #endif
 
     func stop(sessionID: UUID) {
@@ -1426,9 +1428,17 @@ final class LiveAgentServer {
         if wantDebug {
             if !session.debugTabKeys.contains(resolved.key) {
                 await enableDebugObserver(for: resolved.key, webView: webView, session: session, injectImmediately: !willLoadExplicitURL)
+                // Stopped or paused meanwhile.
+                try checkRunning(session)
             }
         }
         return webView
+    }
+
+    /// Throws once you've stopped or paused the session.
+    private func checkRunning(_ session: LiveSessionState) throws {
+        if session.revoked { throw AgentError.unauthorized("Live agent session was stopped by the user in Hop") }
+        if session.paused { throw AgentError.paused("Agent session is paused by the user in Hop; wait for the user to click Resume and retry") }
     }
 
     private func enableDebugObserver(for key: LiveTabKey, webView: WKWebView, session: LiveSessionState, injectImmediately: Bool) async {
@@ -1960,7 +1970,13 @@ final class LiveAgentServer {
         markTabControlled(resolved, by: session)
         let webView = try await ensureAwakeWebView(for: resolved, session: session)
         let trusted = params["trusted"]?.boolValue ?? false
-        if trusted {
+        // Asked before every press: you may have stopped or paused the agent,
+        // or gone to another tab or page, since the one before.
+        let stillAllowed: () throws -> Void = {
+            try self.checkRunning(session)
+            guard self.allowedTabs(for: session).contains(where: { $0.tab === resolved.tab }) else {
+                throw AgentError.policyBlocked("The tab is now out of the session's reach.")
+            }
             guard resolved.browser.isShowing(resolved.tab), !resolved.browser.isCovered(resolved.tab) else {
                 throw AgentError.policyBlocked("Trusted clicks require the tab to be visible and uncovered in Hop (run 'hop show --live' first, or omit --trusted)")
             }
@@ -1968,12 +1984,19 @@ final class LiveAgentServer {
                 throw AgentError.policyBlocked("Trusted clicks require Hop's window to be visible on screen (run 'hop show --live' first, or omit --trusted)")
             }
         }
+        if trusted { try stillAllowed() }
         return try await driver.click(
             on: webView,
             target: target,
             button: params["button"]?.stringValue ?? "left",
             clickCount: params["clickCount"]?.intValue ?? 1,
-            trusted: trusted
+            trusted: trusted,
+            check: {
+                try stillAllowed()
+                #if DEBUG
+                self.onTrustedPressForTesting?()
+                #endif
+            }
         )
     }
 

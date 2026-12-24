@@ -865,7 +865,7 @@ public nonisolated final class AgentMCPServer: @unchecked Sendable {
             inputSchema: schema(properties: [
                 "target": prop("string", "Element @ref (from browser_snapshot) or CSS selector"),
                 "button": prop("string", "Mouse button", enumValues: ["left", "right", "middle"]),
-                "clickCount": prop("integer", "Click count (1 for single, 2 for double)"),
+                "clickCount": prop("integer", "Click count (1 for single, 2 for double, 3 for triple)"),
                 "trusted": prop("boolean", "Dispatch a native macOS NSEvent click (isTrusted=true)"),
                 "tab": prop("string", "Optional target tab ID"),
             ], required: ["target"])

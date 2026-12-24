@@ -378,8 +378,14 @@ public final class AgentPageDriver {
 
     // MARK: - Interactions
 
+    /// `check` runs before each trusted press; throwing ends the click with
+    /// that error (the agent was stopped or paused meanwhile, say).
     public func click(on webView: WKWebView, target: String, button: String = "left",
-                      clickCount: Int = 1, trusted: Bool = false) async throws -> JSONValue {
+                      clickCount: Int = 1, trusted: Bool = false, check: (() throws -> Void)? = nil) async throws -> JSONValue {
+        // A triple click is the most a page has a use for.
+        guard (1...3).contains(clickCount) else {
+            throw AgentError.invalidParams("clickCount must be 1, 2 or 3")
+        }
         let raw = try await runAgentJS(
             webView,
             body: AgentScripts.clickScript,
@@ -394,7 +400,7 @@ public final class AgentPageDriver {
         if trusted {
             let x = dict["x"]?.doubleValue ?? 0
             let y = dict["y"]?.doubleValue ?? 0
-            try await dispatchTrustedClick(on: webView, viewportX: x, viewportY: y, button: button, clickCount: clickCount)
+            try await dispatchTrustedClick(on: webView, viewportX: x, viewportY: y, button: button, clickCount: clickCount, check: check)
         }
         return .object([
             "clicked": .bool(true),
@@ -736,7 +742,7 @@ public final class AgentPageDriver {
     // MARK: - Trusted NSEvent Dispatch
 
     private func dispatchTrustedClick(on webView: WKWebView, viewportX: Double, viewportY: Double,
-                                      button: String, clickCount: Int) async throws {
+                                      button: String, clickCount: Int, check: (() throws -> Void)?) async throws {
         guard button == "left" else {
             throw AgentError.policyBlocked("Trusted clicks only support the primary (left) mouse button to prevent opening native context menus (omit --trusted for synthetic right/middle click)")
         }
@@ -764,7 +770,8 @@ public final class AgentPageDriver {
         // in headless mode and in live mode while Terminal/agent UI has focus), and direct dispatch
         // guarantees the event can never land on Hop chrome.
         let now = ProcessInfo.processInfo.systemUptime
-        for n in 1...max(1, clickCount) {
+        for n in 1...clickCount {
+            try check?()
             let downNum = Self.trustedMouseEventNumber
             Self.trustedMouseEventNumber &+= 1
             let upNum = Self.trustedMouseEventNumber
