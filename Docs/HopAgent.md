@@ -23,7 +23,7 @@ Live access is off by default. To allow it, turn on **Settings › Agents › Al
 
 By default, Hop offers a separate Agent space with its own profile. A request for `--scope current` or `--scope all` covers the current space or all regular spaces. You can restrict access to reading, and choose whether to allow JavaScript evaluation or console and network capture.
 
-Private windows, saved passwords and passkeys are always off limits. So are the domains in **Settings › Agents › Blocked Domains**: an agent can't open them, and a tab that's on one stays hidden from it. You can pause or stop a session in Hop and review sessions in **Settings › Agents**.
+Private windows, saved passwords and passkeys are always off limits. So are the domains in **Settings › Agents › Blocked Domains**: an agent can't open them, and a tab that's on one stays hidden from it. The same goes for a file on your Mac open in a tab, unless you approved its folder. You can pause or stop a session in Hop and review sessions in **Settings › Agents**.
 
 ## MCP and agent skills
 

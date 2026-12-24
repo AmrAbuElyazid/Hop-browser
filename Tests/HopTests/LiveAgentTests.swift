@@ -958,6 +958,44 @@ extension AllTests {
             #expect(server.sessions.isEmpty)
         }
 
+        /// A file open in a tab is out of reach unless its folder was approved.
+        @Test func aFileInATabNeedsApproval() async throws {
+            let folder = Scratch.folder.appendingPathComponent("statements-\(UUID().uuidString.prefix(6))", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let file = folder.appendingPathComponent("statement.html")
+            try Data("<!doctype html><title>Statement</title>Balance 9876".utf8).write(to: file)
+            let browser = Scratch.browser()
+            let (dir, sockURL) = try makeTempSocket()
+            defer {
+                browser.settings.agentEnabled = false
+                for tab in Array(browser.tabs.values) { browser.close(tab) }
+                try? FileManager.default.removeItem(at: dir)
+                try? FileManager.default.removeItem(at: folder)
+            }
+            let tab = browser.newTab(file)
+            try #require(await eventually { tab.webView?.title == "Statement" })
+            browser.library.liveAgentSocketOverride = sockURL
+            browser.settings.agentEnabled = true
+            let server = try #require(browser.liveAgentServer)
+            let client = AgentSocketClient(socketURL: sockURL)
+            for approved in [false, true] {
+                server.approvalHandler = { _ in
+                    AgentApprovalDecision(approved: true, scope: .currentSpace, readOnly: true, allowEval: false, allowFiles: approved, debug: false)
+                }
+                let connect = try await sendAsync(client, AgentRequest(method: "request_session", params: ["allowFiles": .array([.string(folder.path)])]))
+                let token = try #require(connect.result?["token"]?.stringValue)
+                let tabs = try await sendAsync(client, AgentRequest(method: "tabs", token: token))
+                let listed = String(describing: tabs.result)
+                #expect(listed.contains("statement.html") == approved, "\(listed)")
+                for method in ["text", "snapshot", "screenshot"] {
+                    let read = try await sendAsync(client, AgentRequest(method: method, params: ["tab": .string(tab.id.uuidString)], token: token))
+                    #expect(read.ok == approved, "\(method): \(String(describing: read.error))")
+                    if !approved { #expect(read.error?.code == "not_found", "\(method)") }
+                }
+                _ = try await sendAsync(client, AgentRequest(method: "disconnect", token: token))
+            }
+        }
+
         @Test func tabsOnABlockedDomainAreOutOfReach() async throws {
             // A tab already on a blocked domain, in a space the session may use,
             // used to be listed, read and clicked in like any other.
