@@ -717,11 +717,12 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
         // The click is the frame's that opens it, or one the page's view never saw.
         if picked == nil, !tab.followsLink, Self.madeByYou(action) { tab.downloads.acted(in: Self.asker(of: action)) }
-        let openerWrites = Self.hasOpener(action, unknown: true)
+        let openers = !Self.hasOpener(action, unknown: true) ? nil
+            : [(action.value(forKey: "sourceFrame") as? WKFrameInfo)?.request.url, tab.url].compactMap { $0 } + tab.writers
         // A pinned tab's link that opens a window, to another site: Peek, as a plain link would.
         if !agentDriven, picked == nil, let url, browser.peeksFromPin(url, in: tab, on: webView.url) {
             let popup = browser.peekPopup(configuration, from: tab, url: url)
-            if openerWrites { browser.peek?.startBlank() }
+            if let openers { browser.peek?.startBlank(openedBy: openers) }
             return popup
         }
         // Its own scripts and blocker, so tuning it for its site leaves its opener's alone.
@@ -730,7 +731,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         let popup = WebFactory.prepare(PageView(frame: .zero, configuration: configuration))
         if picked == .split, browser.littleTabs[tab.id] == nil {
             let adopted = browser.adoptInSplit(popup, openedBy: tab, url: url, picked: true)
-            if openerWrites { adopted.startBlank() }
+            if let openers { adopted.startBlank(openedBy: openers) }
             browser.liveAgentServer?.didAdoptPopup(adopted, opener: tab, in: browser)
             return popup
         }
@@ -744,7 +745,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
             if Self.hasOpener(action) { browser.keepPeek() } else if !openInBackground { browser.closePeek(later: true) }
         }
         let adopted = browser.adopt(popup, openedBy: tab, url: url, background: openInBackground, picked: picked != nil)
-        if openerWrites { adopted.startBlank() }
+        if let openers { adopted.startBlank(openedBy: openers) }
         browser.liveAgentServer?.didAdoptPopup(adopted, opener: tab, in: browser)
         return popup
     }

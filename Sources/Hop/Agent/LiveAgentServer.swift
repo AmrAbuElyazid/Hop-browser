@@ -1310,14 +1310,17 @@ final class LiveAgentServer {
         scopeTabs(for: session).filter { !isBlockedByPolicy($0.tab, session: session) }
     }
 
-    /// Whether the tab's page is at an address the session's policy blocks:
-    /// on Blocked Domains or outside an allow-list, or a file on this Mac
-    /// outside the folders you approved. Both the page's
-    /// address and the tab's own count, so a tab still asleep, or one partway
-    /// through a load, is judged by either.
+    /// Whether the tab's page is somewhere the session couldn't open itself:
+    /// on Blocked Domains or outside an allow-list, a file on this Mac outside
+    /// the folders you approved, or an address that names no site. Both the
+    /// page's address and the tab's own count, so a tab still asleep, or one
+    /// partway through a load, is judged by either. A blank page is whoever's
+    /// wrote in it.
     private func isBlockedByPolicy(_ tab: BrowserTab, session: LiveSessionState) -> Bool {
-        [tab.webView?.url, tab.url].contains { url in
-            guard let url, ["http", "https", "file"].contains(url.scheme?.lowercased() ?? "") else { return false }
+        ([tab.webView?.url, tab.url] + tab.writers).contains { url in
+            guard var url, url != .blank else { return false }
+            // A page made in the browser is its maker's: `blob:https://site/…`.
+            if url.scheme?.lowercased() == "blob" { url = URL(string: String(url.absoluteString.dropFirst("blob:".count))) ?? url }
             if case .failure = session.policy.validateNavigation(url) { return true }
             return false
         }
