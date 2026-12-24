@@ -104,14 +104,13 @@ extension AllTests {
         /// putting that right (history has a limit on changes).
         @Test(arguments: [false, true])
         func stayingShowsThePagesAddressAgain(onAnotherSite: Bool) async throws {
-            let typed = onAnotherSite ? "http://localhost:\(try LoopbackListener.closedPort())/typed" : "/typed"
             let server = try LinkTestServer(pages: ["/draft.html": """
                 <!doctype html><title>Draft</title><style>body { margin: 0 } a { display: block; height: 36px }</style>
                 <a id="row" href="#" onclick="return false">something</a>
-                <script>addEventListener('beforeunload', (e) => {
-                  e.preventDefault(); e.returnValue = ''
-                  try { for (;;) history.replaceState(0, '') } catch {}
-                })</script>
+                <script>
+                  addEventListener('load', () => { try { for (;;) history.replaceState(0, '') } catch {} })
+                  addEventListener('beforeunload', (e) => { e.preventDefault(); e.returnValue = '' })
+                </script>
                 """])
             defer { server.stop() }
             let address = try #require(URL(string: server.baseURL + "/draft.html"))
@@ -119,11 +118,13 @@ extension AllTests {
             defer { page.close() }
             try await page.click("row")
             _ = try await page.webView.callAsyncJavaScript("await new Promise((done) => setTimeout(done, 100))", contentWorld: .defaultClient)
-            page.browser.load(try #require(URL(string: typed, relativeTo: address)?.absoluteURL), in: page.tab)
+            let typed = onAnotherSite ? "http://localhost:\(try LoopbackListener.closedPort())/typed" : server.baseURL + "/typed"
+            page.browser.load(try #require(URL(string: typed)), in: page.tab)
             let deadline = ContinuousClock.now + .seconds(10)
             while page.window.attachedSheet == nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
             page.window.endSheet(try #require(page.window.attachedSheet), returnCode: .alertSecondButtonReturn)
             try await Task.sleep(for: .milliseconds(300))
+            #expect(page.webView.url?.absoluteString == typed)
             #expect(page.tab.url == address)
         }
 
