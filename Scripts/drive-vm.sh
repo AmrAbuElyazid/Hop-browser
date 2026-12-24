@@ -123,15 +123,27 @@ send() {
 
 # Plays one script and prints what it said in one go, as two run at a time.
 play() {
-  local vm="$BASE-$1" dir="$2" script="$3" log="$4" code picture kept
+  local vm="$BASE-$1" dir="$2" script="$3" log="$4" code picture kept sum tries=0
   local -a pictures=()
+  if [[ ! -r "$script" ]]; then
+    echo "  can't read $script" >> "$log"
+    lockf -k "$RUN/print.lock" cat "$log"
+    return 1
+  fi
   while IFS= read -r picture; do
     pictures+=("$picture")
     # A folder that's only on this Mac.
     tart exec "$vm" sh -c '[ -d "$1" ] || sudo install -d -o "$USER" "$1"' sh "$(dirname "$picture")"
-  done < <(awk '$1 == "snapshot" || $1 == "screenshot" { gsub(/"/, "", $2); if ($2 ~ /^\//) print $2 }' "$script")
+  done < <(sed -nE -e 's|^ *(snapshot\|screenshot) +"(/[^"]+)".*|\2|p;t' -e 's|^ *(snapshot\|screenshot) +(/[^ "]+).*|\2|p' "$script")
 
-  tart exec -i "$vm" sh -c "cat > '$dir/script.hop'" < "$script"
+  # Checked on arrival: if the connection drops, the script before this one, or
+  # part of this one, would be played in its place.
+  sum=$(shasum < "$script")
+  until tart exec -i "$vm" sh -c 'cat > "$1"' sh "$dir/script.hop" < "$script" 2>/dev/null \
+      && [[ "$(tart exec "$vm" sh -c 'shasum < "$1"' sh "$dir/script.hop")" == "$sum" ]]; do
+    (( ++tries < 5 )) || { echo "  can't be sent to $vm" >> "$log"; lockf -k "$RUN/print.lock" cat "$log"; return 1; }
+    sleep 2
+  done
   touch "$(lock "$1")"
   # The first line is the script's name there.
   tart exec "$vm" "$dir/Scripts/drive.sh" "$dir/script.hop" 2>&1 | sed 1d >> "$log"
@@ -190,9 +202,6 @@ exists "$BASE" || { echo "No virtual machine yet: run Scripts/drive-vm.sh --setu
 [[ "$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" build/Hop.app/Contents/Info.plist 2>/dev/null)" == "sh.amr.hop.debug" ]] \
   || { echo "build/Hop.app isn't the debug build; run Scripts/build.sh first" >&2; exit 2; }
 scripts=("$@")
-for script in "${scripts[@]}"; do
-  [[ -r "$script" ]] || { echo "can't read $script" >&2; exit 2; }
-done
 
 mkdir -p build/vm-logs
 RUN=$(mktemp -d "$PWD/build/vm-logs/$(date +%m%d-%H%M%S).XXXX") || exit 1
