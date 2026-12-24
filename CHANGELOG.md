@@ -4,6 +4,14 @@ All notable changes to Hop are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.7.10] - 2026-12-24
+
+### Added
+- **Command bar:** Moving through the results with the arrow keys shows each one's address in the
+  field, where you can edit it before opening it. Back on the top result, the field has what you
+  typed. Tab no longer moves the keyboard out of the field.
+  by [@ahmed-hassan19](https://github.com/ahmed-hassan19) in [#85](https://github.com/AmrAbuElyazid/Hop-browser/pull/85)
+
 ## [0.7.9] - 2026-12-23
 
 ### Added
@@ -598,6 +606,7 @@ The first version, developed from 2026-11-17 to 2026-11-20. It has no tag.
 - **Privacy:** A built-in ad and tracker blocker, and settings per site for the blocker, zoom,
   camera, microphone and location.
 
+[0.7.10]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.7.9...v0.7.10
 [0.7.9]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.7.8...v0.7.9
 [0.7.8]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.7.7...v0.7.8
 [0.7.7]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.7.6...v0.7.7
