@@ -1,0 +1,46 @@
+# A page that focuses its own field, over and over, never takes the keyboard
+# from where you're typing. A click, or closing the command bar, gives it.
+activate
+call suggestions off
+call open "{web}/focus.html"
+key cmd+t
+type "none of this is for the page"
+waitfor fieldText "none of this is for the page"
+expect responder field:commandbar
+expectjs "own.value" ""
+
+# The command bar closes: typing goes to the field the page focused.
+key escape
+waitfor responder WKWebView
+# (Digits: macOS can capitalize a first letter.)
+type "42"
+wait 0.3
+expectjs "own.value" "42"
+
+# Find keeps the keyboard too, and a click on the page takes it back.
+key cmd+f
+type "not this either"
+wait 0.3
+expect responder field:find
+expectjs "own.value" "42"
+clickjs "#own"
+waitfor responder WKWebView
+key right
+type "7"
+wait 0.3
+expectjs "own.value" "427"
+key escape
+
+# Nor does one in a tab behind the page in front.
+call open "{web}/leave.html"
+waitfor loading false 5
+call openbehind "{web}/focus.html"
+wait 1.5
+clickjs "input, textarea"
+type "1234"
+wait 0.3
+expectjs "document.querySelector('input, textarea').value" "1234"
+key cmd+t
+type "and here"
+waitfor fieldText "and here"
+key escape

@@ -1,0 +1,9 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Focus fixture</title>
+<style>input { font-size: 24px; width: 80%; margin: 40px }</style>
+<input id="own" autofocus>
+<script>
+  // Asks for the keyboard as it loads, and again and again.
+  setInterval(() => { own.blur(); own.focus() }, 150)
+</script>
