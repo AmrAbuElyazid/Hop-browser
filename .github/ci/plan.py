@@ -38,7 +38,7 @@ def changes(event, head, before):
 # any script not named here get every check.
 LINUX_ONLY_SCRIPTS = {
     "Scripts/release.sh", "Scripts/release_notes.py", "Scripts/test_release_notes.py",
-    "Scripts/drive.sh", "Scripts/snapshot.sh", "Scripts/test-update.sh",
+    "Scripts/drive.sh", "Scripts/drive-vm.sh", "Scripts/snapshot.sh", "Scripts/test-update.sh",
     "Scripts/bench-json.sh", "Scripts/bench-json/main.swift",
     ".github/workflows/pr-title.yml",
     ".github/ci/check_pr_title.py", ".github/ci/test_check_pr_title.py",

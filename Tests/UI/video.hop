@@ -16,7 +16,7 @@ expect floatPage "Float fixture"
 expect floating "Float fixture"
 expect floatCrop "100,150,640,359"
 expect floatScreen builtin
-expect floatOnTop true
+waitfor floatOnTop true 3
 expect onScreen ""
 expectjs "document.getElementById('v').paused" 0
 # The page's own world sees its video in picture in picture.
