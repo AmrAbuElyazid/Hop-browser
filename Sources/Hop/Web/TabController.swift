@@ -150,18 +150,19 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// another site's address that never answers, and stay under its name.
     /// Only an address you asked Hop for shows ahead of its page.
     func settleAddress() {
-        guard let webView else { return }
+        guard let webView, let tab else { return }
         let page = webView as? PageView
         if page?.isOpening == true { return }
         // Nothing is loading, or it was yours and the page called it off.
         if webView.shownURL == webView.url { asked = nil }
         if asked != nil { return }
-        if let page, !page.showingError, let failed = page.failedURL {
+        if webView.shownURL == PageError.cardURL, let failed = page?.failedURL {
             // The card for a page that couldn't open.
             urlChanged(failed)
         } else {
-            // With no page yet there's nothing to mistake for the next one's.
-            urlChanged(webView.shownURL ?? webView.url)
+            // With no page yet there's nothing to mistake for the next one's,
+            // unless the page that opened this window has written in it.
+            urlChanged(webView.shownURL ?? (tab.openerWrites ? .blank : webView.url))
         }
     }
 
@@ -215,6 +216,8 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     private func decidePolicy(for action: WKNavigationAction, in webView: WKWebView) async -> WKNavigationActionPolicy {
         guard let url = action.request.url else { return action.shouldPerformDownload ? .download : .allow }
         let isMainFrame = action.targetFrame?.isMainFrame ?? true
+        // Hop's own card for a page that couldn't open.
+        if isMainFrame, url == PageError.cardURL, (webView as? PageView)?.showingError == true { return .allow }
         // A download asks its address for the file like any link, so an
         // agent's limits come first for it too.
         if let tab, let browser,
@@ -280,10 +283,10 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     /// Whether a window a page opens can reach the page back: `window.open`'s
     /// can, a link's to a new tab can't. WebKit says so only outside its
-    /// public interface; asked for before use, and taken as no without it.
-    private static func hasOpener(_ action: WKNavigationAction) -> Bool {
-        guard action.responds(to: NSSelectorFromString("_hasOpener")) else { return false }
-        return (action.value(forKey: "_hasOpener") as? Bool) ?? false
+    /// public interface; asked for before use, and taken as `unknown` without it.
+    private static func hasOpener(_ action: WKNavigationAction, unknown: Bool = false) -> Bool {
+        guard action.responds(to: NSSelectorFromString("_hasOpener")) else { return unknown }
+        return (action.value(forKey: "_hasOpener") as? Bool) ?? unknown
     }
 
     /// Whether a link was followed because of something you did, not a
@@ -714,9 +717,12 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
         // The click is the frame's that opens it, or one the page's view never saw.
         if picked == nil, !tab.followsLink, Self.madeByYou(action) { tab.downloads.acted(in: Self.asker(of: action)) }
+        let openerWrites = Self.hasOpener(action, unknown: true)
         // A pinned tab's link that opens a window, to another site: Peek, as a plain link would.
         if !agentDriven, picked == nil, let url, browser.peeksFromPin(url, in: tab, on: webView.url) {
-            return browser.peekPopup(configuration, from: tab, url: url)
+            let popup = browser.peekPopup(configuration, from: tab, url: url)
+            if openerWrites { browser.peek?.startBlank() }
+            return popup
         }
         // Its own scripts and blocker, so tuning it for its site leaves its opener's alone.
         configuration.userContentController = WebFactory.makeContentController(browser: browser)
@@ -724,6 +730,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         let popup = WebFactory.prepare(PageView(frame: .zero, configuration: configuration))
         if picked == .split, browser.littleTabs[tab.id] == nil {
             let adopted = browser.adoptInSplit(popup, openedBy: tab, url: url, picked: true)
+            if openerWrites { adopted.startBlank() }
             browser.liveAgentServer?.didAdoptPopup(adopted, opener: tab, in: browser)
             return popup
         }
@@ -737,6 +744,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
             if Self.hasOpener(action) { browser.keepPeek() } else if !openInBackground { browser.closePeek(later: true) }
         }
         let adopted = browser.adopt(popup, openedBy: tab, url: url, background: openInBackground, picked: picked != nil)
+        if openerWrites { adopted.startBlank() }
         browser.liveAgentServer?.didAdoptPopup(adopted, opener: tab, in: browser)
         return popup
     }

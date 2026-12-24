@@ -655,3 +655,7 @@ extension WKWebView {
         return value(forKey: "_committedURL") as? URL
     }
 }
+
+nonisolated extension URL {
+    static let blank = URL(string: "about:blank")!
+}

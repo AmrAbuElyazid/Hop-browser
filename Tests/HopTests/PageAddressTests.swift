@@ -33,7 +33,16 @@ extension AllTests {
             func open(_ path: String = "/page.html") async throws -> BrowserTab {
                 let tab = browser.newTab(try address(path))
                 try #require(await until { tab.webView?.title == "Page" && tab.webView?.isLoading == false })
+                tab.webView?.configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
                 return tab
+            }
+
+            /// Opened by a script of `tab`'s page, which keeps it as `w`.
+            func popup(from tab: BrowserTab, to address: String) async throws -> BrowserTab {
+                let before = Set(browser.tabs.keys)
+                try await script("window.w = window.open('\(address)')", in: tab)
+                try #require(await until { browser.tabs.count > before.count })
+                return try #require(browser.tabs.values.first { !before.contains($0.id) })
             }
 
             @discardableResult
@@ -167,6 +176,45 @@ extension AllTests {
                 controller.askedForLocation(webView, origin: frame.securityOrigin, frame: frame) { answer.resume(returning: $0) }
             }
             #expect(decision == .deny)
+        }
+
+        @Test func aWindowAPageCanWriteInIsBlankUntilItsPageShows() async throws {
+            let fixture = try Fixture()
+            defer { fixture.close() }
+            let tab = try await fixture.open()
+            let popup = try await fixture.popup(from: tab, to: fixture.silent)
+            try await fixture.script("w.document.body.textContent = 'Not that site'", in: tab)
+            #expect(try await fixture.script("return document.body.textContent", in: popup) == "Not that site")
+            try #require(await fixture.until { popup.webView?.url?.absoluteString == fixture.silent })
+            #expect(popup.url == .blank)
+
+            let next = try fixture.address("/next.html")
+            try await fixture.script("w.location = '\(next.absoluteString)'", in: tab)
+            #expect(await fixture.until { popup.url == next && popup.webView?.isLoading == false })
+            // Nor is it blank again as it wakes.
+            fixture.browser.sleep(popup)
+            fixture.browser.wake(popup)
+            #expect(!popup.openerWrites)
+            popup.controller?.settleAddress()
+            #expect(popup.url == next)
+        }
+
+        @Test func aPageCantWriteInTheCardForAnother() async throws {
+            let fixture = try Fixture()
+            defer { fixture.close() }
+            let tab = try await fixture.open()
+            let refused = "http://127.0.0.1:\(try LoopbackListener.closedPort())/"
+            let popup = try await fixture.popup(from: tab, to: refused)
+            try #require(await fixture.until { popup.url?.absoluteString == refused && popup.webView?.isLoading == false })
+            let written = try await fixture.script("""
+                try { w.document.body.textContent = 'Not that site'; return 'written' } catch (error) { return error.name }
+                """, in: tab)
+            #expect(written == "SecurityError")
+            #expect(try await fixture.script("return document.getElementById('retry')?.textContent", in: popup) == "Try Again")
+            // The card's address stands for it only while it's there.
+            try await fixture.script("w.location = '\(fixture.silent)'", in: tab)
+            try #require(await fixture.until { popup.webView?.url?.absoluteString == fixture.silent })
+            #expect(popup.url?.absoluteString == refused)
         }
     }
 }
