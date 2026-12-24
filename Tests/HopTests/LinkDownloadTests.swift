@@ -9,56 +9,28 @@ import WebKit
 /// save, whose body comes a moment after its headers. It keeps each
 /// request's path and `Referer`.
 nonisolated final class LinkTestServer: @unchecked Sendable {
-    let port: UInt16
-    private let listenFD: Int32
+    var port: UInt16 { listener.port }
+    private let listener: LoopbackListener
     private let queue = DispatchQueue(label: "sh.amr.hop.tests.links", attributes: .concurrent)
     private let pages: [String: String]
     private let lock = NSLock()
     private var seen: [(path: String, referer: String?)] = []
     private var files: Set<String> = []
-    private var source: DispatchSourceRead?
 
     init(pages: [String: String]) throws {
         self.pages = pages
-        let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
-        guard fd >= 0 else { throw NSError(domain: "LinkTestServer", code: Int(errno)) }
-        var one: Int32 = 1
-        _ = setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, socklen_t(MemoryLayout<Int32>.size))
-        _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
-        var addr = sockaddr_in()
-        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        addr.sin_family = sa_family_t(AF_INET)
-        addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
-        let bound = withUnsafePointer(to: &addr) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        listener = try LoopbackListener()
+        listener.start(on: queue) { [weak self] client in
+            guard let self else { return _ = Darwin.close(client) }
+            serve(client)
         }
-        _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK)
-        guard bound == 0, Darwin.listen(fd, 16) == 0 else {
-            Darwin.close(fd)
-            throw NSError(domain: "LinkTestServer", code: Int(errno))
-        }
-        var actual = sockaddr_in()
-        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
-        _ = withUnsafeMutablePointer(to: &actual) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &length) }
-        }
-        port = UInt16(bigEndian: actual.sin_port)
-        listenFD = fd
-        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
-        source.setEventHandler { [weak self] in self?.acceptAll() }
-        source.setCancelHandler { Darwin.close(fd) }
-        self.source = source
-        source.resume()
     }
 
     deinit { stop() }
 
     var baseURL: String { "http://127.0.0.1:\(port)" }
 
-    func stop() {
-        source?.cancel()
-        source = nil
-    }
+    func stop() { listener.stop() }
 
     /// From now on `path` is a file to save.
     func turnIntoFile(_ path: String) {
@@ -73,17 +45,6 @@ nonisolated final class LinkTestServer: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return seen.filter { $0.path == path }.map(\.referer)
-    }
-
-    private func acceptAll() {
-        while true {
-            let client = Darwin.accept(listenFD, nil, nil)
-            if client < 0 { break }
-            _ = fcntl(client, F_SETFL, fcntl(client, F_GETFL, 0) & ~O_NONBLOCK)
-            var one: Int32 = 1
-            _ = setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
-            queue.async { [weak self] in self?.serve(client) }
-        }
     }
 
     private func serve(_ client: Int32) {

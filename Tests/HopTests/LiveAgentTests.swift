@@ -7,13 +7,12 @@ import WebKit
 
 /// Minimal loopback HTTP server for testing live Hop tab navigation and DOM actions.
 nonisolated final class LiveTestHTTPServer: @unchecked Sendable {
-    let port: UInt16
-    private let listenFD: Int32
+    var port: UInt16 { listener.port }
+    private let listener: LoopbackListener
     private let queue = DispatchQueue(label: "sh.amr.hop.tests.live-http", attributes: .concurrent)
     private let routes: [String: (status: Int, contentType: String, body: Data, delayMs: Int)]
     private let headers: [String: [String: String]]
     private let onRequest: (@Sendable (String) -> Void)?
-    private var source: DispatchSourceRead?
 
     init(
         routes: [String: (status: Int, contentType: String, body: Data, delayMs: Int)],
@@ -23,41 +22,11 @@ nonisolated final class LiveTestHTTPServer: @unchecked Sendable {
         self.routes = routes
         self.headers = headers
         self.onRequest = onRequest
-        let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
-        guard fd >= 0 else { throw NSError(domain: "LiveTestHTTPServer", code: Int(errno)) }
-        var one: Int32 = 1
-        _ = setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, socklen_t(MemoryLayout<Int32>.size))
-        _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
-        var addr = sockaddr_in()
-        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        addr.sin_family = sa_family_t(AF_INET)
-        addr.sin_port = 0
-        addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
-        let bound = withUnsafePointer(to: &addr) { ptr in
-            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
-                Darwin.bind(fd, sa, socklen_t(MemoryLayout<sockaddr_in>.size))
-            }
+        listener = try LoopbackListener()
+        listener.start(on: queue) { [weak self] client in
+            guard let self else { return _ = Darwin.close(client) }
+            serve(client)
         }
-        let flags = fcntl(fd, F_GETFL, 0)
-        if flags >= 0 { _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK) }
-        guard bound == 0, Darwin.listen(fd, 16) == 0 else {
-            Darwin.close(fd)
-            throw NSError(domain: "LiveTestHTTPServer", code: Int(errno))
-        }
-        var actual = sockaddr_in()
-        var actualLen = socklen_t(MemoryLayout<sockaddr_in>.size)
-        _ = withUnsafeMutablePointer(to: &actual) { ptr in
-            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
-                getsockname(fd, sa, &actualLen)
-            }
-        }
-        self.port = UInt16(bigEndian: actual.sin_port)
-        self.listenFD = fd
-        let src = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
-        src.setEventHandler { [weak self] in self?.acceptAll() }
-        src.setCancelHandler { Darwin.close(fd) }
-        self.source = src
-        src.resume()
     }
 
     var baseURL: String { "http://127.0.0.1:\(port)" }
@@ -66,30 +35,7 @@ nonisolated final class LiveTestHTTPServer: @unchecked Sendable {
         stop()
     }
 
-    func stop() {
-        source?.cancel()
-        source = nil
-    }
-
-    private func acceptAll() {
-        while true {
-            var clientAddr = sockaddr_in()
-            var clientLen = socklen_t(MemoryLayout<sockaddr_in>.size)
-            let cfd = withUnsafeMutablePointer(to: &clientAddr) { ptr in
-                ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
-                    Darwin.accept(self.listenFD, sa, &clientLen)
-                }
-            }
-            if cfd < 0 { break }
-            let cflags = fcntl(cfd, F_GETFL, 0)
-            if cflags >= 0 { _ = fcntl(cfd, F_SETFL, cflags & ~O_NONBLOCK) }
-            var one: Int32 = 1
-            _ = setsockopt(cfd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
-            self.queue.async { [weak self] in
-                self?.serve(cfd)
-            }
-        }
-    }
+    func stop() { listener.stop() }
 
     private func serve(_ cfd: Int32) {
         defer { Darwin.close(cfd) }
