@@ -49,7 +49,9 @@ enum PDFPages {
         guard let bars = webView.value(forKey: "_pdfHUDs") as? NSSet, let hud = bars.anyObject() as? NSView,
               let bar = hud.subviews.first else { return "none" }
         // WebKit's view covers the PDF; the bar in it fades out, then hides.
-        return !bar.isHidden && bar.alphaValue > 0.05 ? "shown" : "hidden"
+        // From macOS 27.3 it's SwiftUI, and what fades is the one view in it.
+        let fading = bar.subviews.count == 1 ? [bar, bar.subviews[0]] : [bar]
+        return fading.allSatisfy { !$0.isHidden && $0.alphaValue > 0.05 } ? "shown" : "hidden"
     }
     #endif
 }
