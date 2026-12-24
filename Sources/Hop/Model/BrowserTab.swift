@@ -39,13 +39,19 @@ final class BrowserTab: Identifiable {
     /// own first page shows. Not one made later, as the tab wakes.
     @ObservationIgnored private weak var openersView: WKWebView?
     var openerWrites: Bool { webView != nil && webView === openersView }
+    /// The addresses of the frame that did and the page it's in.
+    @ObservationIgnored private var openers: [URL] = []
 
     /// Until its first page shows, it's a blank one, not that page's site.
-    func startBlank() {
+    func startBlank(openedBy openers: [URL]) {
         openersView = webView
+        self.openers = openers
         url = .blank
         favicon = nil
     }
+
+    /// Where what a blank page says comes from; none for any other.
+    var writers: [URL] { openerWrites && (webView?.shownURL ?? .blank) == .blank ? openers : [] }
 
     /// The `Referer` the link's own click would have sent, for the tab's
     /// first load: Hop opens the link again itself, which would send none.

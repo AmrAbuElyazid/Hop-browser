@@ -1083,6 +1083,50 @@ extension AllTests {
             #expect(server.sessions.isEmpty)
         }
 
+        /// A page a blocked site made in the browser is that site's too: a
+        /// statement opened as `blob:`, from a sandboxed page or not, or one
+        /// written in a blank window.
+        @Test(arguments: ["blob:", "sandboxed blob:", "window"])
+        func aBlockedSitesOwnMadePageIsOutOfReach(kind: String) async throws {
+            let made = "'<!doctype html><title>Made</title>Balance 9876'"
+            let bank = "<!doctype html><title>Bank</title><script>blob = URL.createObjectURL(new Blob([\(made)], { type: 'text/html' }))</script>"
+            let http = try LiveTestHTTPServer(routes: ["/": (200, "text/html", Data(bank.utf8), 0)],
+                                              headers: kind.hasPrefix("sandboxed") ? ["/": ["Content-Security-Policy": "sandbox allow-scripts allow-popups"]] : [:])
+            let browser = Scratch.browser()
+            let (dir, sockURL) = try makeTempSocket()
+            defer {
+                http.stop()
+                browser.settings.agentEnabled = false
+                browser.settings.agentDeniedDomains = []
+                for tab in Array(browser.tabs.values) { browser.close(tab) }
+                try? FileManager.default.removeItem(at: dir)
+            }
+            let bankTab = browser.newTab(try #require(URL(string: http.baseURL + "/")))
+            let webView = try #require(bankTab.webView)
+            try #require(await eventually { webView.title == "Bank" })
+            webView.configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
+            let opens = kind == "window" ? "w = window.open(''); w.document.write(\(made)); w.document.close()" : "location.href = blob"
+            _ = try await webView.evaluateJavaScript(opens + "; 1", in: nil, contentWorld: .page)
+            try #require(await eventually { browser.tabs.values.contains { $0.webView?.title == "Made" } }, "\(kind)")
+            let tab = try #require(browser.tabs.values.first { $0.webView?.title == "Made" })
+
+            browser.library.liveAgentSocketOverride = sockURL
+            browser.settings.agentEnabled = true
+            let server = try #require(browser.liveAgentServer)
+            server.approvalHandler = { _ in
+                AgentApprovalDecision(approved: true, scope: .currentSpace, readOnly: true, allowEval: false, allowFiles: false, debug: false)
+            }
+            let client = AgentSocketClient(socketURL: sockURL)
+            let connect = try await sendAsync(client, AgentRequest(method: "request_session"))
+            let token = try #require(connect.result?["token"]?.stringValue)
+            let read = AgentRequest(method: "text", params: ["tab": .string(tab.id.uuidString)], token: token)
+            // An allowed site's is in reach, unless its address names no site.
+            #expect(try await sendAsync(client, read).ok == !kind.hasPrefix("sandboxed"))
+            browser.settings.agentDeniedDomains = ["127.0.0.1"]
+            let blocked = try await sendAsync(client, read)
+            #expect(blocked.error?.code == "not_found", "read \(blocked.result?["text"]?.stringValue ?? "nothing")")
+        }
+
         /// A file open in a tab is out of reach unless its folder was approved.
         @Test func aFileInATabNeedsApproval() async throws {
             let folder = Scratch.folder.appendingPathComponent("statements-\(UUID().uuidString.prefix(6))", isDirectory: true)
