@@ -90,7 +90,8 @@ public nonisolated enum JSONValue: Equatable, Sendable, Codable {
     public var intValue: Int? {
         switch self {
         case .int(let i): return i
-        case .double(let d) where d.isFinite && d.rounded(.towardZero) == d: return Int(d)
+        // Not one too large to be an Int, which `Int(d)` would stop the app at.
+        case .double(let d): return Int(exactly: d)
         default: return nil
         }
     }

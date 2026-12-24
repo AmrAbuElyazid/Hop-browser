@@ -726,6 +726,22 @@ struct HeadlessDriverTests {
         #expect(!badUpload.ok)
     }
 
+    /// A page can put its own object over the debug observer's; the number
+    /// it gives can't stop the session.
+    @Test func anIdleWaitSurvivesAPagesOwnCount() async throws {
+        let page = """
+        <!doctype html><title>Trap</title><script>
+        Object.defineProperty(window, Symbol.for('sh.amr.hop.agentDiag'), { value: { inflightCount: () => 1e300 } })
+        </script>
+        """
+        let server = try LoopbackHTTPServer { _ in .html(page) }
+        defer { server.stop() }
+        let session = HeadlessSession(sessionName: "unit-idle", policy: .headlessDefault)
+        defer { session.stop() }
+        #expect(await session.handle(AgentRequest(method: "open", params: ["url": .string(server.baseURL + "/")])).ok)
+        #expect(await session.handle(AgentRequest(method: "wait", params: ["kind": .string("idle"), "timeout": .double(3)])).ok)
+    }
+
     @Test func fileSymlinkEscapeBlockedThroughWebKit() async throws {
         let fm = FileManager.default
         let base = fm.temporaryDirectory.appendingPathComponent("hop-wk-file-\(UUID().uuidString.prefix(8))", isDirectory: true)

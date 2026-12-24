@@ -2138,7 +2138,8 @@ final class LiveAgentServer {
                 throw AgentError.policyBlocked("The tab is now on a domain blocked by policy.")
             }
         }
-        let result = try await driver.wait(on: webView, kind: kind, value: value, timeoutSeconds: timeout, check: stillAllowed)
+        let result = try await driver.wait(on: webView, kind: kind, value: value, timeoutSeconds: timeout,
+                                           countsRequests: session.debugTabKeys.contains(resolved.key), check: stillAllowed)
         try stillAllowed()
         return result
     }

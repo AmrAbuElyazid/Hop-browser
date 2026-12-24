@@ -546,6 +546,50 @@ extension AllTests {
             #expect(CopyOnSelect.copies(from: livePage, in: browser))
         }
 
+        /// "Wait until idle" on a page that puts its own object where Hop's
+        /// debug observer would be, with a number no Int can hold.
+        @Test func aPageCantAnswerAnIdleWaitForHop() async throws {
+            let page = """
+            <!doctype html><title>Trap</title><script>
+            window.asked = 0
+            Object.defineProperty(window, Symbol.for('sh.amr.hop.agentDiag'), { get() { asked++; return { inflightCount: () => 1e300 } } })
+            </script>
+            """
+            let http = try LiveTestHTTPServer(routes: ["/": (200, "text/html", Data(page.utf8), 0)])
+            let browser = Scratch.browser()
+            let (dir, sockURL) = try makeTempSocket()
+            defer {
+                http.stop()
+                browser.settings.agentEnabled = false
+                for tab in Array(browser.tabs.values) { browser.close(tab) }
+                try? FileManager.default.removeItem(at: dir)
+            }
+            let tab = browser.newTab(try #require(URL(string: http.baseURL + "/")))
+            try #require(await eventually { tab.webView?.title == "Trap" })
+            browser.library.liveAgentSocketOverride = sockURL
+            browser.settings.agentEnabled = true
+            let server = try #require(browser.liveAgentServer)
+            server.approvalHandler = { _ in
+                AgentApprovalDecision(approved: true, scope: .currentSpace, readOnly: true, allowEval: false, allowFiles: false, debug: false)
+            }
+            let client = AgentSocketClient(socketURL: sockURL)
+            let connect = try await sendAsync(client, AgentRequest(method: "request_session"))
+            let token = try #require(connect.result?["token"]?.stringValue)
+
+            let wait = try await sendAsync(client, AgentRequest(method: "wait", params: [
+                "tab": .string(tab.id.uuidString), "kind": .string("idle"), "timeout": .double(5),
+            ], token: token))
+            #expect(wait.ok)
+            // Nor does it hear that an agent waits.
+            #expect(try await tab.webView?.evaluateJavaScript("asked", in: nil, contentWorld: .page) as? Int == 0)
+
+            // Too large a number in a request is none.
+            let text = try await sendAsync(client, AgentRequest(method: "text", params: [
+                "tab": .string(tab.id.uuidString), "maxChars": .double(1e300),
+            ], token: token))
+            #expect(text.ok)
+        }
+
         @Test func agentSpaceNeverHijacksUserNamedAgentSpaceOrProfile() async throws {
             let browser = Scratch.browser()
             let (dir, sockURL) = try makeTempSocket()
