@@ -84,7 +84,7 @@ the app icon. The build compiles it with `actool`.
 | `Sources/HopAgent` | Hop Agent's library: protocol, socket, security policy, MCP server, headless sessions |
 | `Sources/HopCLI` | The `hop` command, bundled as `Hop.app/Contents/Helpers/hop` |
 | `Tests/HopTests`, `Tests/HopAgentTests` | Unit tests (`swift test`) |
-| `Tests/UI` | Scripts that drive the real interface (`Scripts/drive.sh`) |
+| `Tests/UI` | Scripts that drive the real interface (`Scripts/drive.sh`, or `Scripts/drive-vm.sh` in a virtual machine) |
 | `Tests/Fixtures` | Pages, PDFs, state and history the UI scripts start from, and made-up Arc and Dia data for imports |
 | `Releases` | Release notes, one file per version |
 
@@ -139,11 +139,11 @@ whole pull request even if `main` has moved since it opened.
   and PR templates or `.hop` UI scripts, CI skips the Mac. Run changed UI
   scripts locally.
 - Scripts and workflows CI never runs on a Mac skip it too: releasing,
-  `drive.sh`, `snapshot.sh`, `test-update.sh`, the JSON benchmark and the
-  Linux-only CI helpers. Every run checks that shell scripts parse and pass
-  `shellcheck`, validates `Resources/Info.plist` and `.hop` UI script syntax,
-  and runs all CI and release helper Python tests on Linux. Try a changed
-  script locally.
+  `drive.sh`, `drive-vm.sh`, `snapshot.sh`, `test-update.sh`, the JSON
+  benchmark and the Linux-only CI helpers. Every run checks that shell
+  scripts parse and pass `shellcheck`, validates `Resources/Info.plist` and
+  `.hop` UI script syntax, and runs all CI and release helper Python tests on
+  Linux. Try a changed script locally.
 - Release metadata alone stays on Linux too. CI checks that `VERSION`
   increases and has matching, nonempty notes in `Releases/`.
 - Changes to Swift sources, unit tests or fixtures run `swift test --disable-xctest`
@@ -178,6 +178,25 @@ seconds each, so run the ones covering what you changed, and all of them
 before a pull request that changes the interface broadly. A change in
 interface behaviour comes with a script, new or extended; `Scripts/drive.sh`
 with no arguments lists what a script can do.
+
+To keep using your Mac meanwhile, play them in a macOS virtual machine that
+has no window. It needs [Tart](https://tart.run/quick-start/) and about 50 GB
+of disk:
+
+```
+Scripts/drive-vm.sh --setup                      # once: a 34 GB download
+Scripts/build.sh && Scripts/drive-vm.sh Tests/UI/*.hop
+```
+
+It takes the same scripts and prints the same results. Two are played at a
+time, and every checkout on the Mac shares the same two runners. They start
+when needed, shut down after half an hour without a run, and use up to 16 GB
+of memory while they're up. Output and what failed scripts leave behind is in
+`build/vm-logs`; pictures a script takes come back to the path it names. The
+macOS there can be newer or older than yours, so a script that fails in only
+one place may have found a difference between them. A few scripts open real
+sites such as example.com, and fail if the virtual machine can't reach the
+internet.
 
 When it applies:
 

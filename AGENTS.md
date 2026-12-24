@@ -53,9 +53,12 @@ Run the checks matching what you changed before opening or updating a PR:
 - **CI selection helpers:** `python3 -B -m unittest discover -s .github/ci`
 - **Release helpers:** `python3 -B -m unittest discover -s Scripts`
 - **Shell scripts:** `bash -n <script>` (or `sh -n <script>` for `sh` scripts)
-- **UI behavior changes:** `Scripts/build.sh && Scripts/drive.sh Tests/UI/<script>.hop`
-  (requires an unlocked local Mac screen; never touch real Hop data — `drive.sh`
-  runs on throwaway copies)
+- **UI behavior changes:** `Scripts/build.sh && Scripts/drive-vm.sh Tests/UI/<script>.hop`
+  (plays them in a virtual machine with no window; never touch real Hop data —
+  both scripts use throwaway copies). `Scripts/drive.sh` takes over the screen
+  and keyboard of the Mac it runs on: use it only when the user asks for it.
+  Without the virtual machine, ask before setting it up
+  (`Scripts/drive-vm.sh --setup`, a 34 GB download).
 - **Updater or signing changes:** `Scripts/test-update.sh`
 
 ### Writing reliable tests
