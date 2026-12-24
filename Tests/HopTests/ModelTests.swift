@@ -738,7 +738,7 @@ extension AllTests {
             #expect(linear.contains { $0.id == "t-" + pinned.id.uuidString && $0.subtitle.hasPrefix("Pinned") })
         }
 
-        @Test func tabOffersARowsWholeAddressOrSearchToEdit() {
+        @Test func arrowsOfferARowsWholeAddressOrSearchToEdit() {
             let browser = Scratch.browser()
             let address = URL(string: "http://example.com:8080/a%20b?q=1#part")!
             func text(_ kind: CommandItem.Kind) -> String? {
