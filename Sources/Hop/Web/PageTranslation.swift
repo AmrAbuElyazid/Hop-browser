@@ -113,9 +113,9 @@ final class TranslationHandler: NSObject, WKScriptMessageHandler {
 ///
 /// The page's language is told from its text. Text nodes inside each block
 /// container (paragraphs, headings, list items) are grouped into whole
-/// sentences across inline links and styling (macOS 26.4+ attributed-string
-/// translation) so word context is preserved while DOM elements, attributes,
-/// links and event listeners stay untouched. Inline code and `translate="no"`
+/// sentences across inline links and styling (attributed-string translation)
+/// so word context is preserved while DOM elements, attributes, links and
+/// event listeners stay untouched. Inline code and `translate="no"`
 /// spans provide sentence context while coming back verbatim. A client-world
 /// `MutationObserver` keeps translating text the page adds or updates later
 /// (with loop guards and per-tab rate limits). Show Original puts back what
@@ -627,7 +627,6 @@ enum PageTranslation {
 
     /// Builds an AttributedString for a multi-segment block, tagging each segment
     /// with `HopSegmentAttribute` and marking skip segments with `skipsTranslation`.
-    @available(macOS 26.4, *)
     static func attributedSource(for segments: [Segment]) -> AttributedString {
         var out = AttributedString()
         for (index, segment) in segments.enumerated() {
@@ -868,9 +867,8 @@ enum PageTranslation {
     // MARK: - Translators
 
     /// Uses macOS's on-device TranslationSession: attributed-string whole-sentence
-    /// translation for multi-segment blocks on macOS 26.4+ (with per-segment fallback
-    /// on reordering or dropped spans), and fast batched plain translation for
-    /// single-segment blocks and macOS < 26.4.
+    /// translation for multi-segment blocks (with per-segment fallback on reordering
+    /// or dropped spans), and fast batched plain translation for single-segment blocks.
     struct SystemTranslator: PageTranslator {
         let session: TranslationSession
 
@@ -881,7 +879,7 @@ enum PageTranslation {
         func translate(_ blocks: [Block]) async throws -> [[String]] {
             var results = blocks.map { $0.segments.map(\.text) }
 
-            // Collect single-segment blocks (and on < 26.4, every non-skip segment) into one batch.
+            // Collect single-segment blocks into one batch.
             var batchSlots: [(block: Int, segment: Int, text: String)] = []
             var multiBlockIndices: [Int] = []
 
@@ -890,12 +888,8 @@ enum PageTranslation {
                     if !block.segments[0].skip {
                         batchSlots.append((bi, 0, block.segments[0].text))
                     }
-                } else if #available(macOS 26.4, *) {
-                    multiBlockIndices.append(bi)
                 } else {
-                    for (si, seg) in block.segments.enumerated() where !seg.skip {
-                        batchSlots.append((bi, si, seg.text))
-                    }
+                    multiBlockIndices.append(bi)
                 }
             }
 
@@ -906,27 +900,25 @@ enum PageTranslation {
                 }
             }
 
-            if #available(macOS 26.4, *) {
-                var fallbackSlots: [(block: Int, segment: Int, text: String)] = []
-                for bi in multiBlockIndices {
-                    try Task.checkCancellation()
-                    let segments = blocks[bi].segments
-                    let source = PageTranslation.attributedSource(for: segments)
-                    let response = try await session.translate(source)
-                    if let target = response.attributedTargetText,
-                       let distributed = PageTranslation.distribute(target, originals: segments) {
-                        results[bi] = PageTranslation.fitBlock(distributed, to: segments)
-                    } else {
-                        for (si, seg) in segments.enumerated() where !seg.skip {
-                            fallbackSlots.append((bi, si, seg.text))
-                        }
+            var fallbackSlots: [(block: Int, segment: Int, text: String)] = []
+            for bi in multiBlockIndices {
+                try Task.checkCancellation()
+                let segments = blocks[bi].segments
+                let source = PageTranslation.attributedSource(for: segments)
+                let response = try await session.translate(source)
+                if let target = response.attributedTargetText,
+                   let distributed = PageTranslation.distribute(target, originals: segments) {
+                    results[bi] = PageTranslation.fitBlock(distributed, to: segments)
+                } else {
+                    for (si, seg) in segments.enumerated() where !seg.skip {
+                        fallbackSlots.append((bi, si, seg.text))
                     }
                 }
-                if !fallbackSlots.isEmpty {
-                    let translated = try await PageTranslation.translate(fallbackSlots.map(\.text), with: session)
-                    for (slot, text) in zip(fallbackSlots, translated) {
-                        results[slot.block][slot.segment] = text
-                    }
+            }
+            if !fallbackSlots.isEmpty {
+                let translated = try await PageTranslation.translate(fallbackSlots.map(\.text), with: session)
+                for (slot, text) in zip(fallbackSlots, translated) {
+                    results[slot.block][slot.segment] = text
                 }
             }
 

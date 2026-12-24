@@ -120,12 +120,12 @@ done
 # Hop's licence travels with the app, and so do Sparkle's and Search's.
 cp LICENSE THIRD_PARTY_NOTICES.md "$APP/Contents/Resources/"
 # The icon is an Icon Composer document (open Resources/AppIcon.icon in Icon
-# Composer to change it). actool renders it into the asset catalog macOS 26
+# Composer to change it). actool renders it into the asset catalog macOS
 # draws icons from, with an .icns beside it. Paths are absolute: actool works
 # through a helper shared with any other build running (another worktree's),
 # which can read relative ones from that build's folder.
 if ! icon_log=$(xcrun actool "$PWD/Resources/AppIcon.icon" --compile "$PWD/$APP/Contents/Resources" \
-    --platform macosx --minimum-deployment-target 26.0 --app-icon AppIcon \
+    --platform macosx --minimum-deployment-target 27.0 --app-icon AppIcon \
     --output-partial-info-plist "$PWD/build/AppIcon-info.plist" \
     --errors --warnings --output-format human-readable-text 2>&1); then
   echo "$icon_log" >&2

@@ -126,7 +126,7 @@ enum WebFactory {
         }
     }
 
-    /// "Version/26.x Safari/605.1.15", with the version of the Safari on this
+    /// "Version/27.x Safari/605.1.15", with the version of the Safari on this
     /// Mac, since its WebKit is the one every page runs on.
     static let userAgentName = "Version/\(safariVersion) Safari/605.1.15"
 
@@ -138,6 +138,6 @@ enum WebFactory {
                 return version
             }
         }
-        return "26.0"
+        return "27.0"
     }
 }

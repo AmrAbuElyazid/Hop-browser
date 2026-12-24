@@ -1,9 +1,9 @@
-// swift-tools-version: 6.2
+// swift-tools-version: 6.4
 import PackageDescription
 
 let package = Package(
     name: "Hop",
-    platforms: [.macOS(.v26)],
+    platforms: [.macOS(.v27)],
     dependencies: [
         // Updates (see Sources/Hop/App/Updates.swift). Pinned: build.sh trims and
         // re-signs the framework, and release.sh uses this release's own tools.

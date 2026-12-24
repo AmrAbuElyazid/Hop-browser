@@ -14,7 +14,7 @@
   <key>CFBundleVersion</key><string>__BUILD__</string>
   <!-- The commit it was built from, "-dirty" with uncommitted changes. -->
   <key>HopCommit</key><string>__COMMIT__</string>
-  <key>LSMinimumSystemVersion</key><string>26.0</string>
+  <key>LSMinimumSystemVersion</key><string>27.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
   <key>NSHighResolutionCapable</key><true/>
   <!-- Plain-http sites load in pages; Hop's own requests stay https-only. -->

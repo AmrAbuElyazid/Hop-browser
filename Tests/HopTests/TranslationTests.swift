@@ -426,7 +426,6 @@ extension AllTests {
             let fr = Locale.Language(identifier: "fr")
             let en = Locale.Language(identifier: "en")
             guard await LanguageAvailability().status(from: fr, to: en) == .installed else { return }
-            guard #available(macOS 26.4, *) else { return }
             let session = TranslationSession(installedSource: fr, target: en)
             defer { session.cancel() }
             let segments: [PageTranslation.Segment] = [
