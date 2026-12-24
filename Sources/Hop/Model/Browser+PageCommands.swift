@@ -333,10 +333,15 @@ extension Browser {
     nonisolated(unsafe) static var lastSaveFormat = SaveFormat.webArchive
 
     /// ⇧⌘S: the page as a web archive (with its pictures, as Safari saves
-    /// it), its source as it arrived, or a PDF in pages.
+    /// it), its source as it arrived, or a PDF in pages. A file the browser
+    /// shows (a CSV, text, an image) is saved as itself.
     func savePage(_ tab: BrowserTab? = nil) {
         guard let tab = tab ?? pageTab, let webView = tab.webView, let window = webView.window,
               !(window is FloatPanel), window.attachedSheet == nil else { return }
+        if tab.jsonViewer == nil, tab.pdfName == nil, let name = tab.fileName {
+            saveFile(name, of: tab, webView: webView, over: window)
+            return
+        }
         // A PDF is saved as itself, the file that arrived; JSON in Hop's viewer too.
         let chooser = tab.jsonViewer != nil ? SaveChooser(name: Self.fileName(for: tab), format: .json, formats: [.json])
             : tab.pdfName == nil ? SaveChooser(name: Self.fileName(for: tab), format: Self.lastSaveFormat)
@@ -347,12 +352,32 @@ extension Browser {
             do {
                 try await writePage(of: tab, webView: webView, as: format, to: url)
             } catch {
-                let alert = NSAlert()
-                alert.messageText = "Couldn’t save “\(url.lastPathComponent)”."
-                alert.informativeText = error.localizedDescription
-                _ = await alert.beginSheetModal(for: window)
+                await Self.showSaveFailure(error, name: url.lastPathComponent, over: window)
             }
         }
+    }
+
+    private func saveFile(_ name: String, of tab: BrowserTab, webView: WKWebView, over window: NSWindow) {
+        let address = tab.url
+        Task {
+            do {
+                // Until it's all here, or if it was stopped, WebKit has only part of it.
+                guard tab.fileLoaded else { throw SaveFailure.stillLoading }
+                let data = await webView.mainResourceData()
+                guard tab.webView === webView, tab.url == address, tab.fileName == name else { throw SaveFailure.movedOn }
+                guard let data else { throw SaveFailure.noFile }
+                downloads.save(data, named: name, from: isPrivate ? nil : address, over: window, asking: true)
+            } catch {
+                await Self.showSaveFailure(error, name: name, over: window)
+            }
+        }
+    }
+
+    private static func showSaveFailure(_ error: Error, name: String, over window: NSWindow) async {
+        let alert = NSAlert()
+        alert.messageText = "Couldn’t save “\(name)”."
+        alert.informativeText = error.localizedDescription
+        _ = await alert.beginSheetModal(for: window)
     }
 
     func writePage(of tab: BrowserTab, webView: WKWebView, as format: SaveFormat, to url: URL) async throws {
@@ -393,7 +418,7 @@ extension Browser {
     }
 
     enum SaveFailure: LocalizedError {
-        case noSource, tooLarge, notRefetched, noPDF, stillLoading, movedOn
+        case noSource, tooLarge, notRefetched, noPDF, noFile, stillLoading, movedOn
 
         var errorDescription: String? {
             switch self {
@@ -401,8 +426,9 @@ extension Browser {
             case .tooLarge: "The page’s source is larger than 256 MB."
             case .notRefetched: "The page couldn’t be fetched again for its source as it arrived. Save it as a Web Archive instead."
             case .noPDF: "The page couldn’t be made into a PDF."
-            case .stillLoading: "Not all of the PDF has arrived. Save it once it has."
-            case .movedOn: "The tab went on to another page before the PDF had arrived."
+            case .noFile: "The file couldn’t be read."
+            case .stillLoading: "Not all of the file has arrived. Save it once it has."
+            case .movedOn: "The tab went on to another page before the file had arrived."
             }
         }
     }

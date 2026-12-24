@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 import WebKit
 
 /// A tab's link to its web view: it mirrors the page's state onto the tab and
@@ -308,12 +309,6 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         if response.isForMainFrame, let http = response.response as? HTTPURLResponse, let tab, let browser {
             browser.liveAgentServer?.didReceiveHTTPStatus(http.statusCode, tab: tab, in: browser)
         }
-        if response.isForMainFrame, let url = response.response.url.map(Self.withoutFragment) {
-            if responseNames.count > 50 { responseNames = [:] }
-            responseNames[url] = response.response.suggestedFilename
-            if responseTypes.count > 50 { responseTypes = [:] }
-            responseTypes[url] = response.response.mimeType
-        }
         // A file sent to be saved is saved, JSON or not, whichever frame it
         // arrives in. Sites such as Google Docs and Sheets export through a
         // hidden frame, where a CSV or PDF would otherwise show out of sight.
@@ -321,6 +316,14 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
            let disposition = http.value(forHTTPHeaderField: "Content-Disposition"),
            disposition.lowercased().hasPrefix("attachment") {
             return .download
+        }
+        // Only what's shown: an export can answer at its page's own address,
+        // and the page stays.
+        if response.isForMainFrame, response.canShowMIMEType, let url = response.response.url.map(Self.withoutFragment) {
+            if responseNames.count > 50 { responseNames = [:] }
+            responseNames[url] = response.response.suggestedFilename
+            if responseTypes.count > 50 { responseTypes = [:] }
+            responseTypes[url] = response.response.mimeType
         }
         // JSON too large for WebKit to show as text goes to Hop's viewer
         // without passing through the page: to disk as it arrives (the same
@@ -417,6 +420,14 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
     }
 
+    /// Whether a response WebKit shows is a file as it is, not a web page.
+    /// Video and audio aren't: WebKit doesn't keep the whole file.
+    static func isFile(mimeType: String?) -> Bool {
+        guard let type = mimeType?.lowercased(), type != "text/html", type != "application/xhtml+xml" else { return false }
+        return type.hasPrefix("text/") || type.hasPrefix("image/") || type.hasSuffix("+xml") || type.hasSuffix("javascript")
+            || JSONViewerModel.isJSON(mimeType: type) || UTType(mimeType: type)?.conforms(to: .text) == true
+    }
+
     /// The same document wherever in it you are ("#page=3").
     static func withoutFragment(_ url: URL) -> URL {
         var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
@@ -496,6 +507,10 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
             let standIn = url.map(tab.standInJSON.contains) == true
             tab.jsonCandidate = standIn || JSONViewerModel.isJSON(mimeType: type) ? .json(fileName: name)
                 : JSONViewerModel.mightBeJSON(mimeType: type) ? .maybe(fileName: name) : nil
+            // Nor is a stand-in, or the card for a page that couldn't open, a file.
+            let isFile = pdf == nil && !standIn && (webView as? PageView)?.failedURL == nil && Self.isFile(mimeType: type)
+            tab.fileName = isFile ? DownloadDelegate.safeName(suggested ?? webView.url?.lastPathComponent ?? "") : nil
+            tab.fileLoaded = false
             // A large one's load carries on into the page standing in for
             // it, and only that: not another page, a page that answered
             // at its address after all, or the card for one that couldn't open.
@@ -553,6 +568,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         if (webView as? PageView)?.failedURL != nil { return }
         // A page that loads: its process isn't one that keeps crashing.
         crashes = []
+        tab?.fileLoaded = true
         if let tab, tab.pdfName != nil {
             tab.pdfLoaded = true
             browser?.attachPDFViewerIfNeeded(to: tab, in: webView)
