@@ -14,6 +14,18 @@ key up
 expect commandSelection 0
 key escape
 expect commandBar none
+# An open tab chosen and left unedited is switched to, not opened again.
+expect today "Wikipedia | Example Domain | Hacker News"
+key cmd+t
+type "xample"
+key down
+expect commandSelection 1
+expect fieldText https://example.com/
+key return
+expect commandBar none
+expect selected "Example Domain"
+expect today "Wikipedia | Example Domain | Hacker News"
+call select "Wikipedia"
 
 # A letter completes to the site visited most; the next key replaces the added part.
 key cmd+t
@@ -105,6 +117,94 @@ click commandfield 0.9
 key return
 wait 0.5
 expect selectedURL http://legacy.example.net:8080/
+
+# The arrows show the chosen row's address in the field to edit; Return goes to what it became.
+key cmd+t
+type "gacy"
+key down
+expect commandSelection 1
+expect fieldText http://legacy.example.net:8080/
+expect fieldSelection ""
+type "edited"
+expect fieldText http://legacy.example.net:8080/edited
+expect commandSelection 0
+# ⌘Z takes back the edit, then the address.
+key cmd+z
+expect fieldText http://legacy.example.net:8080/
+key cmd+z
+expect fieldText gacy
+key down
+expect fieldText http://legacy.example.net:8080/
+type "edited"
+key return
+wait 0.5
+expect commandBar none
+expect selectedURL http://legacy.example.net:8080/edited
+# Undoing through text that would complete doesn't complete it again.
+key cmd+t
+type "git"
+key down
+expect fieldText git
+key down
+expect-has fieldText https://github.com
+key cmd+z
+expect fieldText git
+key cmd+z
+expect fieldText github.com
+key escape
+# A row with the text already in the field leaves nothing to undo.
+key cmd+t
+type "zq.example"
+key down
+expect commandSelection 1
+expect fieldText zq.example
+key up
+key cmd+z
+expect fieldText ""
+key escape
+# Back on the top row the completion is as it was, and still goes where it did.
+key cmd+t
+type "leg"
+expect fieldText legacy.example.net:8080
+key down
+expect commandSelection 1
+expect fieldText leg
+key up
+expect commandSelection 0
+expect fieldText legacy.example.net:8080
+expect fieldSelection acy.example.net:8080
+key return
+wait 0.5
+expect selectedURL http://legacy.example.net:8080/
+# With nothing typed, the top row's field is empty again.
+key cmd+t
+key down
+waitfor commandSelection 1
+expect-has fieldText ://
+key up
+expect commandSelection 0
+expect fieldText ""
+key escape
+# A command has no address: the field keeps what was typed. Tab takes a
+# completion, and never takes the keyboard out of the field.
+key cmd+t
+type "bar"
+expect-has commandItems "bar | Toggle Sidebar"
+key down
+expect commandSelection 1
+expect fieldText bar
+key tab
+expect responder field:commandbar
+expect fieldText bar
+key escape
+key cmd+t
+type "leg"
+key tab
+expect fieldText legacy.example.net:8080
+expect fieldSelection ""
+key tab
+expect responder field:commandbar
+key escape
 
 # A middle-click doesn't reach the sidebar through the command bar.
 key cmd+t

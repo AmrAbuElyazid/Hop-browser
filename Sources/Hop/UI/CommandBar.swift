@@ -15,6 +15,23 @@ struct CommandItem: Identifiable {
     let subtitle: String
     let symbol: String
     var icon: NSImage?
+
+    /// What the field shows when the arrows reach this row, to edit before
+    /// going there: its whole address, or its search. Nil for a command, which
+    /// has neither, and for the address already in the field.
+    var editableText: String? {
+        let url: URL?
+        switch kind {
+        case .go, .command, .moveToSpace: return nil
+        case .search, .suggestion: return title
+        case .history(let address): url = address
+        case .tab(let tab): url = tab.url ?? tab.pinnedURL
+        case .archived(let archived): url = archived.url
+        }
+        // Return would search for an address the field can't open (data:), sending it to the engine.
+        guard let text = url?.absoluteString, URLInput.directURL(text) != nil else { return nil }
+        return text
+    }
 }
 
 /// What's been typed, and what the search engine suggests for it.
@@ -392,7 +409,8 @@ struct CommandBar: View {
                                },
                                onChange: { typed, completed in model.update(typed: typed, completed: completed, browser: browser) },
                                // Keys typed fast can arrive before a redraw, so they read the results afresh.
-                               onCommand: { selector in handle(selector, items: model.items(in: browser, mode: mode)) })
+                               onCommand: { selector in handle(selector, items: model.items(in: browser, mode: mode)) },
+                               onMove: { step in move(step, in: model.items(in: browser, mode: mode)) })
                         .testLabel("commandfield")
                 }
                 .padding(.horizontal, 16)
@@ -451,10 +469,6 @@ struct CommandBar: View {
 
     private func handle(_ selector: Selector, items: [CommandItem]) -> Bool {
         switch selector {
-        case #selector(NSResponder.moveDown(_:)):
-            move(1, in: items)
-        case #selector(NSResponder.moveUp(_:)):
-            move(-1, in: items)
         case #selector(NSResponder.insertNewline(_:)),
              #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)):
             if items.indices.contains(model.selection(in: items)) {
@@ -469,10 +483,15 @@ struct CommandBar: View {
         return true
     }
 
-    private func move(_ step: Int, in items: [CommandItem]) {
-        guard !items.isEmpty else { return }
-        let current = model.selection(in: items)
-        model.selectedID = items[(current + step + items.count) % items.count].id
+    /// Chooses the next row or the one before, and gives what the field shows
+    /// for it: nil (what was typed) on the top row, which is what was typed.
+    private func move(_ step: Int, in items: [CommandItem]) -> String? {
+        guard !items.isEmpty else { return nil }
+        // Suggestions still on their way would change the list being gone through.
+        model.cancel()
+        let next = (model.selection(in: items) + step + items.count) % items.count
+        model.selectedID = items[next].id
+        return next == 0 ? nil : items[next].editableText
     }
 
     private func run(_ item: CommandItem, asSplit: Bool = false) {

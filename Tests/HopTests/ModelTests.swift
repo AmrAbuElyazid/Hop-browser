@@ -738,6 +738,27 @@ extension AllTests {
             #expect(linear.contains { $0.id == "t-" + pinned.id.uuidString && $0.subtitle.hasPrefix("Pinned") })
         }
 
+        @Test func arrowsOfferARowsWholeAddressOrSearchToEdit() {
+            let browser = Scratch.browser()
+            let address = URL(string: "http://example.com:8080/a%20b?q=1#part")!
+            func text(_ kind: CommandItem.Kind) -> String? {
+                CommandItem(id: "row", kind: kind, title: "Title", subtitle: "", symbol: "globe").editableText
+            }
+            #expect(text(.history(address)) == address.absoluteString)
+            let tab = browser.newTab(address)
+            #expect(text(.tab(tab)) == address.absoluteString)
+            // A pinned tab not opened yet has only its own page.
+            tab.pinnedURL = URL(string: "https://pinned.example/")!
+            tab.url = nil
+            #expect(text(.tab(tab)) == "https://pinned.example/")
+            #expect(text(.suggestion(address)) == "Title")
+            #expect(text(.search(address)) == "Title")
+            // Already in the field, nothing to edit, or not an address the field opens.
+            #expect(text(.go(address)) == nil)
+            #expect(text(.command(.copyURL)) == nil)
+            #expect(text(.history(URL(string: "data:text/plain,hi")!)) == nil)
+        }
+
         @Test func commandsNamedInFullComeFirst() {
             let browser = Scratch.browser()
             _ = browser.newTab(URL(string: "https://example.com/")!)

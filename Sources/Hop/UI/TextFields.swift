@@ -27,6 +27,10 @@ struct FocusField: NSViewRepresentable {
     /// Keys the field would otherwise handle itself (arrows, Return, Escape).
     /// Return true to take the key.
     var onCommand: (Selector) -> Bool = { _ in false }
+    /// Up and down (-1 and 1) choose from a list below: what the field shows
+    /// for the choice, there to edit, or nil for what was typed. With this
+    /// set, Tab never moves the keyboard elsewhere.
+    var onMove: ((_ step: Int) -> String?)?
     /// The field lost the keyboard.
     var onEnd: () -> Void = {}
 
@@ -74,12 +78,21 @@ struct FocusField: NSViewRepresentable {
         /// A completion on show: what was typed, and the whole text with the
         /// added part selected after it.
         private var showing: (typed: String, shown: String)?
+        /// What the field had before a choice's text took its place, to put back.
+        private var before: (text: String, selection: NSRange, showing: (typed: String, shown: String)?)?
+        /// The field's text is changing to a choice's (or back), not by typing.
+        private var previewing = false
 
         init(_ parent: FocusField) { self.parent = parent }
 
         func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
             let name = NSStringFromSelector(selector)
             deleting = name.hasPrefix("delete")
+            if let onMove = parent.onMove,
+               let step = [#selector(NSResponder.moveUp(_:)): -1, #selector(NSResponder.moveDown(_:)): 1][selector] {
+                preview(onMove(step), in: textView)
+                return true
+            }
             if parent.onCommand(selector) { return true }
             // Moving right or to the end takes the completion as typed.
             if [#selector(NSResponder.moveRight(_:)), #selector(NSResponder.moveToEndOfLine(_:)),
@@ -91,7 +104,26 @@ struct FocusField: NSViewRepresentable {
             }
             // Any other move keeps the text as it shows.
             if name.hasPrefix("move") { accept(textView.string) }
-            return false
+            return selector == #selector(NSResponder.insertTab(_:)) && parent.onMove != nil
+        }
+
+        /// Shows a choice's text with the caret at its end, or puts back what
+        /// was there before. Nothing counts as typed until it's edited.
+        private func preview(_ text: String?, in editor: NSTextView) {
+            guard text != nil || before != nil else { return }
+            let old = before ?? (editor.string, editor.selectedRange(), showing)
+            let new = text ?? old.text
+            // Through the editor, so ⌘Z still has the right text to work on.
+            if new != editor.string {
+                previewing = true
+                editor.breakUndoCoalescing()
+                editor.insertText(new, replacementRange: NSRange(location: 0, length: (editor.string as NSString).length))
+                editor.breakUndoCoalescing()
+                previewing = false
+            }
+            editor.setSelectedRange(text == nil ? old.selection : NSRange(location: (new as NSString).length, length: 0))
+            showing = text == nil ? old.showing : nil
+            before = text == nil ? nil : old
         }
 
         /// The completion becomes what's typed, as when you click in it. It
@@ -108,7 +140,8 @@ struct FocusField: NSViewRepresentable {
 
         func controlTextDidChange(_ notification: Notification) {
             guard let field = notification.object as? NSTextField,
-                  let editor = field.currentEditor() as? NSTextView else { return }
+                  let editor = field.currentEditor() as? NSTextView, !previewing else { return }
+            before = nil
             var typed = editor.string
             defer { deleting = false }
             let caret = editor.selectedRange()
@@ -119,7 +152,9 @@ struct FocusField: NSViewRepresentable {
             // Only when the edit was an insertion right after the whole
             // completion; a paste over a selection (⌘A, then ⌘V) isn't one.
             let edit = (field as? FocusTextField)?.lastEdit
-            if let showing, let edit, !deleting, atEnd, !editor.hasMarkedText(),
+            // ⌘Z puts back text of its own, and its next step counts on it staying as it is.
+            let undoing = editor.undoManager.map { $0.isUndoing || $0.isRedoing } ?? false
+            if let showing, let edit, !deleting, !undoing, atEnd, !editor.hasMarkedText(),
                edit.range.length == 0, edit.range.location == (showing.shown as NSString).length,
                typed.count > showing.shown.count, typed.hasPrefix(showing.shown) {
                 typed = showing.typed + typed.dropFirst(showing.shown.count)
@@ -127,7 +162,7 @@ struct FocusField: NSViewRepresentable {
                 atEnd = true
             }
             showing = nil
-            guard let complete = parent.complete, !deleting, atEnd, !editor.hasMarkedText(),
+            guard let complete = parent.complete, !deleting, !undoing, atEnd, !editor.hasMarkedText(),
                   let completed = complete(typed),
                   completed.count > typed.count,
                   completed.lowercased().hasPrefix(typed.lowercased())
@@ -146,6 +181,7 @@ struct FocusField: NSViewRepresentable {
 
         func controlTextDidEndEditing(_ notification: Notification) {
             showing = nil
+            before = nil
             parent.onEnd()
         }
     }
