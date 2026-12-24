@@ -291,7 +291,7 @@ final class PasskeysHandler: NSObject, WKScriptMessageHandlerWithReply {
         guard let origin else { return replyHandler(nil, "SecurityError") }
         // A frame from another site inside the page doesn't get the page's passkeys.
         if !message.frameInfo.isMainFrame {
-            guard let top = webView.url,
+            guard let top = webView.shownURL,
                   Passkeys.origin(scheme: top.scheme ?? "", host: top.host() ?? "", port: top.port ?? 0) == origin
             else { return replyHandler(nil, "NotAllowedError") }
         }

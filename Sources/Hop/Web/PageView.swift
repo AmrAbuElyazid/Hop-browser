@@ -41,12 +41,18 @@ final class PageView: WKWebView {
         super.keyDown(with: event)
     }
 
-    override func load(_ request: URLRequest) -> WKNavigation? { opening(super.load(request)) }
+    override func load(_ request: URLRequest) -> WKNavigation? { opening { super.load(request) } }
     override func loadFileURL(_ url: URL, allowingReadAccessTo readAccessURL: URL) -> WKNavigation? {
-        opening(super.loadFileURL(url, allowingReadAccessTo: readAccessURL))
+        opening { super.loadFileURL(url, allowingReadAccessTo: readAccessURL) }
     }
 
-    private func opening(_ navigation: WKNavigation?) -> WKNavigation? {
+    /// Hop is starting a load, and doesn't have WebKit's word for it yet.
+    private(set) var isOpening = false
+
+    private func opening(_ load: () -> WKNavigation?) -> WKNavigation? {
+        isOpening = true
+        let navigation = load()
+        isOpening = false
         onOpen?(navigation)
         return navigation
     }
@@ -636,5 +642,16 @@ final class TransientZoomGuard {
         let pending = waiters.map(\.wake)
         waiters.removeAll()
         pending.forEach { $0() }
+    }
+}
+
+extension WKWebView {
+    /// The address of the page on screen; nil before the first one. `url`
+    /// is already the next page's while that one loads. Outside WebKit's
+    /// public interface, so asked for before use; the history's is the
+    /// nearest without it.
+    var shownURL: URL? {
+        guard responds(to: NSSelectorFromString("_committedURL")) else { return backForwardList.currentItem?.url }
+        return value(forKey: "_committedURL") as? URL
     }
 }
