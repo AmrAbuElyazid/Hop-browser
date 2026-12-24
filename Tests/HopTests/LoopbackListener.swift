@@ -64,6 +64,14 @@ nonisolated final class LoopbackListener: @unchecked Sendable {
         sources = []
     }
 
+    /// A port on 127.0.0.1 that nothing answers on. Not a fixed low one, such
+    /// as 1: WebKit blocks those, in a way that depends on the macOS.
+    static func closedPort() throws -> UInt16 {
+        let (socket, port) = try listen(on: AF_INET, port: 0)
+        Darwin.close(socket)
+        return port
+    }
+
     /// A socket listening on this Mac's own address in `family`, and its port.
     static func listen(on family: Int32, port: UInt16) throws -> (socket: Int32, port: UInt16) {
         let socket = Darwin.socket(family, SOCK_STREAM, 0)

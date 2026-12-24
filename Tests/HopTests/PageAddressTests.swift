@@ -102,8 +102,9 @@ extension AllTests {
         /// You type an address, and stay when the page asks. WebKit can still
         /// say the page is on its way there, and the page can keep Hop from
         /// putting that right (history has a limit on changes).
-        @Test(arguments: ["/typed", "https://localhost:1/typed"])
-        func stayingShowsThePagesAddressAgain(typed: String) async throws {
+        @Test(arguments: [false, true])
+        func stayingShowsThePagesAddressAgain(onAnotherSite: Bool) async throws {
+            let typed = onAnotherSite ? "http://localhost:\(try LoopbackListener.closedPort())/typed" : "/typed"
             let server = try LinkTestServer(pages: ["/draft.html": """
                 <!doctype html><title>Draft</title><style>body { margin: 0 } a { display: block; height: 36px }</style>
                 <a id="row" href="#" onclick="return false">something</a>
