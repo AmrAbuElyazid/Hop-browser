@@ -648,7 +648,10 @@ final class Browser {
         if let page = webView as? PageView {
             page.isPrivate = isPrivate
             page.onInput = { [weak tab] in tab?.downloads.input() }
-            page.onOpen = { [weak tab] in tab?.downloads.opened($0) }
+            page.onOpen = { [weak tab] in
+                tab?.downloads.opened($0)
+                tab?.controller?.opened($0)
+            }
         }
         tab.webView = webView
         tab.controller?.syncAudio()
@@ -1110,7 +1113,7 @@ final class Browser {
             tab.canGoBack = webView.canGoBack
             tab.canGoForward = webView.canGoForward
             if let title = webView.title, !title.isEmpty { tab.title = title }
-            if let url = webView.url { tab.url = url }
+            tab.controller?.settleAddress()
         }
         select(tab)
         scheduleSave()

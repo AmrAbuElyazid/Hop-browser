@@ -28,6 +28,8 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// When the page's process last went away, to stop reloading one that
     /// keeps crashing.
     private var crashes: [Date] = []
+    /// The load Hop started for you last: an address you typed or picked.
+    private var asked: WKNavigation?
 
     init(tab: BrowserTab, browser: Browser, webView: WKWebView) {
         self.tab = tab
@@ -41,7 +43,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
                 MainActor.assumeIsolated { self?.titleChanged(view.title ?? "") }
             },
             webView.observe(\.url, options: [.new]) { [weak self] view, _ in
-                MainActor.assumeIsolated { self?.urlChanged(view.url) }
+                MainActor.assumeIsolated { self?.settleAddress() }
             },
             webView.observe(\.isLoading, options: [.new]) { [weak self] view, _ in
                 MainActor.assumeIsolated { self?.tab?.isLoading = view.isLoading }
@@ -128,12 +130,45 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         // The card for a page that couldn't open isn't the page's title: the
         // tab keeps its own, and history its page's.
         if (webView as? PageView)?.failedURL != nil { return }
+        // A new page's title can come before word that the page is new.
+        settleAddress()
         // A PDF has no title of its own: its file name, as in Safari. JSON too.
         let title = title.isEmpty ? tab?.pdfName ?? tab?.jsonTitle ?? "" : title
         guard let tab, tab.title != title else { return }
         tab.title = title
         if let webView, webView.fullscreenState == .inFullscreen { FullScreenTitle.follow(webView) }
         browser?.titleChanged(tab)
+    }
+
+    // MARK: - The address
+
+    /// Hop started a load: its address shows from now on, before it answers.
+    func opened(_ navigation: WKNavigation?) { asked = navigation }
+
+    /// Shows the address of the page on screen. `WKWebView.url` is already
+    /// the next page's while that one loads, so a page could send itself to
+    /// another site's address that never answers, and stay under its name.
+    /// Only an address you asked Hop for shows ahead of its page.
+    func settleAddress() {
+        guard let webView else { return }
+        let page = webView as? PageView
+        if page?.isOpening == true { return }
+        // Nothing is loading, or it was yours and the page called it off.
+        if webView.shownURL == webView.url { asked = nil }
+        if asked != nil { return }
+        if let page, !page.showingError, let failed = page.failedURL {
+            // The card for a page that couldn't open.
+            urlChanged(failed)
+        } else {
+            // With no page yet there's nothing to mistake for the next one's.
+            urlChanged(webView.shownURL ?? webView.url)
+        }
+    }
+
+    /// What you asked for won't show after all: the address is the page's again.
+    private func forgetAsked() {
+        asked = nil
+        settleAddress()
     }
 
     private func urlChanged(_ url: URL?) {
@@ -435,6 +470,8 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
             if !(page.showingError && page.failedURL != nil && webView.url == page.failedURL) { page.failedURL = nil }
             page.showingError = false
         }
+        if navigation === asked { asked = nil }
+        settleAddress()
         let wasJSON = tab?.jsonTitle != nil
         let suggested = webView.url.map(Self.withoutFragment).flatMap { responseNames[$0] }
         let pdf = PDFPages.isShowingPDF(webView) ? PDFPages.fileName(suggested, url: webView.url) : nil
@@ -492,10 +529,13 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// A page that couldn't open says why, instead of staying blank.
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         tab?.downloads.started(navigation)
+        // Another load took the place of the one you asked for.
+        if navigation !== asked { forgetAsked() }
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         if let tab, let browser { browser.liveAgentServer?.didFailNavigation(tab: tab, in: browser, navigation: navigation, error: error, isProvisional: true) }
+        defer { if navigation == nil || navigation === asked { forgetAsked() } }
         guard PageError.shouldShow(error) else { return }
         PageError.show(.failed(error), for: PageError.failingURL(error) ?? webView.url ?? tab?.url, in: webView)
     }
@@ -595,7 +635,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     func askedForLocation(_ webView: WKWebView, origin: WKSecurityOrigin, frame: WKFrameInfo,
                           decisionHandler: @escaping (WKPermissionDecision) -> Void) {
         // The page's own site: never a frame from another one.
-        let page = webView.url
+        let page = webView.shownURL
         let defaultPort = page?.scheme?.lowercased() == "https" ? 443 : 80
         guard let tab, let browser, origin.host.lowercased() == (page?.host()?.lowercased() ?? ""),
               origin.protocol.lowercased() == (page?.scheme?.lowercased() ?? ""),
@@ -808,6 +848,12 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     @objc(_webView:runBeforeUnloadConfirmPanelWithMessage:initiatedByFrame:completionHandler:)
     func askBeforeLeaving(_ webView: WKWebView, message: String, frame: WKFrameInfo,
                           completionHandler: @escaping (Bool) -> Void) {
+        let closes = tab?.closing != nil
+        let completionHandler = { [weak self] (leaves: Bool) in
+            completionHandler(leaves)
+            // Staying: WebKit doesn't say that an address you typed is off.
+            if !leaves, !closes { self?.forgetAsked() }
+        }
         if tab?.ignoringClose != nil { return completionHandler(false) }
         if let tab, let browser,
            let reply = browser.liveAgentServer?.handleDialog(kind: "beforeunload", message: message, defaultText: nil, tab: tab, in: browser) {
@@ -965,7 +1011,7 @@ enum ExternalLinks {
         guard let app = NSWorkspace.shared.urlForApplication(toOpen: url),
               let (browser, tab) = Browser.owner(of: webView), browser.pageQuestion == nil else { return }
         let name = FileManager.default.displayName(atPath: app.path)
-        let site = webView.url.map { URLInput.display($0, hostOnly: true) } ?? ""
+        let site = (webView.shownURL ?? tab.url).map { URLInput.display($0, hostOnly: true) } ?? ""
         // On a card over the page, as its other questions are.
         Task {
             guard let (ownerBrowser, ownerTab) = Browser.owner(of: webView),
