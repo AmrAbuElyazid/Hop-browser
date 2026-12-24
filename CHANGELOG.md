@@ -4,6 +4,43 @@ All notable changes to Hop are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.7.12] - 2026-12-24
+
+### Security
+- **Address:** A page can no longer show another site's address and lock in the sidebar while it's
+  still the one on screen. After you follow a link, the address changes once the next page starts
+  to show; one you type still shows at once. See
+  [GHSA-x247-j46w-4fg5](https://github.com/AmrAbuElyazid/Hop-browser/security/advisories/GHSA-x247-j46w-4fg5).
+  by [@AmrAbuElyazid](https://github.com/AmrAbuElyazid) in [#95](https://github.com/AmrAbuElyazid/Hop-browser/pull/95),
+  reported by [@ahmed-hassan19](https://github.com/ahmed-hassan19)
+- **Address:** A page can no longer write in a window it opened while that window shows another
+  site's address. The window shows `about:blank` until its own page does. See
+  [GHSA-hjh9-fxg2-vmhr](https://github.com/AmrAbuElyazid/Hop-browser/security/advisories/GHSA-hjh9-fxg2-vmhr).
+  by [@AmrAbuElyazid](https://github.com/AmrAbuElyazid) in [#97](https://github.com/AmrAbuElyazid/Hop-browser/pull/97)
+- **Agents:** A page can no longer close Hop, or a windowless `hop` session, while an agent waits
+  for it to go idle. See
+  [GHSA-qm26-rv7q-hfx8](https://github.com/AmrAbuElyazid/Hop-browser/security/advisories/GHSA-qm26-rv7q-hfx8).
+  by [@AmrAbuElyazid](https://github.com/AmrAbuElyazid) in [#93](https://github.com/AmrAbuElyazid/Hop-browser/pull/93),
+  reported by [@ahmed-hassan19](https://github.com/ahmed-hassan19)
+- **Agents:** An agent can't see files open in your tabs unless you approved their folder. See
+  [GHSA-fgvm-fw42-94hr](https://github.com/AmrAbuElyazid/Hop-browser/security/advisories/GHSA-fgvm-fw42-94hr).
+  by [@AmrAbuElyazid](https://github.com/AmrAbuElyazid) in [#92](https://github.com/AmrAbuElyazid/Hop-browser/pull/92),
+  reported by [@ahmed-hassan19](https://github.com/ahmed-hassan19)
+- **Agents:** An agent can't see pages that a site on **Blocked Domains** makes in the browser,
+  such as a statement in a window of its own. See
+  [GHSA-jj8v-j5f6-qf6h](https://github.com/AmrAbuElyazid/Hop-browser/security/advisories/GHSA-jj8v-j5f6-qf6h).
+  by [@AmrAbuElyazid](https://github.com/AmrAbuElyazid) in [#98](https://github.com/AmrAbuElyazid/Hop-browser/pull/98)
+- **Agents:** Stop and Pause end an agent's trusted click before its next press, and one click can
+  be a triple click at most. See
+  [GHSA-p9p9-5w4m-3rww](https://github.com/AmrAbuElyazid/Hop-browser/security/advisories/GHSA-p9p9-5w4m-3rww).
+  by [@AmrAbuElyazid](https://github.com/AmrAbuElyazid) in [#96](https://github.com/AmrAbuElyazid/Hop-browser/pull/96),
+  reported by [@ahmed-hassan19](https://github.com/ahmed-hassan19)
+- **Agents:** An offer to fill a saved password goes away when an agent takes the tab, and Fill no
+  longer works there. See
+  [GHSA-g85r-45cf-79rx](https://github.com/AmrAbuElyazid/Hop-browser/security/advisories/GHSA-g85r-45cf-79rx).
+  by [@AmrAbuElyazid](https://github.com/AmrAbuElyazid) in [#94](https://github.com/AmrAbuElyazid/Hop-browser/pull/94),
+  reported by [@ahmed-hassan19](https://github.com/ahmed-hassan19)
+
 ## [0.7.11] - 2026-12-24
 
 ### Security
@@ -614,6 +651,7 @@ The first version, developed from 2026-11-17 to 2026-11-20. It has no tag.
 - **Privacy:** A built-in ad and tracker blocker, and settings per site for the blocker, zoom,
   camera, microphone and location.
 
+[0.7.12]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.7.11...v0.7.12
 [0.7.11]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.7.10...v0.7.11
 [0.7.10]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.7.9...v0.7.10
 [0.7.9]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.7.8...v0.7.9
