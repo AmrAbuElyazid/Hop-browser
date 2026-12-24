@@ -875,7 +875,7 @@ public final class HeadlessSession {
             let kind = params["kind"]?.stringValue ?? "load"
             let value = params["value"]?.stringValue
             let timeout = params["timeout"]?.doubleValue ?? 15.0
-            return try await driver.wait(on: tab.webView, kind: kind, value: value, timeoutSeconds: timeout)
+            return try await driver.wait(on: tab.webView, kind: kind, value: value, timeoutSeconds: timeout, countsRequests: true)
 
         case "eval":
             let tab = try resolveTab(id: tabID)

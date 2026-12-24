@@ -644,9 +644,12 @@ public final class AgentPageDriver {
     // MARK: - Waiting
 
     /// `check` runs before each look at the page; throwing ends the wait with
-    /// that error (a live tab now on a blocked domain, say).
+    /// that error (a live tab now on a blocked domain, say). `countsRequests`:
+    /// the page has Hop's debug observer, which counts its requests under way
+    /// for "idle". Without it, nothing is asked in the page's own world, where
+    /// the page could answer instead, and see that an agent waits.
     public func wait(on webView: WKWebView, kind: String, value: String?, timeoutSeconds: TimeInterval,
-                     check: (() throws -> Void)? = nil) async throws -> JSONValue {
+                     countsRequests: Bool, check: (() throws -> Void)? = nil) async throws -> JSONValue {
         let safeTimeout = timeoutSeconds.isFinite ? timeoutSeconds : 15.0
         let bounded = max(0.1, min(60.0, safeTimeout))
         if kind == "ms" {
@@ -671,7 +674,7 @@ public final class AgentPageDriver {
             case "idle":
                 if !webView.isLoading {
                     let ready = (try? await runAgentJS(webView, body: AgentScripts.waitCheckScript, arguments: ["kind": "load", "value": ""]))?.boolValue ?? false
-                    let inflight = (try? await runPageJS(webView, body: AgentScripts.readDebugScript, arguments: ["kind": "inflight", "clear": false]))?["inflight"]?.intValue ?? 0
+                    let inflight = !countsRequests ? 0 : (try? await runPageJS(webView, body: AgentScripts.readDebugScript, arguments: ["kind": "inflight", "clear": false]))?["inflight"]?.intValue ?? 0
                     if ready && inflight == 0 {
                         if let start = idleSince {
                             if start.duration(to: .now) >= .milliseconds(300) {
