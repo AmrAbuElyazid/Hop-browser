@@ -190,13 +190,13 @@ Scripts/build.sh && Scripts/drive-vm.sh Tests/UI/*.hop
 
 It takes the same scripts and prints the same results. Two are played at a
 time, and every checkout on the Mac shares the same two runners. They start
-when needed, shut down after half an hour without a run, and use up to 16 GB
-of memory while they're up. Output and what failed scripts leave behind is in
-`build/vm-logs`; pictures a script takes come back to the path it names. The
-macOS there can be newer or older than yours, so a script that fails in only
-one place may have found a difference between them. A few scripts open real
-sites such as example.com, and fail if the virtual machine can't reach the
-internet.
+when needed, which takes about a minute, shut down after half an hour without a
+run, and use up to 16 GB of memory while they're up. Output and what failed
+scripts leave behind is in `build/vm-logs`; pictures a script takes come back
+to the path it names. The macOS there can be newer or older than yours, so a
+script that fails in only one place may have found a difference between them.
+A few scripts open real sites such as example.com, and fail if the virtual
+machine can't reach the internet.
 
 When it applies:
 

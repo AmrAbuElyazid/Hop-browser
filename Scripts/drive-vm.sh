@@ -56,7 +56,23 @@ keep() {
 
 # The desktop is up and answers. One that's stuck never does, so it gets 10
 # seconds.
-ready() { perl -e 'alarm 10; exec @ARGV' tart exec "$1" pgrep -qx Dock 2>/dev/null; }
+ready() { { perl -e 'alarm 10; exec @ARGV' tart exec "$1" pgrep -qx Dock; } 2>/dev/null; }
+
+# macOS spends its first minute or so on work of its own, and scripts type
+# faster than it keeps up with. It has settled once it's idle twice in a row.
+settle() {
+  local deadline=$((SECONDS + 180))
+  until tart exec "$1" sh -c '
+      calm=0
+      while [ "$calm" -lt 2 ]; do
+        idle=$(top -l 2 -s 2 -n 0 | awk "/CPU usage/ { idle = int(\$7) } END { print idle }")
+        if [ "$idle" -ge 90 ]; then calm=$((calm + 1)); else calm=0; fi
+        [ "$(date +%s)" -lt "$1" ] || exit 0
+      done' sh "$(($(date +%s) + 180))" 2>/dev/null; do
+    (( SECONDS < deadline )) || return 0
+    sleep 2
+  done
+}
 
 start() {
   local vm="$BASE-$1"
@@ -81,6 +97,10 @@ start() {
     # As on a new Mac: with keyboard navigation on, as the image has it, Tab
     # stops at every control.
     tart exec "$vm" defaults write -g AppleKeyboardUIMode -int 0
+    # Its macOS stays as it is: an update would fill its disk.
+    tart exec "$vm" sudo softwareupdate --schedule off >/dev/null
+    tart exec "$vm" sudo defaults write /Library/Preferences/com.apple.SoftwareUpdate AutomaticDownload -bool false
+    settle "$vm"
   fi
   # A run that was killed can leave its Hop open.
   tart exec "$vm" sh -c 'pkill -f Scripts/drive.sh; pkill -x Hop; true'
