@@ -799,6 +799,66 @@ extension AllTests {
             #expect(stoppedNavResp.error?.code == "unauthorized")
         }
 
+        /// An offer to fill a password that's up when an agent takes the tab
+        /// goes, and picking it at that moment fills nothing.
+        @Test func anAgentTakingATabEndsItsFillOffer() async throws {
+            Passwords.forTests = true
+            Passwords.all().forEach(Passwords.delete)
+            defer { Passwords.all().forEach(Passwords.delete) }
+            let form = "<!doctype html><title>Sign in</title><form><input id=u autocomplete=username><input id=p type=password></form>"
+            let http = try LiveTestHTTPServer(routes: ["/": (200, "text/html", Data(form.utf8), 0)])
+            let browser = Scratch.browser()
+            let (dir, sockURL) = try makeTempSocket()
+            defer {
+                http.stop()
+                browser.settings.agentEnabled = false
+                for tab in Array(browser.tabs.values) { browser.close(tab) }
+                try? FileManager.default.removeItem(at: dir)
+            }
+            let tab = browser.newTab(try #require(URL(string: http.baseURL + "/")))
+            let webView = try #require(tab.webView)
+            try #require(await eventually { webView.title == "Sign in" && !webView.isLoading })
+            let cred = Credential(host: "127.0.0.1", username: "ada")
+            #expect(Passwords.save("pw", for: cred))
+            func password() async throws -> String? {
+                try await webView.evaluateJavaScript("p.value", in: nil, contentWorld: .page) as? String
+            }
+            // Hop's own script says so as the field gets the focus.
+            func offer() async throws -> PasswordOffer {
+                _ = try await webView.evaluateJavaScript("u.blur(); u.focus(); 1", in: nil, contentWorld: .page)
+                try #require(await eventually { browser.passwordOffer != nil })
+                return try #require(browser.passwordOffer)
+            }
+
+            #expect(try await offer() == .fill(host: cred.host, accounts: [cred]))
+            browser.fill(cred)
+            #expect(await eventually { browser.passwordOffer == nil })
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(try await password() == "pw")
+            _ = try await webView.evaluateJavaScript("p.value = ''; 1", in: nil, contentWorld: .page)
+
+            _ = try await offer()
+            let target = try #require(browser.fillTarget)
+            browser.library.liveAgentSocketOverride = sockURL
+            browser.settings.agentEnabled = true
+            let server = try #require(browser.liveAgentServer)
+            server.approvalHandler = { _ in
+                AgentApprovalDecision(approved: true, scope: .currentSpace, readOnly: true, allowEval: false, allowFiles: false, debug: false)
+            }
+            let client = AgentSocketClient(socketURL: sockURL)
+            let connect = try await sendAsync(client, AgentRequest(method: "request_session"))
+            let token = try #require(connect.result?["token"]?.stringValue)
+            #expect(browser.passwordOffer != nil)
+            #expect(try await sendAsync(client, AgentRequest(method: "snapshot", params: ["tab": .string(tab.id.uuidString)], token: token)).ok)
+            #expect(browser.passwordOffer == nil)
+
+            // Picked all the same, as the bar went.
+            browser.fillTarget = target
+            browser.fill(cred)
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(try await password() == "")
+        }
+
         @Test func liveWebMCPDeclarativeDebugToggleAndTrustedKeyBlocking() async throws {
             let html = """
             <!doctype html>

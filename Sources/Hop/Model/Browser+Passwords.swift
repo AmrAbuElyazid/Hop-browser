@@ -40,11 +40,12 @@ extension Browser {
         }
     }
 
-    /// Fills the frame that asked, if it's still the page in front and still
-    /// on the site the password is for.
+    /// Fills the frame that asked, if it's still the page in front, still on
+    /// the site the password is for, and no agent has the tab.
     func fill(_ credential: Credential) {
         defer { withAnimation(.snappy(duration: 0.18)) { passwordOffer = nil } }
-        guard let target = fillTarget, let webView = target.webView, webView === pageTab?.webView,
+        guard let target = fillTarget, let webView = target.webView, let tab = pageTab, webView === tab.webView,
+              liveAgentServer?.shouldSuppressPasswordUI(for: tab, in: self) != true,
               target.frame.securityOrigin.host.lowercased() == credential.host, Forms.allowed(target.frame.securityOrigin),
               let secret = Passwords.password(for: credential) else { return }
         let frame = target.frame
