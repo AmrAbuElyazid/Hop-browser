@@ -35,6 +35,18 @@ final class BrowserTab: Identifiable {
         downloads.follow(opener.downloads, picked: picked)
     }
 
+    /// The view a page opened with `window.open`, and can write in until its
+    /// own first page shows. Not one made later, as the tab wakes.
+    @ObservationIgnored private weak var openersView: WKWebView?
+    var openerWrites: Bool { webView != nil && webView === openersView }
+
+    /// Until its first page shows, it's a blank one, not that page's site.
+    func startBlank() {
+        openersView = webView
+        url = .blank
+        favicon = nil
+    }
+
     /// The `Referer` the link's own click would have sent, for the tab's
     /// first load: Hop opens the link again itself, which would send none.
     @ObservationIgnored var referer: String?

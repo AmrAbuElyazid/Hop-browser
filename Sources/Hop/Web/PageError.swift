@@ -26,6 +26,12 @@ enum PageError {
         (error as NSError).userInfo[NSURLErrorFailingURLErrorKey] as? URL
     }
 
+    /// The card's own address, so no site's page can reach into it. At
+    /// about:blank, one that opened the window could write in the card,
+    /// under the address that failed. No page can go here itself (see
+    /// TabController.decidePolicy).
+    static let cardURL = URL(string: "hop-error://card")!
+
     /// Shows the card for `url` in its page's view.
     static func show(_ kind: Kind, for url: URL?, in webView: WKWebView) {
         guard let url else { return }
@@ -36,7 +42,7 @@ enum PageError {
             // WebKit's own way for an error page: the address and the history
             // stay the page's, and reloading tries the page again.
             typealias Load = @convention(c) (AnyObject, Selector, NSString, NSURL?, NSURL) -> Void
-            unsafeBitCast(webView.method(for: alternate), to: Load.self)(webView, alternate, html(kind, url: url) as NSString, nil, url as NSURL)
+            unsafeBitCast(webView.method(for: alternate), to: Load.self)(webView, alternate, html(kind, url: url) as NSString, cardURL as NSURL, url as NSURL)
         } else {
             // Without it, the page stays blank; Reload loads it again (see Browser.reload).
             (webView as? PageView)?.showingError = false
