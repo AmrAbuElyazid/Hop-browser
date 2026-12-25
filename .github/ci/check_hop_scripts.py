@@ -12,7 +12,7 @@ UI_DIR = Path("Tests/UI")
 FALLBACK_COMMANDS = {
     "wait", "activate", "key", "keydown", "keyup", "type", "typefast", "click",
     "drag", "dragonto", "dragby", "press", "moveto", "release", "swipe",
-    "holdctrl", "releasekeys", "middleclick", "sidebutton", "menupick",
+    "holdctrl", "releasekeys", "middleclick", "hold", "rightclick", "sidebutton", "menupick",
     "mainmenu", "popup", "scrollend", "deselect", "move", "movefast", "call",
     "snapshot", "screenshot", "dump", "expect", "show", "waitfor", "clickjs",
     "rightclickjs", "js", "expectjs", "expectjsin", "expectjsfront",

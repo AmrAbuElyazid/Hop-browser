@@ -1984,6 +1984,22 @@ final class Browser {
     func goForward() { pageTab?.webView?.goForward() }
     func stopLoading() { pageTab?.webView?.stopLoading() }
 
+    /// The pages Back or Forward leads to, nearest first; the first dozen,
+    /// so the list stays one to pick from.
+    func pages(forward: Bool) -> [WKBackForwardListItem] {
+        guard let list = pageTab?.webView?.backForwardList else { return [] }
+        return Array((forward ? list.forwardList : list.backList.reversed()).prefix(12))
+    }
+
+    /// Straight to one of them. Nothing if the page in front has changed
+    /// since, and it isn't one of its pages any more.
+    func go(to item: WKBackForwardListItem) {
+        guard let webView = pageTab?.webView else { return }
+        let list = webView.backForwardList
+        guard (list.backList + list.forwardList).contains(item) else { return }
+        webView.go(to: item)
+    }
+
     func reload() {
         guard let tab = pageTab else { return }
         if let webView = tab.webView { Self.reload(webView, of: tab, byYou: true) } else { wake(tab) }
@@ -2055,6 +2071,12 @@ final class Browser {
     func reloadFromOrigin() {
         guard let tab = pageTab else { return }
         if let webView = tab.webView { Self.reload(webView, of: tab, fromOrigin: true, byYou: true) } else { wake(tab) }
+    }
+
+    /// The Reload button: with ⌥ alone, without the cache. VoiceOver presses
+    /// a button with ⌃⌥ held, which is a plain click.
+    func reloadClicked(with flags: NSEvent.ModifierFlags) {
+        if flags.intersection([.command, .control, .option, .shift]) == .option { reloadFromOrigin() } else { reload() }
     }
 
     /// Zoom is remembered per site, as in Safari. A PDF's zoom is its own:

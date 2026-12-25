@@ -48,7 +48,7 @@ Hover over **Today** and click **Archive…** to archive all unpinned tabs in th
 | Right-click selected text | Choose **Search with** to search for it in a new tab, using the search engine in **Settings › Browsing**. |
 | Middle-click a tab | Close it. If it was active, Hop returns to the tab it was opened from, or shows the next one down (the one above if it was last). |
 
-Links from a pinned tab to another site open in Peek by default. Change this in **Settings › Tabs**. A mouse's side buttons go back and forward in the pane under the pointer. A page with changes you haven't saved asks before its tab closes.
+Links from a pinned tab to another site open in Peek by default. Change this in **Settings › Tabs**. A mouse's side buttons go back and forward in the pane under the pointer. Hold or right-click **Back** or **Forward** for a list of up to 12 pages, nearest first, and choose one to go straight to it. Option-click **Reload** to reload without the cache. A page with changes you haven't saved asks before its tab closes.
 
 Click the split button next to **New Tab** to choose a page to open alongside the current one. You can also drag a tab or favorite onto the page to add or replace a pane. Each split holds up to three panes and takes one row in the sidebar. You can keep several splits in a space.
 

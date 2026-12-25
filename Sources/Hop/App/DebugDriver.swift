@@ -168,7 +168,7 @@ enum DebugDriver {
 
         // Input goes to the window in front, as a person's would. If something
         // else came forward (you clicked another app), Hop comes back first.
-        if ["key", "keydown", "keyup", "type", "typefast", "click", "drag", "dragonto", "dragby", "press", "popup", "middleclick", "move", "movefast"].contains(command) {
+        if ["key", "keydown", "keyup", "type", "typefast", "click", "drag", "dragonto", "dragby", "press", "popup", "hold", "rightclick", "middleclick", "move", "movefast"].contains(command) {
             await ensureKey()
         }
 
@@ -281,8 +281,8 @@ enum DebugDriver {
             mouse(.otherMouseUp, at: point, button: button)
             try await Task.sleep(for: .milliseconds(300))
         case "menupick":
-            // menupick TITLE: picks from the right-click menu on screen, which closes it.
-            guard let menu = PageView.openMenu else { throw Failure("no right-click menu open") }
+            // menupick TITLE: picks from the right-click menu on screen (or hold's), which closes it.
+            guard let menu = PageView.openMenu ?? popUpMenu else { throw Failure("no right-click menu open") }
             guard let title = args.first else {
                 menu.cancelTracking()
                 throw Failure("menupick TITLE")
@@ -306,16 +306,14 @@ enum DebugDriver {
             // FX: where across it to click (a Settings row's menu is at its right end).
             let title = try arg(1)
             let fx = args.count > 2 ? Double(args[2]) ?? 0.7 : 0.7
-            let watch = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { note in
-                let menu = note.object as? NSMenu
-                MainActor.assumeIsolated { popUpMenu = menu }
-            }
-            defer { NotificationCenter.default.removeObserver(watch) }
-            popUpMenu = nil
             // Toward its right end: a picker's frame starts with its title.
-            try await click(at: point(for: arg(0), fx: fx), count: 1)
-            guard let menu = popUpMenu else { throw Failure("“\(try arg(0))” opened no menu") }
+            let menu = try await menu(of: arg(0)) { try await click(at: point(for: arg(0), fx: fx), count: 1) }
             try await pick(title, from: menu)
+        case "hold", "rightclick":
+            // hold LABEL | rightclick LABEL: opens the menu a button has besides its
+            // click, and goes on while it's open (see menupick).
+            let point = try point(for: arg(0))
+            _ = try await menu(of: arg(0)) { mouse(command == "hold" ? .leftMouseDown : .rightMouseDown, at: point) }
         case "scrollend":
             // The biggest scroll view in the window in front, to its end (Settings' last section).
             func scrollViews(in view: NSView) -> [NSScrollView] {
@@ -1462,8 +1460,23 @@ enum DebugDriver {
         send(event)
     }
 
-    /// The menu `popup` opened, while it's open.
+    /// The menu `popup`, `hold` or `rightclick` opened, while it's open.
     private static weak var popUpMenu: NSMenu?
+
+    /// The menu `press` opens from the view labeled `label`.
+    private static func menu(of label: String, press: () async throws -> Void) async throws -> NSMenu {
+        let watch = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { note in
+            let menu = note.object as? NSMenu
+            MainActor.assumeIsolated { popUpMenu = menu }
+        }
+        defer { NotificationCenter.default.removeObserver(watch) }
+        popUpMenu = nil
+        try await press()
+        let deadline = ContinuousClock.now + .seconds(3)
+        while popUpMenu == nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        guard let menu = popUpMenu else { throw Failure("“\(label)” opened no menu") }
+        return menu
+    }
 
     /// Picks an item of an open menu by its title, which closes it.
     private static func pick(_ title: String, from menu: NSMenu) async throws {
