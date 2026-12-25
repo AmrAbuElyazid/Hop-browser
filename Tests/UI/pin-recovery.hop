@@ -1,0 +1,56 @@
+# background
+# Tabs that stop being pinned stay in Today, and ⇧⌘T brings back a pin or
+# favorite that was removed, or closed away from its page.
+call open "{web}/welcome.html"
+waitfor selected "Welcome fixture" 5
+
+# A tab unpinned after days without opening it: in Today for good.
+call unopened "GitHub" 72
+call unpin "GitHub"
+call housekeeping 0
+expect today "GitHub | Welcome fixture | Wikipedia | Example Domain | Hacker News"
+call housekeeping 11
+expect-has today "GitHub"
+call close "GitHub"
+
+# A deleted folder's tabs, not opened for days: in Today, in order, for good.
+call unopened "WebKit Documentation" 72
+call unopened "Swift.org" 72
+call deletefolder "Reading"
+expect today "WebKit Documentation | Swift.org | Welcome fixture | Wikipedia | Example Domain | Hacker News"
+call housekeeping 0
+expect today "WebKit Documentation | Swift.org | Welcome fixture | Wikipedia | Example Domain | Hacker News"
+
+# A favorite removed comes back where it was.
+call favorite "Hacker News"
+call favorite "Example Domain"
+call favorite "Wikipedia"
+call remove "Example Domain"
+expect favorites "Hacker News | Wikipedia"
+mainmenu File "Reopen Closed Tab"
+expect favorites "Hacker News | Example Domain | Wikipedia"
+
+# So does a pinned tab, in its folder.
+call newFolder
+call open "{web}/links.html?view=all"
+waitfor selected "Links fixture" 5
+mainmenu Tabs "Pin or Unpin Tab"
+expect-has pinned "Links fixture"
+call remove "Links fixture"
+expect-not pinned "Links fixture"
+mainmenu File "Reopen Closed Tab"
+waitfor selected "Links fixture" 5
+expect-has pinned "Links fixture"
+
+# Closed away from its page, it goes back to where it was, history and all.
+waitfor loading false 5
+js "location.href = 'welcome.html'"
+waitfor selected "Welcome fixture" 5
+waitfor loading false 5
+mainmenu File "Close Tab"
+expect-not selectedURL "links.html"
+mainmenu File "Reopen Closed Tab"
+waitfor selectedURL "{web}/welcome.html" 5
+expect-has pinned "Welcome fixture"
+mainmenu History "Back"
+waitfor selectedURL "{web}/links.html?view=all" 5
