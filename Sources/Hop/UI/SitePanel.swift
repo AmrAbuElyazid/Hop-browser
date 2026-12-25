@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// What Hop does on the site in front: the blocker, zoom, what it may use or
-/// do without asking, and its stored data. Opened from the lock in the address pill.
+/// do without asking, and its stored data. Opened from the lock, or “Not Secure”, in the address pill.
 struct SitePanel: View {
     @Environment(Browser.self) private var browser
     let url: URL
@@ -24,7 +24,7 @@ struct SitePanel: View {
             Toggle("Block ads and trackers", isOn: Binding(
                 get: { browser.blocksAds(on: url) },
                 set: { browser.setBlocker($0, for: key) }))
-                .disabled(browser.isPrivate || !browser.settings.blockAds)
+                .disabled(!browser.canSwitchBlocker)
             if browser.isPrivate {
                 Text("Always on in private windows.").font(.caption).foregroundStyle(.secondary)
             } else if !browser.settings.blockAds {
@@ -32,20 +32,17 @@ struct SitePanel: View {
             } else if let trouble = Blocker.shared.trouble {
                 Text("Not blocking: \(trouble)").font(.caption).foregroundStyle(.red)
             }
-            // A PDF zooms itself, not as its site does.
-            if browser.pageTab?.pdfName == nil {
-                let document = documentZoomPercent
-                let percent = document ?? Int(((prefs.zoom ?? browser.settings.defaultZoom) * 100).rounded())
+            if let zoom = browser.frontZoom {
                 HStack {
                     Text("Zoom")
                     Spacer()
                     Button { browser.zoom(by: -0.1) } label: { Image(systemName: "minus") }
-                    Text("\(percent)%")
+                    Text("\(zoom.percent)%")
                         .monospacedDigit()
                         .frame(width: 44)
                     Button { browser.zoom(by: 0.1) } label: { Image(systemName: "plus") }
                     Button("Reset") { browser.zoom(to: nil) }
-                        .disabled(document.map { $0 == 100 } ?? (prefs.zoom == nil))
+                        .disabled(!zoom.isChanged)
                 }
                 .buttonStyle(.borderless)
             }
@@ -70,18 +67,6 @@ struct SitePanel: View {
         } message: {
             Text("You’ll be signed out of it in this space’s profile, and its page reloads.")
         }
-    }
-
-    /// Reader, Page Source and JSON trees zoom independently of the site.
-    private var documentZoomPercent: Int? {
-        guard let tab = browser.pageTab else { return nil }
-        if let view = browser.frontWebView, view !== tab.webView {
-            return tab.zoomPercent ?? Int((view.pageZoom * 100).rounded())
-        }
-        if let json = tab.jsonViewer, json.mode == .tree, json.document != nil {
-            return Int((json.fontSize / JSONViewerModel.defaultFontSize * 100).rounded())
-        }
-        return nil
     }
 
     private func permission(_ title: String, value: Bool?, set: @escaping (Bool?) -> Void) -> some View {

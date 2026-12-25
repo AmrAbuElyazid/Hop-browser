@@ -1879,6 +1879,10 @@ final class Browser {
         isPrivate || (settings.blockAds && !prefs(for: url).blockerOff)
     }
 
+    /// Whether a site can have the blocker on or off: not in a private window
+    /// (always on), or with it off for every site in Settings.
+    var canSwitchBlocker: Bool { !isPrivate && settings.blockAds }
+
     /// The blocker switched on or off for a site: its open pages reload under the new choice.
     func setBlocker(_ on: Bool, for key: String) {
         updateSite(key) { $0.blockerOff = !on }
@@ -2081,6 +2085,12 @@ final class Browser {
         tab.showZoom(scale)
         if sitePage, let key = Self.siteKey(tab.url) {
             updateSite(key) { $0.zoom = abs(scale - settings.defaultZoom) < 0.001 ? nil : Double(scale) }
+            // The site's other open pages too, or they'd differ from what it says of
+            // them. By what they show: one still loading has the next page's address.
+            for other in everyWindowsPages where other !== tab && other.pdfName == nil {
+                guard let page = other.webView, Self.siteKey(page.shownURL) == key else { continue }
+                applySiteZoom(page, url: page.shownURL)
+            }
         }
     }
 
@@ -2096,6 +2106,29 @@ final class Browser {
         }
         guard let webView = frontWebView else { return }
         zoom(to: webView.pageZoom + step)
+    }
+
+    /// The zoom of what's in front, and whether Actual Size would change it.
+    /// Nil for a PDF, which zooms itself, not as its site does.
+    var frontZoom: (percent: Int, isChanged: Bool)? {
+        guard let tab = pageTab, tab.pdfName == nil else { return nil }
+        let scale: Double, normal: Double
+        // Reader, Page Source and JSON trees zoom independently of the site.
+        let isPageView = reader?.tabID == tab.id || source?.tabID == tab.id
+        if !isPageView, let json = tab.jsonViewer, json.mode == .tree, json.document != nil {
+            (scale, normal) = (json.fontSize / JSONViewerModel.defaultFontSize, 1)
+        } else if !isPageView, Self.siteKey(tab.url) != nil {
+            (scale, normal) = (prefs(for: tab.url).zoom ?? settings.defaultZoom, settings.defaultZoom)
+        } else {
+            // Only the view knows, and it doesn't say when that changes: the
+            // percentage shown after each zoom does.
+            _ = tab.zoomPercent
+            normal = isPageView ? 1 : settings.defaultZoom
+            // An article's own view comes a moment after the article.
+            let view = frontWebView.flatMap { isPageView && $0 === tab.webView ? nil : $0 }
+            scale = view.map { Double($0.pageZoom) } ?? normal
+        }
+        return (Int((scale * 100).rounded()), abs(scale - normal) > 0.001)
     }
 
     /// A page arriving on a site gets that site's zoom, or the default.

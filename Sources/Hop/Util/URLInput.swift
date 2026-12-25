@@ -1,4 +1,5 @@
 import Foundation
+import Network
 
 enum URLInput {
     /// What was typed, as an address, if it looks like one.
@@ -44,6 +45,25 @@ enum URLInput {
         if text.hasPrefix("www.") { text.removeFirst(4) }
         if text.hasSuffix("/") { text.removeLast() }
         return text
+    }
+
+    /// Whether a page came over the internet unencrypted. Plain http is normal
+    /// on this Mac and the network it's on.
+    static func isNotSecure(_ url: URL) -> Bool {
+        url.scheme?.lowercased() == "http" && !isLocal(host: url.host()?.lowercased() ?? "")
+    }
+
+    private static func isLocal(host: String) -> Bool {
+        if host == "localhost" || host.hasSuffix(".localhost") || host.hasSuffix(".local") || host == "0.0.0.0" { return true }
+        if isIPv4(host) {
+            let parts = host.split(separator: ".").compactMap { UInt8($0) }
+            return switch (parts[0], parts[1]) {
+            case (127, _), (10, _), (172, 16...31), (192, 168), (169, 254): true
+            default: false
+            }
+        }
+        guard let address = IPv6Address(host) else { return false }
+        return address.isAny || address.isLoopback || address.isLinkLocal || address.isUniqueLocal
     }
 
     private static func isIPv4(_ host: String) -> Bool {

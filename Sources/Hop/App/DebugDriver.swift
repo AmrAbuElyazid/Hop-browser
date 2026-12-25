@@ -1134,6 +1134,9 @@ enum DebugDriver {
         } else {
             out["zoomIndicator"] = "none"
         }
+        // The signs beside the address, as drawn.
+        let signs = ["not-secure", "blocker-sign", "zoom-sign"].filter { DebugLabels.frames[$0] != nil }
+        out["addressSigns"] = signs.isEmpty ? "none" : signs.joined(separator: " ")
         out["pdfName"] = browser.pageTab?.pdfName ?? "none"
         let json = browser.pageTab?.jsonViewer
         out["json"] = json.map { $0.error != nil ? "error" : "hop" } ?? (browser.pageTab?.jsonLoad != nil ? "loading" : "none")

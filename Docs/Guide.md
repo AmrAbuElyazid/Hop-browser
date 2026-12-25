@@ -87,7 +87,14 @@ To use WebKit's viewer for either format, turn off the corresponding viewer in *
 
 Click the lock by the address to control the blocker, camera, microphone, location and automatic downloads for that site, reset its zoom or clear its cookies and data.
 
-Press `⌘+` or `⌘−` to zoom. The percentage appears briefly at the bottom of the page. Hop remembers each site’s zoom until you press `⌘0` to return to the default set in **Settings › Browsing**. A pinch shows the combined magnification without changing the saved zoom.
+**Not Secure** takes the lock's place on pages opened over plain `http`, where others on the way can read or change what you see and send. Click it for the same settings. `localhost`, `.local` names and private addresses such as `192.168.1.1` don't show it.
+
+Two more signs beside the address say why a page may look different:
+
+- A slashed shield means the blocker is off for the site. Click it to turn the blocker back on. While the blocker is on, point at the address to see a plain shield, and click that to turn it off. It's the same switch as **Block ads and trackers** in the site's settings, and the page reloads. There is no shield in private windows, or when blocking is off for every site in **Settings › Browsing**.
+- A percentage means the page isn't at its normal size. Click it to reset the zoom. PDFs show their zoom in their own toolbar instead.
+
+Press `⌘+` or `⌘−` to zoom. The percentage appears briefly at the bottom of the page. Every open tab of the site takes the same zoom, and Hop remembers it until you press `⌘0` to return to the default set in **Settings › Browsing**. A pinch shows the combined magnification without changing the saved zoom.
 
 Hop offers to save passwords in your login Keychain. Choose a saved login to fill it, or manage logins in **Settings › Passwords**. Hop's passkey and security key sheet requires [Apple's browser entitlement](Releasing.md#passkeys). Other builds use WebKit's WebAuthn support.
 

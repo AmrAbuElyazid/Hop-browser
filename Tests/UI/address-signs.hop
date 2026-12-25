@@ -1,0 +1,55 @@
+# background
+# The signs beside the address: "Not Secure", the blocker's shield and the
+# zoom. Clicking them, and the plain shield under the pointer, are in
+# AddressPillTests: a click here would bring Hop forward.
+wait 1
+call open "http://old-forum.example/"
+wait 0.5
+waitfor loading false 8
+expect addressSigns "not-secure"
+call open "https://fieldnotes.example/"
+wait 0.5
+waitfor loading false 8
+expect addressSigns "none"
+# This Mac's own http pages don't nag.
+call open "{web}/welcome.html"
+waitfor selected "Welcome fixture" 5
+waitfor loading false 5
+expect addressSigns "none"
+
+# The shield is there while the blocker is off.
+call siteblocker localhost off
+waitfor addressSigns "blocker-sign" 3
+expect-has blocking "Welcome fixture=false"
+call siteblocker localhost on
+waitfor addressSigns "none" 3
+expect-has blocking "Welcome fixture=true"
+# Off for every site: no shield, as a click could do nothing.
+call siteblocker localhost off
+waitfor addressSigns "blocker-sign" 3
+call blockads off
+waitfor addressSigns "none" 3
+call blockads on
+call siteblocker localhost on
+
+zoomto 1.3
+waitfor addressSigns "zoom-sign" 3
+zoomto 1
+waitfor addressSigns "none" 3
+# A default of your own isn't a sign on every page.
+call defaultzoom 0.9
+wait 0.3
+expect pageZoom 0.9
+expect addressSigns "none"
+call defaultzoom 1
+
+# Reader zooms by itself.
+call open "{web}/article.html"
+waitfor readerAvailable true 5
+zoomto 1.2
+waitfor addressSigns "zoom-sign" 3
+call reader
+waitfor reader "A Long Article | The Daily Fixture | Ada Lovelace" 4
+waitfor addressSigns "none" 3
+zoomto 1.1
+waitfor addressSigns "zoom-sign" 3
