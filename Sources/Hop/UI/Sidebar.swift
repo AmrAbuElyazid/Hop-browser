@@ -930,9 +930,25 @@ struct SidebarBottomBar: View {
 
     @Environment(\.openSettings) private var openSettings
 
+    /// A dot or the plus after them, with the gap to the next.
+    static let slot: CGFloat = 20
+
+    /// The dots that fit beside the plus: the current space's and, on both
+    /// sides, the ones a swipe goes to.
+    static func shownDots(of count: Int, active: Int, width: CGFloat) -> Range<Int> {
+        let fitting = max(1, Int(width / slot) - 1)
+        let first = max(0, min(count - fitting, active - fitting / 2))
+        return first..<min(count, first + fitting)
+    }
+
     var body: some View {
         HStack(spacing: 2) {
             DownloadsButton()
+            // In a private window too, as ⌘Y: that window's own, kept in memory.
+            SidebarIconButton(symbol: "clock.arrow.circlepath", help: Shortcuts.shared.help("Library", .library)) {
+                browser.showingLibrary = true
+            }
+            .testLabel("library")
             Spacer(minLength: 0)
             if browser.isPrivate {
                 Text("Private")
@@ -944,21 +960,18 @@ struct SidebarBottomBar: View {
                 // with dozens of spaces. The name menu lists every space.
                 GeometryReader { geometry in
                     let spaces = browser.spaces
-                    let slots = max(1, Int(geometry.size.width / 20))
                     let active = spaces.firstIndex { $0.id == browser.currentSpaceID } ?? 0
-                    let first = max(0, min(spaces.count - slots, active - slots / 2))
                     HStack(spacing: 2) {
-                        ForEach(spaces.dropFirst(first).prefix(slots)) { space in
+                        ForEach(spaces[Self.shownDots(of: spaces.count, active: active, width: geometry.size.width)]) { space in
                             SpaceDot(space: space, drift: drift)
                         }
+                        RowButton(symbol: "plus", help: "New Space") { browser.creatingSpace = true }
+                            .testLabel("new-space")
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
             Spacer(minLength: 0)
-            if !browser.isPrivate {
-                SidebarIconButton(symbol: "plus", help: "New Space") { browser.creatingSpace = true }
-            }
             SidebarIconButton(symbol: "gearshape", help: "Settings") { openSettings() }
                 .testLabel("settings")
         }
@@ -996,6 +1009,12 @@ struct SpaceDot: View {
                     Circle()
                         .strokeBorder(space.tint.color, lineWidth: 1.5)
                         .frame(width: 18, height: 18)
+                } else if !current {
+                    // Dimmed, so the current space stands out; the outline is what
+                    // shows against the sidebar, whatever the color.
+                    Circle()
+                        .strokeBorder(.primary.opacity(hovering ? 0.85 : 0.6), lineWidth: 1)
+                        .frame(width: 12, height: 12)
                 }
                 Capsule()
                     .fill(space.tint.color.opacity(current || targeted ? 1 : hovering ? 0.7 : 0.45))

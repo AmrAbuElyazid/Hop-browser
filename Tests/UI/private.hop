@@ -18,6 +18,12 @@ expect-has privateTabs "A Long Article"
 # Nothing of it reached the main window's history or tabs.
 expect mainHistoryArticle ""
 expect mainTabs 6
+# The Library opens over this window, not the main one (`library` is the main one's).
+click library
+waitfor sheetOpen true
+expect library false
+key escape
+waitfor sheetOpen false
 # Closing the window lets everything go.
 call closewindow
 expect windows 1

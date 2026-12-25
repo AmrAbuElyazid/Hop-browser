@@ -12,7 +12,7 @@ If you have several Hop profiles, choose where the browser's main profile should
 
 ## The sidebar
 
-Click the space name to switch or edit spaces. You can also swipe two fingers across the sidebar or click a space dot. Each space has its own folders, pinned tabs and favorites. Two spaces that use the same profile share cookies, sign-ins and history. Choose different profiles to keep them separate.
+Click the space name to switch or edit spaces. You can also swipe two fingers across the sidebar or click a space dot at the bottom. The plus beside the dots makes a new space. Each space has its own folders, pinned tabs and favorites. Two spaces that use the same profile share cookies, sign-ins and history. Choose different profiles to keep them separate.
 
 - Hover over a tab and click the pin, or drag it above **Today**. Drag it back down to unpin it.
 - A dot on a pinned tab’s icon means you’ve left the page you pinned. Hover over the icon and click the return arrow, or right-click the tab and choose **Back to Pinned Page**. Closing the tab also resets it to the original address.
@@ -23,7 +23,7 @@ Click the space name to switch or edit spaces. You can also swipe two fingers ac
 
 <img src="../.github/assets/pinned-tabs.webp" width="524" alt="A dot marks the Earth tab after navigating away from its pinned page. With Missions collapsed, the highlight and NASA icon move to the folder.">
 
-Click the link beside the address to copy the URL. The gear at the bottom opens Settings.
+Click the link beside the address to copy the URL. At the bottom, the clock opens the Library and the gear opens Settings.
 
 Press `⌘S` to hide the sidebar. Move the pointer to the left edge to see it over the page.
 
@@ -33,7 +33,7 @@ Press `⌘T` and type a title or address. The command bar searches open tabs, hi
 
 By default, background tabs sleep after 30 minutes. Hop keeps their scroll position and back and forward history. Tabs playing audio or using the camera stay awake.
 
-Hover over **Today** and click **Archive…** to archive all unpinned tabs in this space. By default, Hop archives individual unpinned tabs after 12 hours of inactivity. Change either timer in **Settings › Tabs**. To browse the archive and history by day, open the Library with `⌘Y` and double-click an entry to reopen it. Press `⌘F` there to search it. You can clear the last hour of history, today's history or all of it.
+Hover over **Today** and click **Archive…** to archive all unpinned tabs in this space. By default, Hop archives individual unpinned tabs after 12 hours of inactivity. Change either timer in **Settings › Tabs**. To browse the archive and history by day, open the Library with the clock at the bottom of the sidebar or `⌘Y`, and double-click an entry to reopen it. Press `⌘F` there to search it. You can clear the last hour of history, today's history or all of it.
 
 ### Links and Split View
 
