@@ -27,7 +27,8 @@ struct ContentPane: View {
                 EmptyTabView()
             }
             Color.clear.allowsHitTesting(false).testLabel("content")
-            DropPreviewOverlay(preview: session.preview)
+            // Nothing once the drag is called off, even if the pointer still moves.
+            DropPreviewOverlay(preview: session.isActive ? session.preview : nil)
             if let peek = browser.peek {
                 PeekCard(tab: peek)
                 // Over a peek, these belong to it.

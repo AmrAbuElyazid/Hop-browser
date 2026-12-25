@@ -98,12 +98,16 @@ final class TabDragSession {
     /// The top of the sidebar's list, where the favorites would start if
     /// there were any.
     @ObservationIgnored var listTop: CGFloat = 0
+    /// The sidebar's list, for a favorite carried over it.
+    @ObservationIgnored weak var list: SidebarDropArea.DropView?
     /// The window this session's drags are in.
     @ObservationIgnored weak var window: NSWindow?
 
     #if DEBUG
     /// The last session dragged in, else the first window's.
     nonisolated(unsafe) static weak var debugCurrent: TabDragSession?
+    /// Whether Escape is down, for UI scripts and tests; nil asks the keyboard.
+    static var debugEscapeKey: (() -> Bool)?
 
     init() {
         if Self.debugCurrent == nil { Self.debugCurrent = self }
@@ -125,6 +129,25 @@ final class TabDragSession {
         #if DEBUG
         Self.debugCurrent = self
         #endif
+        escapeWatch?.cancel()
+        escapeWatch = Task { [weak self] in
+            while !Task.isCancelled, let self {
+                if Self.isEscapeDown { return self.cancel() }
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+        }
+    }
+
+    /// Looks for Escape while a drag is on. macOS drops every key press then
+    /// (NSApplication's run loop does, for as long as a gesture is), so no
+    /// event ever says it was pressed.
+    @ObservationIgnored private var escapeWatch: Task<Void, Never>?
+
+    private static var isEscapeDown: Bool {
+        #if DEBUG
+        if let debugEscapeKey { return debugEscapeKey() }
+        #endif
+        return CGEventSource.keyState(.combinedSessionState, key: 53)
     }
 
     /// Checks whether the pointer is over another space's dot (with a generous
@@ -221,6 +244,7 @@ final class TabDragSession {
     var isOverContent: Bool { contentFrame.contains(location) && !isOverSidebar }
 
     func end() {
+        escapeWatch?.cancel()
         source = nil
         favoriteDrop = nil
         outsideWindow = false
@@ -236,6 +260,13 @@ final class TabDragSession {
         guard isActive else { return }
         cancels += 1
         end()
+    }
+
+    /// Asked as the mouse comes up, before anything lands: whether the drag was
+    /// called off, by an Escape pressed just now too.
+    func wasCalledOff() -> Bool {
+        if Self.isEscapeDown { cancel() }
+        return !isActive
     }
 
     /// The pane under a point, for the mouse's side buttons.
@@ -542,14 +573,16 @@ struct DragGhostLayer: View {
 
     @ViewBuilder
     private func content(_ source: TabDragSession.Source) -> some View {
+        // Over the list, a favorite looks like the row it would become.
+        let isRow = if case .row = session.ghost { true } else { false }
         switch source {
-        case .favorite(let id):
+        case .favorite(let id) where !isRow:
             if let tab = browser.tabs[id] {
                 FavoriteTile(tab: tab, lifted: true)
                     .shadow(color: .black.opacity(0.22), radius: 10, y: 4)
                     .scaleEffect(1.04)
             }
-        case .tab, .folder, .split, .pane:
+        case .tab, .folder, .split, .pane, .favorite:
             LiftedRow(source: source)
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(.regularMaterial)

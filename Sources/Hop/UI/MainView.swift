@@ -58,7 +58,8 @@ struct MainView: View {
         .background(WindowEventWatch(kinds: [.otherMouseDown, .otherMouseUp]) { event, window in
             MouseSideButtons.handle(event, in: window, browser: browser, session: dragSession)
         })
-        // Escape calls off a drag, putting back what it carried.
+        // Escape calls off a drag, putting back what it carried. (The drag
+        // looks for it too: macOS mostly keeps the key from getting here.)
         .background(WindowEventWatch(kinds: [.keyDown]) { event, _ in
             guard dragSession.isActive, event.keyCode == 53 else { return false }
             dragSession.cancel()
