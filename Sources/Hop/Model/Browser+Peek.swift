@@ -22,7 +22,7 @@ extension Browser {
         let tab = BrowserTab(spaceID: opener.spaceID, url: url)
         tab.follow(from: opener, picked: picked)
         tab.referer = referer
-        withAnimation(.snappy(duration: 0.22)) { peek = tab }
+        withAnimation(Motion.slide(0.22) ?? Motion.fade) { peek = tab }
         wake(tab)
     }
 
@@ -39,7 +39,7 @@ extension Browser {
         Blocker.shared.tune(configuration.userContentController, on: blocksAds(on: url))
         let webView = WebFactory.prepare(PageView(frame: .zero, configuration: configuration))
         attach(webView, to: tab)
-        withAnimation(.snappy(duration: 0.22)) { peek = tab }
+        withAnimation(Motion.slide(0.22) ?? Motion.fade) { peek = tab }
         return webView
     }
 
@@ -47,7 +47,7 @@ extension Browser {
     func keepPeek() {
         guard let tab = peek, let space = space(tab.spaceID) else { return }
         callOffClose(of: tab)
-        withAnimation(.snappy(duration: 0.22)) {
+        withAnimation(Motion.slide(0.22)) {
             tab.openedFrom = space.selectedTabID
             tabs[tab.id] = tab
             space.today.insert(tab.id, at: 0)
@@ -62,7 +62,7 @@ extension Browser {
         guard let tab = peek, let space = space(tab.spaceID) else { return }
         callOffClose(of: tab)
         let anchor = selectedTab?.spaceID == space.id ? selectedTab : nil
-        withAnimation(.snappy(duration: 0.22)) {
+        withAnimation(Motion.slide(0.22)) {
             tabs[tab.id] = tab
             space.today.insert(tab.id, at: 0)
             peek = nil

@@ -163,6 +163,24 @@ private struct ZoomIndicator: View {
     }
 }
 
+/// Has VoiceOver say what came up: a card doesn't take the keyboard, so
+/// nothing else would tell you it's there.
+enum Spoken {
+    #if DEBUG
+    /// Tests listen in here.
+    static var heard: ((String) -> Void)?
+    #endif
+
+    static func announce(_ text: String) {
+        #if DEBUG
+        heard?(text)
+        #endif
+        var said = AttributedString(text)
+        said.accessibilitySpeechAnnouncementPriority = .high
+        AccessibilityNotification.Announcement(said).post()
+    }
+}
+
 /// A page's question: may it use the camera, know where you are, open an app.
 struct QuestionCard: View {
     @Environment(Browser.self) private var browser
@@ -192,6 +210,7 @@ struct QuestionCard: View {
         }
         .testLabel("question")
         .task(id: question.id) {
+            Spoken.announce(title)
             armed = false
             try? await Task.sleep(for: .milliseconds(600))
             armed = true

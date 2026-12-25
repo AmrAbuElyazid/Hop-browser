@@ -31,11 +31,15 @@ extension Browser {
     }
 
     /// The same for a split of pinned tabs, which unload together.
-    func askToUnload(_ split: SplitRecord, in space: Space) {
-        askPages(of: split.tabIDs.compactMap { tabs[$0] }) { [weak self] in
+    func askToUnload(_ split: SplitRecord, in space: Space, asked: [UUID] = []) {
+        let asking = split.tabIDs.filter { !asked.contains($0) }
+        askPages(of: asking.compactMap { tabs[$0] }) { [weak self] in
             // As it is by now.
             guard let self, let split = self.split(id: split.id, in: space), self.isAllPinned(split, in: space) else { return }
-            withAnimation(.snappy(duration: 0.22)) { self.unloadPinnedSplit(split, in: space) }
+            // One that joined it meanwhile hasn't been asked yet.
+            let asked = asked + asking
+            guard split.tabIDs.allSatisfy(asked.contains) else { return self.askToUnload(split, in: space, asked: asked) }
+            withAnimation(Motion.slide(0.22)) { self.unloadPinnedSplit(split, in: space) }
         }
     }
 

@@ -324,6 +324,9 @@ extension AllTests {
                 <!doctype html><title>Draft</title><style>body { margin: 0 } a { display: block; height: 36px }</style>
                 <a id="row" href="#" onclick="return false">something</a>
                 <script>addEventListener('beforeunload', (e) => { e.preventDefault(); e.returnValue = '' })</script>
+                """, "/slow.html": """
+                <!doctype html><title>Slow</title>
+                <script>addEventListener('beforeunload', () => { for (const end = Date.now() + 600; Date.now() < end;) {} })</script>
                 """])
             defer { server.stop() }
             func draft() async throws -> LinkPage {
@@ -385,6 +388,28 @@ extension AllTests {
             page.window.endSheet(try await sheet(page), returnCode: .alertFirstButtonReturn)
             #expect(await waitUntil(timeout: .seconds(3)) { !page.tab.isAwake && !beside.isAwake })
             #expect(browser.split(containing: beside.id, in: browser.currentSpace) != nil)
+
+            // One that joins the split while another decides is asked as well.
+            let joining = try await draft()
+            defer { joining.close() }
+            let space = joining.browser.currentSpace
+            let slow = joining.browser.newTab(URL(string: server.baseURL + "/slow.html"))
+            let still = joining.browser.newTab(URL(string: "about:blank#still"))
+            for tab in [joining.tab, slow, still] { joining.browser.move(tab.id, to: .pinnedEnd) }
+            joining.browser.openInSplit(still, beside: slow, focusIncoming: false)
+            let growing = try #require(joining.browser.split(containing: slow.id, in: space))
+            let slowView = try #require(slow.webView)
+            try #require(await waitUntil(timeout: .seconds(10)) { slowView.url?.path() == "/slow.html" && !slowView.isLoading })
+            joining.browser.askToUnload(growing, in: space)
+            try #require(slow.closing != nil)
+            joining.browser.openInSplit(joining.tab, beside: slow, focusIncoming: true)
+            try #require(joining.browser.split(containing: joining.tab.id, in: space)?.id == growing.id)
+            joining.window.contentView = joining.webView
+            asking = try await sheet(joining)
+            #expect(joining.tab.isAwake)
+            joining.window.endSheet(asking, returnCode: .alertSecondButtonReturn)
+            try #require(await waitUntil { joining.window.attachedSheet == nil && joining.tab.closing == nil })
+            #expect(joining.tab.isAwake && slow.isAwake && still.isAwake)
 
             // Moved to another window while its page decides, it's not this one's to close.
             let moved = try await draft()

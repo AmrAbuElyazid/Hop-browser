@@ -183,6 +183,7 @@ struct AddressPill: View {
                 }
                 .buttonStyle(.plain)
                 .help("Site Settings")
+                .accessibilityLabel("Site Settings")
                 .testLabel("site-button")
                 .popover(isPresented: $showingSite, arrowEdge: .bottom) { SitePanel(url: site) }
             }

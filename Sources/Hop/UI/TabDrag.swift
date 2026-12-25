@@ -198,16 +198,16 @@ final class TabDragSession {
     func followPeek(in browser: Browser) {
         guard !browser.sidebarVisible, browser.sidebarPeeking else { return }
         if location.x > browser.settings.sidebarWidth + 40, !peekSlidOut {
-            withAnimation(.snappy(duration: 0.22)) { peekSlidOut = true }
+            withAnimation(Motion.slide(0.22)) { peekSlidOut = true }
         } else if location.x <= 10, peekSlidOut {
-            withAnimation(.snappy(duration: 0.22)) { peekSlidOut = false }
+            withAnimation(Motion.slide(0.22)) { peekSlidOut = false }
         }
     }
 
     /// Once let go (or called off): a sidebar that slid away stays away.
     func settlePeek(in browser: Browser) {
         guard peekSlidOut else { return }
-        withAnimation(.snappy(duration: 0.22)) { browser.sidebarPeeking = false }
+        withAnimation(Motion.slide(0.22)) { browser.sidebarPeeking = false }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
             guard let self, !self.isActive else { return }
             self.peekSlidOut = false
