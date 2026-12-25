@@ -187,18 +187,30 @@ struct SidebarIconButton: View {
     let symbol: String
     var help: String = ""
     var disabled = false
+    /// What holding or right-clicking it shows.
+    var menu: (() -> [ActionMenu.Entry])?
     let action: () -> Void
 
     var body: some View {
+        Group {
+            if let menu {
+                button.modifier(HoldMenu(disabled: disabled, click: action, entries: menu))
+            } else {
+                button
+            }
+        }
+        .modifier(IconButtonChrome(disabled: disabled))
+        .help(help)
+        .accessibilityLabel(help)
+    }
+
+    private var button: some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 13, weight: .medium))
                 .frame(width: 26, height: 26)
                 .contentShape(Rectangle())
         }
-        .modifier(IconButtonChrome(disabled: disabled))
-        .help(help)
-        .accessibilityLabel(help)
     }
 }
 

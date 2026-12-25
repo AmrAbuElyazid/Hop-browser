@@ -19,6 +19,8 @@
 #   expect-has NAME TEXT           check NAME contains TEXT
 #   snapshot OUT.png | dump | show NAME | labels | wait SECONDS | log TEXT | quit (as ⌘Q, saving)
 #   popup LABEL TITLE [FX]         pick from a labeled pop-up button's menu (FX: where across it to click)
+#   hold LABEL | rightclick LABEL  open the menu a button has besides its click, and go on while it's open
+#   menupick TITLE                 pick from it, or from a page's right-click menu
 #   scrollend                      scroll the window in front to its end (Settings' last section)
 #   raise                          put Hop's window on top without taking the keys (for "# background")
 #   screenshot OUT.png [panel]     the window as the screen shows it, pixel for pixel (must be on
@@ -33,7 +35,7 @@
 #   fullscreen on|off | minimize | restore | hideapp | unhideapp
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
-[[ $# -ge 1 ]] || { sed -n '2,33p' "$0"; exit 2; }
+[[ $# -ge 1 ]] || { sed -n '2,35p' "$0"; exit 2; }
 
 # The stand-in monitor scripts plug in and out (display add|remove).
 if [[ ! -x build/vdisplay || Tests/Tools/vdisplay.m -nt build/vdisplay ]]; then

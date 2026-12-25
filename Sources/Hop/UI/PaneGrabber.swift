@@ -168,12 +168,13 @@ struct PaneGrabber: View {
     }
 }
 
-/// A menu of closures, popped up where the pointer is. For views that need
-/// both a click (the menu) and a drag, which a SwiftUI Menu can't share.
+/// A menu of closures, popped up where the pointer is or under a view. For
+/// views that need both a click (the menu) and a drag, which a SwiftUI Menu
+/// can't share, and buttons with a menu of their own (see HoldMenu).
 @MainActor
 enum ActionMenu {
     enum Entry {
-        case item(String, enabled: Bool = true, () -> Void)
+        case item(String, image: NSImage? = nil, enabled: Bool = true, () -> Void)
         case divider
     }
 
@@ -187,7 +188,14 @@ enum ActionMenu {
     }
 
     /// Shows the menu and returns once it's closed (and the chosen action has run).
-    static func popUp(_ entries: [Entry]) {
+    static func popUp(_ entries: [Entry], under view: NSView? = nil) {
+        let (menu, target) = menu(of: entries)
+        menu.popUp(positioning: nil, at: view.map { NSPoint(x: 0, y: $0.bounds.minY - 4) } ?? NSEvent.mouseLocation, in: view)
+        withExtendedLifetime(target) {}
+    }
+
+    /// The menu, and what its items act on, which they don't keep alive themselves.
+    static func menu(of entries: [Entry]) -> (menu: NSMenu, target: AnyObject) {
         var actions: [() -> Void] = []
         let menu = NSMenu()
         menu.autoenablesItems = false
@@ -195,17 +203,20 @@ enum ActionMenu {
             switch entry {
             case .divider:
                 menu.addItem(.separator())
-            case .item(let title, let enabled, let action):
+            case .item(let title, let image, let enabled, let action):
                 let item = NSMenuItem(title: title, action: #selector(Target.run(_:)), keyEquivalent: "")
                 item.tag = actions.count
                 item.isEnabled = enabled
+                if let image {
+                    item.image = image
+                    item.preferredImageVisibility = .visible // macOS hides it otherwise
+                }
                 menu.addItem(item)
                 actions.append(action)
             }
         }
         let target = Target(actions)
         for item in menu.items where item.action != nil { item.target = target }
-        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
-        withExtendedLifetime(target) {}
+        return (menu, target)
     }
 }
