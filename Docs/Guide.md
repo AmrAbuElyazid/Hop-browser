@@ -25,7 +25,9 @@ Click the space name to switch or edit spaces. You can also swipe two fingers ac
 
 Click the link beside the address to copy the URL. The gear at the bottom opens Settings.
 
-Press `⌘S` to hide the sidebar. Move the pointer to the left edge to see it over the page.
+Press `⌘S` to hide the sidebar. Move the pointer to the left edge to see it over the page. Making a new folder brings it back while you type the name.
+
+With **Reduce Motion** on in macOS, the sidebar and split panes change place without sliding, and Peek and the download card fade in.
 
 ### Finding a tab
 

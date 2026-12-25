@@ -142,7 +142,7 @@ extension Browser {
 
         // Already in the same split as anchor: reorder if an explicit slot was asked, else just focus.
         if let existingIdx = space.splits.firstIndex(where: { $0.tabIDs.contains(anchor.id) && $0.tabIDs.contains(incoming.id) }) {
-            withAnimation(.snappy(duration: 0.25)) {
+            withAnimation(Motion.slide(0.25)) {
                 switch placement {
                 case .leading:
                     movePane(incoming, to: 0)
@@ -166,7 +166,7 @@ extension Browser {
         // and changing selection/recency) inside one animation transaction: mixing
         // animated and unanimated writes to the same @Observable Space in one turn
         // causes SwiftUI to flush dirty views inside willSet and miss updates.
-        withAnimation(.snappy(duration: 0.25)) {
+        withAnimation(Motion.slide(0.25)) {
             space.removeFromSplits(incoming.id)
             if let index = space.splits.firstIndex(where: { $0.tabIDs.contains(anchor.id) }) {
                 var split = space.splits[index]
@@ -239,7 +239,7 @@ extension Browser {
         let anchor = anchor ?? selectedTab
         let space = anchor.flatMap { self.space($0.spaceID) } ?? currentSpace
         let insertion = splitInsertionIndex(beside: anchor, in: space)
-        return withAnimation(.snappy(duration: 0.25)) {
+        return withAnimation(Motion.slide(0.25)) {
             let tab = newTab(url, in: space, select: false, at: insertion, referer: referer)
             if let anchor {
                 openInSplit(tab, beside: anchor, placement: placement, focusIncoming: focusIncoming)
@@ -261,7 +261,7 @@ extension Browser {
         let insertion = splitInsertionIndex(beside: anchor, in: space)
         let tab = BrowserTab(spaceID: space.id, url: url)
         tab.follow(from: opener, picked: picked)
-        withAnimation(.snappy(duration: 0.25)) {
+        withAnimation(Motion.slide(0.25)) {
             if let closingPeek {
                 closePageViews(of: closingPeek)
                 peek = nil
@@ -287,7 +287,7 @@ extension Browser {
     /// shown alone. The tab dropped is the one you're in afterwards.
     func dropInSplit(_ tab: BrowserTab, at target: SplitDropTarget) {
         guard tab.spaceID == currentSpaceID else { return }
-        withAnimation(.snappy(duration: 0.25)) {
+        withAnimation(Motion.slide(0.25)) {
             if let visible = visibleSplit {
                 let own = visible.tabs.firstIndex { $0 === tab }
                 switch target {
@@ -332,7 +332,7 @@ extension Browser {
               let index = space.splits.firstIndex(where: { $0.id == id }) else { return }
         let before = shownTabs(in: space)
         let focusedBefore = selectedTab?.id
-        withAnimation(.snappy(duration: 0.25)) {
+        withAnimation(Motion.slide(0.25)) {
             _ = space.splits.remove(at: index)
         }
         GlassPanes.unsettle(window)
@@ -358,7 +358,7 @@ extension Browser {
               let index = space.splits.firstIndex(where: { $0.tabIDs.contains(tab.id) }) else { return }
         let before = shownTabs(in: currentSpace)
         let focusedBefore = selectedTab?.id
-        withAnimation(.snappy(duration: 0.25)) {
+        withAnimation(Motion.slide(0.25)) {
             var split = space.splits[index]
             if let slot = split.tabIDs.firstIndex(of: tab.id) {
                 split.tabIDs.remove(at: slot)
@@ -398,7 +398,7 @@ extension Browser {
         guard let id = splitID ?? visibleSplit?.id,
               let index = space.splits.firstIndex(where: { $0.id == id }) else { return }
         let count = space.splits[index].tabIDs.count
-        withAnimation(.snappy(duration: 0.22)) {
+        withAnimation(Motion.slide(0.22)) {
             space.splits[index].widths = SplitRecord.normalizedWidths(nil, count: count)
         }
         scheduleSave()
@@ -418,7 +418,7 @@ extension Browser {
         split.tabIDs.insert(id, at: clamped)
         widths.insert(width, at: clamped)
         split.widths = widths
-        withAnimation(.snappy(duration: 0.22)) {
+        withAnimation(Motion.slide(0.22)) {
             space.splits[splitIndex] = split
         }
         scheduleSave()
@@ -437,7 +437,7 @@ extension Browser {
         split.tabIDs.swapAt(focusedSlot, otherSlot)
         widths.swapAt(focusedSlot, otherSlot)
         split.widths = widths
-        withAnimation(.snappy(duration: 0.22)) {
+        withAnimation(Motion.slide(0.22)) {
             space.splits[splitIndex] = split
         }
         scheduleSave()

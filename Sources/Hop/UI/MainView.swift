@@ -169,6 +169,8 @@ struct PlacedSidebar: View {
     @Environment(Browser.self) private var browser
     @Environment(TabDragSession.self) private var session
     @Binding var liveWidth: Double?
+    /// Hidden before a folder's name was to be typed: it hides again after.
+    @State private var shownForName = false
 
     var body: some View {
         let width = liveWidth ?? browser.settings.sidebarWidth
@@ -206,6 +208,20 @@ struct PlacedSidebar: View {
             // where it couldn't be seen.
             .onChange(of: kept || browser.sidebarPeeking) { _, inView in
                 if !inView, session.source?.isFromSidebar == true { session.cancel() }
+            }
+            // A folder's name is typed in here, so it has to be in view.
+            .onChange(of: browser.renamingFolderID) { _, id in
+                if id != nil, !shown {
+                    shownForName = true
+                    browser.toggleSidebar()
+                } else if id == nil, shownForName {
+                    shownForName = false
+                    browser.toggleSidebar()
+                }
+            }
+            // Hidden while naming: from here on it's how you put it.
+            .onChange(of: kept) { _, kept in
+                if !kept { shownForName = false }
             }
     }
 }
@@ -276,13 +292,14 @@ struct SidebarPeek: View {
         guard hide == nil else { return }
         hide = Task {
             try? await Task.sleep(for: .milliseconds(350))
-            // Not while a row/pane is being dragged or a menu is open from it.
-            while !Task.isCancelled, browser.sidebarDragging || session.isActive || NSApp.windows.contains(where: Self.isMenu) {
+            // Not while a row/pane is being dragged, a folder is being named or a menu is open from it.
+            while !Task.isCancelled, browser.sidebarDragging || session.isActive || browser.renamingFolderID != nil
+                || NSApp.windows.contains(where: Self.isMenu) {
                 try? await Task.sleep(for: .milliseconds(200))
             }
             hide = nil
             guard !Task.isCancelled else { return }
-            withAnimation(.snappy(duration: 0.22)) { browser.sidebarPeeking = false }
+            withAnimation(Motion.slide(0.22)) { browser.sidebarPeeking = false }
         }
     }
 

@@ -990,7 +990,7 @@ final class Browser {
     @ObservationIgnored var asksToLeave: [UUID] = []
 
     func close(_ tab: BrowserTab, animated: Bool) {
-        if animated { withAnimation(.snappy(duration: 0.22)) { close(tab) } } else { close(tab) }
+        if animated { withAnimation(Motion.slide(0.22)) { close(tab) } } else { close(tab) }
     }
 
     func close(_ tab: BrowserTab) { close(tab, remembering: true) }
@@ -1229,7 +1229,7 @@ final class Browser {
         closed.record.pinnedURL = nil
         closed.record.lastActive = .now
         let tab = BrowserTab(record: closed.record)
-        withAnimation(.snappy(duration: 0.25)) {
+        withAnimation(Motion.slide(0.25)) {
             tabs[tab.id] = tab
             space.today.insert(tab.id, at: 0)
             // If it was closed out of a split whose partner is still here, snap it back in.
@@ -2125,7 +2125,7 @@ final class Browser {
         // Out of sight: coming in as a kept-open sidebar, not a card.
         if !sidebarVisible, !sidebarPeeking { sidebarFloating = false }
         GlassPanes.unsettle(window)
-        withAnimation(.snappy(duration: 0.25)) {
+        withAnimation(Motion.slide(0.25)) {
             sidebarVisible.toggle()
             sidebarPeeking = false
         }
@@ -2142,7 +2142,7 @@ final class Browser {
         GlassPanes.unsettle(window)
         // Still out of sight, so it takes the card's look at once.
         sidebarFloating = true
-        withAnimation(.snappy(duration: 0.22)) { sidebarPeeking = true }
+        withAnimation(Motion.slide(0.22)) { sidebarPeeking = true }
     }
 
     /// What's showing in the focused pane: source or article while one is up
