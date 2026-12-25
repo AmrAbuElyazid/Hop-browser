@@ -1,0 +1,71 @@
+# What lands in the sidebar's list from outside it: a favorite carried back
+# down, and links and files dropped on it.
+activate
+call favorite "Hacker News"
+wait 0.5
+# With favorites just added above the list, a row is still picked up by its
+# lower edge (the next one was).
+press "tab:GitHub" 0.9
+moveto "tab:Example Domain" 0.9
+release
+expect-has today "GitHub"
+call favorite "GitHub"
+call favorite "Wikipedia"
+expect favorites "Hacker News | GitHub | Wikipedia"
+expect pinned "[Reading] | >WebKit Documentation | >[Docs] | >>Swift.org"
+expect today "Example Domain"
+# Past another favorite and let go over nothing: all as it was.
+press "fav:GitHub"
+moveto "fav:Wikipedia"
+expect favorites "Hacker News | Wikipedia | GitHub"
+moveto address
+release
+expect favorites "Hacker News | GitHub | Wikipedia"
+# Past another and called off over the list: the same, and the list too.
+press "fav:GitHub"
+moveto "fav:Wikipedia"
+moveto "tab:WebKit Documentation"
+expect dragging true
+key escape
+release
+expect favorites "Hacker News | GitHub | Wikipedia"
+expect pinned "[Reading] | >WebKit Documentation | >[Docs] | >>Swift.org"
+expect dragging false
+# Over a tab in Today: after it, no longer kept.
+dragonto "fav:GitHub" "tab:Example Domain" 0.9
+waitfor today "Example Domain | GitHub" 2
+expect favorites "Hacker News | Wikipedia"
+# Past a folder and back up onto it: in it.
+press "fav:Wikipedia"
+moveto "tab:Swift.org" 1.2
+moveto "folder:Docs"
+release
+waitfor pinned "[Reading] | >WebKit Documentation | >[Docs] | >>Swift.org | >>Wikipedia" 2
+# Over a pinned tab: beside it. The last favorite leaves none.
+dragonto "fav:Hacker News" "tab:WebKit Documentation" 0.1
+waitfor favorites "" 2
+expect pinned "[Reading] | >Hacker News | >WebKit Documentation | >[Docs] | >>Swift.org | >>Wikipedia"
+# The list still answers to drags of its own.
+drag "tab:GitHub" "tab:Example Domain" 0.1
+waitfor today "GitHub | Example Domain" 2
+# A link: a tab where it's let go, in front. Held there first, a slot opens.
+dragin "tab:Example Domain" "{web}/welcome.html" 0.9
+expect dragging true
+dropin "tab:Example Domain" "{web}/welcome.html" 0.9
+waitfor today "GitHub | Example Domain | Welcome fixture" 5
+expect selected "Welcome fixture"
+expect dragging false
+# A file among the pinned tabs, and one onto a folder.
+dropin "tab:Hacker News" "file://{data}/links.html" 0.1
+waitfor pinned "[Reading] | >Links fixture | >Hacker News | >WebKit Documentation | >[Docs] | >>Swift.org | >>Wikipedia" 5
+dropin folder:Docs "file://{data}/source.html" 0.5
+waitfor pinned "[Reading] | >Links fixture | >Hacker News | >WebKit Documentation | >[Docs] | >>Swift.org | >>Wikipedia | >>Source fixture" 5
+# Scripts, inline pages, links to other apps, folders and files Hop doesn't show don't land.
+dragin "tab:Example Domain" "javascript:void(document.title='no')" 0.9
+expect dragging false
+dropin "tab:Example Domain" "javascript:void(document.title='no')" 0.9
+dropin "tab:Example Domain" "data:text/html,no" 0.9
+dropin "tab:Example Domain" "vscode://file/no" 0.9
+dropin "tab:Example Domain" "file://{data}/import" 0.9
+expect today "GitHub | Example Domain | Welcome fixture"
+expect selected "Source fixture"

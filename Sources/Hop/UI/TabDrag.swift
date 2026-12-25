@@ -98,6 +98,8 @@ final class TabDragSession {
     /// The top of the sidebar's list, where the favorites would start if
     /// there were any.
     @ObservationIgnored var listTop: CGFloat = 0
+    /// The sidebar's list, for a favorite carried over it.
+    @ObservationIgnored weak var list: SidebarDropArea.DropView?
     /// The window this session's drags are in.
     @ObservationIgnored weak var window: NSWindow?
 
@@ -542,14 +544,16 @@ struct DragGhostLayer: View {
 
     @ViewBuilder
     private func content(_ source: TabDragSession.Source) -> some View {
+        // Over the list, a favorite looks like the row it would become.
+        let isRow = if case .row = session.ghost { true } else { false }
         switch source {
-        case .favorite(let id):
+        case .favorite(let id) where !isRow:
             if let tab = browser.tabs[id] {
                 FavoriteTile(tab: tab, lifted: true)
                     .shadow(color: .black.opacity(0.22), radius: 10, y: 4)
                     .scaleEffect(1.04)
             }
-        case .tab, .folder, .split, .pane:
+        case .tab, .folder, .split, .pane, .favorite:
             LiftedRow(source: source)
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(.regularMaterial)

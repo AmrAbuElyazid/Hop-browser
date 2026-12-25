@@ -312,6 +312,8 @@ struct SidebarList: View {
         /// Start x in window (`.global`) coordinates.
         var startX: CGFloat
         var placement: SidebarPlacement?
+        /// Not picked up from this list: a favorite, or links or files (see SidebarDropArea).
+        var isVisitor = false
     }
 
     struct ScrollMetrics: Equatable {
@@ -359,13 +361,21 @@ struct SidebarList: View {
             }
             .animation(Motion.glide, value: elementIDs)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { box.width = $0 }
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { box.contentFrame = $0 }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { old, new in
+                box.contentFrame = new
+                // The list moved under a still pointer (it scrolled, say):
+                // the pointer is over another place in it now.
+                if drag != nil, old.minY != new.minY { place() }
+            }
         }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
             box.visibleFrame = $0
             session.listTop = $0.minY
         }
         .background(WindowEventWatch(kinds: [.otherMouseUp]) { event, window in middleClicked(event, in: window) })
+        .background(SidebarDropArea(session: session, visit: visit, leave: leave, land: land) { urls, target in
+            withAnimation(.snappy(duration: 0.25)) { browser.openDropped(urls, at: target) }
+        })
         .scrollPosition($scroll)
         .scrollIndicators(.never)
         .onChange(of: browser.currentSpaceID) { cancelDrag() }
@@ -375,7 +385,8 @@ struct SidebarList: View {
         }
         .onChange(of: session.cancels) {
             // Escape: put it back, and ignore the rest of this press.
-            guard drag != nil else { return }
+            // (A favorite's press is the favorites' to ignore.)
+            guard let drag, !drag.isVisitor else { return }
             cancelDrag()
             ignoringPress = true
         }
@@ -383,14 +394,7 @@ struct SidebarList: View {
         .onScrollGeometryChange(for: ScrollMetrics.self) { geometry in
             ScrollMetrics(offset: geometry.contentOffset.y, viewport: geometry.containerSize.height,
                           content: geometry.contentSize.height)
-        } action: { old, new in
-            box.metrics = new
-            // The list moved under a still pointer: re-evaluate placement with
-            // the updated scroll offset (location stays in window coordinates).
-            if drag != nil, old.offset != new.offset {
-                place()
-            }
-        }
+        } action: { box.metrics = $1 }
     }
 
     private func layout(hiding id: UUID?) -> SidebarLayout {
@@ -490,9 +494,11 @@ struct SidebarList: View {
     }
 
     /// Converts a window (`.global`) point into list-content coordinates.
-    /// Only used while the sidebar is stationary (not slid out).
+    /// Only used while the sidebar is stationary (not slid out). From the
+    /// rows' own frame: the scroll view's lags behind when favorites appear
+    /// above it, which put rows a few points off until the next resize.
     private func localPoint(_ global: CGPoint) -> CGPoint {
-        CGPoint(x: global.x - box.visibleFrame.minX, y: global.y - box.visibleFrame.minY + box.metrics.offset)
+        CGPoint(x: global.x - box.contentFrame.minX, y: global.y - box.contentFrame.minY)
     }
 
     // MARK: Dragging
@@ -547,6 +553,7 @@ struct SidebarList: View {
     /// or (a tab carried onto the pages) a place in a split.
     private func place() {
         guard let current = drag else { return }
+        if current.isVisitor { return findSlot(for: current) }
         // The row went away under the drag (closed, archived, its split ended).
         let exists = if let splitID = current.splitID { browser.split(id: splitID) != nil }
             else if current.isFolder { browser.currentSpace.pinned.node(current.id) != nil }
@@ -582,6 +589,12 @@ struct SidebarList: View {
             return
         }
         session.aimAtContent(dragging: carriesTab ? current.id : nil)
+        findSlot(for: current)
+    }
+
+    /// The slot in the list under the pointer, held open there.
+    private func findSlot(for current: DragState) {
+        let pointer = box.location
         let local = localPoint(pointer)
         let middle = local.y - current.grab + SidebarLayout.rowHeight / 2
         let depthHint = current.startDepth + Int(((pointer.x - current.startX) / SidebarLayout.indent).rounded())
@@ -607,7 +620,8 @@ struct SidebarList: View {
     /// Tells the window how the dragged row looks: where it is, how deep it
     /// would land, and whether letting go would put it anywhere.
     private func showGhost() {
-        guard let drag else { return }
+        // macOS draws what's carried in from outside the window.
+        guard let drag, session.isActive else { return }
         let depth = CGFloat(drag.placement?.gap?.depth ?? 0)
         let ghost = TabDragSession.Ghost.row(leading: box.visibleFrame.minX + depth * SidebarLayout.indent,
                                              width: box.width - depth * SidebarLayout.indent, grab: drag.grab)
@@ -638,7 +652,7 @@ struct SidebarList: View {
             autoScroll = nil
             return
         }
-        let y = pointer.y - box.visibleFrame.minY
+        let y = localPoint(pointer).y - box.metrics.offset
         let edge: CGFloat = 30
         if y < edge {
             autoScrollSpeed = -min(14, (edge - y) / 2.5)
@@ -691,8 +705,47 @@ struct SidebarList: View {
         }
     }
 
+    /// Something from outside the list is over it: a favorite, or links or
+    /// files (nil). Its slot opens as a dragged row's does. False if it
+    /// wouldn't land there.
+    private func visit(_ favorite: UUID?, at point: CGPoint) -> Bool {
+        session.location = point
+        guard drag?.isVisitor != false, session.isOverSidebar, !isOutsideList(point),
+              (0...box.metrics.viewport).contains(localPoint(point).y - box.metrics.offset) else {
+            leave()
+            return false
+        }
+        box.location = point
+        if drag == nil {
+            // Links and files come in from either side: right of the middle is deeper in folders.
+            drag = DragState(id: favorite ?? UUID(), isFolder: false, startDepth: 0, grab: SidebarLayout.rowHeight / 2,
+                             startX: favorite == nil ? box.visibleFrame.midX : point.x, isVisitor: true)
+            browser.sidebarDragging = true
+        }
+        place()
+        updateAutoScroll()
+        return drag?.placement != nil
+    }
+
+    /// It went elsewhere, or was called off: the slot closes.
+    private func leave() {
+        guard drag?.isVisitor == true else { return }
+        stopTasks()
+        withAnimation(.snappy(duration: 0.25)) { drag = nil }
+        // A favorite's drag goes on, and ends with the favorites.
+        if !session.isActive { browser.sidebarDragging = false }
+    }
+
+    /// It was let go: where it lands.
+    private func land() -> DropTarget? {
+        let target = drag?.isVisitor == true ? drag?.placement?.target : nil
+        leave()
+        return target
+    }
+
     /// Puts a drag back without moving anything.
     private func cancelDrag() {
+        if drag?.isVisitor == true { return leave() }
         stopTasks()
         // A flag left set with no drag going anywhere is cleared too.
         guard drag != nil || (browser.sidebarDragging && !session.isActive) else { return }

@@ -13,6 +13,8 @@
 #   click LABEL [fx fy [count]]    click a labeled view (fx/fy: where inside it, 0–1)
 #   drag FROM TO [fy [dx [hold]]]  drag one labeled view to another (fy: how far down TO)
 #   dragby LABEL DX DY             drag a labeled view by an offset
+#   dropin LABEL ADDRESS [fy [dx]] drop a link (or a file: address) from another app there;
+#                                  dragin only holds it over it
 #   call ACTION [args]             set something up directly (open URL, newFolder, peek…)
 #   expect NAME VALUE              check the state; `dump` lists every NAME
 #   waitfor NAME VALUE [SECONDS]   wait (up to 2s) for the state to become VALUE
@@ -33,7 +35,7 @@
 #   fullscreen on|off | minimize | restore | hideapp | unhideapp
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
-[[ $# -ge 1 ]] || { sed -n '2,33p' "$0"; exit 2; }
+[[ $# -ge 1 ]] || { sed -n '2,35p' "$0"; exit 2; }
 
 # The stand-in monitor scripts plug in and out (display add|remove).
 if [[ ! -x build/vdisplay || Tests/Tools/vdisplay.m -nt build/vdisplay ]]; then

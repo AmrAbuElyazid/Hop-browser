@@ -79,6 +79,8 @@ enum DebugDriver {
     private static var failures = 0
     private static var eventNumber = 0
     private static var pressed = NSPoint.zero
+    /// What `dragin` holds over the window.
+    private static var held: DebugDrag?
     private static var printed: [URL] = []
     /// The last file `saveas` wrote, or an error if writing failed.
     private static var saved: URL?
@@ -220,8 +222,8 @@ enum DebugDriver {
             let end = NSPoint(x: start.x + number(1, 0), y: start.y - number(2, 0))
             try await drag(from: start, hold: 0.25) { end }
         case "press":
-            // press LABEL / moveto LABEL [fy [dx]] / release: a drag in steps, to look at it midway.
-            pressed = try point(for: arg(0))
+            // press LABEL [fy] / moveto LABEL [fy [dx]] / release: a drag in steps, to look at it midway.
+            pressed = try point(for: arg(0), fy: number(1, 0.5))
             mouse(.leftMouseDown, at: pressed)
             try await Task.sleep(for: .milliseconds(80))
             pressed.y -= 6
@@ -239,6 +241,23 @@ enum DebugDriver {
             try await Task.sleep(for: .milliseconds(350))
         case "release":
             mouse(.leftMouseUp, at: pressed)
+            try await Task.sleep(for: .milliseconds(400))
+        case "dragin", "dropin":
+            // dropin LABEL ADDRESS [fy [dx]]: a link carried in from another app and let go
+            // over a labeled view (a file, for file: addresses), coming from the page's side.
+            // dragin only holds it there.
+            guard let url = URL(string: expand(try arg(1))) else { throw Failure("\(command) needs an address") }
+            var end = try point(for: arg(0), fy: number(2, 0.5))
+            end.x += number(3, 0)
+            held?.end()
+            held = nil
+            let drag = DebugDrag([url], in: window)
+            for i in 0...12 {
+                drag.move(to: NSPoint(x: end.x + 200 * (1 - Double(i) / 12), y: end.y))
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            try await Task.sleep(for: .milliseconds(350))
+            if command == "dropin" { log("dropped=\(drag.drop())") } else { held = drag }
             try await Task.sleep(for: .milliseconds(400))
         case "swipe":
             // swipe LABEL left|right: two fingers across it on a trackpad.
