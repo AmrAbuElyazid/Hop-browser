@@ -219,7 +219,7 @@ struct AddressPill: View {
                     .testLabel("reader-button")
             }
             if url != nil {
-                SidebarIconButton(symbol: copied ? "checkmark" : "link", help: Shortcuts.shared.help("Copy URL", .copyURL)) {
+                SidebarIconButton(symbol: copied ? "checkmark" : "link", help: Shortcuts.shared.help("Copy Link", .copyURL)) {
                     browser.copySelectedURL()
                     copied = true
                 }
@@ -236,7 +236,7 @@ struct AddressPill: View {
         .glassEffect(.regular, in: .rect(cornerRadius: 12))
         .testLabel("address")
         .contextMenu {
-            Button("Copy URL") { browser.copySelectedURL() }
+            Button("Copy Link") { browser.copySelectedURL() }
         }
     }
 }

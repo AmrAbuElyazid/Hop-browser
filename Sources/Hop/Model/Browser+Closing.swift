@@ -27,6 +27,7 @@ extension Browser {
 
     /// Several at once, a split's say: all of them, or none if you stay on one.
     func askToClose(_ tabs: [BrowserTab]) {
+        let tabs = tabs.filter(\.canClose)
         askPages(of: tabs) { [weak self] in tabs.forEach { self?.close($0, animated: true) } }
     }
 
@@ -39,15 +40,44 @@ extension Browser {
         }
     }
 
+    /// What Close Other Tabs closes: the rest of Today in the tab's space. Its
+    /// split stays with it, and one with a pinned tab or favorite in it stays
+    /// as it is.
+    func otherTabs(than tab: BrowserTab) -> [BrowserTab] {
+        guard let space = space(tab.spaceID), space.today.contains(tab.id) else { return [] }
+        let shared = space.sharedTabIDs
+        let staying = space.splits.filter { $0.tabIDs.contains(tab.id) || !shared.isDisjoint(with: $0.tabIDs) }
+        let kept = Set(staying.flatMap(\.tabIDs) + [tab.id])
+        return space.today.filter { !kept.contains($0) }.compactMap { tabs[$0] }
+    }
+
+    /// Asks them as `askToClose` does: all of them close, or none.
+    func closeOtherTabs(than tab: BrowserTab) {
+        let asked = otherTabs(than: tab)
+        askPages(of: asked) { [weak self] in
+            guard let self, let space = self.space(tab.spaceID) else { return }
+            // As it is by now: one pinned meanwhile stays.
+            let others = self.otherTabs(than: tab).filter { other in asked.contains { $0 === other } }
+            // Or closing the one in front would open the next, only to close that too.
+            if others.contains(where: { $0.id == space.selectedTabID }) { self.reselect(tab, in: space) }
+            others.forEach { self.close($0, animated: true) }
+        }
+    }
+
     /// Asks each tab's page in turn whether it may go, then does it.
     private func askPages(of asked: [BrowserTab], then go: @escaping () -> Void) {
         // A question is up: it's for you to answer.
         if asked.contains(where: \.askingToLeave) { return }
         // Asked again: without waiting any longer, if it's had its chance.
-        if let closing = asked.lazy.compactMap(\.closing).first {
-            guard ContinuousClock.now - closing.since > .seconds(1) else { return }
-            asked.forEach(forgetClosing)
-            return go()
+        // The others haven't, and still get to ask.
+        let waiting = asked.filter { $0.closing != nil }
+        if !waiting.isEmpty {
+            guard waiting.compactMap(\.closing).allSatisfy({ ContinuousClock.now - $0.since > .seconds(1) }) else { return }
+            for tab in waiting {
+                forgetClosing(tab)
+                ignoreClose(of: tab)
+            }
+            return askPages(of: asked.filter { tab in !waiting.contains { $0 === tab } }, then: go)
         }
         guard let next = asked.firstIndex(where: { $0.webView?.closesAtOnce() == false }) else { return go() }
         let tab = asked[next], rest = Array(asked[(next + 1)...])

@@ -328,7 +328,8 @@ struct FavoriteTile: View {
             }
             Divider()
             if let split {
-                Button("Separate Tab") { browser.separatePane(tab) }
+                // Of two, one out ends the split.
+                if split.tabIDs.count > 2 { Button("Separate Tab") { browser.separatePane(tab) } }
                 Button("Separate Tabs") { browser.separateSplit(split.id) }
             } else {
                 Button("Open in Split View") { browser.openInSplit(tab) }
@@ -337,7 +338,10 @@ struct FavoriteTile: View {
             Divider()
             Button("Move to Pinned") { browser.moveFavoriteToPinned(tab) }
             MoveToSpaceMenu(item: .tab(tab.id), excluding: tab.spaceID)
-            if tab.isAwake { Button("Unload") { browser.askToClose(tab) } }
+            if tab.isAwake {
+                Button("Unload") { browser.askToClose(tab) }
+                    .help("Frees memory and goes back to the favorite’s page")
+            }
             Button("Remove from Favorites", role: .destructive) { browser.remove(tab) }
         }
         .accessibilityElement(children: .combine)

@@ -14,7 +14,7 @@ enum CommandAction: String, CaseIterable {
         case .archiveTab: "Archive Tab"
         case .pinTab: "Pin or Unpin Tab"
         case .addToFavorites: "Add Tab to Favorites"
-        case .copyURL: "Copy URL"
+        case .copyURL: "Copy Link"
         case .toggleSidebar: "Toggle Sidebar"
         case .reader: "Reader"
         case .savePage: "Save Page As"
@@ -24,7 +24,7 @@ enum CommandAction: String, CaseIterable {
         case .viewSource: "View Page Source"
         case .floatVideo: "Float Video"
         case .openSplit: "Open in Split View"
-        case .separateSplit: "Separate Split View"
+        case .separateSplit: "Separate Tab"
         case .swapPanes: "Swap Split Panes"
         case .reopenClosed: "Reopen Closed Tab"
         case .clearToday: "Archive Today’s Tabs"
@@ -32,6 +32,15 @@ enum CommandAction: String, CaseIterable {
         case .library: "Library: Archive and History"
         case .settings: "Settings"
         case .makeDefaultBrowser: "Make Hop the Default Browser"
+        }
+    }
+
+    /// What it was called before. Typed, it finds the command just as its name does.
+    private var formerNames: [String] {
+        switch self {
+        case .copyURL: ["Copy URL"]
+        case .separateSplit: ["Separate Split View", "Separate Tabs"]
+        default: []
         }
     }
 
@@ -151,14 +160,17 @@ enum CommandAction: String, CaseIterable {
         let name = title.lowercased()
         // "Library: Archive and History" is called "Library".
         let short = name.split(separator: ":").first.map(String.init) ?? name
-        return [name, short].contains { $0.hasPrefix(typed) && Double(typed.count) >= Double($0.count) * 0.6 }
+        return ([name, short] + formerNames.map { $0.lowercased() }).contains { $0.hasPrefix(typed) && Double(typed.count) >= Double($0.count) * 0.6 }
     }
 
     /// Commands matching what's typed, best first.
     static func matching(_ text: String, in browser: Browser) -> [CommandAction] {
         guard text.count >= 2 else { return [] }
         return allCases.filter { $0.available(in: browser) }
-            .map { ($0, max(Fuzzy.score(text, $0.title), Fuzzy.score(text, $0.keywords) * 0.8)) }
+            .map { action in
+                let names = ([action.title] + action.formerNames).map { Fuzzy.score(text, $0) }
+                return (action, max(names.max() ?? 0, Fuzzy.score(text, action.keywords) * 0.8))
+            }
             .filter { $0.1 >= 10 }   // a real match, not scattered letters
             .sorted { $0.1 > $1.1 }
             .prefix(3)

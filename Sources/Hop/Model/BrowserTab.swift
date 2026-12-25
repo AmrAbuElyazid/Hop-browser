@@ -218,6 +218,9 @@ final class BrowserTab: Identifiable {
 
     var isPinned: Bool { pinnedURL != nil }
     var isAwake: Bool { webView != nil }
+    /// A pinned tab or favorite that's asleep is closed already. Closing it
+    /// again would only lose where it was and its back and forward history.
+    var canClose: Bool { !isPinned || isAwake }
     /// Its page stays awake: its video floats or may be about to, it is in
     /// HTML5 fullscreen, it is playing sound, it has an open dialog, or it is
     /// using the camera/microphone.
@@ -245,6 +248,12 @@ final class BrowserTab: Identifiable {
     var hasLeftPinnedHome: Bool {
         guard let pinnedURL, let url, url != pinnedURL else { return false }
         return Self.pinAddress(url) != Self.pinAddress(pinnedURL)
+    }
+
+    /// What its row shows with the icon alone, for VoiceOver.
+    var spokenState: String {
+        [isPinned ? "Pinned" : nil, isAwake ? nil : "Asleep", hasLeftPinnedHome ? "Moved away from its pinned page" : nil]
+            .compactMap { $0 }.joined(separator: ", ")
     }
 
     /// Ignore WebKit's spelling of a web origin, keeping the path, query and
