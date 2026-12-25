@@ -165,24 +165,37 @@ struct AddressPill: View {
     @Environment(Browser.self) private var browser
     @State private var showingSite = false
     @State private var copied = false
+    @State var hovering = false
 
     var body: some View {
         let url = browser.pageTab?.url
         let site = Browser.siteKey(url) != nil ? url : nil
+        // Nothing where the blocker can't be switched.
+        let blocker = site.flatMap { browser.canSwitchBlocker ? browser.blocksAds(on: $0) : nil }
+        // A plain shield comes over the end of the address, which stays where it is.
+        let isShieldOverAddress = blocker == true && hovering
         // The split on screen, unless a peek or a Little Hop window is what the pill is about.
         let split = browser.peek == nil && browser.activeLittleID == nil ? browser.visibleSplit : nil
         HStack(spacing: 0) {
             if let site {
                 // The site's own settings: blocker, zoom, camera, data.
                 Button { showingSite = true } label: {
-                    Image(systemName: site.scheme == "https" ? "lock.fill" : "globe")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 26, height: 32)
-                        .contentShape(Rectangle())
+                    if URLInput.isNotSecure(site) {
+                        AddressSign("Not Secure", tint: .orange)
+                            .padding(.leading, 4)
+                            .padding(.trailing, 6)
+                            .testLabel("not-secure")
+                    } else {
+                        Image(systemName: site.scheme == "https" ? "lock.fill" : "globe")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 26, height: 32)
+                            .contentShape(Rectangle())
+                    }
                 }
                 .buttonStyle(.plain)
                 .help("Site Settings")
+                .accessibilityLabel(URLInput.isNotSecure(site) ? "Not Secure, Site Settings" : "Site Settings")
                 .testLabel("site-button")
                 .popover(isPresented: $showingSite, arrowEdge: .bottom) { SitePanel(url: site) }
             }
@@ -201,17 +214,41 @@ struct AddressPill: View {
                         Text("Search or enter address")
                             .foregroundStyle(.secondary)
                     }
-                    Spacer(minLength: 0)
                 }
                 .font(.system(size: 12.5, weight: .medium))
                 .lineLimit(1)
                 .padding(.leading, site == nil ? 10 : 0)
-                .padding(.trailing, 5)
+                .padding(.trailing, 2)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .frame(height: 36)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help(Shortcuts.shared.help("Open Location", .openLocation))
+            .mask {
+                HStack(spacing: 0) {
+                    Color.black
+                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: isShieldOverAddress ? 14 : 0)
+                    Color.clear.frame(width: isShieldOverAddress ? BlockerSign.width : 0)
+                }
+            }
+            .padding(.trailing, blocker == false ? BlockerSign.width : 0)
+            .overlay(alignment: .trailing) {
+                if let site, let blocker {
+                    BlockerSign(isOn: blocker, isShown: !blocker || hovering) {
+                        browser.setBlocker(!blocker, for: Browser.siteKey(site) ?? "")
+                    }
+                }
+            }
+            if let zoom = browser.frontZoom, zoom.isChanged {
+                Button { browser.zoom(to: nil) } label: { AddressSign("\(zoom.percent)%", tint: .secondary) }
+                    .buttonStyle(.plain)
+                    .help(Shortcuts.shared.help("Reset Zoom", .actualSize))
+                    .accessibilityLabel("Reset Zoom")
+                    .accessibilityValue("\(zoom.percent)%")
+                    .testLabel("zoom-sign")
+            }
             if let split { SplitIndicator(split: split) }
             if browser.pageTab?.readerAvailable == true {
                 SidebarIconButton(symbol: browser.reader == nil ? "doc.plaintext" : "doc.plaintext.fill",
@@ -232,12 +269,67 @@ struct AddressPill: View {
             }
         }
         .onChange(of: url) { copied = false }
+        .onHover { hovering = $0 }
         .padding(.horizontal, 4)
         .glassEffect(.regular, in: .rect(cornerRadius: 12))
         .testLabel("address")
         .contextMenu {
             Button("Copy URL") { browser.copySelectedURL() }
         }
+    }
+}
+
+/// A few letters on a small capsule in the address pill.
+private struct AddressSign: View {
+    let text: String
+    let tint: Color
+
+    init(_ text: String, tint: Color) {
+        self.text = text
+        self.tint = tint
+    }
+
+    var body: some View {
+        // Toward black or white, to read on glass of any tint.
+        let color = tint.mix(with: .primary, by: 0.4)
+        Text(text)
+            .font(.system(size: 10.5, weight: .semibold))
+            .monospacedDigit()
+            .fixedSize()
+            .foregroundStyle(color)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 2)
+            .background(tint.opacity(0.18), in: .capsule)
+            .frame(height: 32)
+            .contentShape(Rectangle())
+    }
+}
+
+/// “Block ads and trackers” from the site's settings, in the address pill: a
+/// slashed shield while it's off, and a plain one under the pointer.
+private struct BlockerSign: View {
+    static let width: CGFloat = 22
+    let isOn: Bool
+    let isShown: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            // Only the picture hides: VoiceOver finds the button without a pointer.
+            Image(systemName: isOn ? "shield" : "shield.slash")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.secondary)
+                .opacity(isShown ? 1 : 0)
+                .frame(width: Self.width, height: 32)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .allowsHitTesting(isShown)
+        .help(isOn ? "Ads and trackers are blocked on this site. Click to allow them."
+                   : "Ads and trackers aren’t blocked on this site. Click to block them.")
+        .accessibilityLabel("Block ads and trackers")
+        .accessibilityValue(isOn ? "On" : "Off")
+        .testLabel(isShown ? "blocker-sign" : "")
     }
 }
 

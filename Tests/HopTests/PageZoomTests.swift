@@ -88,6 +88,50 @@ extension AllTests {
             #expect(isAt(1.5, own))
         }
 
+        /// The zoom is the site's: what the address field says of one tab holds for the others.
+        @Test func zoomingASiteZoomsItsOtherOpenTabs() async throws {
+            let browser = Scratch.browser()
+            let (first, page) = try await open("https://site.test/", in: browser)
+            let (_, elsewhere) = try await open("https://elsewhere.test/", in: browser)
+            let (second, _) = try await open("https://www.site.test/more", in: browser)
+            browser.zoom(to: 1.5)
+            #expect(isAt(1.5, page))
+            #expect(isAt(1, elsewhere))
+            browser.select(first)
+            #expect(browser.frontZoom.map { $0 == (150, true) } == true)
+            browser.zoom(to: nil)
+            #expect(second.webView.map { isAt(1, $0) } == true)
+            browser.select(second)
+            #expect(browser.frontZoom?.isChanged == false)
+        }
+
+        /// A tab on its way to another site still shows, and keeps the zoom of, the one it's on.
+        @Test func aTabLoadingTheZoomedSiteKeepsItsOwnPagesZoom() async throws {
+            let slow = try LiveTestHTTPServer(routes: ["/slow": (200, "text/html", Data("<p>hi".utf8), 3000)])
+            defer { slow.stop() }
+            let next = try #require(URL(string: slow.baseURL + "/slow"))
+            let browser = Scratch.browser()
+            defer { for tab in Array(browser.tabs.values) { browser.close(tab) } }
+            let (_, page) = try await open("https://site.test/", in: browser)
+            let (zoomed, _) = try await open(slow.baseURL + "/", in: browser)
+
+            // Another page of its own to load, so the browser hasn't given the tab the new address.
+            page.load(URLRequest(url: next))
+            for _ in 0..<100 where page.url != next { try await Task.sleep(for: .milliseconds(20)) }
+            try #require(page.url == next && page.isLoading)
+            browser.select(zoomed)
+            browser.zoom(to: 1.5)
+            #expect(isAt(1, page))
+
+            // And the other way round: it still takes its own site's zoom.
+            let (again, _) = try await open("https://site.test/more", in: browser)
+            browser.select(again)
+            browser.zoom(to: 1.25)
+            #expect(isAt(1.25, page))
+            try #require(page.url == next && page.isLoading)
+            page.stopLoading()
+        }
+
         @Test func aSiteCanStayAtFullSizeUnderASmallerDefault() async throws {
             let browser = Scratch.browser()
             browser.settings.defaultZoom = 0.9
