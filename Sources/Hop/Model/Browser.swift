@@ -203,7 +203,13 @@ final class Browser {
         var splitID: UUID?
         var partnerID: UUID?
         var splitIndex: Int?
+        /// Where a pinned tab or favorite was, if it was removed.
+        var place: PinnedPlace?
+        /// The other panes of a split of pinned tabs that unloaded together.
+        var companions: [TabRecord] = []
     }
+
+    enum PinnedPlace { case favorite(index: Int), pinned(folder: UUID?, index: Int) }
 
     @ObservationIgnored private var recentlyClosed: [ClosedTab] = []
     @ObservationIgnored private var clock: Timer?
@@ -1015,16 +1021,20 @@ final class Browser {
         let next = wasSelected && otherHalf == nil ? nextTab(closing: tab, in: space) : nil
         if tab.isPinned {
             // As in Arc, a pinned tab or favorite stays: closing it unloads
-            // it and sends it back to its pinned page.
+            // it and sends it back to its pinned page. ⇧⌘T goes back to
+            // where it had got to.
+            if remembering, tab.hasLeftPinnedHome {
+                remember(ClosedTab(record: tab.record, splitID: existingSplit?.id,
+                                   partnerID: otherHalf?.id, splitIndex: splitSlot))
+            }
             sleep(tab, keepingState: false)
             tab.url = tab.pinnedURL
             // Opened again from the sidebar, it has nowhere to go back to.
             tab.openedFrom = nil
         } else {
             if remembering {
-                recentlyClosed.append(ClosedTab(record: tab.record, splitID: existingSplit?.id,
-                                                partnerID: otherHalf?.id, splitIndex: splitSlot))
-                if recentlyClosed.count > 30 { recentlyClosed.removeFirst() }
+                remember(ClosedTab(record: tab.record, splitID: existingSplit?.id,
+                                   partnerID: otherHalf?.id, splitIndex: splitSlot))
             }
             space.today.removeAll { $0 == tab.id }
             tab.wakePicture = nil
@@ -1204,11 +1214,16 @@ final class Browser {
         if isPrivate || !isFirstWindow, let window = window ?? NSApp.keyWindow, window.isKeyWindow { window.performClose(nil) }
     }
 
-    /// Removes a pinned tab for good.
+    /// Removes a pinned tab or favorite, in every window. ⇧⌘T puts it back.
     func remove(_ tab: BrowserTab) {
         guard let space = space(tab.spaceID) else { return }
         let wasSelected = space.selectedTabID == tab.id
+        let existingSplit = split(containing: tab.id, in: space)
+        let place = space.favorites.firstIndex(of: tab.id).map { PinnedPlace.favorite(index: $0) }
+            ?? space.pinned.location(of: tab.id).map { .pinned(folder: $0.parent, index: $0.index) }
         let otherHalf = leaveSplit(tab)
+        remember(ClosedTab(record: tab.record, splitID: existingSplit?.id, partnerID: otherHalf?.id,
+                           splitIndex: existingSplit?.tabIDs.firstIndex(of: tab.id), place: place))
         let next = wasSelected && otherHalf == nil ? nextTab(closing: tab, in: space) : nil
         space.forget(tab.id)
         tab.wakePicture = nil
@@ -1222,16 +1237,50 @@ final class Browser {
         scheduleSave()
     }
 
+    /// Adds to what ⇧⌘T reopens.
+    func remember(_ closed: ClosedTab) {
+        recentlyClosed.append(closed)
+        if recentlyClosed.count > 30 { recentlyClosed.removeFirst() }
+    }
+
+    /// Sends a pinned tab back to where it was when it closed. Not one that's
+    /// been opened since: that would lose what's in it now.
+    private func putBack(_ record: TabRecord) -> BrowserTab? {
+        guard let pin = tabs[record.id], pin.isPinned, !pin.isAwake, pin.interactionState == nil else { return nil }
+        pin.url = record.url
+        pin.title = record.title
+        pin.interactionState = record.interactionState
+        return pin
+    }
+
     func reopenClosed() {
         guard var closed = recentlyClosed.popLast() else { return }
-        let space = space(closed.record.spaceID) ?? currentSpace
+        let pin = putBack(closed.record)
+        for record in closed.companions where putBack(record) == nil { remember(ClosedTab(record: record)) }
+        let space = space(pin?.spaceID ?? closed.record.spaceID) ?? currentSpace
         closed.record.spaceID = space.id
-        closed.record.pinnedURL = nil
         closed.record.lastActive = .now
-        let tab = BrowserTab(record: closed.record)
+        let place = tabs[closed.record.id] == nil ? closed.place : nil
+        if place == nil, closed.record.pinnedURL != nil {
+            // A page a pin was closed on opens as a tab of its own: the pin
+            // is in use, or was removed (and may come back in another window).
+            closed.record.id = UUID()
+            closed.record.pinnedURL = nil
+        }
+        let tab = pin ?? BrowserTab(record: closed.record)
         withAnimation(.snappy(duration: 0.25)) {
-            tabs[tab.id] = tab
-            space.today.insert(tab.id, at: 0)
+            if pin == nil {
+                tabs[tab.id] = tab
+                switch place {
+                case .favorite(let index):
+                    space.favorites.insert(tab.id, at: min(index, space.favorites.count))
+                case .pinned(let folder, let index):
+                    // Its folder may be gone.
+                    if !space.pinned.insert(.tab(tab.id), parent: folder, at: index) { space.pinned.append(.tab(tab.id)) }
+                case nil:
+                    space.today.insert(tab.id, at: 0)
+                }
+            }
             // If it was closed out of a split whose partner is still here, snap it back in.
             if let splitID = closed.splitID, let existing = split(id: splitID, in: space),
                existing.tabIDs.count < SplitRecord.maxPanes,
@@ -1314,6 +1363,12 @@ final class Browser {
         if let home = tab.pinnedURL { load(home, in: tab) }
     }
 
+    /// Its time until it archives starts now, however long ago it was opened.
+    private func unpin(_ tab: BrowserTab) {
+        tab.pinnedURL = nil
+        tab.lastActive = .now
+    }
+
     /// Moves a tab or folder within the current space: reordering, nesting,
     /// pinning (into the pinned area) or unpinning (into Today).
     func move(_ id: UUID, to target: DropTarget) {
@@ -1361,7 +1416,7 @@ final class Browser {
         case .today(let index):
             guard case .tab(let tabID) = moving else { return }   // folders stay pinned
             today.insert(tabID, at: min(index, today.count))
-            tabs[tabID]?.pinnedURL = nil
+            if let tab = tabs[tabID], tab.isPinned { unpin(tab) }
         case .pinned(let parent, let index, let open):
             if case .tab(let tabID) = moving, let tab = tabs[tabID], tab.pinnedURL == nil {
                 guard let url = tab.url else { return }   // an empty tab has nothing to pin
@@ -1428,10 +1483,9 @@ final class Browser {
         guard case .folder(let folder)? = space.pinned.node(id) else { return }
         var pinned = space.pinned
         pinned.remove(id: id)
-        for tabID in folder.children.tabIDs {
-            tabs[tabID]?.pinnedURL = nil
-            space.today.insert(tabID, at: 0)
-        }
+        let tabIDs = folder.children.tabIDs
+        for tabID in tabIDs { if let tab = tabs[tabID] { unpin(tab) } }
+        space.today.insert(contentsOf: tabIDs, at: 0)
         space.pinned = pinned
         scheduleSave()
     }

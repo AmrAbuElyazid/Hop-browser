@@ -761,6 +761,25 @@ enum DebugDriver {
             guard let title = args.first,
                   let tab = browser.debugTab(title) else { throw Failure("no tab \(args)") }
             browser.askToClose(tab)
+        case "remove":
+            // As Remove from Pinned and Remove from Favorites do.
+            guard let title = args.first,
+                  let tab = browser.debugTab(title) else { throw Failure("no tab \(args)") }
+            browser.remove(tab)
+        case "unpin":
+            // As the pin button on its row does.
+            guard let title = args.first,
+                  let tab = browser.debugTab(title), tab.isPinned else { throw Failure("no pinned tab \(args)") }
+            browser.togglePin(tab)
+        case "deletefolder":
+            guard let name = args.first,
+                  let entry = browser.currentSpace.pinned.folders.first(where: { $0.folder.name == name }) else { throw Failure("no folder \(args)") }
+            browser.deleteFolder(entry.folder.id)
+        case "unopened":
+            // unopened TAB HOURS: as if it was last opened HOURS ago.
+            guard args.count == 2, let tab = browser.debugTab(args[0]),
+                  let hours = Double(args[1]) else { throw Failure("unopened TAB HOURS") }
+            tab.lastActive = .now.addingTimeInterval(-hours * 3600)
         case "sleep":
             guard let title = args.first,
                   let tab = browser.debugTab(title) else { throw Failure("no tab \(args)") }

@@ -14,11 +14,12 @@ If you have several Hop profiles, choose where the browser's main profile should
 
 Click the space name to switch or edit spaces. You can also swipe two fingers across the sidebar or click a space dot. Each space has its own folders, pinned tabs and favorites. Two spaces that use the same profile share cookies, sign-ins and history. Choose different profiles to keep them separate.
 
-- Hover over a tab and click the pin, or drag it above **Today**. Drag it back down to unpin it.
-- A dot on a pinned tab’s icon means you’ve left the page you pinned. Hover over the icon and click the return arrow, or right-click the tab and choose **Back to Pinned Page**. Closing the tab also resets it to the original address.
+- Hover over a tab and click the pin, or drag it above **Today**. Drag it back down to unpin it. An unpinned tab gets the full time in **Today** before it’s archived, however long ago you last opened it.
+- A dot on a pinned tab’s icon means you’ve left the page you pinned. Hover over the icon and click the return arrow, or right-click the tab and choose **Back to Pinned Page**. Closing the tab also resets it to the original address. Press `⇧⌘T` to go back to the page you were on.
+- `⇧⌘T` also brings back a pinned tab or favorite you removed, in the same place.
 - Right-click a tab and choose **Add to Favorites** to put its icon at the top. Drag the icons to reorder them.
 - Use the folder button beside the space name to create a folder. The chevron beside it collapses or expands the top level, keeping nested folders as you left them. When a folder hides the current tab, Hop highlights the folder and shows the tab’s icon beside the item count.
-- Drop a tab on a folder to file it. Hover to open a closed folder. Drag left or right at the end of a folder to change the nesting level. Deleting a folder moves its tabs to Today.
+- Drop a tab on a folder to file it. Hover to open a closed folder. Drag left or right at the end of a folder to change the nesting level. Deleting a folder moves its tabs to Today, in the same order.
 - Drag a tab, folder, favorite or split onto a space dot to move it. You can also use **Tabs › Move to Space** for the current tab or split.
 
 <img src="../.github/assets/pinned-tabs.webp" width="524" alt="A dot marks the Earth tab after navigating away from its pinned page. With Missions collapsed, the highlight and NASA icon move to the folder.">
@@ -52,7 +53,7 @@ Links from a pinned tab to another site open in Peek by default. Change this in 
 
 Click the split button next to **New Tab** to choose a page to open alongside the current one. You can also drag a tab or favorite onto the page to add or replace a pane. Each split holds up to three panes and takes one row in the sidebar. You can keep several splits in a space.
 
-Drag a divider to resize the panes or double-click it to make them equal. Drag the handle at the top of a pane sideways to reorder it, or into the sidebar to separate it. `⇧⌘T` restores a closed pane to its split. Closing a split of pinned tabs leaves the group together.
+Drag a divider to resize the panes or double-click it to make them equal. Drag the handle at the top of a pane sideways to reorder it, or into the sidebar to separate it. `⇧⌘T` restores a closed pane to its split. Closing a split of pinned tabs leaves the group together, and `⇧⌘T` returns each pane to the page it was on.
 
 ## Windows
 
