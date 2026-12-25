@@ -177,6 +177,40 @@ extension AllTests {
             }
         }
 
+        /// macOS keeps key presses from the app while a drag is on, so the drag looks for Escape itself.
+        @Test func escapeHeldDownCallsOffADrag() async throws {
+            var looks = 0, isDown = false
+            TabDragSession.debugEscapeKey = {
+                looks += 1
+                return isDown
+            }
+            defer { TabDragSession.debugEscapeKey = nil }
+            let session = TabDragSession()
+            session.begin(.favorite(UUID()), at: .zero)
+            let deadline = ContinuousClock.now + .seconds(5)
+            while looks < 2, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+            #expect(session.isActive)
+            isDown = true
+            while session.isActive, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+            #expect(!session.isActive)
+            #expect(session.cancels == 1)
+        }
+
+        /// Let go before the drag next looks, or before the views hear it was called off.
+        @Test func escapeJustBeforeLettingGoCallsItOffToo() {
+            var isDown = false
+            TabDragSession.debugEscapeKey = { isDown }
+            defer { TabDragSession.debugEscapeKey = nil }
+            let session = TabDragSession()
+            session.begin(.favorite(UUID()), at: .zero)
+            #expect(!session.wasCalledOff())
+            isDown = true
+            #expect(session.wasCalledOff())
+            isDown = false
+            #expect(session.wasCalledOff())
+            #expect(session.cancels == 1)
+        }
+
         /// Over the bar at the bottom, a favorite that misses a space stays one.
         @Test func aFavoriteBelowTheListLandsNowhere() async throws {
             let browser = Scratch.browser()

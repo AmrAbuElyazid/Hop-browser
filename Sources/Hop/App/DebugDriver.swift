@@ -1393,6 +1393,13 @@ enum DebugDriver {
         guard let (code, characters, special) = keyInfo(literal ? name : name.lowercased(), literal: literal) else {
             throw Failure("unknown key \(name)")
         }
+        // During a drag macOS drops keys, and the drag looks for Escape itself (see TabDragSession).
+        if code == 53, !literal, TabDragSession.debugCurrent?.isActive == true || TabDragSession.debugEscapeKey != nil {
+            if phases.contains(true) { TabDragSession.debugEscapeKey = { true } }
+            if phases.count == 2 { try await Task.sleep(for: .milliseconds(80)) }
+            if phases.contains(false) { TabDragSession.debugEscapeKey = nil }
+            return
+        }
         // The Apple menu is in Hop's menu bar too: these would log you out
         // of the Mac running the test, or lock its screen.
         let session: [(String, NSEvent.ModifierFlags)] = [

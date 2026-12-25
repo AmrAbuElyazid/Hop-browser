@@ -214,6 +214,7 @@ struct FavoritesGrid: View {
             return
         }
         guard let id = dragging else { return }
+        if session.wasCalledOff() { return cancelled() }
         let target = session.target
         let spaceTarget = session.spaceTarget
         let outside = session.outsideWindow ? session.screenLocation : nil

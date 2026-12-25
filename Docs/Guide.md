@@ -18,7 +18,7 @@ Click the space name to switch or edit spaces. You can also swipe two fingers ac
 - A dot on a pinned tab’s icon means you’ve left the page you pinned. Hover over the icon and click the return arrow, or right-click the tab and choose **Back to Pinned Page**. Closing the tab also resets it to the original address.
 - Right-click a tab and choose **Add to Favorites** to put its icon at the top. Drag the icons to reorder them, or drag one down into the list to pin it, file it in a folder or move it to Today.
 - Use the folder button beside the space name to create a folder. The chevron beside it collapses or expands the top level, keeping nested folders as you left them. When a folder hides the current tab, Hop highlights the folder and shows the tab’s icon beside the item count.
-- Drop a tab on a folder to file it. Hover to open a closed folder. Drag left or right at the end of a folder to change the nesting level. Deleting a folder moves its tabs to Today.
+- Drop a tab on a folder to file it. Hover to open a closed folder. Drag left or right at the end of a folder to change the nesting level. Deleting a folder moves its tabs to Today. Press Escape while dragging to put back what you’re carrying.
 - Drag a link from a page, or a file from Finder, into the list to open it as a tab where you let go. Web links work, and so do files Hop can show, such as web pages, PDFs, images, text, audio and video.
 - Drag a tab, folder, favorite or split onto a space dot to move it. You can also use **Tabs › Move to Space** for the current tab or split.
 

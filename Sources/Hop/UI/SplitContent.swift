@@ -273,6 +273,7 @@ struct PaneStage: View {
             return
         }
         guard let done = lift, done.id == tab.id else { return }
+        if session.wasCalledOff() { return endLift() }
         let spaceTarget = session.spaceTarget
         endLift()
         if let destID = spaceTarget, let dest = browser.space(destID) {

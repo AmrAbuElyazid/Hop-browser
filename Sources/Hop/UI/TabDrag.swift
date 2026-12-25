@@ -106,6 +106,8 @@ final class TabDragSession {
     #if DEBUG
     /// The last session dragged in, else the first window's.
     nonisolated(unsafe) static weak var debugCurrent: TabDragSession?
+    /// Whether Escape is down, for UI scripts and tests; nil asks the keyboard.
+    static var debugEscapeKey: (() -> Bool)?
 
     init() {
         if Self.debugCurrent == nil { Self.debugCurrent = self }
@@ -127,6 +129,25 @@ final class TabDragSession {
         #if DEBUG
         Self.debugCurrent = self
         #endif
+        escapeWatch?.cancel()
+        escapeWatch = Task { [weak self] in
+            while !Task.isCancelled, let self {
+                if Self.isEscapeDown { return self.cancel() }
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+        }
+    }
+
+    /// Looks for Escape while a drag is on. macOS drops every key press then
+    /// (NSApplication's run loop does, for as long as a gesture is), so no
+    /// event ever says it was pressed.
+    @ObservationIgnored private var escapeWatch: Task<Void, Never>?
+
+    private static var isEscapeDown: Bool {
+        #if DEBUG
+        if let debugEscapeKey { return debugEscapeKey() }
+        #endif
+        return CGEventSource.keyState(.combinedSessionState, key: 53)
     }
 
     /// Checks whether the pointer is over another space's dot (with a generous
@@ -223,6 +244,7 @@ final class TabDragSession {
     var isOverContent: Bool { contentFrame.contains(location) && !isOverSidebar }
 
     func end() {
+        escapeWatch?.cancel()
         source = nil
         favoriteDrop = nil
         outsideWindow = false
@@ -238,6 +260,13 @@ final class TabDragSession {
         guard isActive else { return }
         cancels += 1
         end()
+    }
+
+    /// Asked as the mouse comes up, before anything lands: whether the drag was
+    /// called off, by an Escape pressed just now too.
+    func wasCalledOff() -> Bool {
+        if Self.isEscapeDown { cancel() }
+        return !isActive
     }
 
     /// The pane under a point, for the mouse's side buttons.

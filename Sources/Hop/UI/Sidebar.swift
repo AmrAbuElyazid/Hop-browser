@@ -674,6 +674,7 @@ struct SidebarList: View {
     }
 
     private func finish() {
+        if drag != nil, session.wasCalledOff() { return cancelDrag() }
         let done = drag
         let target = session.target
         let spaceTarget = session.spaceTarget

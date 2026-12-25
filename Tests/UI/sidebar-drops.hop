@@ -31,6 +31,16 @@ release
 expect favorites "Hacker News | GitHub | Wikipedia"
 expect pinned "[Reading] | >WebKit Documentation | >[Docs] | >>Swift.org"
 expect dragging false
+# A tab of the list's own, called off just as it's let go: it stays where it was.
+press "tab:Example Domain"
+moveto "tab:WebKit Documentation"
+expect dragging true
+keydown escape
+release
+keyup escape
+expect dragging false
+expect today "Example Domain"
+expect pinned "[Reading] | >WebKit Documentation | >[Docs] | >>Swift.org"
 # Over a tab in Today: after it, no longer kept.
 dragonto "fav:GitHub" "tab:Example Domain" 0.9
 waitfor today "Example Domain | GitHub" 2
