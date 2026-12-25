@@ -26,6 +26,16 @@ click newtab
 waitfor commandBar newTab
 key escape
 
+# The Library and New Space open from the foot of the sidebar.
+click library
+waitfor library true
+key escape
+waitfor library false
+click new-space
+waitfor sheetOpen true
+key escape
+waitfor sheetOpen false
+
 # Settings is accessible from the foot of the sidebar.
 click settings
 wait 0.9
