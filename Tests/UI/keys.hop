@@ -19,11 +19,11 @@ key ctrl+tab
 releasekeys
 expect selected "Example Domain"
 
-# Typing a command's name runs it from the command bar.
+# Typing a command's name runs it from the command bar, and so does the name it had before.
 key cmd+t
 type "copy url"
 waitfor fieldText "copy url"
-expect-has commandItems "Copy URL"
+expect-has commandItems "Copy Link"
 key escape
 key cmd+t
 type "toggle sidebar"

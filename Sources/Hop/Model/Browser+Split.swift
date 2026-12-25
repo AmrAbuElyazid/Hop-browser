@@ -548,6 +548,7 @@ extension Browser {
         let neighbor = front.flatMap { nextTab(closing: $0, in: space) }
         for tab in members {
             space.recent.removeAll { $0 == tab.id }
+            guard tab.isAwake else { continue }
             sleep(tab, keepingState: false)
             tab.url = tab.pinnedURL
             tab.openedFrom = nil

@@ -18,7 +18,6 @@ struct TabRow: View {
             SidebarTabIcon(tab: tab, lifted: lifted)
             SweepingTitle(text: tab.displayTitle, font: .system(size: 13, weight: selected ? .semibold : .regular),
                           hovering: hovered && !lifted)
-                .foregroundStyle(selected || tab.isAwake ? .primary : .secondary)
             if let agentSession = browser.controllingAgentSession(for: tab) {
                 Image(systemName: agentSession.paused ? "pause.circle.fill" : "sparkles")
                     .font(.system(size: 10, weight: .semibold))
@@ -64,6 +63,7 @@ struct TabRow: View {
         .contextMenu { TabMenu(tab: tab) }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(tab.displayTitle)
+        .accessibilityValue(tab.spokenState)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { browser.select(tab) }
         .accessibilityActions { if !hovered { tabControls } }
@@ -77,8 +77,10 @@ struct TabRow: View {
             }
             .testLabel("pin:" + tab.displayTitle)
         }
-        RowButton(symbol: tab.isPinned ? "minus" : "xmark", help: tab.isPinned ? "Unload" : "Close Tab") {
-            browser.askToClose(tab)
+        if tab.canClose {
+            RowButton(symbol: tab.isPinned ? "minus" : "xmark", help: tab.isPinned ? "Unload" : "Close Tab") {
+                browser.askToClose(tab)
+            }
         }
     }
 }
@@ -94,8 +96,28 @@ private struct SidebarTabIcon: View {
             ReturnToPinButton(tab: tab)
                 .frame(width: 16, height: 16)
         } else {
-            Favicon(tab: tab, plated: !lifted)
+            RingedFavicon(tab: tab, plated: !lifted)
         }
+    }
+}
+
+/// A sleeping tab's icon, made smaller, has a ring of dots around it.
+private struct RingedFavicon: View {
+    let tab: BrowserTab
+    let plated: Bool
+
+    var body: some View {
+        Favicon(tab: tab, plated: plated)
+            .scaleEffect(tab.isAwake ? 1 : 0.7)
+            .overlay {
+                if !tab.isAwake {
+                    // Dashes of no length with round ends are dots: 18 of them.
+                    let size: CGFloat = 18
+                    Circle()
+                        .stroke(.secondary, style: StrokeStyle(lineWidth: 1.25, lineCap: .round, dash: [0, .pi * size / 18]))
+                        .frame(width: size, height: size)
+                }
+            }
     }
 }
 
@@ -113,7 +135,7 @@ private struct ReturnToPinButton: View {
                         .frame(width: 22, height: 22)
                         .background(.primary.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
                 } else {
-                    Favicon(tab: tab, plated: true)
+                    RingedFavicon(tab: tab, plated: true)
                         .overlay(alignment: .bottomTrailing) {
                             Circle()
                                 .fill(Color.accentColor)
@@ -136,6 +158,11 @@ private struct ReturnToPinButton: View {
 }
 
 struct TabMenu: View {
+    static let sleepHelp = "Frees memory and keeps your place"
+    static let unloadHelp = "Frees memory and goes back to the pinned page"
+    /// A split's pages each go back to their own.
+    static let unloadSplitHelp = "Frees memory and goes back to the pinned pages"
+
     @Environment(Browser.self) private var browser
     let tab: BrowserTab
 
@@ -171,7 +198,8 @@ struct TabMenu: View {
             Button(tab.isMuted ? "Unmute Tab" : "Mute Tab") { browser.toggleMute(tab) }
         }
         if let split = browser.split(of: tab) {
-            Button("Separate Tab") { browser.separatePane(tab) }
+            // Of two, one out ends the split.
+            if split.tabIDs.count > 2 { Button("Separate Tab") { browser.separatePane(tab) } }
             Button("Separate Tabs") { browser.separateSplit(split.id) }
         } else {
             Button("Open in Split View") { browser.openInSplit(tab) }
@@ -180,8 +208,16 @@ struct TabMenu: View {
         Divider()
         if tab.isAwake, !browser.shownTabs(in: browser.currentSpace).contains(tab.id) {
             Button("Put to Sleep") { browser.sleepGracefully(tab, byHand: true) }
+                .help(Self.sleepHelp)
         }
-        Button(tab.isPinned ? "Unload" : "Close Tab") { browser.askToClose(tab) }
+        if tab.canClose {
+            Button(tab.isPinned ? "Unload" : "Close Tab") { browser.askToClose(tab) }
+                .help(tab.isPinned ? Self.unloadHelp : "")
+        }
+        if !tab.isPinned, tab.spaceID == browser.currentSpaceID {
+            Button("Close Other Tabs") { browser.closeOtherTabs(than: tab) }
+                .disabled(browser.otherTabs(than: tab).isEmpty)
+        }
         if tab.isPinned {
             Button("Remove from Pinned", role: .destructive) { browser.remove(tab) }
         }
@@ -213,6 +249,7 @@ struct SplitRow: View {
         let hovered = hovering && !dragging && !lifted
         let activeHoverID = hovered ? hoveredSegmentID : nil
         let allPinned = browser.isAllPinned(split, in: space)
+        let unloads = allPinned && tabs.contains(where: \.canClose)
         let compact = tabs.count >= 3
         // In a 3-pane row, keep unfocused/unhovered segments compact (favicon only)
         // so the focused or hovered segment always gets a readable title.
@@ -227,13 +264,13 @@ struct SplitRow: View {
                 let showTitle = !compact || tab.id == expandedID
                 let segHovered = activeHoverID == tab.id
                 SplitSegment(tab: tab, split: split, focused: onScreen && selectedTabID == tab.id,
-                             showTitle: showTitle, closable: segHovered && !allPinned, lifted: lifted,
+                             showTitle: showTitle, closable: segHovered && !allPinned && tab.canClose, lifted: lifted,
                              onHoverChanged: { inside in
                                  if inside { hoveredSegmentID = tab.id }
                                  else if hoveredSegmentID == tab.id { hoveredSegmentID = nil }
                              })
             }
-            if hovered, allPinned {
+            if hovered, unloads {
                 RowButton(symbol: "minus", help: "Unload Split View") {
                     browser.askToUnload(split, in: space)
                 }
@@ -259,7 +296,7 @@ struct SplitRow: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Split View: " + tabs.map(\.displayTitle).joined(separator: ", "))
         .accessibilityActions {
-            if allPinned { Button("Unload Split View") { browser.askToUnload(split, in: space) } }
+            if unloads { Button("Unload Split View") { browser.askToUnload(split, in: space) } }
         }
         .testLabel(lifted ? "lifted" : "split:" + tabs.map(\.displayTitle).joined(separator: "|"))
     }
@@ -321,7 +358,6 @@ private struct SplitSegment: View {
                 }
             if showTitle {
                 SweepingTitle(text: tab.displayTitle, hovering: hovering && !lifted)
-                    .foregroundStyle(focused || tab.isAwake ? .primary : .secondary)
                     .layoutPriority(-1)
             }
             if showTitle, tab.isPlayingAudio || tab.isMuted {
@@ -370,6 +406,7 @@ private struct SplitSegment: View {
         .contextMenu { SplitRowMenu(split: split, tab: tab) }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(tab.displayTitle)
+        .accessibilityValue(tab.spokenState)
         .accessibilityAddTraits(focused ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { browser.select(tab) }
         // Its own buttons, which only show under the pointer.
@@ -377,7 +414,7 @@ private struct SplitSegment: View {
             if tab.isMuted || tab.isPlayingAudio {
                 Button(tab.isMuted ? "Unmute Tab" : "Mute Tab") { browser.toggleMute(tab) }
             }
-            if !browser.isAllPinned(split, in: browser.currentSpace) {
+            if tab.canClose, !browser.isAllPinned(split, in: browser.currentSpace) {
                 Button(tab.isPinned ? "Unload" : "Close Tab") { browser.askToClose(tab) }
             }
         }
@@ -398,7 +435,7 @@ struct SplitRowMenu: View {
         let space = browser.currentSpace
         let allPinned = browser.isAllPinned(split, in: space)
         let members = split.tabIDs.compactMap { browser.tabs[$0] }
-        let anyPinned = members.contains(where: \.isPinned)
+        let closing = members.filter(\.canClose)
         let title = tab.displayTitle
         let index = split.tabIDs.firstIndex(of: tab.id)
         let movable = members.filter { !space.favorites.contains($0.id) }
@@ -407,15 +444,17 @@ struct SplitRowMenu: View {
         if tab.hasLeftPinnedHome {
             Button("Back to Pinned Page") { browser.returnHome(tab) }
         }
-        Button("Separate “\(title)”") { browser.separatePane(tab) }
+        // Of two, one out ends the split: that's Separate Tabs, below.
+        if members.count > 2 { Button("Separate “\(title)”") { browser.separatePane(tab) } }
         if tab.isAwake || tab.isMuted {
             Button(tab.isMuted ? "Unmute “\(title)”" : "Mute “\(title)”") { browser.toggleMute(tab) }
         }
         MoveToSpaceMenu(title: "Move “\(title)” to Space", item: .tab(tab.id), excluding: space.id)
-        if !allPinned {
+        if !allPinned, tab.canClose {
             Button(tab.isPinned ? "Unload “\(title)”" : "Close “\(title)”") {
                 browser.askToClose(tab)
             }
+            .help(tab.isPinned ? TabMenu.unloadHelp : "")
         }
         Divider()
         if members.count == 2 {
@@ -449,15 +488,22 @@ struct SplitRowMenu: View {
             NSPasteboard.general.setString(links.joined(separator: "\n"), forType: .string)
         }
         .disabled(members.allSatisfy { $0.url == nil })
-        Divider()
+        if allPinned ? !closing.isEmpty : closing.count > 1 || !tab.isPinned { Divider() }
         if allPinned {
-            Button("Unload Split View") {
-                browser.askToUnload(split, in: space)
+            if !closing.isEmpty {
+                Button("Unload Split View") {
+                    browser.askToUnload(split, in: space)
+                }
+                .help(TabMenu.unloadSplitHelp)
             }
-        } else {
-            Button(anyPinned ? "Close & Unload" : "Close Tabs") {
-                browser.askToClose(members)
+        } else if closing.count > 1 {
+            Button(closing.contains(where: \.isPinned) ? "Close & Unload" : "Close Tabs") {
+                browser.askToClose(closing)
             }
+        }
+        if !tab.isPinned {
+            Button("Close Other Tabs") { browser.closeOtherTabs(than: tab) }
+                .disabled(browser.otherTabs(than: tab).isEmpty)
         }
     }
 }

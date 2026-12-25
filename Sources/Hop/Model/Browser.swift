@@ -1024,7 +1024,8 @@ final class Browser {
             if remembering {
                 recentlyClosed.append(ClosedTab(record: tab.record, splitID: existingSplit?.id,
                                                 partnerID: otherHalf?.id, splitIndex: splitSlot))
-                if recentlyClosed.count > 30 { recentlyClosed.removeFirst() }
+                // Room for what Close Other Tabs closes at once.
+                if recentlyClosed.count > 100 { recentlyClosed.removeFirst() }
             }
             space.today.removeAll { $0 == tab.id }
             tab.wakePicture = nil
@@ -1133,7 +1134,7 @@ final class Browser {
 
     /// The tab a space shows next. A space that isn't on screen only
     /// remembers it: a popup closing in the background doesn't pull you there.
-    private func reselect(_ tab: BrowserTab?, in space: Space) {
+    func reselect(_ tab: BrowserTab?, in space: Space) {
         if space.id == currentSpaceID, let tab {
             select(tab)
         } else {

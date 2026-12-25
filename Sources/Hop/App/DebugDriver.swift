@@ -761,6 +761,11 @@ enum DebugDriver {
             guard let title = args.first,
                   let tab = browser.debugTab(title) else { throw Failure("no tab \(args)") }
             browser.askToClose(tab)
+        case "closeothers":
+            // As Close Other Tabs in its row's menu does.
+            guard let title = args.first,
+                  let tab = browser.debugTab(title) else { throw Failure("no tab \(args)") }
+            browser.closeOtherTabs(than: tab)
         case "sleep":
             guard let title = args.first,
                   let tab = browser.debugTab(title) else { throw Failure("no tab \(args)") }
