@@ -30,6 +30,12 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var crashes: [Date] = []
     /// The load Hop started for you last: an address you typed or picked.
     private var asked: WKNavigation?
+    /// The http address WebKit is trying over HTTPS, and whether you asked
+    /// for it. When that doesn't work it opens the address as it was, as
+    /// another load, without saying the first one failed.
+    private var triedSecurely: URL?
+    private var wasAsked = false
+    private var isSecondTry = false
 
     init(tab: BrowserTab, browser: Browser, webView: WKWebView) {
         self.tab = tab
@@ -195,6 +201,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         if action.targetFrame?.isMainFrame == true, let browser {
             AutoplayController.apply(browser.settings.autoplay, to: preferences)
         }
+        if action.targetFrame?.isMainFrame == true { preferHTTPS(for: action, preferences) }
         let policy = await decidePolicy(for: action, in: webView)
         if policy == .allow, action.targetFrame?.isMainFrame == true {
             mainFrameDecision += 1
@@ -211,6 +218,22 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
             }
         }
         return (policy, preferences)
+    }
+
+    /// HTTPS first, and the address as it was if that doesn't work. Asked for
+    /// on https addresses too, or a site that sends those back to http never
+    /// opens; one of those that fails still says so. Not for a form: WebKit's
+    /// second try leaves out what was filled in. Nor while an agent drives
+    /// the tab, as it waits on the load it started.
+    private func preferHTTPS(for action: WKNavigationAction, _ preferences: WKWebpagePreferences) {
+        let url = action.request.url
+        isSecondTry = url != nil && url == triedSecurely
+        if !isSecondTry { wasAsked = false }
+        triedSecurely = nil
+        guard action.request.httpMethod == "GET", let tab, let browser,
+              browser.liveAgentServer?.shouldSuppressPinPeek(for: tab, in: browser) != true else { return }
+        preferences.preferredHTTPSNavigationPolicy = .automaticFallbackToHTTP
+        if !isSecondTry, url?.scheme?.lowercased() == "http" { triedSecurely = url }
     }
 
     private func decidePolicy(for action: WKNavigationAction, in webView: WKWebView) async -> WKNavigationActionPolicy {
@@ -474,6 +497,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
             page.showingError = false
         }
         if navigation === asked { asked = nil }
+        triedSecurely = nil
         settleAddress()
         let wasJSON = tab?.jsonTitle != nil
         let suggested = webView.url.map(Self.withoutFragment).flatMap { responseNames[$0] }
@@ -531,6 +555,15 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     /// A page that couldn't open says why, instead of staying blank.
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        if isSecondTry, wasAsked, navigation !== asked {
+            // The address you asked for, without HTTPS: still yours.
+            asked = navigation
+            tab?.downloads.triesAgain(navigation)
+            // WebKit went back to the page's address in between.
+            urlChanged(webView.url)
+        }
+        isSecondTry = false
+        wasAsked = navigation === asked
         tab?.downloads.started(navigation)
         // Another load took the place of the one you asked for.
         if navigation !== asked { forgetAsked() }
@@ -538,6 +571,9 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         if let tab, let browser { browser.liveAgentServer?.didFailNavigation(tab: tab, in: browser, navigation: navigation, error: error, isProvisional: true) }
+        // Stopped, or failed for good: a page going there later is the page's doing.
+        triedSecurely = nil
+        isSecondTry = false
         defer { if navigation == nil || navigation === asked { forgetAsked() } }
         guard PageError.shouldShow(error) else { return }
         PageError.show(.failed(error), for: PageError.failingURL(error) ?? webView.url ?? tab?.url, in: webView)
