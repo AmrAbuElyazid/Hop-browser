@@ -597,7 +597,7 @@ extension AllTests {
             }
         }
 
-        @Test func aFileHandedOverIsSavedAsADownload() throws {
+        @Test func aFileHandedOverIsSavedAsADownload() async throws {
             let downloads = DownloadManager()
             let data = Data("%PDF-1.4 hop".utf8)
             downloads.save(data, named: "handed.pdf", from: nil)
@@ -605,7 +605,7 @@ extension AllTests {
             defer { downloads.items.compactMap(\.destination).forEach { try? FileManager.default.removeItem(at: $0) } }
             // Listed like downloads, newest first; the second gets a name of its own.
             #expect(downloads.items.map(\.filename) == ["handed 2.pdf", "handed.pdf"])
-            #expect(downloads.items.allSatisfy { $0.state == .finished })
+            #expect(await waitUntil { downloads.items.allSatisfy { $0.state == .finished } })
             #expect(downloads.announced === downloads.items.first)
             let first = try #require(downloads.items.last?.destination)
             #expect(try Data(contentsOf: first) == data)
@@ -630,7 +630,7 @@ extension AllTests {
             #expect(unknown.downloadFolder == nil)
         }
 
-        @Test func filesGoToTheFolderPickedWhileItsThere() throws {
+        @Test func filesGoToTheFolderPickedWhileItsThere() async throws {
             let downloads = DownloadManager()
             let picked = Store.folder.appendingPathComponent("Picked \(UUID().uuidString.prefix(6))", isDirectory: true)
             try FileManager.default.createDirectory(at: picked, withIntermediateDirectories: true)
@@ -651,13 +651,14 @@ extension AllTests {
             #expect(downloads.folder.path == picked.path)
             downloads.save(data, named: "picked.pdf", from: nil)
             #expect(downloads.items.first?.destination?.deletingLastPathComponent().path == picked.path)
-            #expect(downloads.items.first?.state == .finished)
+            #expect(await waitUntil { downloads.items.first?.state == .finished })
 
             // Gone, like a drive unplugged: Downloads until it's back.
             try FileManager.default.removeItem(at: picked)
             #expect(downloads.folder == Store.downloads)
             downloads.save(data, named: "picked.pdf", from: nil)
             #expect(downloads.items.first?.destination?.deletingLastPathComponent().path == Store.downloads.path)
+            #expect(await waitUntil { !downloads.isBusy })
         }
 
         @Test func askingSavesAFileHandedOverWhereThePanelSays() async throws {
@@ -688,8 +689,8 @@ extension AllTests {
             answer = existing
             downloads.save(data, named: "handed.pdf", from: nil)
             #expect(await waitUntil { downloads.items.count == 1 })
+            #expect(await waitUntil { downloads.items.first?.state == .finished })
             #expect(downloads.items.map(\.filename) == ["mine.pdf"])
-            #expect(downloads.items.first?.state == .finished)
             #expect(try Data(contentsOf: existing) == data)
 
             // A "/" typed in the panel is a ":" in the name: not the file with a "-".
@@ -833,7 +834,7 @@ extension AllTests {
             // A file handed over whole, from a PDF's bar, is named the same way.
             browser.downloads.save(Data("%PDF-1.4 hop".utf8), named: String(repeating: "p", count: 300) + ".pdf", from: nil)
             #expect(browser.downloads.items.first?.filename == String(repeating: "p", count: 251) + ".pdf")
-            #expect(browser.downloads.items.first?.state == .finished)
+            #expect(await waitUntil { browser.downloads.items.first?.state == .finished })
         }
 
         @Test func aDownloadIsNeverSavedAsAHiddenFile() async throws {

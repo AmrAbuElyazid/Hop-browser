@@ -14,7 +14,7 @@ FALLBACK_COMMANDS = {
     "drag", "dragonto", "dragby", "press", "moveto", "release", "swipe",
     "holdctrl", "releasekeys", "middleclick", "sidebutton", "menupick",
     "mainmenu", "popup", "scrollend", "deselect", "move", "movefast", "call",
-    "snapshot", "screenshot", "dump", "expect", "show", "waitfor", "clickjs",
+    "snapshot", "screenshot", "dump", "expect", "show", "waitfor", "clickjs", "clickpopover",
     "rightclickjs", "js", "expectjs", "expectjsin", "expectjsfront",
     "expect-has", "views", "zoomto", "magnify", "hover", "pdfbar", "pip",
     "raise", "expect-not", "menus", "labels", "log", "quit", "display",

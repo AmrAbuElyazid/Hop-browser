@@ -359,22 +359,22 @@ extension Browser {
         switch format {
         case .json:
             guard let json = tab.jsonViewer else { throw SaveFailure.noSource }
-            try json.originalData.write(to: url, options: .atomic)
+            try await Self.write(json.originalData, to: url)
         case .webArchive:
             let data = try await withCheckedThrowingContinuation { continuation in
                 webView.createWebArchiveData { continuation.resume(with: $0) }
             }
-            try data.write(to: url, options: .atomic)
+            try await Self.write(data, to: url)
         case .pageSource:
             // A larger cap than the view's: a saved page shouldn't be cut.
             guard let fetched = await PageSource.fetch(webView, limit: 256 << 20) else { throw SaveFailure.noSource }
             guard !fetched.truncated else { throw SaveFailure.tooLarge }
             // The live page isn't the source as it arrived.
             guard !fetched.live else { throw SaveFailure.notRefetched }
-            try fetched.data.write(to: url, options: .atomic)
+            try await Self.write(fetched.data, to: url)
         case .pdf:
             if let pdf = tab.pdfViewer {
-                try pdf.currentData().write(to: url, options: .atomic)
+                try await Self.write(pdf.currentData(), to: url)
                 return
             }
             if tab.pdfName != nil {
@@ -384,11 +384,17 @@ extension Browser {
                 guard tab.webView === webView, tab.url == address, tab.pdfName != nil else { throw SaveFailure.movedOn }
                 guard tab.pdfLoaded else { throw SaveFailure.stillLoading }
                 if let original = await PDFPages.originalData(of: webView) {
-                    try original.write(to: url, options: .atomic)
+                    try await Self.write(original, to: url)
                     return
                 }
             }
             guard await PagePrinter.savePDF(of: webView, title: tab.displayTitle, to: url) else { throw SaveFailure.noPDF }
+        }
+    }
+
+    private static func write(_ data: Data, to url: URL) async throws {
+        try await withCheckedThrowingContinuation { done in
+            FileWriting.start { try data.write(to: url, options: .atomic) } then: { done.resume(with: $0) }
         }
     }
 
