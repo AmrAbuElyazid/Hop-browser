@@ -89,7 +89,7 @@ Click the lock by the address to control the blocker, camera, microphone, locati
 
 Press `⌘+` or `⌘−` to zoom. The percentage appears briefly at the bottom of the page. Hop remembers each site’s zoom until you press `⌘0` to return to the default set in **Settings › Browsing**. A pinch shows the combined magnification without changing the saved zoom.
 
-Hop offers to save passwords in your login Keychain. Choose a saved login to fill it, or manage logins in **Settings › Passwords**. Hop's passkey and security key sheet requires [Apple's browser entitlement](Releasing.md#passkeys). Other builds use WebKit's WebAuthn support.
+Hop offers to save passwords in your login Keychain. Choose a saved login to fill it, or manage logins in **Settings › Passwords**. If a site asks for your name on one screen and your password on the next, Hop saves the name if the second screen keeps it in a field marked as a username or email. Otherwise the password is saved with no name, and Hop won't replace it with a different one. Delete it in Settings to save a new one. Hop's passkey and security key sheet requires [Apple's browser entitlement](Releasing.md#passkeys). Other builds use WebKit's WebAuthn support.
 
 To find a setting, press `⌘F` in Settings and type a name or keyword. Try `pip` for floating videos. Press Return to jump to the first match.
 

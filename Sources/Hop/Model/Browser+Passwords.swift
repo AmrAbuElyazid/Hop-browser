@@ -68,8 +68,12 @@ extension Browser {
         let credential = Credential(host: host, username: username)
         let saved = Passwords.password(for: credential)
         guard saved != password else { return }
+        // With no name it may well be another account's, so it never takes the
+        // place of the one saved.
+        guard saved == nil || !username.isEmpty else { return }
         if case .save(let pending, let pendingPassword, _) = passwordOffer, pending == credential, pendingPassword == password { return }
         hidingFillOffer?.cancel()
+        passwordSaveFailed = false
         withAnimation(.snappy(duration: 0.18)) { passwordOffer = .save(credential, password: password, update: saved != nil) }
     }
 
@@ -77,7 +81,10 @@ extension Browser {
     /// stays, saying so, to try again.
     func savePassword() {
         guard case .save(let credential, let password, _) = passwordOffer else { return }
-        guard Passwords.save(password, for: credential) else {
+        // Another window may have saved one with no name since the offer: that
+        // one stays as it is.
+        let kept = credential.username.isEmpty ? Passwords.password(for: credential) : nil
+        guard kept.map({ $0 == password }) ?? Passwords.save(password, for: credential) else {
             passwordSaveFailed = true
             return
         }
