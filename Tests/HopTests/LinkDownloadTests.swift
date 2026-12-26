@@ -6,19 +6,22 @@ import WebKit
 @testable import Hop
 
 /// A loopback server for links: pages by path, and any `.csv` as a file to
-/// save, whose body comes a moment after its headers. It keeps each
-/// request's path and `Referer`.
+/// save, whose body comes a moment after its headers. A path in `redirects`
+/// sends you on, `/slow` keeps you waiting, and one under `/private/` wants the name "hop" and the
+/// password "secret". It keeps each request's path and `Referer`.
 nonisolated final class LinkTestServer: @unchecked Sendable {
     var port: UInt16 { listener.port }
     private let listener: LoopbackListener
     private let queue = DispatchQueue(label: "sh.amr.hop.tests.links", attributes: .concurrent)
     private let pages: [String: String]
+    private let redirects: [String: String]
     private let lock = NSLock()
     private var seen: [(path: String, referer: String?)] = []
     private var files: Set<String> = []
 
-    init(pages: [String: String]) throws {
+    init(pages: [String: String], redirects: [String: String] = [:]) throws {
         self.pages = pages
+        self.redirects = redirects
         listener = try LoopbackListener()
         listener.start(on: queue) { [weak self] client in
             guard let self else { return _ = Darwin.close(client) }
@@ -57,12 +60,24 @@ nonisolated final class LinkTestServer: @unchecked Sendable {
         let path = parts.count >= 2 ? String(parts[1].split(separator: "?").first ?? "/") : "/"
         let referer = lines.first { $0.lowercased().hasPrefix("referer:") }
             .map { String($0.dropFirst("referer:".count)).trimmingCharacters(in: .whitespaces) }
+        let signedIn = lines.contains { $0.lowercased().hasPrefix("authorization:") && $0.hasSuffix(" aG9wOnNlY3JldA==") }
         lock.lock()
         seen.append((path, referer))
         let isFile = files.contains(path)
         lock.unlock()
         if path == "/nothing", !isFile {
             send(Data("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n".utf8), to: client)
+        } else if path == "/slow" {
+            // Answers too late to matter.
+            usleep(2_000_000)
+        } else if let target = redirects[path] {
+            // "//localhost/x" is this server by its other name.
+            let location = target.replacingOccurrences(of: "//localhost/", with: "http://localhost:\(port)/")
+            send(Data("HTTP/1.1 302 Found\r\nLocation: \(location)\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8), to: client)
+        } else if path.hasPrefix("/private/"), !signedIn {
+            let body = Data("<title>Unauthorized</title>Unauthorized".utf8)
+            send(Data(("HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"Test\"\r\nContent-Type: text/html\r\n"
+                + "Content-Length: \(body.count)\r\nConnection: close\r\n\r\n").utf8) + body, to: client)
         } else if path.hasSuffix(".csv") || isFile {
             let body = Data("a,b\n".utf8)
             send(Data(("HTTP/1.1 200 OK\r\nContent-Type: text/csv\r\nContent-Disposition: attachment; filename=\"\(path.dropFirst())\"\r\n"
