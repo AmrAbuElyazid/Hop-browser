@@ -105,6 +105,8 @@ final class Browser {
             }
         }
     }
+    /// The page the find bar was opened for: it shows over that one only.
+    private(set) var findTabID: UUID?
     /// Goes up each time Find is asked for with its bar already open.
     private(set) var findRequests = 0
     var findQuery = ""
@@ -159,6 +161,8 @@ final class Browser {
     var passwordOffer: PasswordOffer? {
         didSet { if passwordOffer == nil { passwordSaveFailed = false } }
     }
+    /// The page that card is for: it shows over that one only (see `offersPassword`).
+    var passwordTabID: UUID?
     /// The Keychain refused the last save; the card says so.
     var passwordSaveFailed = false
     /// A page's question on a card over it (camera, location, another app).
@@ -799,7 +803,8 @@ final class Browser {
             return
         }
         if peek !== tab { closePeek() }
-        passwordOffer = nil
+        // A peek or a Little Hop window becoming a tab brings its card along.
+        if passwordTabID != tab.id { dropMainPasswordOffer() }
         let previous = selectedTab
         let before = shownTabs(in: currentSpace)
         let focusedBefore = previous?.id
@@ -831,7 +836,7 @@ final class Browser {
         closePageViews(keeping: visiblePageIDs)
         if previous !== tab {
             screenChanged(from: before, to: after, focusedLeaving: focusedBefore)
-            findVisible = false
+            closeMainFind()
             GlassPanes.unsettle(window)
         }
         flushPendingTranslations(for: after)
@@ -1443,15 +1448,14 @@ final class Browser {
         closePeek()
         closePageViews()
         // The password card and any question were for a page in the space left.
-        passwordOffer = nil
-        fillTarget = nil
+        dropMainPasswordOffer()
         dropMainQuestion()
         let before = shownTabs(in: currentSpace)
         let focusedBefore = selectedTab?.id
         let now = Date.now
         for id in before { tabs[id]?.lastActive = now }
         currentSpaceID = space.id
-        findVisible = false
+        closeMainFind()
         if let tab = selectedTab {
             wake(tab)
             tab.lastActive = now
@@ -1554,9 +1558,8 @@ final class Browser {
         if currentSpaceID == space.id {
             currentSpaceID = spaces[0].id
             // Everything now on screen, a split's every pane.
-            findVisible = false
-            passwordOffer = nil
-            fillTarget = nil
+            closeMainFind()
+            dropMainPasswordOffer()
             closePageViews()
             GlassPanes.unsettle(window)
             for id in shownTabs(in: currentSpace) { if let tab = tabs[id] { wake(tab) } }
@@ -1771,12 +1774,13 @@ final class Browser {
     func screenChanged(from leavingIDs: Set<UUID>, to arrivingIDs: Set<UUID>, focusedLeaving: UUID? = nil) {
         let left = leavingIDs.subtracting(arrivingIDs)
         let arrived = arrivingIDs.subtracting(leavingIDs)
-        // A question on a page that's out of sight now would wait for good.
+        // A question on a page that's out of sight now would wait for good, and
+        // so would its find bar and password card.
         for id in left {
-            if let tab = tabs[id] {
-                dropQuestion(for: tab)
-                dropFillOffer(for: tab)
-            }
+            guard let tab = tabs[id] else { continue }
+            dropQuestion(for: tab)
+            closeFind(over: tab)
+            if passwordTabID == id { dropMainPasswordOffer() }
         }
         for id in arrived {
             guard let tab = tabs[id] else { continue }
@@ -2157,9 +2161,37 @@ final class Browser {
 
     /// Opens the find bar, or puts the keyboard back in the one that's open.
     func showFind() {
-        guard frontWebView != nil else { return }
+        guard let tab = pageTab, frontWebView != nil else { return }
         KeyBuffer.hold(for: "find")
-        if findVisible { findRequests += 1 } else { findVisible = true }
+        if showsFind(over: tab) {
+            findRequests += 1
+        } else {
+            // Open over another window's page, it leaves that one.
+            findVisible = false
+            if findTabID != tab.id { findMissed = false }
+            findTabID = tab.id
+            findVisible = true
+        }
+    }
+
+    /// Whether the find bar is over this page: the one it was opened for.
+    func showsFind(over tab: BrowserTab) -> Bool { findVisible && findTabID == tab.id }
+
+    /// The page the find bar was opened for is going.
+    func closeFind(over tab: BrowserTab) {
+        if showsFind(over: tab) { findVisible = false }
+    }
+
+    /// The main window shows something else: its find bar goes. A Little Hop
+    /// window's stays.
+    func closeMainFind() {
+        if findTabID.flatMap({ littleTabs[$0] }) == nil { findVisible = false }
+    }
+
+    /// What a search of `tab` found, for the bar over it: Find Next in
+    /// another window doesn't change what this one's says.
+    private func searched(_ tab: BrowserTab, found: Bool) {
+        if findTabID == tab.id { findMissed = !found }
     }
 
     func find(backwards: Bool) {
@@ -2168,10 +2200,10 @@ final class Browser {
             guard !findQuery.isEmpty else {
                 findMissed = false
                 pdf.clearFind()
-                if !findVisible { showFind() }
+                if !showsFind(over: tab) { showFind() }
                 return
             }
-            findMissed = !pdf.find(findQuery, backwards: backwards)
+            searched(tab, found: pdf.find(findQuery, backwards: backwards))
             return
         }
         // The JSON tree searches the whole file, closed values too, off the main thread.
@@ -2180,16 +2212,16 @@ final class Browser {
             guard !findQuery.isEmpty else {
                 findMissed = false
                 json.clearFind()
-                if !findVisible { showFind() }
+                if !showsFind(over: tab) { showFind() }
                 return
             }
-            json.find(findQuery, backwards: backwards) { [weak self] found in self?.findMissed = !found }
+            json.find(findQuery, backwards: backwards) { [weak self] found in self?.searched(tab, found: found) }
             return
         }
-        guard let webView = frontWebView else { return }
+        guard let tab = pageTab, let webView = frontWebView else { return }
         guard !findQuery.isEmpty else {
             findMissed = false
-            if !findVisible { showFind() }
+            if !showsFind(over: tab) { showFind() }
             return
         }
         let configuration = WKFindConfiguration()
@@ -2197,7 +2229,7 @@ final class Browser {
         configuration.wraps = true
         configuration.caseSensitive = false
         webView.find(findQuery, configuration: configuration) { [weak self] result in
-            self?.findMissed = !result.matchFound
+            self?.searched(tab, found: result.matchFound)
         }
     }
 

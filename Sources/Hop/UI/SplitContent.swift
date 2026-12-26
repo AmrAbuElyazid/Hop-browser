@@ -356,7 +356,7 @@ struct PaneView: View {
                         .padding(.top, tab.viewerBarHeight)
                 }
                 PageNotices(tab: tab, find: overlays.find == tab.id, password: overlays.password == tab.id,
-                            top: (!covered ? tab.viewerBarHeight : 0)
+                            top: (covered ? CardWebView.headingHeight : tab.viewerBarHeight)
                                 + (agentSession != nil ? AgentTakeoverBanner.height + 10 : 0))
             }
         }

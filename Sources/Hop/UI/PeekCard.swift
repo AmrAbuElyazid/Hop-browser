@@ -121,5 +121,7 @@ struct PeekWeb: NSViewRepresentable {
         override func keyDown(with event: NSEvent) {
             // Stop unused keys from beeping when a page is hosted in Peek / Little Hop.
         }
+
+        override func cancelOperation(_ sender: Any?) { passOnEscape(sender) }
     }
 }

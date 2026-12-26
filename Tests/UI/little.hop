@@ -24,3 +24,38 @@ key cmd+w
 wait 1
 expect littleTabs ""
 expect windows 1
+
+# The find bar stays with the page it was opened for: a small window that
+# comes up in front takes the keys, not the search.
+call open "{web}/article.html"
+waitfor loading false 5
+key cmd+f
+waitfor responder field:find
+type "fox"
+call openurl "{web}/login.html"
+waitfor keyWindow "Little Hop" 5
+wait 1
+expect findOver "A Long Article - The Daily Fixture"
+expect responder WKWebView
+# Asked for there, it goes there; and it goes with the window.
+key cmd+f
+waitfor responder field:find
+expect findOver "Sign in fixture"
+key cmd+w
+waitfor windows 1
+expect findBar false
+
+# So does the offer to save a password.
+call deletepasswords
+call open "{web}/login.html"
+waitfor loading false 5
+js "document.getElementById('user').value = 'test-user'; document.getElementById('pass').value = 's3cret!'; document.getElementById('go').click()"
+waitfor passwordOffer "save:localhost:test-user" 3
+waitfor passwordOver "Welcome fixture" 3
+call openurl "{web}/article.html"
+waitfor keyWindow "Little Hop" 5
+wait 1
+expect passwordOver "Welcome fixture"
+key cmd+w
+waitfor windows 1
+expect passwordOver "Welcome fixture"

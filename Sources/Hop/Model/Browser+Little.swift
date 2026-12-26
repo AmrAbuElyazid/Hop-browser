@@ -37,6 +37,7 @@ extension Browser {
     func closeLittle(_ id: UUID) {
         guard let tab = littleTabs.removeValue(forKey: id) else { return }
         if activeLittleID == id { activeLittleID = nil }
+        closeFind(over: tab)
         sleep(tab, keepingState: false)
     }
 }

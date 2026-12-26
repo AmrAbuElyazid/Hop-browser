@@ -182,7 +182,7 @@ extension Browser {
                 dest.visited(target.id)
             }
             currentSpaceID = dest.id
-            findVisible = false
+            closeMainFind()
             for id in shownTabs(in: dest) {
                 if let tab = tabs[id] {
                     wake(tab)

@@ -60,13 +60,13 @@ Regular windows share spaces, pins and favorites. Each window has its own unpinn
 
 Hold `⌘Q` or press it twice to quit. To quit with one press, turn off **Hold ⌘Q to quit** in **Settings › General**. The menu and Dock quit immediately.
 
-**Settings › General › Make Default** asks macOS to open links in Hop. Links from other apps open in a small window called Little Hop. Press `⌘O` to move the page to the main window. You can turn off Little Hop in General.
+**Settings › General › Make Default** asks macOS to open links in Hop. Links from other apps open in a small window called Little Hop. Press `⌘O` to move the page to the main window. You can turn off Little Hop in General. The find bar and the password card stay in the window whose page they're for.
 
 Each private window has its own temporary site data. Hop skips history, address completion and search suggestions there. Closing the window discards the session. Files you download are kept.
 
 ## Reading and saving pages
 
-- **Reader** shows the article with page scripts disabled. Printing while Reader is open prints the article. Sites with their own print command get `⌘P` first.
+- **Reader** shows the article with page scripts disabled. The **A** buttons at its top change the text size and keep your place. Printing while Reader is open prints the article. Sites with their own print command get `⌘P` first.
 - **Translate** uses macOS on your Mac and translates into your preferred language. macOS may offer to download a language first. Hop keeps translating new text and skips code and form fields. Choose **Show Original** to switch back.
 - **View › Cast…** opens AirPlay for the page's video or points you to Screen Mirroring. A playing video floats when you switch tabs. Change this in **Settings › Tabs**.
 - **Save Page As** offers a web archive, page source or PDF. **View Page Source** shows the HTML the server returns, before scripts change the page. Press `⌘F` to search it.

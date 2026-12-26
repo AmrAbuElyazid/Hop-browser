@@ -22,9 +22,11 @@ extension Browser {
         if liveAgentServer?.shouldSuppressPasswordUI(for: tab, in: self) == true { return }
         let accounts = Passwords.credentials(for: host)
         guard !accounts.isEmpty else { return }
-        if case .save = passwordOffer { return }
+        // One to save here stays up; one over another page makes way.
+        if case .save = passwordOffer, offersPassword(over: tab) { return }
         fillTarget = FillTarget(webView: webView, frame: frame)
         hidingFillOffer?.cancel()
+        passwordTabID = tab.id
         withAnimation(.snappy(duration: 0.18)) { passwordOffer = .fill(host: host, accounts: accounts) }
     }
 
@@ -68,8 +70,10 @@ extension Browser {
         let credential = Credential(host: host, username: username)
         let saved = Passwords.password(for: credential)
         guard saved != password else { return }
-        if case .save(let pending, let pendingPassword, _) = passwordOffer, pending == credential, pendingPassword == password { return }
+        if case .save(let pending, let pendingPassword, _) = passwordOffer, pending == credential, pendingPassword == password,
+           passwordTabID == tab.id { return }
         hidingFillOffer?.cancel()
+        passwordTabID = tab.id
         withAnimation(.snappy(duration: 0.18)) { passwordOffer = .save(credential, password: password, update: saved != nil) }
     }
 
@@ -97,7 +101,7 @@ extension Browser {
     /// article in Reader and its source.
     func pageNavigated(_ tab: BrowserTab) {
         closePageViews(of: tab)
-        guard tab === pageTab, case .fill = passwordOffer else { return }
+        guard tab.id == passwordTabID, case .fill = passwordOffer else { return }
         fillTarget = nil
         passwordOffer = nil
     }
@@ -108,6 +112,22 @@ extension Browser {
         guard case .fill = passwordOffer, let page = fillTarget?.webView, page === tab.webView else { return }
         fillTarget = nil
         dismissPasswordOffer()
+    }
+
+    /// Whether the password card is over this page: the one it's for. An offer
+    /// to save outlasts a peek or a Little Hop window; the main window has it then.
+    func offersPassword(over tab: BrowserTab) -> Bool {
+        guard passwordOffer != nil else { return false }
+        if allPages.contains(where: { $0.id == passwordTabID }) { return tab.id == passwordTabID }
+        return tab === selectedTab
+    }
+
+    /// The main window shows something else: the card over its page goes. A
+    /// Little Hop window's stays.
+    func dropMainPasswordOffer() {
+        guard passwordTabID.flatMap({ littleTabs[$0] }) == nil else { return }
+        fillTarget = nil
+        passwordOffer = nil
     }
 
     func dismissPasswordOffer() {
