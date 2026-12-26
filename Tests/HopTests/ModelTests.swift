@@ -786,6 +786,58 @@ extension AllTests {
             #expect(store.recent().isEmpty)
         }
 
+        /// "acme" is spread through "Packing checklist for the camping weekend", which was read later.
+        @Test func searchingListsRealMatchesBestFirst() {
+            let store = HistoryStore(profileID: UUID(), persistent: false)
+            func page(_ host: String, _ title: String, days: Double) -> HistoryEntry {
+                HistoryEntry(url: URL(string: "https://\(host).example/")!, title: title, lastVisit: .now.addingTimeInterval(-86_400 * days), visits: 1)
+            }
+            store.merge([
+                page("trips", "Packing checklist for the camping weekend", days: 0.1),
+                page("notes", "Megacme", days: 1),
+                page("shop", "Acme invoices", days: 40),
+            ])
+            #expect(store.recent(matching: "acme").map(\.title) == ["Acme invoices", "Megacme"])
+            // The command bar still offers what only has the letters in order.
+            #expect(store.search("acme", limit: 10).count == 3)
+        }
+
+        @Test func aHigherLimitListsMoreOfHistoryInTheSameOrder() {
+            let store = HistoryStore(profileID: UUID(), persistent: false)
+            store.merge((0..<1000).map { n in
+                HistoryEntry(url: URL(string: "https://example.com/\(n)")!, title: "Page \(n)", lastVisit: .now.addingTimeInterval(-60 * Double(n)), visits: 1)
+            })
+            let all = (0..<1000).map { "Page \($0)" }
+            #expect(store.recent(limit: 300).map(\.title) == Array(all.prefix(300)))
+            #expect(store.recent(limit: 600).map(\.title) == Array(all.prefix(600)))
+            #expect(store.recent(limit: 5000).map(\.title) == all)
+            let found = store.recent(matching: "page", limit: 5000).map(\.title)
+            #expect(found.count == 1000)
+            #expect(store.recent(matching: "page", limit: 300).map(\.title) == Array(found.prefix(300)))
+        }
+
+        /// The command bar's first letter shouldn't have to build the index.
+        @Test func theSearchIndexIsReadyAfterAnImportOrAPartialClear() {
+            let store = HistoryStore(profileID: UUID(), persistent: false)
+            store.merge([
+                HistoryEntry(url: URL(string: "https://old.example/")!, title: "Old", lastVisit: .now.addingTimeInterval(-7200), visits: 1),
+                HistoryEntry(url: URL(string: "https://new.example/")!, title: "New", lastVisit: .now, visits: 1),
+            ])
+            #expect(store.indexed?.count == 2)
+            store.clear(since: .now.addingTimeInterval(-3600))
+            #expect(store.indexed?.count == 1)
+        }
+
+        @Test func searchFollowsATitleChange() {
+            let store = HistoryStore(profileID: UUID(), persistent: false)
+            let url = URL(string: "https://example.com/")!
+            store.record(url, title: "Loading")
+            #expect(store.search("loading", limit: 5).count == 1)
+            store.updateTitle(url, "Inbox")
+            #expect(store.search("loading", limit: 5).isEmpty)
+            #expect(store.search("inbox", limit: 5).map(\.title) == ["Inbox"])
+        }
+
         @Test func archiveEntriesCanBeRemoved() {
             let browser = Scratch.browser()
             let tab = browser.newTab(URL(string: "https://example.com/")!)

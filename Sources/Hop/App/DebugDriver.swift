@@ -316,6 +316,35 @@ enum DebugDriver {
             try await click(at: point(for: arg(0), fx: fx), count: 1)
             guard let menu = popUpMenu else { throw Failure("“\(try arg(0))” opened no menu") }
             try await pick(title, from: menu)
+        case "row":
+            // row N click|double|menu [TITLE]: a row of the list in the window in front
+            // (0 is the first, and a section's title counts), clicked, double-clicked, or
+            // right-clicked with TITLE picked from its menu.
+            guard let table = list, let row = Int(try arg(0)), row < table.numberOfRows else { throw Failure("no such row") }
+            table.scrollRowToVisible(row)
+            let frame = table.rect(ofRow: row)
+            let middle = table.convert(NSPoint(x: frame.midX, y: frame.midY), to: nil)
+            switch try arg(1) {
+            case "click": try await click(at: middle, count: 1)
+            case "double": try await click(at: middle, count: 2)
+            case "menu":
+                // Asked for as AppKit does on a right click, from the view under it up.
+                guard let window, let event = NSEvent.mouseEvent(with: .rightMouseDown, location: middle, modifierFlags: [],
+                                                                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                                                 context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { throw Failure("no event") }
+                var view = window.contentView?.superview?.hitTest(middle)
+                var menu: NSMenu?
+                while let asked = view, menu == nil {
+                    menu = asked.menu(for: event)
+                    if let menu { asked.willOpenMenu(menu, with: event) }
+                    view = asked.superview
+                }
+                guard let menu else { throw Failure("row \(row) has no menu") }
+                menu.delegate?.menuNeedsUpdate?(menu)
+                menu.update()
+                try await pick(arg(2), from: menu)
+            default: throw Failure("row N click|double|menu [TITLE]")
+            }
         case "scrollend":
             // The biggest scroll view in the window in front, to its end (Settings' last section).
             func scrollViews(in view: NSView) -> [NSScrollView] {
@@ -814,6 +843,12 @@ enum DebugDriver {
             // jsoncap MB: the largest JSON file the viewer takes on (0: as the Mac's memory says).
             guard args.count == 1, let megabytes = Int64(args[0]) else { throw Failure("jsoncap MB") }
             JSONViewerModel.maxLargeBytes = megabytes > 0 ? megabytes << 20 : Int64(ProcessInfo.processInfo.physicalMemory / 2)
+        case "makehistory":
+            // makehistory N: N made-up pages in this space's history, "Page 0" the latest, a minute apart.
+            guard let count = args.first.flatMap({ Int($0) }) else { throw Failure("makehistory N") }
+            browser.history(for: browser.currentSpace.profileID).merge((0..<count).map { n in
+                HistoryEntry(url: URL(string: "https://made-up.example/\(n)")!, title: "Page \(n)", lastVisit: .now.addingTimeInterval(-60 * Double(n)), visits: 1)
+            })
         case "makejson":
             // makejson NAME MB: a JSON file of about that size in the data
             // folder, for the paths large files take.
@@ -1034,6 +1069,10 @@ enum DebugDriver {
         out["findMissed"] = "\(browser.findMissed)"
         out["findBar"] = "\(browser.findVisible)"
         out["library"] = "\(browser.showingLibrary)"
+        // The list in front: how many rows, the one selected, and whether its first is in view.
+        out["listRows"] = list.map { "\($0.numberOfRows)" } ?? "none"
+        out["listSelected"] = list.map { "\($0.selectedRow)" } ?? "none"
+        out["listAtTop"] = list.map { "\($0.rows(in: $0.visibleRect).location == 0)" } ?? "none"
         out["switcher"] = browser.switcher.map { s in s.tabs.compactMap { browser.tabs[$0]?.displayTitle }.enumerated()
             .map { $0.offset == s.index ? "[\($0.element)]" : $0.element }.joined(separator: " | ") } ?? "none"
         out["littleTabs"] = browser.littleTabs.values.map { $0.url?.absoluteString ?? "?" }.sorted().joined(separator: " | ")
@@ -1460,6 +1499,12 @@ enum DebugDriver {
             event = NSEvent(cgEvent: cg) ?? event
         }
         send(event)
+    }
+
+    /// The list in the window in front (the Library's, Settings' results).
+    private static var list: NSTableView? {
+        func find(_ view: NSView) -> NSTableView? { view as? NSTableView ?? view.subviews.lazy.compactMap(find).first }
+        return window?.contentView.flatMap(find)
     }
 
     /// The menu `popup` opened, while it's open.
