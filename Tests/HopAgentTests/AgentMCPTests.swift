@@ -20,7 +20,7 @@ nonisolated struct AgentMCPTests {
 
     @Test func initializePingToolsListBatchesAndJsonRpcErrors() throws {
         let recorded = RecordedCalls()
-        let server = AgentMCPServer(modeDescription: "headless", defaultTimeoutSeconds: 35.0) { req, autoStart, timeout in
+        let server = AgentMCPServer(modeDescription: "headless", defaultTimeoutSeconds: 35.0) { req, autoStart, timeout, _ in
             recorded.append((req, autoStart, timeout))
             if req.method == "open" {
                 return .success(id: req.id, result: .object([
@@ -173,6 +173,13 @@ nonisolated struct AgentMCPTests {
         let uploadCall = try #require(server.handleMessageData(Data(##"{"jsonrpc":"2.0","id":29,"method":"tools/call","params":{"name":"browser_upload","arguments":{"target":"#file","path":"/tmp/sample.txt"}}}"##.utf8)))
         #expect(uploadCall["result"]?["isError"]?.boolValue == false)
 
+        // 11c. The server's --timeout reaches the calls that run a page's own code.
+        for (id, call) in [(30, #""name":"browser_eval","arguments":{"expression":"1"}"#),
+                           (31, #""name":"browser_page_tools","arguments":{"action":"call","name":"slow"}"#)] {
+            _ = server.handleMessageData(Data(#"{"jsonrpc":"2.0","id":\#(id),"method":"tools/call","params":{\#(call)}}"#.utf8))
+            #expect(recorded.snapshot.last?.0.params?["timeout"]?.doubleValue == 33)
+        }
+
         // 12. Unknown tool -> -32602; unknown method -> -32601
         let badTool = try #require(server.handleMessageData(Data(#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"nope","arguments":{}}}"#.utf8)))
         #expect(badTool["error"]?["code"]?.intValue == -32602)
@@ -191,7 +198,7 @@ nonisolated struct AgentMCPTests {
         let gate = DispatchSemaphore(value: 0)
         let toolEntered = DispatchSemaphore(value: 0)
 
-        let server = AgentMCPServer(modeDescription: "headless") { req, _, _ in
+        let server = AgentMCPServer(modeDescription: "headless") { req, _, _, _ in
             if req.method == "wait" {
                 toolEntered.signal()
                 _ = gate.wait(timeout: .now() + .seconds(5))
@@ -283,8 +290,50 @@ nonisolated struct AgentMCPTests {
         #expect(serverFinished)
     }
 
+    @Test func aCancelledCallStopsAndTheNextOneRuns() throws {
+        let running = DispatchSemaphore(value: 0)
+        let ran = RecordedCalls()
+        let server = AgentMCPServer { req, autoStart, timeout, cancellation in
+            ran.append((req, autoStart, timeout))
+            if req.method == "wait" {
+                running.signal()
+                let deadline = ContinuousClock.now + .seconds(10)
+                while !cancellation.isCancelled, ContinuousClock.now < deadline { usleep(5_000) }
+            }
+            return .success(id: req.id, result: .object(["ok": .bool(true)]))
+        }
+        var inFDs: [Int32] = [0, 0], outFDs: [Int32] = [0, 0]
+        #expect(Darwin.pipe(&inFDs) == 0)
+        #expect(Darwin.pipe(&outFDs) == 0)
+        _ = fcntl(outFDs[1], F_SETNOSIGPIPE, 1)
+        let done = DispatchSemaphore(value: 0)
+        let (input, output) = (inFDs[0], outFDs[1])
+        DispatchQueue.global(qos: .userInitiated).async {
+            server.runStdio(inputFD: input, outputFD: output)
+            done.signal()
+        }
+        defer {
+            Darwin.close(inFDs[1])
+            #expect(done.wait(timeout: .now() + .seconds(12)) == .success)
+            for fd in [inFDs[0], outFDs[0], outFDs[1]] { Darwin.close(fd) }
+        }
+        func send(_ line: String) throws { try Self.writeAll(Data((line + "\n").utf8), to: inFDs[1]) }
+
+        try send(#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"browser_wait","arguments":{"kind":"load"}}}"#)
+        #expect(running.wait(timeout: .now() + .seconds(5)) == .success)
+        // One waiting its turn, then one that stays.
+        try send(##"{"jsonrpc":"2.0","id":"two","method":"tools/call","params":{"name":"browser_click","arguments":{"target":"#buy"}}}"##)
+        // The cancellation may share its line with another call.
+        try send(#"[{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"two"}},{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"browser_tabs","arguments":{}}}]"#)
+        try send(#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}"#)
+
+        // Neither cancelled call answers, and the click never happened.
+        #expect(try Self.readJSONLine(from: outFDs[0]).arrayValue?.map { $0["id"]?.intValue } == [3])
+        #expect(ran.snapshot.map(\.0.method) == ["wait", "tabs"])
+    }
+
     @Test func oversizeLineRecoveryAndStopFDImmediateShutdown() throws {
-        let server = AgentMCPServer(modeDescription: "headless") { req, _, _ in
+        let server = AgentMCPServer(modeDescription: "headless") { req, _, _, _ in
             .success(id: req.id, result: .object(["ok": .bool(true)]))
         }
 

@@ -1532,18 +1532,3 @@ final class JSONTreeView: NSView, NSMenuItemValidation {
     }
     #endif
 }
-
-extension WKWebView {
-    /// The page's main resource as it arrived: for a PDF, with whatever's
-    /// been typed into its form. Whole only once it has finished loading.
-    /// Outside WebKit's public interface, so asked for before use.
-    func mainResourceData() async -> Data? {
-        let selector = NSSelectorFromString("_getMainResourceDataWithCompletionHandler:")
-        guard responds(to: selector) else { return nil }
-        typealias Getter = @convention(c) (AnyObject, Selector, @escaping @convention(block) (NSData?, NSError?) -> Void) -> Void
-        let get = unsafeBitCast(method(for: selector), to: Getter.self)
-        return await withCheckedContinuation { continuation in
-            get(self, selector) { data, _ in continuation.resume(returning: data as Data?) }
-        }
-    }
-}

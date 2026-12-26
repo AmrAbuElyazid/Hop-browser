@@ -6,7 +6,7 @@ import Foundation
 /// Transport: newline-delimited JSON-RPC 2.0 over stdin/stdout (MCP 2024-11-05 & 2025-03-26).
 /// Zero external dependencies; never writes diagnostics to stdout.
 public nonisolated final class AgentMCPServer: @unchecked Sendable {
-    public typealias Backend = @Sendable (_ request: AgentRequest, _ autoStart: Bool, _ timeoutSeconds: TimeInterval) -> AgentResponse
+    public typealias Backend = @Sendable (_ request: AgentRequest, _ autoStart: Bool, _ timeoutSeconds: TimeInterval, _ cancellation: AgentCancellation) -> AgentResponse
 
     public static let supportedProtocolVersions: [String] = ["2025-03-26", "2024-11-05"]
     public static let maxInlineScreenshotBytes = 4 * 1024 * 1024
@@ -19,6 +19,9 @@ public nonisolated final class AgentMCPServer: @unchecked Sendable {
     private let defaultTimeoutSeconds: TimeInterval
     private let outputLock = NSLock()
     private let workerQueue = DispatchQueue(label: "sh.amr.hop.mcp.worker", qos: .userInitiated)
+    private let callsLock = NSLock()
+    /// Tool calls waiting or running, for `notifications/cancelled`.
+    private var calls: [(id: JSONValue, cancellation: AgentCancellation)] = []
 
     public init(
         serverVersion: String = "1.0.0",
@@ -87,10 +90,16 @@ public nonisolated final class AgentMCPServer: @unchecked Sendable {
                 return
             }
 
+            // Before anything queues: the calls to stop may be ahead of this line.
+            cancelCalls(in: parsed)
             if requiresWorkerQueue(parsed) {
+                let queued = queueCalls(in: parsed)
                 workerGroup.enter()
                 workerQueue.async { [self] in
-                    defer { workerGroup.leave() }
+                    defer {
+                        callsLock.withLock { calls.removeAll { call in queued.contains { $0 === call.cancellation } } }
+                        workerGroup.leave()
+                    }
                     if let response = handleParsedMessage(parsed) {
                         writeLine(response, to: outputFD)
                     }
@@ -200,6 +209,28 @@ public nonisolated final class AgentMCPServer: @unchecked Sendable {
         if !stopSignalled && !shouldStop() {
             _ = workerGroup.wait(timeout: .now() + .seconds(10))
         }
+    }
+
+    /// Notes each tool call in a message, so it can be cancelled before its turn too.
+    private func queueCalls(in message: JSONValue) -> [AgentCancellation] {
+        let new = (message.arrayValue ?? [message]).compactMap { item in
+            item["method"]?.stringValue == "tools/call" ? item["id"].map { (id: $0, cancellation: AgentCancellation()) } : nil
+        }
+        callsLock.withLock { calls += new }
+        return new.map(\.cancellation)
+    }
+
+    private func cancelCalls(in message: JSONValue) {
+        let items = message.arrayValue ?? [message]
+        guard items.count <= Self.maxBatchSize else { return }
+        for item in items where item["jsonrpc"]?.stringValue == "2.0" && item["id"] == nil
+            && item["method"]?.stringValue == "notifications/cancelled" {
+            item["params"]?["requestId"].flatMap(cancellation(for:))?.cancel()
+        }
+    }
+
+    private func cancellation(for id: JSONValue) -> AgentCancellation? {
+        callsLock.withLock { calls.first { $0.id == id }?.cancellation }
     }
 
     private func requiresWorkerQueue(_ parsed: JSONValue) -> Bool {
@@ -368,7 +399,11 @@ public nonisolated final class AgentMCPServer: @unchecked Sendable {
             } else {
                 args = [:]
             }
-            return handleToolCall(id: requestID, name: toolName, arguments: args)
+            // A cancelled call gets no reply.
+            let cancellation = cancellation(for: requestID) ?? AgentCancellation()
+            guard !cancellation.isCancelled else { return nil }
+            let response = handleToolCall(id: requestID, name: toolName, arguments: args, cancellation: cancellation)
+            return cancellation.isCancelled ? nil : response
 
         default:
             return makeErrorResponse(id: requestID, code: -32601, message: "Method not found: \(method)")
@@ -377,7 +412,7 @@ public nonisolated final class AgentMCPServer: @unchecked Sendable {
 
     // MARK: - Tool Dispatch
 
-    private func handleToolCall(id: JSONValue, name: String, arguments: [String: JSONValue]) -> JSONValue {
+    private func handleToolCall(id: JSONValue, name: String, arguments: [String: JSONValue], cancellation: AgentCancellation) -> JSONValue {
         var rpcParams: [String: JSONValue] = [:]
         if name != "browser_tabs", let tab = arguments["tab"]?.stringValue, !tab.isEmpty {
             rpcParams["tab"] = .string(tab)
@@ -602,6 +637,7 @@ public nonisolated final class AgentMCPServer: @unchecked Sendable {
             }
             method = "eval"
             rpcParams["expression"] = .string(expr)
+            rpcParams["timeout"] = .double(max(1.0, defaultTimeoutSeconds - 2.0))
 
         case "browser_page_tools":
             let action = (arguments["action"]?.stringValue ?? "list").lowercased()
@@ -614,6 +650,7 @@ public nonisolated final class AgentMCPServer: @unchecked Sendable {
                 }
                 method = "call_tool"
                 rpcParams["name"] = .string(toolName)
+                rpcParams["timeout"] = .double(max(1.0, defaultTimeoutSeconds - 2.0))
                 if let callArgs = arguments["arguments"] {
                     guard case .object = callArgs else {
                         return makeToolError(id: id, message: "[invalid_params] 'arguments' must be a JSON object")
@@ -629,7 +666,7 @@ public nonisolated final class AgentMCPServer: @unchecked Sendable {
         }
 
         let rpcReq = AgentRequest(method: method, params: rpcParams)
-        let response = backend(rpcReq, autoStart, requestTimeout)
+        let response = backend(rpcReq, autoStart, requestTimeout, cancellation)
         if !response.ok {
             let code = response.error?.code ?? "error"
             let msg = Self.adaptTextForMCP(response.error?.message ?? "Request failed")

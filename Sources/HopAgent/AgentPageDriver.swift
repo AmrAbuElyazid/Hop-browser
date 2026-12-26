@@ -3,6 +3,42 @@ import Foundation
 import PDFKit
 import WebKit
 
+extension WKWebView {
+    /// The page's main resource as it arrived: for a PDF, with whatever's
+    /// been typed into its form. Whole only once it has finished loading.
+    /// Outside WebKit's public interface, so asked for before use.
+    public func mainResourceData() async -> Data? {
+        let selector = NSSelectorFromString("_getMainResourceDataWithCompletionHandler:")
+        guard responds(to: selector) else { return nil }
+        typealias Getter = @convention(c) (AnyObject, Selector, @escaping @convention(block) (NSData?, NSError?) -> Void) -> Void
+        let get = unsafeBitCast(method(for: selector), to: Getter.self)
+        return await withCheckedContinuation { continuation in
+            get(self, selector) { data, _ in continuation.resume(returning: data as Data?) }
+        }
+    }
+}
+
+/// A file an agent is uploading, until the file picker it's meant for opens.
+public final class AgentUpload {
+    private let file: URL
+    fileprivate private(set) var isTaken = false
+    fileprivate nonisolated let cancellation = AgentCancellation()
+
+    public init(_ file: URL) { self.file = file }
+
+    /// A tab has one upload at a time: a picker doesn't say which it's for.
+    public static let isBusy = AgentError.invalidParams("Another upload to this tab is still waiting for its file picker")
+
+    public var isWaiting: Bool { !isTaken && !cancellation.isCancelled }
+
+    /// The file, for the first picker to ask. None once the upload is cancelled.
+    public func take() -> URL? {
+        guard isWaiting else { return nil }
+        isTaken = true
+        return file
+    }
+}
+
 /// Drives any `WKWebView` (headless daemon or live Hop tab) using an isolated `WKContentWorld`.
 public final class AgentPageDriver {
     public static let agentWorld = WKContentWorld.world(name: "hop-agent")
@@ -239,10 +275,26 @@ public final class AgentPageDriver {
         ])
     }
 
+    /// The PDF that arrived, when the page is one: a picture of the page holds
+    /// only what's on screen. nil for any other page, and for reading a PDF
+    /// that wants a password, where what's on screen says so.
+    private func pdfFile(on webView: WKWebView, toSave: Bool) async throws -> Data? {
+        guard try await runAgentJS(webView, body: "return document.contentType;", arguments: [:]).stringValue == "application/pdf" else { return nil }
+        guard !webView.isLoading else {
+            throw AgentError.invalidParams("The PDF is still loading; wait for it to finish and try again")
+        }
+        guard let file = await webView.mainResourceData() else {
+            throw AgentError.internalError("Unable to get the PDF from the page")
+        }
+        return !toSave && PDFDocument(data: file)?.isLocked == true ? nil : file
+    }
+
     public func pdf(on webView: WKWebView, mode: String, outputURL: URL? = nil, cachedPDFData: Data? = nil, allowOverwrite: Bool = true) async throws -> JSONValue {
         let data: Data
         if let cachedPDFData {
             data = cachedPDFData
+        } else if let file = try await pdfFile(on: webView, toSave: mode == "save") {
+            data = file
         } else {
             do {
                 data = try await webView.pdf()
@@ -380,6 +432,22 @@ public final class AgentPageDriver {
 
     /// `check` runs before each trusted press; throwing ends the click with
     /// that error (the agent was stopped or paused meanwhile, say).
+    /// Clicks `target` and waits for the picker it opens to take the file.
+    /// false when none did within `limit`.
+    public func upload(_ upload: AgentUpload, to target: String, on webView: WKWebView, limit: Duration,
+                       while isAllowed: () -> Bool = { true }) async throws -> Bool {
+        try await withTaskCancellationHandler {
+            _ = try await click(on: webView, target: target)
+            let deadline = ContinuousClock.now + limit
+            while upload.isWaiting, isAllowed(), ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            return upload.isTaken
+        } onCancel: {
+            upload.cancellation.cancel()
+        }
+    }
+
     public func click(on webView: WKWebView, target: String, button: String = "left",
                       clickCount: Int = 1, trusted: Bool = false, check: (() throws -> Void)? = nil) async throws -> JSONValue {
         // A triple click is the most a page has a use for.
@@ -514,7 +582,7 @@ public final class AgentPageDriver {
         guard !trimmed.isEmpty else {
             throw AgentError.invalidParams("WebMCP tool name is empty")
         }
-        let boundedTimeout = timeoutSeconds.isFinite ? max(0.5, min(60.0, timeoutSeconds)) : 15.0
+        let boundedTimeout = timeoutSeconds.isFinite ? max(0.5, min(300.0, timeoutSeconds)) : 15.0
         let bridgeArgs = toBridgeObject(arguments)
 
         // Try imperative tool registry first (with hard timeout race so a hanging page Promise
@@ -1048,6 +1116,16 @@ public final class AgentPageDriver {
             throw AgentError(code: code, message: message)
         }
         return dict
+    }
+
+    /// The cookies a page on `host` is sent: its own, and those with a dot,
+    /// which are for a site and everything under it.
+    public nonisolated static func cookies(_ all: [HTTPCookie], for host: String?) -> [HTTPCookie] {
+        guard let host, !host.isEmpty else { return [] }
+        return all.filter { cookie in
+            let domain = cookie.domain.lowercased()
+            return domain.hasPrefix(".") ? ("." + host).hasSuffix(domain) : host == domain
+        }
     }
 
     public nonisolated static func globMatches(_ text: String, pattern: String) -> Bool {
