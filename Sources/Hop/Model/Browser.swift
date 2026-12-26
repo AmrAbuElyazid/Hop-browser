@@ -822,12 +822,7 @@ final class Browser {
         let after = shownTabs(in: space)
         if let question = pageQuestion, !after.contains(question.tabID) { dropMainQuestion() }
         for id in before.subtracting(after) { tabs[id]?.lastActive = now }
-        for id in after {
-            if let shown = tabs[id] {
-                shown.lastActive = now
-                if shown.miniPlayerPaused { MediaCoordinator.shared.releaseMiniPlayerPause(shown) }
-            }
-        }
+        for id in after { tabs[id]?.lastActive = now }
         closePageViews(keeping: visiblePageIDs)
         if previous !== tab {
             screenChanged(from: before, to: after, focusedLeaving: focusedBefore)
@@ -1559,7 +1554,9 @@ final class Browser {
             fillTarget = nil
             closePageViews()
             GlassPanes.unsettle(window)
-            for id in shownTabs(in: currentSpace) { if let tab = tabs[id] { wake(tab) } }
+            let shown = shownTabs(in: currentSpace)
+            for id in shown { if let tab = tabs[id] { wake(tab) } }
+            screenChanged(from: [], to: shown)
         }
         scheduleSave()
     }
@@ -1783,6 +1780,8 @@ final class Browser {
             // A float still being decided for it is called off.
             tab.floatGeneration += 1
             tab.floatPending = false
+            // Paused from the audio bar: its own Play button works again.
+            if tab.miniPlayerPaused { MediaCoordinator.shared.releaseMiniPlayerPause(tab) }
             // Back in its page at once, so the tab arrives showing it.
             if settings.floatVideos, FloatWindow.shared.holds(tab.webView) { FloatWindow.shared.end() }
         }
