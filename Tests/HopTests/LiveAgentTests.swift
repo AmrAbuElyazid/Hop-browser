@@ -841,6 +841,7 @@ extension AllTests {
             #expect(try await send("snapshot", ["tab": .string(yours.id.uuidString)]).ok)
             let link = browser.newTab(nil, select: false)
             server.didAdoptPopup(link, opener: yours, in: browser)
+            #expect(link.usedByAgent)
             browser.peek(try #require(URL(string: http.baseURL + "/two")), from: yours)
             let peek = try #require(browser.peek)
             let first = try #require(try await open("/one"))
@@ -865,6 +866,234 @@ extension AllTests {
             #expect(yours.webView?.title == "/one")
             #expect(try await open("/two") == first)
             #expect(try await send("open", ["url": .string(http.baseURL + "/one"), "tab": .string(UUID().uuidString)]).error?.code == "not_found")
+        }
+
+        /// A page of yours with something typed in it, and an agent let into your spaces that has used it.
+        @MainActor private final class Draft {
+            let http: LiveTestHTTPServer
+            let page: LinkPage
+            let address: URL
+            let server: LiveAgentServer
+            let client: AgentSocketClient
+            let token: String
+            private let tests: LiveAgentTests
+            private let dir: URL
+            var tab: BrowserTab { page.tab }
+            var browser: Browser { page.browser }
+            var asks: Bool { page.window.attachedSheet != nil }
+            var isKept: Bool { browser.tabs[tab.id] === tab && tab.webView === page.webView && page.webView.title == "Draft" }
+
+            init(_ tests: LiveAgentTests, scope: AgentLiveScope = .currentSpace) async throws {
+                let draft = """
+                <!doctype html><title>TITLE</title><style>body { margin: 0 } a { display: block; height: 36px }</style>
+                <a id="row" href="#" onclick="return false">something</a><a id="link" href="/one">link</a>
+                <a id="later" href="#" onclick="setTimeout(() => { location.href = '/one' }, 900); return false">later</a>
+                <script>
+                window.asked = 0
+                addEventListener('beforeunload', (e) => { asked += 1; e.preventDefault(); e.returnValue = '' })
+                </script>
+                """
+                self.tests = tests
+                http = try LiveTestHTTPServer(routes: [
+                    "/draft": (200, "text/html", Data(draft.replacing("TITLE", with: "Draft").utf8), 0),
+                    "/loading": (200, "text/html", Data((draft.replacing("TITLE", with: "Loading") + "<img src='/picture'>").utf8), 0),
+                    "/picture": (200, "image/png", Data(), 4000),
+                    "/one": (200, "text/html", Data("<!doctype html><title>One</title>".utf8), 0),
+                ])
+                address = try #require(URL(string: http.baseURL + "/draft"))
+                page = try await LinkPage(address, rows: ["row", "link", "later"], visible: true)
+                let (dir, sockURL) = try tests.makeTempSocket()
+                self.dir = dir
+                client = AgentSocketClient(socketURL: sockURL)
+                // A page asks once you've done something on it.
+                try await page.click("row")
+                _ = try await page.webView.callAsyncJavaScript("await new Promise((done) => setTimeout(done, 100))", contentWorld: .defaultClient)
+                page.browser.library.liveAgentSocketOverride = sockURL
+                page.browser.settings.agentEnabled = true
+                server = try #require(page.browser.liveAgentServer)
+                server.approvalHandler = { _ in
+                    AgentApprovalDecision(approved: true, scope: scope, readOnly: false, allowEval: false, allowFiles: false, debug: false)
+                }
+                let connected = try await tests.sendAsync(client, AgentRequest(method: "request_session"))
+                token = try #require(connected.result?["token"]?.stringValue)
+                if scope != .agentSpace {
+                    #expect(try await tests.sendAsync(client, request("snapshot")).ok)
+                }
+            }
+
+            func close() {
+                http.stop()
+                browser.settings.agentEnabled = false
+                page.close()
+                try? FileManager.default.removeItem(at: dir)
+            }
+
+            /// A command for this tab.
+            func request(_ method: String, _ params: [String: JSONValue] = [:]) -> AgentRequest {
+                AgentRequest(method: method, params: params.merging(["tab": .string(tab.id.uuidString)]) { $1 }, token: token)
+            }
+
+            /// Answers the question that's up.
+            func answer(_ response: NSApplication.ModalResponse) {
+                if let sheet = page.window.attachedSheet { page.window.endSheet(sheet, returnCode: response) }
+            }
+
+            /// The page is busy, and answers nothing until then.
+            func hangs(_ seconds: Double) {
+                page.webView.evaluateJavaScript("const until = Date.now() + \(seconds * 1000); while (Date.now() < until) {}", completionHandler: nil)
+            }
+
+            /// Whether it's still there once it has asked this many times.
+            func isKept(afterAsking times: Int) async -> Bool {
+                var asked = 0
+                let hasAsked = await tests.eventually(.seconds(6)) {
+                    page.webView.evaluateJavaScript("window.asked", in: nil, in: .page) { asked = (try? $0.get()) as? Int ?? asked }
+                    return asked >= times || !isKept
+                }
+                let leaves = await tests.eventually(.milliseconds(500)) { !isKept }
+                return hasAsked && !leaves && asked == times
+            }
+        }
+
+        /// A page that asks before it's left or closed stays when an agent's
+        /// command would take it away, and you aren't asked.
+        @Test func anAgentsCommandsKeepAPageThatAsks() async throws {
+            let draft = try await Draft(self)
+            defer { draft.close() }
+            let one = JSONValue.string(draft.http.baseURL + "/one")
+            let commands = [draft.request("goto", ["url": one]), draft.request("open", ["url": one]),
+                            draft.request("reload"), draft.request("close")]
+            func allFail(_ when: String) async throws {
+                for command in commands {
+                    let reply = try await sendAsync(draft.client, command)
+                    #expect(reply.error?.code == "navigation_failed", "\(command.method), \(when)")
+                    #expect(!draft.asks && draft.isKept, "\(command.method), \(when)")
+                    #expect(await eventually(.seconds(2)) { draft.tab.url == draft.address && !draft.page.webView.isLoading }, "\(command.method), \(when)")
+                }
+            }
+            try await allFail("in front")
+            #expect(try await sendAsync(draft.client, draft.request("dialog", ["action": .string("accept")])).ok)
+            try await allFail("told to accept a dialog")
+            draft.tab.controller?.dialogsStopped = true
+            try await allFail("with its dialogs stopped")
+            draft.page.window.orderOut(nil)
+            try await allFail("out of sight")
+        }
+
+        /// One that's busy, and asks after the agent has given up, stays too.
+        @Test(arguments: ["goto", "close"])
+        func aPageThatAsksTooLateStays(command: String) async throws {
+            let draft = try await Draft(self)
+            defer { draft.close() }
+            draft.page.window.orderOut(nil)
+            draft.hangs(2.5)
+            let request = draft.request(command, ["url": .string(draft.http.baseURL + "/one"), "timeout": .double(1)])
+            if command == "close" {
+                await #expect(throws: AgentError.self) { try await sendAsync(draft.client, request, timeout: 1) }
+            } else {
+                #expect(try await sendAsync(draft.client, request).error?.code == "timeout")
+            }
+            #expect(await draft.isKept(afterAsking: 1))
+            #expect(draft.tab.closing == nil)
+        }
+
+        /// One with nothing to ask goes, though it could have.
+        @Test func anAgentClosesAPageThatDoesntAsk() async throws {
+            let draft = try await Draft(self)
+            defer { draft.close() }
+            let other = draft.browser.newTab(try #require(URL(string: draft.http.baseURL + "/one")), select: false)
+            #expect(await eventually { other.webView?.title == "One" })
+            _ = try await other.webView?.callAsyncJavaScript("onbeforeunload = () => undefined", contentWorld: .page)
+            #expect(try await sendAsync(draft.client, AgentRequest(method: "close", params: ["id": .string(other.id.uuidString)], token: draft.token)).ok)
+            #expect(draft.browser.tabs[other.id] == nil)
+        }
+
+        /// A page an agent has used, leaving by itself (after a click, say):
+        /// you're asked, and out of sight it stays, however late that is.
+        @Test func aPageAnAgentUsedDoesntLeaveUnasked() async throws {
+            let draft = try await Draft(self)
+            defer { draft.close() }
+            try await draft.page.click("later")
+            #expect(await eventually { draft.asks })
+            draft.answer(.alertSecondButtonReturn)
+            #expect(await draft.isKept(afterAsking: 1))
+
+            try await draft.page.click("later")
+            draft.page.window.orderOut(nil)
+            _ = try await sendAsync(draft.client, AgentRequest(method: "disconnect", token: draft.token))
+            #expect(await draft.isKept(afterAsking: 2))
+        }
+
+        /// Leaving or closing it yourself is up to you, whatever an agent is
+        /// doing or has been told.
+        @Test func anAgentHasNoSayWhenYouLeaveOrClose() async throws {
+            let draft = try await Draft(self)
+            defer { draft.close() }
+            #expect(try await sendAsync(draft.client, draft.request("dialog", ["action": .string("accept")])).ok)
+            let waits = Task { try await sendAsync(draft.client, draft.request("wait", ["kind": .string("ms"), "value": .string("6000")])) }
+            defer { waits.cancel() }
+
+            draft.browser.askToClose(draft.tab)
+            #expect(await eventually { draft.asks })
+            draft.answer(.alertSecondButtonReturn)
+            #expect(await eventually { draft.tab.closing == nil })
+            #expect(draft.isKept)
+
+            // With its dialogs stopped you're still asked, not kept there.
+            draft.tab.controller?.dialogsStopped = true
+            try await draft.page.click("link")
+            #expect(await eventually { draft.asks })
+            draft.answer(.alertFirstButtonReturn)
+            #expect(await eventually { draft.page.webView.title == "One" })
+        }
+
+        /// Nor when you leave the page it went to, before that has all loaded.
+        @Test func leavingAPageAnAgentIsStillLoadingAsksYou() async throws {
+            let draft = try await Draft(self)
+            defer { draft.close() }
+            draft.browser.load(try #require(URL(string: draft.http.baseURL + "/one")), in: draft.tab)
+            #expect(await eventually { draft.asks })
+            draft.answer(.alertFirstButtonReturn)
+            #expect(await eventually { draft.page.webView.title == "One" })
+            let goes = Task { try await sendAsync(draft.client, draft.request("goto", ["url": .string(draft.http.baseURL + "/loading")])) }
+            #expect(await eventually { draft.page.webView.title == "Loading" })
+            try await draft.page.click("row")
+            try await draft.page.click("link")
+            #expect(await eventually(.seconds(3)) { draft.asks })
+            draft.answer(.alertSecondButtonReturn)
+            #expect(try await goes.value.ok)
+            #expect(draft.page.webView.title == "Loading")
+        }
+
+        /// A page that's no longer the agent's to close, by the time it could, stays.
+        @Test func anAgentDoesntCloseAPageOutOfItsReach() async throws {
+            let draft = try await Draft(self)
+            defer { draft.close() }
+            let other = draft.browser.newTab(try #require(URL(string: draft.http.baseURL + "/one")), select: false)
+            #expect(await eventually { other.webView?.title == "One" })
+            _ = try await other.webView?.callAsyncJavaScript("onbeforeunload = () => undefined", contentWorld: .page)
+            other.webView?.evaluateJavaScript("const until = Date.now() + 1000; while (Date.now() < until) {}", completionHandler: nil)
+            let closes = Task { try await sendAsync(draft.client, AgentRequest(method: "close", params: ["id": .string(other.id.uuidString)], token: draft.token)) }
+            #expect(await eventually { other.closing != nil })
+            draft.browser.settings.agentDeniedDomains = ["127.0.0.1"]
+            #expect(try await !closes.value.ok)
+            #expect(draft.browser.tabs[other.id] === other && other.closing == nil)
+        }
+
+        /// You close a tab that an agent is trying to: you're asked.
+        @Test func closingATabAnAgentIsClosingAsksYou() async throws {
+            let draft = try await Draft(self)
+            defer { draft.close() }
+            draft.hangs(2)
+            let closes = Task { try await sendAsync(draft.client, draft.request("close")) }
+            #expect(await eventually { draft.tab.closing != nil })
+            try await Task.sleep(for: .milliseconds(1100))
+            draft.browser.askToClose(draft.tab)
+            #expect(try await closes.value.error?.code == "navigation_failed")
+            #expect(await eventually { draft.asks })
+            #expect(draft.isKept)
+            draft.answer(.alertFirstButtonReturn)
+            #expect(await eventually { draft.browser.tabs[draft.tab.id] == nil })
         }
 
         /// An offer to fill a password that's up when an agent takes the tab

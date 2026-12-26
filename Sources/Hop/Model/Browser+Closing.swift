@@ -9,8 +9,13 @@ final class TabClosing {
     /// Closes it anyway, if the page doesn't answer.
     fileprivate var givesUp: Task<Void, Never>?
     fileprivate var isChecking = false
+    /// It's an agent closing it: a page that asks stays, and you aren't asked.
+    let isForAgent: Bool
 
-    fileprivate init(reply: @escaping (Bool) -> Void) { self.reply = reply }
+    fileprivate init(isForAgent: Bool = false, reply: @escaping (Bool) -> Void) {
+        self.isForAgent = isForAgent
+        self.reply = reply
+    }
 
     /// The page has something to ask you: there's no hurry any more.
     func isAsking() { givesUp?.cancel() }
@@ -43,6 +48,8 @@ extension Browser {
     private func askPages(of asked: [BrowserTab], then go: @escaping () -> Void) {
         // A question is up: it's for you to answer.
         if asked.contains(where: \.askingToLeave) { return }
+        // You get your say, whatever an agent was told.
+        for tab in asked where tab.closing?.isForAgent == true { callOffClose(of: tab) }
         // Asked again: without waiting any longer, if it's had its chance.
         if let closing = asked.lazy.compactMap(\.closing).first {
             guard ContinuousClock.now - closing.since > .seconds(1) else { return }
@@ -59,6 +66,28 @@ extension Browser {
             guard !Task.isCancelled, let self, let tab, tab.closing === closing else { return }
             self.answerClose(tab, true)
         }
+    }
+
+    /// Closes a tab for an agent, and says whether it did. Its page stays if
+    /// it asks first, doesn't answer in five seconds, or is no longer the
+    /// agent's to close by then.
+    func closeForAgent(_ tab: BrowserTab, ifStill isAllowed: @escaping () -> Bool) async -> Bool {
+        guard tab.closing == nil, !tab.askingToLeave else { return false }
+        guard tab.webView?.closesAtOnce() == false else { close(tab); return true }
+        var isClosed = false
+        let closing = TabClosing(isForAgent: true) { [weak self, weak tab] goes in
+            guard goes, let self, let tab, isAllowed() else { return }
+            self.close(tab)
+            isClosed = true
+        }
+        tab.closing = closing
+        tab.ignoringClose = nil
+        let deadline = ContinuousClock.now + .seconds(5)
+        while tab.closing === closing, ContinuousClock.now < deadline, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        if tab.closing === closing { callOffClose(of: tab) }
+        return isClosed
     }
 
     /// WebKit says the page may go. It says so when the page has nothing to
