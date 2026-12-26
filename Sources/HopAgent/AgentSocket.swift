@@ -507,6 +507,35 @@ public nonisolated final class AgentSocketServer: @unchecked Sendable {
 
 // MARK: - Client
 
+/// Ends a request from another thread: the server sees that nothing more will
+/// come, stops working on it, and closes the connection, which ends `send`.
+public nonisolated final class AgentCancellation: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+    private var connection: Int32?
+
+    public init() {}
+
+    public var isCancelled: Bool { lock.withLock { cancelled } }
+
+    public func cancel() {
+        lock.withLock {
+            cancelled = true
+            if let connection { _ = Darwin.shutdown(connection, SHUT_WR) }
+        }
+    }
+
+    fileprivate func attach(_ fd: Int32) throws {
+        try lock.withLock {
+            guard !cancelled else { throw AgentError.internalError("The request was cancelled") }
+            connection = fd
+        }
+    }
+
+    /// Before the connection closes, as its number may then be another's.
+    fileprivate func detach() { lock.withLock { connection = nil } }
+}
+
 /// Synchronous & async NDJSON client for talking to a HopAgent Unix domain socket.
 public nonisolated struct AgentSocketClient: Sendable {
     public let socketURL: URL
@@ -517,7 +546,7 @@ public nonisolated struct AgentSocketClient: Sendable {
         self.maxFrameBytes = maxFrameBytes
     }
 
-    public func send(_ request: AgentRequest, timeout: TimeInterval = 35.0) throws -> AgentResponse {
+    public func send(_ request: AgentRequest, timeout: TimeInterval = 35.0, cancellation: AgentCancellation? = nil) throws -> AgentResponse {
         let clampedTimeout = max(0.5, min(300.0, timeout.isFinite ? timeout : 35.0))
         let (addr, addrLen) = try makeUnixAddress(path: socketURL.path)
         let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
@@ -540,6 +569,9 @@ public nonisolated struct AgentSocketClient: Sendable {
             }
             throw AgentError.internalError("connect(\(socketURL.path)) failed: \(String(cString: strerror(code)))")
         }
+
+        try cancellation?.attach(fd)
+        defer { cancellation?.detach() }
 
         var payload = try JSONEncoder().encode(request)
         payload.append(0x0A)

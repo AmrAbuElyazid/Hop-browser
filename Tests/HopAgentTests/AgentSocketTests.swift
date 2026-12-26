@@ -155,6 +155,37 @@ nonisolated struct AgentSocketTests {
         #expect(resp.error?.code == "timeout")
     }
 
+    @Test func cancellingARequestStopsItOnTheServer() async throws {
+        let dir = try makeShortTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let sock = dir.appendingPathComponent("cancel.sock")
+        let (events, heard) = AsyncStream.makeStream(of: String.self)
+        let server = AgentSocketServer(socketURL: sock) { req, _ in
+            heard.yield("started")
+            do { try await Task.sleep(for: .seconds(20)) } catch { heard.yield("stopped") }
+            heard.finish()
+            return .success(id: req.id, result: .null)
+        }
+        try server.start()
+        defer { server.stop() }
+
+        let cancellation = AgentCancellation()
+        let reply = Task.detached { try AgentSocketClient(socketURL: sock).send(AgentRequest(method: "wait"), timeout: 20, cancellation: cancellation) }
+        let limit = Task { try await Task.sleep(for: .seconds(30)); heard.finish() }
+        defer { limit.cancel() }
+        var seen: [String] = []
+        for await event in events {
+            seen.append(event)
+            if event == "started" { cancellation.cancel() }
+        }
+        #expect(seen == ["started", "stopped"])
+        await #expect(throws: AgentError.self) { try await reply.value }
+        // Cancelled before it's sent, it never is.
+        #expect(throws: AgentError.self) {
+            try AgentSocketClient(socketURL: sock).send(AgentRequest(method: "late"), timeout: 5, cancellation: cancellation)
+        }
+    }
+
     @Test func concurrentServerStartsNeverClobberWinner() async throws {
         let dir = try makeShortTempDir()
         defer { try? FileManager.default.removeItem(at: dir) }

@@ -17,6 +17,8 @@ The first command opens an offscreen WebKit session with its own temporary websi
 
 The snapshot lists interactive elements with references such as `@e1`. While the session is open, use the reference shown for a link with `hop click @e1`. Take another snapshot after the page changes. Use `hop screenshot` to save a PNG.
 
+Put options such as `--session` before the command, as in `hop --session work reload`. For slow scripts, `hop --timeout 120 eval …` and `hop --timeout 120 call …` wait up to that many seconds (300 at most). `hop pdf` reads or saves the whole file when the page is a PDF. `hop cookies clear` clears the cookies of the site you're on and keeps the rest.
+
 ## Working in Hop windows
 
 Live access is off by default. To allow it, turn on **Settings › Agents › Allow local AI agents to control Hop**. Run `hop connect` and review the request in Hop. Follow the command's instructions to use the approved session with `--live`.

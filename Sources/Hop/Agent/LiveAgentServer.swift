@@ -134,7 +134,7 @@ final class LiveAgentServer {
     @ObservationIgnored private var navWaiters: [LiveTabKey: LiveNavWaiter] = [:]
     @ObservationIgnored private var lastHTTPStatusByTab: [LiveTabKey: Int] = [:]
     @ObservationIgnored private var lastPolicyErrorByTab: [LiveTabKey: AgentError] = [:]
-    @ObservationIgnored private var pendingUploadsByTab: [LiveTabKey: PendingUpload] = [:]
+    @ObservationIgnored private var pendingUploadsByTab: [LiveTabKey: (sessionID: UUID, upload: AgentUpload)] = [:]
 
     private enum PendingApprovalOutcome {
         case decided(AgentApprovalDecision)
@@ -146,16 +146,6 @@ final class LiveAgentServer {
         case resumed
         case timedOut
         case revoked
-    }
-
-    private final class PendingUpload {
-        let sessionID: UUID
-        let urls: [URL]
-        var consumed = false
-        init(sessionID: UUID, urls: [URL]) {
-            self.sessionID = sessionID
-            self.urls = urls
-        }
     }
 
     private final class LiveSessionState {
@@ -700,9 +690,7 @@ final class LiveAgentServer {
 
     func consumePendingUpload(for tab: BrowserTab, in browser: Browser) -> [URL]? {
         let key = LiveTabKey(windowID: browser.windowID, tabID: tab.id)
-        guard let pending = pendingUploadsByTab.removeValue(forKey: key) else { return nil }
-        pending.consumed = true
-        return pending.urls
+        return pendingUploadsByTab[key]?.upload.take().map { [$0] }
     }
 
     func tabClosed(_ tabID: UUID, in windowID: UUID) {
@@ -2113,17 +2101,16 @@ final class LiveAgentServer {
         let resolved = try resolveTab(params: params, session: session)
         markTabControlled(resolved, by: session)
         let webView = try await ensureAwakeWebView(for: resolved, session: session)
-        let pending = PendingUpload(sessionID: session.id, urls: [fileURL])
-        pendingUploadsByTab[resolved.key] = pending
+        guard pendingUploadsByTab[resolved.key]?.upload.isWaiting != true else { throw AgentUpload.isBusy }
+        let upload = AgentUpload(fileURL)
+        pendingUploadsByTab[resolved.key] = (session.id, upload)
         defer {
-            if pendingUploadsByTab[resolved.key] === pending {
+            if pendingUploadsByTab[resolved.key]?.upload === upload {
                 pendingUploadsByTab.removeValue(forKey: resolved.key)
             }
         }
-        _ = try await driver.click(on: webView, target: target, button: "left", clickCount: 1, trusted: false)
-        let deadline = ContinuousClock.now + .milliseconds(1500)
-        while !pending.consumed && !session.revoked && !session.paused && ContinuousClock.now < deadline {
-            try? await Task.sleep(for: .milliseconds(30))
+        let isTaken = try await driver.upload(upload, to: target, on: webView, limit: .milliseconds(1500)) {
+            !session.revoked && !session.paused
         }
         if session.revoked {
             throw AgentError.unauthorized("Live agent session was stopped by the user in Hop")
@@ -2131,10 +2118,10 @@ final class LiveAgentServer {
         if session.paused {
             throw AgentError.paused("Agent session was paused by the user in Hop")
         }
-        guard pending.consumed else {
+        guard isTaken else {
             throw AgentError.invalidParams("Target '\(target)' did not trigger a file picker (<input type=\"file\">)")
         }
-        return .object(["uploaded": .string(fileURL.path)])
+        return .object(["uploaded": .string(fileURL.lastPathComponent), "path": .string(fileURL.path)])
     }
 
     private func handleDialogRPC(params: [String: JSONValue], session: LiveSessionState) throws -> JSONValue {
@@ -2259,17 +2246,7 @@ final class LiveAgentServer {
         let host = (resolved.tab.webView?.url?.host() ?? resolved.tab.url?.host())?.lowercased()
         let store = resolved.browser.dataStore(for: resolved.space.profileID).httpCookieStore
         let action = (params["action"]?.stringValue ?? "list").lowercased()
-        let all = await store.allCookies()
-
-        let matching: [HTTPCookie]
-        if let host, !host.isEmpty {
-            matching = all.filter { cookie in
-                let domain = cookie.domain.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
-                return host == domain || host.hasSuffix("." + domain)
-            }
-        } else {
-            matching = []
-        }
+        let matching = AgentPageDriver.cookies(await store.allCookies(), for: host)
 
         if action == "clear" {
             for cookie in matching {

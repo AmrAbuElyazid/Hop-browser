@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import HopAgent
+import PDFKit
 import Testing
 import WebKit
 @testable import Hop
@@ -378,6 +379,32 @@ extension AllTests {
             #expect(stoppedResp.error?.code == "unauthorized")
         }
 
+        @Test func aPDFInWebKitsViewerIsReadWhole() async throws {
+            let file = try Data(contentsOf: URL(fileURLWithPath: #filePath)
+                .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Fixtures/document.pdf"))
+            let http = try LiveTestHTTPServer(routes: ["/file.pdf": (200, "application/pdf", file, 0)])
+            defer { http.stop() }
+            let browser = Scratch.browser()
+            defer { browser.library.teardownForTests() }
+            browser.settings.pdfViewer = false
+            let (dir, sockURL) = try makeTempSocket()
+            defer {
+                browser.settings.agentEnabled = false
+                try? FileManager.default.removeItem(at: dir)
+            }
+            browser.library.liveAgentSocketOverride = sockURL
+            browser.settings.agentEnabled = true
+            let server = try #require(browser.liveAgentServer)
+            server.approvalHandler = { _ in
+                AgentApprovalDecision(approved: true, scope: .agentSpace, readOnly: false, allowEval: false, allowFiles: false, debug: false)
+            }
+            let client = AgentSocketClient(socketURL: sockURL)
+            let token = try #require(try await sendAsync(client, AgentRequest(method: "request_session")).result?["token"]?.stringValue)
+            #expect(try await sendAsync(client, AgentRequest(method: "open", params: ["url": .string(http.baseURL + "/file.pdf")], token: token)).ok)
+            let read = try await sendAsync(client, AgentRequest(method: "pdf", token: token))
+            #expect(read.result?["pageCount"]?.intValue == PDFDocument(data: file)?.pageCount)
+        }
+
         @Test func liveTabOpenSnapshotInteractSplitDebugAndPasswordSuppression() async throws {
             let html = """
             <!doctype html>
@@ -390,6 +417,7 @@ extension AllTests {
                 <input id="secret" type="password" value="hunter2">
                 <button id="go" onclick="document.getElementById('out').textContent = 'Hello ' + document.getElementById('name').value">Greet</button>
                 <button id="ask" onclick="document.getElementById('dlg').textContent = confirm('Proceed?') ? 'yes' : 'no'">Ask</button>
+                <input id="file" type="file">
                 <div id="out"></div>
                 <div id="dlg"></div>
               </main>
@@ -457,6 +485,14 @@ extension AllTests {
             #expect(askClick.ok)
             let dlgResult = try await sendAsync(client, AgentRequest(method: "eval", params: ["expression": .string("document.getElementById('dlg').textContent")], token: token))
             #expect(dlgResult.result?["value"]?.stringValue == "yes")
+
+            // An upload's reply has the shape a headless session's has.
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent("hop-live-upload-\(UUID().uuidString.prefix(6)).txt")
+            try Data("hello".utf8).write(to: file)
+            defer { try? FileManager.default.removeItem(at: file) }
+            let upload = try await sendAsync(client, AgentRequest(method: "upload", params: ["target": .string("#file"), "path": .string(file.path)], token: token))
+            #expect(upload.result?["uploaded"]?.stringValue == file.lastPathComponent)
+            #expect(upload.result?["path"]?.stringValue == file.resolvingSymlinksInPath().path)
 
             // Console/debug capture is blocked when the session was NOT approved with debug consent!
             let consoleBefore = try await sendAsync(client, AgentRequest(method: "console", token: token))

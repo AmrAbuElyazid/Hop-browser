@@ -44,7 +44,20 @@ nonisolated enum AgentScripts {
         }
         if (style.display === 'contents' || el.tagName === 'FRAMESET' || el.tagName === 'FRAME' || el.tagName === 'SLOT') return true;
         const rect = el.getBoundingClientRect();
-        return rect.width > 0 || rect.height > 0;
+        if (rect.width > 0 || rect.height > 0) return true;
+        // An empty box still shows what spills out of it, such as a dialog.
+        return style.overflowX === 'visible' && style.overflowY === 'visible' && showsChild(el);
+      }
+
+      function showsChild(el) {
+        const assigned = el.tagName === 'SLOT' ? el.assignedElements({ flatten: true }) : [];
+        const children = assigned.length ? assigned : (el.shadowRoot || el).children;
+        return Array.from(children).some(child => {
+          if (!isVisible(child)) return false;
+          // Neither of these has a box of its own.
+          const boxless = child.tagName === 'SLOT' || getComputedStyle(child).display === 'contents';
+          return !boxless || showsChild(child);
+        });
       }
 
       function querySelectorDeep(root, selector) {
@@ -621,7 +634,7 @@ nonisolated enum AgentScripts {
     }
 
     const btn = button === 'right' ? 2 : (button === 'middle' ? 1 : 0);
-    const common = { bubbles: true, cancelable: true, composed: true, view: win, clientX: cx, clientY: cy, button: btn, buttons: btn === 2 ? 2 : 1 };
+    const common = { bubbles: true, cancelable: true, composed: true, view: win, clientX: cx, clientY: cy, button: btn, buttons: [1, 4, 2][btn] };
 
     el.dispatchEvent(new PointerEvent('pointerover', common));
     el.dispatchEvent(new MouseEvent('mouseover', common));
@@ -739,9 +752,15 @@ nonisolated enum AgentScripts {
 
     static let typeScript = helpers + #"""
     const el = __hop.deepestActiveElement(document);
-    if (!el) return { ok: false, code: 'not_found', message: 'No focused element to type into' };
+    const tag = el ? el.tagName : '';
+    // With nothing focused, the page's body stands in for it.
+    if (!el || (['BODY', 'HTML', 'IFRAME', 'FRAME'].includes(tag) && !el.isContentEditable)) {
+      return { ok: false, code: 'not_found', message: 'No focused element to type into' };
+    }
+    if (el.disabled || el.readOnly) {
+      return { ok: false, code: 'invalid_params', message: 'Focused element is disabled or read-only' };
+    }
     const win = el.ownerDocument && el.ownerDocument.defaultView ? el.ownerDocument.defaultView : window;
-    const tag = el.tagName;
     const isInput = tag === 'INPUT' || tag === 'TEXTAREA';
 
     for (const ch of Array.from(text)) {
@@ -1598,7 +1617,7 @@ nonisolated enum AgentScripts {
             const t = tools.get(String(name || ''));
             if (!t) return { ok: false, code: 'not_found', message: `WebMCP tool '${name}' is not registered` };
             const boundedMs = (typeof timeoutMs === 'number' && isFinite(timeoutMs))
-              ? Math.max(500, Math.min(60000, Math.floor(timeoutMs)))
+              ? Math.max(500, Math.min(300000, Math.floor(timeoutMs)))
               : 15000;
             let timerId = null;
             try {
@@ -1703,7 +1722,7 @@ nonisolated enum AgentScripts {
       return { ok: false, code: 'not_found', message: 'No imperative WebMCP tools registered on this page' };
     }
     const ms = (typeof timeoutMs === 'number' && isFinite(timeoutMs))
-      ? Math.max(500, Math.min(60000, Math.floor(timeoutMs)))
+      ? Math.max(500, Math.min(300000, Math.floor(timeoutMs)))
       : 15000;
     let timerId = null;
     try {

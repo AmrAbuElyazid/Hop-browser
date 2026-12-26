@@ -74,7 +74,7 @@ private nonisolated func printUsage() {
       eval <expression>
       tools                              List experimental WebMCP tools on page
       call <tool-name> [json-args]       Invoke a WebMCP tool on page
-      cookies [list|clear]
+      cookies [list|clear]               List cookies, or clear the current site's
       viewport <WxH>
       show                               Show headless window, or switch Hop to tab in --live mode
       status | sessions | close-session [name]
@@ -507,7 +507,7 @@ private nonisolated func runMCPCommand(globals: CLIGlobalOptions, args: [String]
     let mcp = AgentMCPServer(
         modeDescription: frozenGlobals.live ? "live" : "headless",
         defaultTimeoutSeconds: frozenGlobals.timeout
-    ) { request, autoStart, timeoutSeconds in
+    ) { request, autoStart, timeoutSeconds, cancellation in
         do {
             if frozenGlobals.live {
                 guard AgentSocketProbe.isListening(at: socketURL) else {
@@ -529,7 +529,7 @@ private nonisolated func runMCPCommand(globals: CLIGlobalOptions, args: [String]
                         approvalSecs = 65.0
                     }
                     let req = AgentRequest(method: "request_session", params: handshakeParams)
-                    let resp = try client.send(req, timeout: approvalSecs + 5.0)
+                    let resp = try client.send(req, timeout: approvalSecs + 5.0, cancellation: cancellation)
                     guard resp.ok, let minted = resp.result?["token"]?.stringValue, !minted.isEmpty else {
                         return .failure(id: request.id, error: resp.error ?? .unauthorized("Live Hop connection was not approved"))
                     }
@@ -539,7 +539,7 @@ private nonisolated func runMCPCommand(globals: CLIGlobalOptions, args: [String]
                     }
                 }
                 let authed = AgentRequest(id: request.id, method: request.method, params: request.params, token: state.liveToken)
-                let resp = try client.send(authed, timeout: timeoutSeconds)
+                let resp = try client.send(authed, timeout: timeoutSeconds, cancellation: cancellation)
                 if !resp.ok, resp.error?.code == "unauthorized" {
                     state.clearLiveToken()
                 }
@@ -561,7 +561,7 @@ private nonisolated func runMCPCommand(globals: CLIGlobalOptions, args: [String]
                     )
                 }
                 let client = AgentSocketClient(socketURL: socketURL)
-                return try client.send(request, timeout: timeoutSeconds)
+                return try client.send(request, timeout: timeoutSeconds, cancellation: cancellation)
             }
         } catch let err as AgentError {
             return .failure(id: request.id, error: err)
@@ -628,6 +628,18 @@ private nonisolated func buildRequest(command: String, args: [String], globals: 
     func requireArg(_ idx: Int, usage: String) throws -> String {
         guard idx < args.count else { throw AgentError.invalidParams("Usage: \(usage)") }
         return args[idx]
+    }
+
+    // The commands below that read their arguments by position. One left over
+    // may be a --session meant to pick where the command runs.
+    let most: [String: Int] = [
+        "disconnect": 0, "spaces": 0, "space": 1, "split": 1, "debug": 1, "goto": 1,
+        "back": 0, "forward": 0, "reload": 0, "status": 0, "tabs": 0, "show": 0, "tab": 1, "close": 1,
+        "pdf": args.first == "save" ? 2 : 1, "hover": 1, "fill": 2, "select": 2, "scroll": 2, "upload": 2,
+        "tools": 0, "cookies": 1, "viewport": 1, "close-session": 0,
+    ]
+    if let most = most[command], args.count > most {
+        throw AgentError.invalidParams("Unexpected argument '\(args[most])' for \(command) (options such as --session go before the command, and text with spaces needs quotes)")
     }
 
     switch command {
@@ -724,9 +736,6 @@ private nonisolated func buildRequest(command: String, args: [String], globals: 
         return make("open", autoStart: autoStart)
 
     case "goto":
-        guard args.count <= 1 else {
-            throw AgentError.invalidParams("Unexpected argument '\(args[1])' for goto (pass startup/policy flags before 'hop open' when starting a new session)")
-        }
         params["url"] = .string(try requireArg(0, usage: "hop goto <url>"))
         if globals.debug { params["debug"] = .bool(true) }
         params["timeout"] = .double(max(1, globals.timeout - 2))
@@ -886,7 +895,10 @@ private nonisolated func buildRequest(command: String, args: [String], globals: 
             params["target"] = .string(try requireArg(1, usage: "hop scroll to <@ref|css>"))
         } else {
             params["direction"] = .string(first)
-            if args.count > 1, let px = Int(args[1]) { params["amount"] = .int(px) }
+            if args.count > 1 {
+                guard let px = Int(args[1]) else { throw AgentError.invalidParams("Unexpected argument '\(args[1])' for scroll (expected pixels)") }
+                params["amount"] = .int(px)
+            }
         }
         return make("scroll")
 
@@ -898,6 +910,7 @@ private nonisolated func buildRequest(command: String, args: [String], globals: 
 
     case "dialog":
         if args.first == "--clear" {
+            guard args.count == 1 else { throw AgentError.invalidParams("Unexpected argument '\(args[1])' for dialog --clear") }
             params["clear"] = .bool(true)
         } else if let action = args.first {
             params["action"] = .string(action)
@@ -963,6 +976,7 @@ private nonisolated func buildRequest(command: String, args: [String], globals: 
     case "eval":
         guard !args.isEmpty else { throw AgentError.invalidParams("Usage: hop eval <expression>") }
         params["expression"] = .string(args.joined(separator: " "))
+        params["timeout"] = .double(max(1, globals.timeout - 2))
         return make("eval")
 
     case "tools":
@@ -971,6 +985,7 @@ private nonisolated func buildRequest(command: String, args: [String], globals: 
     case "call":
         let toolName = try requireArg(0, usage: "hop call <tool-name> [json-args]")
         params["name"] = .string(toolName)
+        params["timeout"] = .double(max(1, globals.timeout - 2))
         if args.count > 1 {
             let rawJSON = args.dropFirst().joined(separator: " ")
             guard let data = rawJSON.data(using: .utf8),
@@ -983,9 +998,6 @@ private nonisolated func buildRequest(command: String, args: [String], globals: 
         return make("call_tool")
 
     case "cookies":
-        guard args.count <= 1 else {
-            throw AgentError.invalidParams("Usage: hop cookies [list|clear]")
-        }
         let action = (args.first ?? "list").lowercased()
         guard action == "list" || action == "clear" else {
             throw AgentError.invalidParams("Unknown cookies action '\(action)' (expected list or clear)")

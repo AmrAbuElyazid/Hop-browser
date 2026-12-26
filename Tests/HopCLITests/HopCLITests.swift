@@ -441,6 +441,45 @@ nonisolated struct HopCLIEndToEndTests {
         #expect(!AgentSocketProbe.isListening(at: socket))
     }
 
+    /// A session that only writes down what it's asked.
+    private final class Recorder: @unchecked Sendable {
+        private let lock = NSLock()
+        private var requests: [AgentRequest] = []
+        func add(_ request: AgentRequest) { lock.withLock { requests.append(request) } }
+        var all: [AgentRequest] { lock.withLock { requests } }
+    }
+
+    @Test func leftoverArgumentsAreRefusedAndTimeoutsPassedOn() throws {
+        let (dir, socket) = try Self.makeTempSocketDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let heard = Recorder()
+        let server = AgentSocketServer(socketURL: socket) { request, _ in
+            heard.add(request)
+            return .success(id: request.id, result: .object([:]))
+        }
+        try server.start()
+        defer { server.stop() }
+
+        // Each used to run without the rest, on the default session at that.
+        for args in [["reload", "--session", "work"], ["tabs", "extra"], ["close", "t1", "t2"], ["tab", "t1", "t2"],
+                     ["fill", "#name", "two", "words"], ["select", "#plan", "Pro", "Plan"], ["hover", "#a", "#b"],
+                     ["upload", "#file", "a.txt", "b.txt"], ["scroll", "down", "far"], ["scroll", "down", "10", "20"],
+                     ["pdf", "text", "out.pdf"], ["pdf", "save", "a.pdf", "b.pdf"], ["dialog", "--clear", "now"],
+                     ["tools", "all"], ["viewport", "800x600", "2"]] {
+            let refused = try Self.runCLI(["--socket", socket.path] + args)
+            #expect(refused.status == 1, "\(args)")
+            #expect(refused.stderr.contains("Unexpected argument"), "\(args): \(refused.stderr)")
+        }
+        #expect(heard.all.isEmpty)
+
+        for args in [["reload"], ["close", "t1"], ["fill", "#name", "two words"], ["scroll", "down", "10"], ["pdf", "outline"],
+                     ["dialog", "accept", "two", "words"], ["--timeout", "90", "eval", "1"], ["--timeout", "90", "call", "slow", "{}"]] {
+            #expect(try Self.runCLI(["--socket", socket.path] + args).status == 0, "\(args)")
+        }
+        #expect(heard.all.count == 8)
+        #expect(heard.all.suffix(2).map { $0.params?["timeout"]?.doubleValue } == [88, 88])
+    }
+
     @Test func cliEnforcesNoEvalAndFilePolicy() throws {
         let server = try LoopbackHTTPServer()
         defer { server.stop() }

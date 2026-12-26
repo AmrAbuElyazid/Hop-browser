@@ -3,6 +3,7 @@ import Darwin
 import Foundation
 import PDFKit
 import Testing
+import WebKit
 @testable import HopAgent
 
 // MARK: - Minimal Loopback HTTP Test Server
@@ -568,6 +569,9 @@ struct HeadlessDriverTests {
         #expect((await session.handle(AgentRequest(method: "click", params: ["target": .string("#prompt-btn")]))).ok)
         let prompted = await session.handle(AgentRequest(method: "eval", params: ["expression": .string("document.getElementById('dialog-result').textContent")]))
         #expect(prompted.result?["value"]?.stringValue == "prompt:Amr")
+        // The words a live session uses.
+        let kept = await session.handle(AgentRequest(method: "dialog")).result?["dialogs"]?.arrayValue ?? []
+        #expect(kept.map { $0["handled"]?.stringValue } == ["accepted", "dismissed", "accepted"])
 
         // File upload via WKUIDelegate
         let tmpUpload = FileManager.default.temporaryDirectory.appendingPathComponent("hop-upload-\(UUID().uuidString.prefix(6)).txt")
@@ -740,6 +744,239 @@ struct HeadlessDriverTests {
         defer { session.stop() }
         #expect(await session.handle(AgentRequest(method: "open", params: ["url": .string(server.baseURL + "/")])).ok)
         #expect(await session.handle(AgentRequest(method: "wait", params: ["kind": .string("idle"), "timeout": .double(3)])).ok)
+    }
+
+    /// Three pages, each with its own word.
+    private static func threePagePDF(password: String? = nil) throws -> Data {
+        let data = NSMutableData()
+        var box = CGRect(x: 0, y: 0, width: 612, height: 792)
+        let options = password.map { [kCGPDFContextUserPassword: $0, kCGPDFContextOwnerPassword: $0 + "-owner"] as CFDictionary }
+        let consumer = try #require(CGDataConsumer(data: data))
+        let context = try #require(CGContext(consumer: consumer, mediaBox: &box, options))
+        for word in ["alpha", "bravo", "charlie"] {
+            context.beginPDFPage(nil)
+            context.textPosition = CGPoint(x: 72, y: 700)
+            CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(
+                string: word, attributes: [.font: NSFont.systemFont(ofSize: 24)])), context)
+            context.endPDFPage()
+        }
+        context.closePDF()
+        return data as Data
+    }
+
+    @Test func aPDFIsReadAndSavedWhole() async throws {
+        let file = try Self.threePagePDF(), locked = try Self.threePagePDF(password: "pw")
+        let server = try LoopbackHTTPServer { path in
+            .init(status: 200, contentType: "application/pdf", extraHeaders: [:], delayMs: 0, body: path == "/locked.pdf" ? locked : file)
+        }
+        defer { server.stop() }
+        let session = HeadlessSession(sessionName: "unit-pdf", policy: .headlessDefault)
+        defer { session.stop() }
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("hop-pdf-\(UUID().uuidString.prefix(6)).pdf")
+        defer { try? FileManager.default.removeItem(at: out) }
+        let save = AgentRequest(method: "pdf", params: ["mode": .string("save"), "path": .string(out.path)])
+
+        #expect(await session.handle(AgentRequest(method: "open", params: ["url": .string(server.baseURL + "/file.pdf")])).ok)
+        let read = await session.handle(AgentRequest(method: "pdf"))
+        #expect(read.result?["pageCount"]?.intValue == 3)
+        #expect(read.result?["text"]?.stringValue == "alpha\n\nbravo\n\ncharlie")
+        #expect(await session.handle(save).ok)
+        #expect(try Data(contentsOf: out) == file)
+
+        // One with a password can't be read, and what's on screen says so.
+        #expect(await session.handle(AgentRequest(method: "goto", params: ["url": .string(server.baseURL + "/locked.pdf")])).ok)
+        let shut = await session.handle(AgentRequest(method: "pdf"))
+        #expect(shut.result?["text"]?.stringValue?.contains("password") == true)
+        #expect(await session.handle(save).ok)
+        #expect(try Data(contentsOf: out) == locked)
+    }
+
+    /// Opens `html` in a session of its own.
+    private static func withPage(_ html: String, policy: AgentPolicy = .headlessDefault,
+                                 onRequest: @escaping @Sendable (String) -> Void = { _ in },
+                                 _ body: (HeadlessSession, LoopbackHTTPServer) async throws -> Void) async throws {
+        let server = try LoopbackHTTPServer { path in
+            onRequest(path)
+            return path.hasPrefix("/framed") ? .html("<p>From the server</p>") : .html(html, headers: ["Set-Cookie": "who=me; Path=/"])
+        }
+        defer { server.stop() }
+        let session = HeadlessSession(sessionName: "unit-page", policy: policy)
+        defer { session.stop() }
+        #expect(await session.handle(AgentRequest(method: "open", params: ["url": .string(server.baseURL + "/")])).ok)
+        try await body(session, server)
+    }
+
+    private static func eval(_ expression: String, in session: HeadlessSession) async -> JSONValue? {
+        await session.handle(AgentRequest(method: "eval", params: ["expression": .string(expression)])).result?["value"]
+    }
+
+    @Test func typingNeedsAFieldThatTakesText() async throws {
+        try await Self.withPage("""
+        <!doctype html><input id="fixed" readonly value="keep"><input id="off" value="keep"><input id="open">
+        <div id="rich" contenteditable></div><iframe id="frame" srcdoc="<p>Nothing to type in</p>"></iframe>
+        """) { session, _ in
+            let type = AgentRequest(method: "type", params: ["text": .string("new")])
+            let nowhere = await session.handle(type)
+            #expect(nowhere.error?.code == "not_found")
+
+            _ = await Self.eval("document.getElementById('fixed').focus()", in: session)
+            let readOnly = await session.handle(type)
+            #expect(readOnly.error?.code == "invalid_params")
+            #expect(await Self.eval("document.getElementById('fixed').value", in: session) == .string("keep"))
+
+            _ = await Self.eval("document.getElementById('open').focus()", in: session)
+            #expect(await session.handle(type).ok)
+            #expect(await Self.eval("document.getElementById('open').value", in: session) == .string("new"))
+
+            _ = await Self.eval("document.getElementById('rich').focus()", in: session)
+            #expect(await session.handle(type).ok)
+            #expect(await Self.eval("document.getElementById('rich').textContent", in: session) == .string("new"))
+        }
+    }
+
+    @Test func snapshotsShowWhatSpillsOutOfAnEmptyWrapper() async throws {
+        try await Self.withPage("""
+        <!doctype html><button>Under</button>
+        <div style="position:absolute;width:0;height:0"><div>
+          <div role="dialog" aria-label="Notice" style="position:fixed;inset:0"><button id="over">Accept all</button></div>
+        </div></div>
+        <div style="width:0;height:0;overflow:hidden"><button>Clipped</button></div>
+        <div style="position:absolute;width:0;height:0;opacity:0"><button style="position:fixed">Unseen</button></div>
+        <a id="empty" href="/framed" style="position:absolute"></a>
+        """) { session, _ in
+            let tree = await session.handle(AgentRequest(method: "snapshot")).result?["tree"]?.stringValue ?? ""
+            #expect(tree.contains("dialog \"Notice\""))
+            #expect(tree.contains("button \"Accept all\""))
+            for gone in ["Clipped", "Unseen", "/framed"] { #expect(!tree.contains(gone)) }
+            let waited = await session.handle(AgentRequest(method: "wait", params: [
+                "kind": .string("selector"), "value": .string("#over"), "timeout": .double(3)]))
+            #expect(waited.ok)
+        }
+    }
+
+    @Test func framesWrittenInThePageLoadAndKeepToThePolicy() async throws {
+        nonisolated final class Requests: @unchecked Sendable {
+            private let lock = NSLock()
+            private var paths: [String] = []
+            func note(_ path: String) { lock.withLock { paths.append(path) } }
+            var all: [String] { lock.withLock { paths } }
+        }
+        let asked = Requests()
+        try await Self.withPage("""
+        <!doctype html><body><script>
+        for (const host of ['127.0.0.1', 'localhost']) {
+          const frame = document.createElement('iframe');
+          frame.title = host;
+          frame.srcdoc = `<p>Written for ${host}</p><iframe src="http://${host}:${location.port}/framed/${host}"></iframe>`;
+          document.body.append(frame);
+        }
+        </script>
+        """, policy: AgentPolicy(deniedDomains: ["localhost"]), onRequest: asked.note) { session, _ in
+            #expect(await session.handle(AgentRequest(method: "wait", params: ["kind": .string("idle"), "timeout": .double(5)])).ok)
+            let text = await session.handle(AgentRequest(method: "text")).result?["text"]?.stringValue ?? ""
+            #expect(text.contains("Written for 127.0.0.1"))
+            #expect(text.contains("Written for localhost"))
+            #expect(text.contains("From the server"))
+            // The denied host is never asked for its frame.
+            #expect(asked.all.filter { $0.hasPrefix("/framed") } == ["/framed/127.0.0.1"])
+            let alone = await session.handle(AgentRequest(method: "open", params: ["url": .string("about:srcdoc")]))
+            #expect(!alone.ok)
+        }
+    }
+
+    @Test func aMiddleClickHoldsTheMiddleButton() async throws {
+        try await Self.withPage("""
+        <!doctype html><button id="b">Go</button><script>
+        window.held = [];
+        for (const t of ['pointerdown', 'mousedown', 'mouseup', 'auxclick', 'contextmenu'])
+          document.getElementById('b').addEventListener(t, e => held.push(`${e.type}:${e.button}:${e.buttons}`));
+        </script>
+        """) { session, _ in
+            for (button, down) in [("left", "0:1"), ("middle", "1:4"), ("right", "2:2")] {
+                _ = await Self.eval("held.length = 0", in: session)
+                #expect(await session.handle(AgentRequest(method: "click", params: ["target": .string("#b"), "button": .string(button)])).ok)
+                let held = await Self.eval("held.join(' ')", in: session)?.stringValue ?? ""
+                #expect(held.hasPrefix("pointerdown:\(down) mousedown:\(down) mouseup:"))
+            }
+        }
+    }
+
+    @Test func clearingCookiesKeepsOtherSites() async throws {
+        try await Self.withPage("<!doctype html><title>Cookies</title>") { session, server in
+            #expect(await session.handle(AgentRequest(method: "goto", params: ["url": .string("http://localhost:\(server.port)/")])).ok)
+            let cleared = await session.handle(AgentRequest(method: "cookies", params: ["action": .string("clear")]))
+            #expect(cleared.result?["cleared"]?.intValue == 1)
+            #expect(cleared.result?["host"]?.stringValue == "localhost")
+            let left = await session.handle(AgentRequest(method: "cookies")).result?["cookies"]?.arrayValue ?? []
+            #expect(left.map { $0["domain"]?.stringValue } == ["127.0.0.1"])
+        }
+    }
+
+    @Test func aSitesOwnCookiesArentItsSubdomains() async throws {
+        let data = WKWebsiteDataStore.nonPersistent()
+        defer { withExtendedLifetime(data) {} }
+        let store = data.httpCookieStore
+        // Without the dot, a cookie is for that host alone.
+        for (name, domain) in [("shared", ".example.com"), ("parent", "example.com"), ("own", "shop.example.com"), ("other", ".notexample.com")] {
+            await store.setCookie(try #require(HTTPCookie(properties: [.name: name, .value: "1", .domain: domain, .path: "/"])))
+        }
+        let all = await store.allCookies()
+        #expect(all.count == 4)
+        #expect(Set(AgentPageDriver.cookies(all, for: "shop.example.com").map(\.name)) == ["shared", "own"])
+        #expect(Set(AgentPageDriver.cookies(all, for: "example.com").map(\.name)) == ["shared", "parent"])
+        #expect(AgentPageDriver.cookies(all, for: nil).isEmpty)
+    }
+
+    /// An upload whose button opens no picker, and another field to pick for.
+    private static func withWaitingUpload(_ body: (HeadlessSession, URL, AgentCancellation, Task<AgentResponse, Error>, AgentSocketClient) async throws -> Void) async throws {
+        let dir = URL(fileURLWithPath: "/tmp/hop-up-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("mine.txt")
+        try Data("mine".utf8).write(to: file)
+        try await withPage("""
+        <!doctype html><title>Page</title><button id="slow" onclick="document.title = 'Clicked'">Choose</button><input id="file" type="file">
+        """, policy: AgentPolicy(allowedFileRoots: [dir.path])) { session, _ in
+            let socket = AgentSocketServer(socketURL: dir.appendingPathComponent("up.sock")) { request, _ in await session.handle(request) }
+            try socket.start()
+            defer { socket.stop() }
+            let client = AgentSocketClient(socketURL: socket.socketURL)
+            let cancellation = AgentCancellation()
+            let request = upload(file, to: "#slow")
+            let waiting = Task.detached { try client.send(request, timeout: 10, cancellation: cancellation) }
+            let deadline = ContinuousClock.now + .seconds(5)
+            while await eval("document.title", in: session)?.stringValue != "Clicked", ContinuousClock.now < deadline {}
+            #expect(await eval("document.title", in: session)?.stringValue == "Clicked")
+            try await body(session, file, cancellation, waiting, client)
+        }
+    }
+
+    private static func upload(_ file: URL, to target: String) -> AgentRequest {
+        AgentRequest(method: "upload", params: ["target": .string(target), "path": .string(file.path)])
+    }
+
+    @Test func aCancelledUploadGivesItsFileToNoOne() async throws {
+        try await Self.withWaitingUpload { session, file, cancellation, waiting, client in
+            cancellation.cancel()
+            // Thrown, where one that ran out of time answers.
+            await #expect(throws: AgentError.self) { try await waiting.value }
+            let other = try await client.sendAsync(AgentRequest(method: "click", params: ["target": .string("#file")]))
+            #expect(other.ok)
+            #expect(await Self.eval("document.getElementById('file').files.length", in: session)?.intValue == 0)
+            // Nor does it hold up the next.
+            let next = await session.handle(Self.upload(file, to: "#file"))
+            #expect(next.ok, "\(next.error?.message ?? "")")
+        }
+    }
+
+    @Test func uploadsToATabDontSwapFiles() async throws {
+        try await Self.withWaitingUpload { session, file, _, waiting, _ in
+            let second = await session.handle(Self.upload(file, to: "#file"))
+            #expect(second.error?.message.contains("Another upload") == true)
+            #expect(await Self.eval("document.getElementById('file').files.length", in: session)?.intValue == 0)
+            let first = try await waiting.value
+            #expect(!first.ok)
+        }
     }
 
     @Test func fileSymlinkEscapeBlockedThroughWebKit() async throws {
