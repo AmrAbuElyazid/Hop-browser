@@ -212,6 +212,20 @@ key tab
 waitfor responder field:commandbar
 key escape
 
+# A file's name is only a search; a name with a port is an address, then a search.
+key cmd+t
+type "package.json"
+waitfor fieldText package.json
+expect commandItems "package.json"
+key escape
+key cmd+t
+type "nas:5000"
+waitfor fieldText nas:5000
+expect commandItems "nas:5000 | nas:5000"
+key return
+waitfor commandBar none
+waitfor selectedURL http://nas:5000
+
 # A middle-click doesn't reach the sidebar through the command bar.
 key cmd+t
 middleclick "tab:Example Domain"
