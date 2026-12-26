@@ -898,8 +898,9 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
                         if browser.tabs[tab.id] === tab { browser.select(tab) }
                         if FloatWindow.shared.holds(webView) { FloatWindow.shared.end() }
                     }
-                    // Nowhere to ask (its window is minimized, say).
-                    tries += 1
+                    // Nowhere to ask (its page is kept out of sight, say). A
+                    // window that's minimized or hidden asks once it's back.
+                    if host?.isMiniaturized != true, !NSApp.isHidden { tries += 1 }
                     if tries > 20 {
                         tab.askingToLeave = false
                         answer(true)

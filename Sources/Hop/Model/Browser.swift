@@ -1251,7 +1251,8 @@ final class Browser {
     // MARK: - Archive
 
     func archiveTab(_ tab: BrowserTab, save: Bool = true, reselecting: Bool = true) {
-        guard !tab.isPinned, let space = space(tab.spaceID) else { return }
+        // Pinned, closed or in another window by now.
+        guard tabs[tab.id] === tab, !tab.isPinned, let space = space(tab.spaceID) else { return }
         // Local files are kept too; only a tab with no page at all is just dropped.
         if let url = tab.url, ["http", "https", "file"].contains(url.scheme?.lowercased() ?? "") {
             archive.insert(ArchivedTab(url: url, title: tab.displayTitle, archivedAt: .now, spaceID: space.id), at: 0)
@@ -1272,11 +1273,29 @@ final class Browser {
         if save { scheduleSave() }
     }
 
-    /// Archives every unpinned tab in the current space.
-    func clearToday() {
+    /// Archive Today’s Tabs, wherever it's chosen, asks first: ⇧⌘T doesn't
+    /// bring them back.
+    func confirmClearToday() {
         let space = currentSpace
-        for id in space.today {
-            if let tab = tabs[id] { archiveTab(tab, save: false, reselecting: false) }
+        // Never over another question.
+        guard !space.today.isEmpty, let window, window.attachedSheet == nil else { return }
+        // From the menu bar, a Little Hop window can be in front of it.
+        window.makeKeyAndOrderFront(nil)
+        let alert = NSAlert()
+        alert.messageText = "Archive all unpinned tabs in this space?"
+        alert.informativeText = "You can reopen archived pages from the Library."
+        alert.addButton(withTitle: "Archive All")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { [weak self] response in
+            if response == .alertFirstButtonReturn { self?.askToClearToday(space) }
+        }
+    }
+
+    /// Archives these unpinned tabs of a space, as it is by now: one pinned,
+    /// moved away or closed (and maybe reopened) since stays as it is.
+    func clearToday(_ asked: [BrowserTab], in space: Space) {
+        for tab in asked where space.today.contains(tab.id) {
+            archiveTab(tab, save: false, reselecting: false)
         }
         if space.selectedTabID == nil { reselect(previousTab(in: space), in: space) }
         scheduleSave()

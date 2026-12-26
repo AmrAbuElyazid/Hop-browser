@@ -1197,6 +1197,13 @@ enum DebugDriver {
         }
         // A sheet over a window: the print sheet, a save or open panel.
         out["sheetOpen"] = "\(NSApp.windows.contains { $0.attachedSheet != nil })"
+        // What an alert over a window asks: its bold line.
+        func boldLine(_ view: NSView) -> String? {
+            if let field = view as? NSTextField, !field.stringValue.isEmpty,
+               field.font?.fontDescriptor.symbolicTraits.contains(.bold) == true { return field.stringValue }
+            return view.subviews.lazy.compactMap(boldLine).first
+        }
+        out["question"] = NSApp.windows.lazy.compactMap { $0.attachedSheet?.contentView.flatMap(boldLine) }.first ?? "none"
         // The sidebar: made once, however often it hides and shows, and
         // where drops land in it (nowhere while it's out of sight).
         out["sidebarsMade"] = "\(DebugLabels.made("sidebar"))"

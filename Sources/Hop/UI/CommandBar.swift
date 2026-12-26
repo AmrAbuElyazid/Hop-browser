@@ -549,7 +549,7 @@ struct CommandBar: View {
         case .newPrivateWindow: openWindow(id: "private")
         case .newSpace: browser.creatingSpace = true
         case .newFolder: browser.newFolder()
-        case .archiveTab: if let tab { browser.archiveTab(tab) }
+        case .archiveTab: if let tab { browser.askToArchive(tab) }
         case .pinTab: browser.togglePinSelected()
         case .addToFavorites: if let tab { browser.addToFavorites(tab) }
         case .copyURL: browser.copySelectedURL()
@@ -565,7 +565,7 @@ struct CommandBar: View {
         case .separateSplit: browser.separateFocusedPane()
         case .swapPanes: browser.swapPanes()
         case .reopenClosed: browser.reopenClosed()
-        case .clearToday: browser.clearToday()
+        case .clearToday: browser.confirmClearToday()
         case .moveOver: browser.importing = true
         case .library: browser.showingLibrary = true
         case .settings: openSettings()

@@ -33,7 +33,7 @@ Press `⌘T` and type a title or address. The command bar searches open tabs, hi
 
 By default, background tabs sleep after 30 minutes. Hop keeps their scroll position and back and forward history. Tabs playing audio or using the camera stay awake.
 
-Hover over **Today** and click **Archive…** to archive all unpinned tabs in this space. By default, Hop archives individual unpinned tabs after 12 hours of inactivity. Change either timer in **Settings › Tabs**. To browse the archive and history by day, open the Library with `⌘Y` and double-click an entry to reopen it. Press `⌘F` there to search it. You can clear the last hour of history, today's history or all of it.
+Hover over **Today** and click **Archive…** to archive all unpinned tabs in this space. **Tabs › Archive Today’s Tabs** and the command bar do the same, and all three ask first. By default, Hop archives individual unpinned tabs after 12 hours of inactivity. Change either timer in **Settings › Tabs**. To browse the archive and history by day, open the Library with `⌘Y` and double-click an entry to reopen it. Press `⌘F` there to search it. You can clear the last hour of history, today's history or all of it.
 
 ### Links and Split View
 
@@ -48,7 +48,7 @@ Hover over **Today** and click **Archive…** to archive all unpinned tabs in th
 | Right-click selected text | Choose **Search with** to search for it in a new tab, using the search engine in **Settings › Browsing**. |
 | Middle-click a tab | Close it. If it was active, Hop returns to the tab it was opened from, or shows the next one down (the one above if it was last). |
 
-Links from a pinned tab to another site open in Peek by default. Change this in **Settings › Tabs**. A mouse's side buttons go back and forward in the pane under the pointer. A page with changes you haven't saved asks before its tab closes.
+Links from a pinned tab to another site open in Peek by default. Change this in **Settings › Tabs**. A mouse's side buttons go back and forward in the pane under the pointer. A page that warns you about unsaved changes asks before you close its tab, and before Archive Tab or Archive Today’s Tabs archives it. If you choose **Stay** while archiving all of Today, none of its tabs are archived.
 
 Click the split button next to **New Tab** to choose a page to open alongside the current one. You can also drag a tab or favorite onto the page to add or replace a pane. Each split holds up to three panes and takes one row in the sidebar. You can keep several splits in a space.
 

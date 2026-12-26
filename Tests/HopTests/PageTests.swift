@@ -511,6 +511,183 @@ extension AllTests {
             #expect(await waitUntil(timeout: .seconds(3)) { browser.tabs[page.tab.id] == nil && browser.tabs[beside.id] == nil })
         }
 
+        /// Archive Tab and Archive Today’s Tabs lose what isn't saved as
+        /// closing does, so they ask as it does.
+        @Test func archivingByHandAsksFirst() async throws {
+            let server = try LinkTestServer(pages: ["/draft.html": """
+                <!doctype html><title>Draft</title><style>body { margin: 0 } a { display: block; height: 36px }</style>
+                <a id="row" href="#" onclick="return false">something</a>
+                <script>addEventListener('beforeunload', (e) => { e.preventDefault(); e.returnValue = '' })</script>
+                """])
+            defer { server.stop() }
+            let page = try await LinkPage(#require(URL(string: server.baseURL + "/draft.html")), rows: ["row"], visible: true)
+            defer { page.close() }
+            let browser = page.browser, space = browser.currentSpace
+            browser.window = page.window
+            try await page.click("row")
+            _ = try await page.webView.callAsyncJavaScript("await new Promise((done) => setTimeout(done, 100))", contentWorld: .defaultClient)
+            /// Answers the question that comes up, once it's the one expected.
+            func answer(_ question: String, _ response: NSApplication.ModalResponse) async throws {
+                try #require(await waitUntil(timeout: .seconds(10)) { page.window.attachedSheet != nil })
+                let sheet = try #require(page.window.attachedSheet)
+                func texts(_ view: NSView) -> [String] {
+                    [(view as? NSTextField)?.stringValue].compactMap(\.self) + view.subviews.flatMap(texts)
+                }
+                #expect(sheet.contentView.map(texts)?.contains(question) == true)
+                page.window.endSheet(sheet, returnCode: response)
+                try #require(await waitUntil { page.window.attachedSheet !== sheet })
+                if response == .alertSecondButtonReturn { try #require(await waitUntil { page.tab.closing == nil }) }
+            }
+            let archiveAll = "Archive all unpinned tabs in this space?", closePage = "Close this page?"
+
+            browser.askToArchive(page.tab)
+            try await answer(closePage, .alertSecondButtonReturn)
+            #expect(browser.tabs[page.tab.id] === page.tab && page.tab.isAwake)
+            #expect(browser.archive.isEmpty)
+
+            // The rest of Today: one asleep, and one that gets pinned.
+            let asleep = browser.newTab(URL(string: "http://127.0.0.1/asleep"), select: false)
+            browser.sleep(asleep)
+            try #require(!asleep.isAwake)
+            let pinned = browser.newTab(URL(string: "http://127.0.0.1/pinned"), select: false)
+            let today = space.today
+            browser.confirmClearToday()
+            try await answer(archiveAll, .alertSecondButtonReturn)
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(space.today == today && page.window.attachedSheet == nil)
+            // Staying on the one page with something to lose keeps them all.
+            browser.confirmClearToday()
+            try await answer(archiveAll, .alertFirstButtonReturn)
+            try await answer(closePage, .alertSecondButtonReturn)
+            #expect(space.today == today && browser.archive.isEmpty)
+            // One pinned while the page is asked stays.
+            browser.confirmClearToday()
+            try await answer(archiveAll, .alertFirstButtonReturn)
+            try #require(await waitUntil(timeout: .seconds(10)) { page.tab.askingToLeave })
+            browser.move(pinned.id, to: .pinnedEnd)
+            try await answer(closePage, .alertFirstButtonReturn)
+            #expect(await waitUntil(timeout: .seconds(3)) { space.today.isEmpty })
+            #expect(browser.tabs[page.tab.id] == nil && browser.tabs[asleep.id] == nil)
+            #expect(browser.tabs[pinned.id] === pinned)
+            #expect(browser.archive.count == 2)
+            // Nothing in Today: nothing to ask.
+            browser.confirmClearToday()
+            #expect(page.window.attachedSheet == nil)
+        }
+
+        /// A page that's stuck, and asked again, goes without its say. Only
+        /// that one: another with something not saved still gets to ask.
+        @Test func aStuckPageDoesntTakeAnothersDraftWithIt() async throws {
+            let draft = """
+                <!doctype html><title>Draft</title><style>body { margin: 0 } a { display: block; height: 36px }</style>
+                <a id="row" href="#" onclick="return false">something</a>
+                <script>addEventListener('beforeunload', (e) => { e.preventDefault(); e.returnValue = '' })</script>
+                """
+            let server = try LinkTestServer(pages: ["/draft.html": draft])
+            defer { server.stop() }
+            let page = try await LinkPage(#require(URL(string: server.baseURL + "/draft.html")), rows: ["row"], visible: true)
+            defer { page.close() }
+            let browser = page.browser
+            browser.window = page.window
+            try await page.click("row")
+            _ = try await page.webView.callAsyncJavaScript("await new Promise((done) => setTimeout(done, 100))", contentWorld: .defaultClient)
+
+            let stuck = browser.newTab(nil, select: false)
+            browser.wake(stuck)
+            let view = try #require(stuck.webView)
+            view.loadHTMLString("<title>Stuck</title><script>addEventListener('beforeunload', (e) => { e.preventDefault() })</script>",
+                                baseURL: URL(string: "http://127.0.0.1/"))
+            try #require(await waitUntil(timeout: .seconds(10)) { !view.isLoading && stuck.title == "Stuck" })
+            view.evaluateJavaScript("for (const end = Date.now() + 9000; Date.now() < end;) {}", in: nil, in: .page) { _ in }
+            try await Task.sleep(for: .milliseconds(300))
+
+            browser.askToClose(stuck)
+            #expect(stuck.closing != nil)
+            try await Task.sleep(for: .milliseconds(1100))
+            browser.askToClearToday(browser.currentSpace)
+            try #require(await waitUntil(timeout: .seconds(3)) { page.window.attachedSheet != nil })
+            #expect(browser.tabs[page.tab.id] === page.tab)
+            page.window.endSheet(try #require(page.window.attachedSheet), returnCode: .alertFirstButtonReturn)
+            #expect(await waitUntil(timeout: .seconds(3)) { browser.currentSpace.today.isEmpty })
+            #expect(browser.archive.contains { $0.title == "Draft" })
+        }
+
+        /// Archiving asks a peek over the tab, which would go with it, and a
+        /// tab woken while a slow page was deciding. One closed and reopened
+        /// meanwhile stays.
+        @Test func archivingLosesNothingOpenedMeanwhile() async throws {
+            let draft = """
+                <!doctype html><title>Draft</title><style>body { margin: 0 } a { display: block; height: 36px }</style>
+                <a id="row" href="#" onclick="return false">something</a>
+                <script>addEventListener('beforeunload', (e) => { e.preventDefault(); e.returnValue = '' })</script>
+                """
+            let server = try LinkTestServer(pages: ["/draft.html": draft, "/other.html": draft, "/plain.html": "<title>Plain</title>"])
+            defer { server.stop() }
+            let page = try await LinkPage(#require(URL(string: server.baseURL + "/plain.html")), rows: ["row"], visible: true)
+            defer { page.close() }
+            let browser = page.browser, space = browser.currentSpace, frame = page.webView.frame
+            browser.window = page.window
+            /// Shows a tab's page in the window and does something on it.
+            func edit(_ tab: BrowserTab) async throws {
+                let view = try #require(tab.webView)
+                view.frame = frame
+                page.window.contentView = view
+                try #require(await waitUntil(timeout: .seconds(10)) { tab.title == "Draft" && view.url != nil && !view.isLoading })
+                _ = try await view.callAsyncJavaScript("await new Promise((done) => setTimeout(done, 200))", contentWorld: .defaultClient)
+                try await page.click("row", on: view)
+                _ = try await view.callAsyncJavaScript("await new Promise((done) => setTimeout(done, 100))", contentWorld: .defaultClient)
+            }
+            func stay() async throws {
+                try #require(await waitUntil(timeout: .seconds(10)) { page.window.attachedSheet != nil })
+                page.window.endSheet(try #require(page.window.attachedSheet), returnCode: .alertSecondButtonReturn)
+                try #require(await waitUntil { page.window.attachedSheet == nil && browser.allPages.allSatisfy { $0.closing == nil } })
+            }
+
+            // A peek with something not saved, over a tab with nothing to say.
+            browser.peek(try #require(URL(string: server.baseURL + "/draft.html")), from: page.tab)
+            let peek = try #require(browser.peek)
+            try await edit(peek)
+            browser.askToArchive(page.tab)
+            try await stay()
+            browser.askToClearToday(space)
+            try await stay()
+            #expect(browser.peek === peek && peek.isAwake)
+            #expect(browser.tabs[page.tab.id] === page.tab && browser.archive.isEmpty)
+            browser.closePeek()
+
+            // A page that's stuck (of another site, or it would hold up the
+            // others' too), under a tab asleep and one to close and reopen.
+            let stuck = browser.newTab(nil, select: false)
+            browser.wake(stuck)
+            let view = try #require(stuck.webView)
+            view.loadHTMLString("<title>Stuck</title><script>addEventListener('beforeunload', (e) => { e.preventDefault() })</script>",
+                                baseURL: URL(string: "http://stuck.example/"))
+            let asleep = browser.newTab(URL(string: server.baseURL + "/other.html"), select: false)
+            let reopened = browser.newTab(URL(string: server.baseURL + "/plain.html"), select: false)
+            try #require(await waitUntil(timeout: .seconds(10)) {
+                stuck.title == "Stuck" && asleep.title == "Draft" && !view.isLoading && asleep.webView?.isLoading == false
+            })
+            browser.sleep(asleep)
+            view.evaluateJavaScript("for (const end = Date.now() + 9000; Date.now() < end;) {}", in: nil, in: .page) { _ in }
+            try await Task.sleep(for: .milliseconds(300))
+            browser.askToClearToday(space)
+            #expect(stuck.closing != nil)
+            browser.close(reopened)
+            browser.reopenClosed()
+            let again = try #require(browser.tabs[reopened.id])
+            #expect(again !== reopened)
+            browser.select(asleep)
+            try await edit(asleep)
+            #expect(stuck.closing != nil)
+            // The one woken gets its say, and Stay keeps them all.
+            try await stay()
+            #expect(browser.tabs[asleep.id] === asleep && browser.tabs[stuck.id] === stuck)
+            #expect(browser.archive.isEmpty)
+            // The one reopened isn't the one asked about.
+            browser.clearToday([reopened], in: space)
+            #expect(browser.tabs[reopened.id] === again && space.today.contains(again.id))
+        }
+
         /// ⌘W closes a tab whose page has a dialog up, and the dialog always
         /// goes with its tab.
         @Test func aPagesDialogGoesWithItsTab() async throws {

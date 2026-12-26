@@ -208,7 +208,7 @@ struct HopCommands: Commands {
                     .keyboardShortcut(KeyEquivalent(Character(String(n))))
             }
             Divider()
-            Button("Archive Today’s Tabs") { browser.clearToday() }
+            Button("Archive Today’s Tabs") { browser.confirmClearToday() }
                 .shortcut(.archiveToday)
         }
 
