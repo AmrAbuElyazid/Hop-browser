@@ -25,7 +25,7 @@ struct ReaderCard: View {
                     .testLabel("reader-close")
             }
             .padding(.horizontal, 12)
-            .frame(height: 38)
+            .frame(height: CardWebView.headingHeight)
             ReaderWeb(page: page, fontSize: browser.settings.readerFontSize)
         }
         .background(Color(nsColor: .textBackgroundColor))
@@ -34,6 +34,14 @@ struct ReaderCard: View {
         .onDisappear { browser.focusPage() }
         .testLabel("reader")
     }
+}
+
+/// The web view on Reader's card and page source's.
+final class CardWebView: WKWebView {
+    /// The card's heading, with its buttons: what goes over the page starts below it.
+    static let headingHeight: CGFloat = 38
+
+    override func cancelOperation(_ sender: Any?) { passOnEscape(sender) }
 }
 
 /// The reader's own view, JavaScript off. A link clicked in it opens in the
@@ -56,7 +64,7 @@ struct ReaderWeb: NSViewRepresentable {
         if let tab = browser.readerTab(page.tabID), let space = browser.space(tab.spaceID) {
             configuration.websiteDataStore = browser.dataStore(for: space.profileID)
         }
-        let webView = WKWebView(frame: .zero, configuration: configuration)
+        let webView = CardWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
         if webView.responds(to: NSSelectorFromString("_setDrawsBackground:")) { webView.setValue(false, forKey: "drawsBackground") }
         browser.readerWebView = webView
@@ -68,8 +76,10 @@ struct ReaderWeb: NSViewRepresentable {
     func updateNSView(_ webView: WKWebView, context: Context) {
         context.coordinator.browser = browser
         context.coordinator.tabID = page.tabID
-        let key = "\(page.tabID)|\(page.html.count)|\(fontSize)"
-        guard context.coordinator.shown != key else { return }
+        context.coordinator.fontSize = fontSize
+        let key = "\(page.tabID)|\(page.html.count)"
+        // In place, so the place you're reading stays.
+        guard context.coordinator.shown != key else { return Reader.setFontSize(fontSize, in: webView) }
         context.coordinator.shown = key
         webView.loadHTMLString(Reader.document(for: page, fontSize: fontSize), baseURL: page.baseURL)
     }
@@ -78,6 +88,12 @@ struct ReaderWeb: NSViewRepresentable {
         weak var browser: Browser?
         var tabID: UUID?
         var shown = ""
+        var fontSize = 0
+
+        /// A size chosen before the article had arrived.
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            Reader.setFontSize(fontSize, in: webView)
+        }
 
         /// A link in the article opens in its tab, as on the page. Only a web
         /// address: an article from the web can't open a file on this Mac or

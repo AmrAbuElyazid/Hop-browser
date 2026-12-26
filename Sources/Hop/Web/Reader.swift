@@ -97,6 +97,31 @@ enum Reader {
         (try? await webView.callAsyncJavaScript(check, contentWorld: .defaultClient) as? Bool) ?? false
     }
 
+    /// Changes the text size of the article on show. What's at the top of the
+    /// view stays there, as far through as it was: all the text above it
+    /// takes more or less room now.
+    static func setFontSize(_ size: Int, in webView: WKWebView) {
+        webView.callAsyncJavaScript(resize, arguments: ["size": size], in: nil, in: .defaultClient)
+    }
+
+    private static let resize = """
+        var main = document.querySelector('main');
+        if (!main || parseFloat(getComputedStyle(main).fontSize) === size) return;
+        // The first text or picture not scrolled past.
+        var top = document.createRange(), walker = document.createTreeWalker(main, 5), node;
+        top.selectNode(main);
+        while ((node = walker.nextNode())) {
+          if (node.nodeType === 3 ? !node.data.trim() : !/^(img|video|svg)$/i.test(node.nodeName)) continue;
+          top.selectNode(node);
+          if (top.getBoundingClientRect().bottom > 0) break;
+        }
+        var before = top.getBoundingClientRect();
+        main.style.fontSize = size + 'px';
+        var after = top.getBoundingClientRect();
+        var through = before.top < 0 ? before.top / before.height : 0;
+        scrollBy(0, after.top - (through ? through * after.height : before.top));
+        """
+
     /// The page the reader view shows. The article's markup is the page's
     /// own, copied; with JavaScript off in the reader, it can't run anything.
     static func document(for page: ReaderPage, fontSize: Int) -> String {

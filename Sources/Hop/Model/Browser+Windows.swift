@@ -37,9 +37,8 @@ extension Browser {
         spaces = next
         if space(currentSpaceID) == nil {
             currentSpaceID = spaces[0].id
-            findVisible = false
-            passwordOffer = nil
-            fillTarget = nil
+            closeMainFind()
+            dropMainPasswordOffer()
             closePageViews()
             if let tab = selectedTab {
                 wake(tab)
