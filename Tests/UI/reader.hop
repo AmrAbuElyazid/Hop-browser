@@ -51,3 +51,10 @@ type "https://example.com/"
 key return
 wait 1
 expect reader none
+
+# A link to a section of the same article keeps the button.
+call open "{web}/article.html"
+waitfor readerAvailable true 5
+clickjs ".share-buttons a"
+waitfor selectedURL "{web}/article.html#"
+expect readerAvailable true
