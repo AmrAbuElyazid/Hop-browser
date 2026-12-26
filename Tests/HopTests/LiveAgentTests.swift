@@ -1127,6 +1127,32 @@ extension AllTests {
             #expect(blocked.error?.code == "not_found", "read \(blocked.result?["text"]?.stringValue ?? "nothing")")
         }
 
+        /// A page of yours that wants a password waits until you go to it.
+        /// An agent's gets the site's answer at once, and nobody is asked.
+        @Test func anAgentsPageThatWantsAPasswordDoesntWait() async throws {
+            let http = try LiveTestHTTPServer(routes: ["/": (401, "text/html", Data("<title>Unauthorized</title>".utf8), 0)],
+                                              headers: ["/": ["WWW-Authenticate": "Basic realm=\"Test\""]])
+            let browser = Scratch.browser()
+            let (dir, sockURL) = try makeTempSocket()
+            defer {
+                http.stop()
+                browser.settings.agentEnabled = false
+                for tab in Array(browser.tabs.values) { browser.close(tab) }
+                try? FileManager.default.removeItem(at: dir)
+            }
+            browser.library.liveAgentSocketOverride = sockURL
+            browser.settings.agentEnabled = true
+            let server = try #require(browser.liveAgentServer)
+            server.approvalHandler = { _ in
+                AgentApprovalDecision(approved: true, scope: .agentSpace, readOnly: false, allowEval: false, allowFiles: false, debug: false)
+            }
+            let client = AgentSocketClient(socketURL: sockURL)
+            let connect = try await sendAsync(client, AgentRequest(method: "request_session"))
+            let token = try #require(connect.result?["token"]?.stringValue)
+            _ = try await sendAsync(client, AgentRequest(method: "open", params: ["url": .string(http.baseURL + "/")], token: token))
+            #expect(await eventually(.seconds(3)) { browser.tabs.values.contains { $0.title == "Unauthorized" && !$0.isLoading } })
+        }
+
         /// A file open in a tab is out of reach unless its folder was approved.
         @Test func aFileInATabNeedsApproval() async throws {
             let folder = Scratch.folder.appendingPathComponent("statements-\(UUID().uuidString.prefix(6))", isDirectory: true)
