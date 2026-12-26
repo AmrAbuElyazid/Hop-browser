@@ -48,8 +48,12 @@ enum Passwords {
     }
 
     /// Every saved sign-in, without their passwords.
-    static func all() -> [Credential] {
-        var query = base()
+    static func all() -> [Credential] { list(base()) }
+
+    static func credentials(for host: String) -> [Credential] { list(base(host)) }
+
+    private static func list(_ query: [String: Any]) -> [Credential] {
+        var query = query
         query[kSecMatchLimit as String] = kSecMatchLimitAll
         query[kSecReturnAttributes as String] = true
         var found: CFTypeRef?
@@ -62,10 +66,6 @@ enum Passwords {
             return Credential(host: String(service.dropFirst(prefix.count)), username: account)
         }
         .sorted { ($0.host, $0.username) < ($1.host, $1.username) }
-    }
-
-    static func credentials(for host: String) -> [Credential] {
-        all().filter { $0.host == host.lowercased() }
     }
 
     static func password(for credential: Credential) -> String? {

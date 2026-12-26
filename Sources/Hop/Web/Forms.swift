@@ -32,6 +32,20 @@ enum Forms {
             var before = inputs.filter(function (i) { return i.compareDocumentPosition(password) & Node.DOCUMENT_POSITION_FOLLOWING; });
             return before.length ? before[before.length - 1] : null;
           }
+          // The second screen of a two-step sign-in often keeps the name in a
+          // field out of sight. Only one that says it's a name counts.
+          function nameOutOfSight(password) {
+            var hidden = Array.prototype.filter.call(document.querySelectorAll('input'), function (i) {
+              return i.form === password.form && /^(text|email|tel|hidden|)$/.test(i.type) && i.value && !shown(i);
+            });
+            // Whole words: a page picks its own section names ("section-email one-time-code").
+            function says(i, word) { return (i.autocomplete || '').toLowerCase().split(/\\s+/).indexOf(word) >= 0; }
+            return hidden.filter(function (i) { return says(i, 'username'); })[0]
+              || hidden.filter(function (i) { return i.type === 'email' || says(i, 'email'); })[0];
+          }
+          // What Hop filled into a password field, and whose it is. Weak: a
+          // field that leaves the page isn't kept.
+          var filled = window.__hopFilled = new WeakMap();
           function signInField(t) {
             if (!(t instanceof HTMLInputElement)) return false;
             if (t.type === 'password') return true;
@@ -50,7 +64,10 @@ enum Forms {
             if (!hasPassword(scope)) return;
             var password = passwords(scope).filter(function (p) { return p.value; })[0];
             if (!password) return;
-            var name = nameFor(password);
+            // One Hop filled in keeps its own name, unless the page shows one.
+            var ours = filled.get(password);
+            var name = nameFor(password)
+              || (ours && ours.password === password.value ? { value: ours.username } : nameOutOfSight(password));
             post({ type: 'submit', username: name ? name.value : '', password: password.value });
           }
           document.addEventListener('submit', function (e) { sent(e.target); }, true);
@@ -98,6 +115,8 @@ enum Forms {
         var name = inputs.filter(function (i) { return /username|email/.test(i.autocomplete || ''); })[0]
           || inputs.filter(function (i) { return i.compareDocumentPosition(password) & Node.DOCUMENT_POSITION_FOLLOWING; }).pop();
         if (name && username) set(name, username);
+        // First: the page may send the form as soon as it hears of the password.
+        window.__hopFilled.set(password, { username: username, password: secret });
         set(password, secret);
         return true;
         """
