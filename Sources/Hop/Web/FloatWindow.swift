@@ -257,7 +257,8 @@ final class FloatWindow: NSObject {
         measuring = true
         Task { [weak self] in
             var answer = await FloatingVideo.run(FloatingVideo.track, in: page)
-            if answer == "gone" {
+            // The window may have closed meanwhile: nothing in the page floats then.
+            if answer == "gone", self?.page === page {
                 answer = await FloatingVideo.run(FloatingVideo.pick(byHand: false, audible: page.isPlayingAudio), in: page)
             }
             guard let self else { return }

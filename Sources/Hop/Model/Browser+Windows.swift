@@ -45,6 +45,7 @@ extension Browser {
                 wake(tab)
                 if let split = split(of: tab) { split.tabIDs.compactMap { tabs[$0] }.forEach(wake) }
             }
+            screenChanged(from: [], to: shownTabs(in: currentSpace))
         }
         receiving = false
         if !added.isEmpty { receive(spaceIDs: Set(added), from: source) }
