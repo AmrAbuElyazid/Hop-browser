@@ -80,13 +80,16 @@ private nonisolated func readLine(fd: Int32, maxBytes: Int, timeout: TimeInterva
                                   carryover: inout Data) throws -> Data? {
     let deadline = ContinuousClock.now + .milliseconds(clampedMilliseconds(timeout))
     var chunk = [UInt8](repeating: 0, count: 16_384)
+    // Only what's new is searched: a big frame comes in hundreds of pieces.
+    var searched = carryover.startIndex
     while true {
-        if let newlineIdx = carryover.firstIndex(of: 0x0A) {
+        if let newlineIdx = carryover[searched...].firstIndex(of: 0x0A) {
             let line = Data(carryover[..<newlineIdx])
             let nextStart = carryover.index(after: newlineIdx)
             carryover = Data(carryover[nextStart...])
             return line
         }
+        searched = carryover.endIndex
         if carryover.count > maxBytes {
             throw AgentError.invalidParams("RPC frame exceeds maximum size (\(maxBytes) bytes)")
         }
