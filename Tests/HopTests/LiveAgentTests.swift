@@ -799,6 +799,74 @@ extension AllTests {
             #expect(stoppedNavResp.error?.code == "unauthorized")
         }
 
+        /// An agent's `open` goes to the tab it names, else the one it opened
+        /// and used last, else a new one: never to yours for being in front.
+        @Test(arguments: [AgentLiveScope.currentSpace, .allSpaces])
+        func anAgentOpensPagesInItsOwnTab(scope: AgentLiveScope) async throws {
+            let pages = ["/mine", "/one", "/two", "/three", "/four"]
+            let http = try LiveTestHTTPServer(routes: Dictionary(uniqueKeysWithValues: pages.map {
+                ($0, (200, "text/html", Data("<!doctype html><title>\($0)</title>".utf8), 0))
+            }))
+            let browser = Scratch.browser()
+            let (dir, sockURL) = try makeTempSocket()
+            defer {
+                http.stop()
+                browser.settings.agentEnabled = false
+                browser.closePeek()
+                for tab in Array(browser.tabs.values) { browser.close(tab) }
+                try? FileManager.default.removeItem(at: dir)
+            }
+            let yours = browser.newTab(try #require(URL(string: http.baseURL + "/mine")))
+            #expect(await eventually { yours.webView?.title == "/mine" })
+            browser.library.liveAgentSocketOverride = sockURL
+            browser.settings.agentEnabled = true
+            let server = try #require(browser.liveAgentServer)
+            server.approvalHandler = { _ in
+                AgentApprovalDecision(approved: true, scope: scope, readOnly: false, allowEval: false, allowFiles: false, debug: false)
+            }
+            let client = AgentSocketClient(socketURL: sockURL)
+            let connected = try await sendAsync(client, AgentRequest(method: "request_session"))
+            let token = try #require(connected.result?["token"]?.stringValue)
+            func send(_ method: String, _ params: [String: JSONValue] = [:]) async throws -> AgentResponse {
+                try await sendAsync(client, AgentRequest(method: method, params: params, token: token))
+            }
+            func open(_ path: String, _ params: [String: JSONValue] = [:]) async throws -> String? {
+                let url = JSONValue.string(http.baseURL + path)
+                return try await send("open", params.merging(["url": url]) { $1 }).result?["tab"]?["id"]?.stringValue
+            }
+
+            // Reading your tab, named or not, doesn't make it the agent's; nor
+            // does a link you open from it. And a page you have in Peek stays.
+            #expect(try await send("snapshot").ok)
+            #expect(try await send("snapshot", ["tab": .string(yours.id.uuidString)]).ok)
+            let link = browser.newTab(nil, select: false)
+            server.didAdoptPopup(link, opener: yours, in: browser)
+            browser.peek(try #require(URL(string: http.baseURL + "/two")), from: yours)
+            let peek = try #require(browser.peek)
+            let first = try #require(try await open("/one"))
+            #expect(first != yours.id.uuidString && first != link.id.uuidString)
+            #expect(browser.peek === peek && browser.selectedTab === yours)
+
+            // It goes on there, after reading yours again too.
+            #expect(try await open("/two") == first)
+            #expect(try await send("snapshot", ["tab": .string(yours.id.uuidString)]).ok)
+            #expect(try await open("/three") == first)
+            #expect(yours.webView?.title == "/mine")
+
+            // Of two of its own, the one it used last.
+            let second = try #require(try await open("/one", ["newTab": .bool(true)]))
+            #expect(second != first)
+            #expect(try await open("/two") == second)
+            #expect(try await send("snapshot", ["tab": .string(first)]).ok)
+            #expect(try await open("/four") == first)
+
+            // Named, it goes to yours, that once.
+            #expect(try await open("/one", ["tab": .string(yours.id.uuidString)]) == yours.id.uuidString)
+            #expect(yours.webView?.title == "/one")
+            #expect(try await open("/two") == first)
+            #expect(try await send("open", ["url": .string(http.baseURL + "/one"), "tab": .string(UUID().uuidString)]).error?.code == "not_found")
+        }
+
         /// An offer to fill a password that's up when an agent takes the tab
         /// goes, and picking it at that moment fills nothing.
         @Test func anAgentTakingATabEndsItsFillOffer() async throws {

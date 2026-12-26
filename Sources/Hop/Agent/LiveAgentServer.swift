@@ -176,6 +176,9 @@ final class LiveAgentServer {
         var paused = false
         var revoked = false
         var activeTabKey: LiveTabKey?
+        /// The tabs it opened itself, the one it used last at the end: `open`
+        /// goes on there, not in one of yours that it only read.
+        var ownTabIDs: [UUID] = []
         var touchedTabKeys: Set<LiveTabKey> = []
         var debugTabKeys: Set<LiveTabKey> = []
         var debugDisabledTabKeys: Set<LiveTabKey> = []
@@ -1405,6 +1408,9 @@ final class LiveAgentServer {
     private func markTabControlled(_ resolved: ResolvedTab, by session: LiveSessionState) {
         let key = resolved.key
         session.activeTabKey = key
+        if let own = session.ownTabIDs.firstIndex(of: key.tabID) {
+            session.ownTabIDs.append(session.ownTabIDs.remove(at: own))
+        }
         let inserted = session.touchedTabKeys.insert(key).inserted
         if inserted || controlledTabs[key] != session.id {
             publishState()
@@ -1591,6 +1597,7 @@ final class LiveAgentServer {
             throw err
         }
         let newTab = anchor.browser.newTab(nil, in: anchor.space, select: false)
+        session.ownTabIDs.append(newTab.id)
         anchor.browser.openInSplit(newTab, beside: anchor.tab, placement: .trailing, focusIncoming: anchor.browser.currentSpaceID == anchor.space.id)
         let resolvedNew = ResolvedTab(browser: anchor.browser, space: anchor.space, tab: newTab)
         markTabControlled(resolvedNew, by: session)
@@ -1692,8 +1699,12 @@ final class LiveAgentServer {
         let timeout = clampedTimeout(params["timeout"]?.doubleValue ?? 30.0)
 
         let target: ResolvedTab
-        if !newTabRequested, let existing = resolveActiveTab(for: session) {
-            target = existing
+        let allowed = allowedTabs(for: session)
+        if !newTabRequested, params["tab"]?.stringValue?.isEmpty == false {
+            target = try resolveTab(params: params, session: session)
+        } else if !newTabRequested,
+                  let own = session.ownTabIDs.reversed().lazy.compactMap({ id in allowed.first { $0.tab.id == id } }).first {
+            target = own
         } else {
             guard let browser = targetNonPrivateBrowser() else {
                 throw AgentError.internalError("No non-private Hop window is available")
@@ -1707,11 +1718,13 @@ final class LiveAgentServer {
             } else {
                 space = browser.currentSpace
             }
-            let shouldSelect = browser.currentSpaceID == space.id
-            let created = browser.newTab(nil, in: space, select: shouldSelect)
-            if !shouldSelect {
+            let isCurrent = browser.currentSpaceID == space.id
+            // Selecting it would close a page you have in Peek.
+            let created = browser.newTab(nil, in: space, select: isCurrent && browser.peek == nil)
+            if !isCurrent {
                 space.selectedTabID = created.id
             }
+            session.ownTabIDs.append(created.id)
             target = ResolvedTab(browser: browser, space: space, tab: created)
         }
 

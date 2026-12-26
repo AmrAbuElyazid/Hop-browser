@@ -123,6 +123,21 @@ nonisolated struct AgentSocketTests {
         #expect(resp.error?.code == "invalid_params")
     }
 
+    @Test func aBigReplyArrivesWhole() async throws {
+        let dir = try makeShortTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let sock = dir.appendingPathComponent("big.sock")
+        // Just under the 16 MB limit. Searched from its start again for each
+        // piece, it took longer to read than the server waits to send it.
+        let text = String(repeating: "x", count: 15 * 1024 * 1024)
+        let server = AgentSocketServer(socketURL: sock) { req, _ in .success(id: req.id, result: .string(text)) }
+        try server.start()
+        defer { server.stop() }
+
+        let resp = try await AgentSocketClient(socketURL: sock).sendAsync(AgentRequest(method: "eval"), timeout: 60)
+        #expect(resp.result?.stringValue?.utf8.count == text.utf8.count)
+    }
+
     @Test func refusesLooseExistingDirectoryWithoutChmoddingIt() throws {
         let dir = URL(fileURLWithPath: "/tmp/ha-loose-\(UUID().uuidString.prefix(8))", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
