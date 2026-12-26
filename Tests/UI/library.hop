@@ -33,6 +33,72 @@ key escape
 waitfor library false
 expect findBar false
 
+# History from the keys: Return in the search field opens the best match.
+call open "{web}/links.html"
+waitfor loading false 5
+wait 0.5
+key cmd+y
+waitfor library true
+wait 0.5
+click librarypage 0.75
+key cmd+f
+waitfor responder field:?
+type "article.html"
+waitfor listRows 1
+key return
+waitfor library false
+waitfor selectedURL {web}/article.html
+
+# Down goes into the list, the arrows choose, and Return opens.
+key cmd+y
+waitfor library true
+wait 0.5
+click librarypage 0.75
+key cmd+f
+waitfor responder field:?
+type "links.html"
+waitfor listRows 1
+key down
+waitfor responder SwiftUIOutlineListView
+waitfor listSelected 0
+key return
+waitfor library false
+waitfor selectedURL {web}/links.html
+
+# More of history is listed as its end comes into view (the first jump lands
+# short of it: rows not seen yet have a guessed height), and removing a page
+# keeps the place in the list, with the next one selected.
+call makehistory 700
+key cmd+y
+waitfor library true
+wait 0.5
+click librarypage 0.75
+key cmd+f
+waitfor responder field:?
+type "page"
+waitfor listRows 300
+scrollend
+wait 0.5
+scrollend
+waitfor listRows 600
+scrollend
+wait 0.5
+scrollend
+waitfor listRows 700
+row 400 click
+waitfor listSelected 400
+expect listAtTop false
+row 400 menu "Remove from History"
+waitfor listRows 699
+expect listSelected 400
+expect listAtTop false
+key down
+waitfor listSelected 401
+# A double-click opens a page too.
+row 401 double
+waitfor library false
+expect-has selectedURL made-up.example
+
 # Over any other sheet, Find does nothing; once it's gone, Find is the page's.
 # Cast with only a MediaStream video asks about Screen Mirroring in a sheet.
 call open "{web}/video.html"
