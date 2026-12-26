@@ -2203,11 +2203,18 @@ final class Browser {
 
     // MARK: - Told by a tab's controller
 
-    func didFinishLoading(_ tab: BrowserTab, in webView: WKWebView) {
+    /// `recorded`: the address the page moved to as it loaded, if any (see `didPushPage`).
+    func didFinishLoading(_ tab: BrowserTab, in webView: WKWebView, recorded: URL?) {
         guard let url = webView.url, let space = space(tab.spaceID) else { return }
         if !isPrivate {
             // WebKit gives a PDF an empty title; the tab has its name.
-            history(for: space.profileID).record(url, title: webView.title.flatMap { $0.isEmpty ? nil : $0 } ?? tab.title)
+            let title = webView.title.flatMap { $0.isEmpty ? nil : $0 } ?? tab.title
+            let history = history(for: space.profileID)
+            if let recorded, HistoryStore.key(recorded) == HistoryStore.key(url) {
+                history.updateTitle(url, title)
+            } else {
+                history.record(url, title: title)
+            }
             Favicons.refresh(for: tab, webView: webView)
         }
         Task { [weak tab] in
@@ -2215,6 +2222,13 @@ final class Browser {
             if let tab, tab.webView === webView { tab.readerAvailable = article }
         }
         scheduleSave()
+    }
+
+    /// A single-page site went to another of its pages. The title is still
+    /// the last page's: the new one's follows (see `titleChanged`).
+    func didPushPage(_ tab: BrowserTab, url: URL) {
+        guard !isPrivate, let space = space(tab.spaceID) else { return }
+        history(for: space.profileID).record(url, title: "")
     }
 
     /// Titles tick on some sites, so a title change saves nothing by itself.

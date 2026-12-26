@@ -30,6 +30,11 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var crashes: [Date] = []
     /// The load Hop started for you last: an address you typed or picked.
     private var asked: WKNavigation?
+    /// Where the page on screen last was, as it changes its address without
+    /// a load, and the last address it had recorded that way. WebKit's back
+    /// list would do for the first, but skips what a script added by itself.
+    private var place: URL?
+    private var pushed: URL?
 
     init(tab: BrowserTab, browser: Browser, webView: WKWebView) {
         self.tab = tab
@@ -176,7 +181,12 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         guard let tab, let url, tab.url != url else { return }
         // A card for another address than the page before: not that page's title.
         if (webView as? PageView)?.failedURL != nil { tab.title = "" }
-        tab.readerAvailable = false
+        // A section of the same page is the same article, and no load follows
+        // to look for one again. Some sites keep whole pages after the #,
+        // though ("#/settings", "#!/settings").
+        let isSection = tab.url.map(Self.withoutFragment) == Self.withoutFragment(url)
+            && ![tab.url, url].contains { $0?.fragment()?.hasPrefix("/") == true || $0?.fragment()?.hasPrefix("!") == true }
+        if !isSection { tab.readerAvailable = false }
         browser?.pageNavigated(tab)
         let hostChanged = tab.url?.host() != url.host()
         tab.url = url
@@ -465,6 +475,8 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         dialogsShown = 0
         dialogsStopped = false
+        place = webView.shownURL
+        pushed = nil
         tab?.downloads.showed(host: Self.host(of: webView), navigation, forLink: tab?.followsLink == true)
         tab?.followsLink = false
         // The card for a page that couldn't open (its address is the failed
@@ -567,8 +579,24 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
             tab.wakeCoverTask = nil
             if tab.wakePicture != nil { tab.wakePicture = nil }
             SessionCookies.pageFinished(in: webView.configuration.websiteDataStore)
-            browser?.didFinishLoading(tab, in: webView)
+            browser?.didFinishLoading(tab, in: webView, recorded: pushed)
         }
+    }
+
+    /// The page changed its address without a load, as single-page sites do
+    /// to go from one of their pages to the next. WebKit says so only through
+    /// this method, outside its public interface; unanswered, those pages
+    /// aren't in the history. Only a new step in the tab's history (type 1,
+    /// `pushState`) is a visit: maps and searches replace theirs as you go.
+    @objc(_webView:navigation:didSameDocumentNavigation:)
+    func movedWithinPage(_ webView: WKWebView, navigation: WKNavigation?, type: Int) {
+        guard let tab, let url = webView.shownURL else { return }
+        let previous = place
+        place = url
+        // A section of the page, or a step without an address of its own.
+        guard type == 1, previous.flatMap(HistoryStore.key) != HistoryStore.key(url) else { return }
+        pushed = url
+        browser?.didPushPage(tab, url: url)
     }
 
     /// The page's process went away: macOS took it back to free memory, or
