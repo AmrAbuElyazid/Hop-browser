@@ -137,6 +137,8 @@ enum DebugDriver {
         // are in points, so results would depend on which script ran before.
         window?.setContentSize(HopApp.mainWindowSize)
         window?.center()
+        // Files opened from the downloads list aren't opened for real.
+        DownloadManager.openFile = { openedFile = $0 }
         for (number, raw) in script.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
             let line = raw.trimmingCharacters(in: .whitespaces)
             if line.isEmpty || line.hasPrefix("#") { continue }
@@ -199,6 +201,17 @@ enum DebugDriver {
         case "click":
             let point = try point(for: arg(0), fx: number(1, 0.5), fy: number(2, 0.5))
             try await click(at: point, count: Int(number(3, 1)))
+        case "clickpopover":
+            // clickpopover LABEL: a labeled view in the open popover, a window of its own.
+            guard let popover = NSApp.windows.first(where: { $0 is NSPanel && $0.isVisible && $0.alphaValue > 0 }),
+                  let host = popover.contentView.flatMap(hostingView), let frame = DebugLabels.frames[try arg(0)]
+            else { throw Failure("no “\(try arg(0))” in a popover") }
+            let point = host.convert(NSPoint(x: frame.midX, y: frame.midY), to: nil)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                mouse(type, at: point, in: popover)
+                try await Task.sleep(for: .milliseconds(60))
+            }
+            try await Task.sleep(for: .milliseconds(150))
         case "drag", "dragonto":
             // drag FROM TO [fraction of TO's height] [extra x at the end] [hold seconds]
             // `drag` aims at where TO is once FROM is lifted, as a hand puts a
@@ -749,6 +762,16 @@ enum DebugDriver {
             // Quitting only counts (quitRequests), so the script goes on.
             quitRequests = 0
             QuitGuard.quit = { quitRequests += 1 }
+        case "askquit":
+            // Quits as the menu does, from outside this script, which goes on
+            // while the question is up.
+            RunLoop.main.perform { MainActor.assumeIsolated { NSApp.terminate(nil) } }
+        case "answeralert":
+            // answeralert TITLE: that button of the alert that's up.
+            func buttons(_ view: NSView) -> [NSButton] { [view].compactMap { $0 as? NSButton } + view.subviews.flatMap(buttons) }
+            guard let alert = NSApp.modalWindow?.contentView,
+                  let button = buttons(alert).first(where: { $0.title == args.first }) else { throw Failure("no alert with \(args)") }
+            button.performClick(nil)
         case "settingspane":
             guard let pane = args.first.flatMap(SettingsPane.init(rawValue:)) else { throw Failure("settingspane NAME") }
             SettingsNavigation.shared.pane = pane
@@ -892,6 +915,13 @@ enum DebugDriver {
         let data = ProcessInfo.processInfo.environment["HOP_DATA_DIR"] ?? ""
         let web = "http://localhost:" + (ProcessInfo.processInfo.environment["HOP_TEST_PORT"] ?? "0")
         return text.replacingOccurrences(of: "{data}", with: data).replacingOccurrences(of: "{web}", with: web)
+    }
+
+    /// The file the downloads list last opened.
+    private static var openedFile: URL?
+
+    private static func hostingView(in view: NSView) -> NSView? {
+        String(describing: type(of: view)).contains("HostingView") ? view : view.subviews.lazy.compactMap(hostingView).first
     }
 
     /// How many times Hop would have quit since `call fakequit`.
@@ -1123,6 +1153,9 @@ enum DebugDriver {
         out["menu"] = PageView.openMenu?.items.map(\.title).filter { !$0.isEmpty }.joined(separator: " | ") ?? "none"
         out["announced"] = browser.downloads.announced.map { "\($0.filename) \($0.state)" } ?? "none"
         out["downloads"] = browser.downloads.items.map { "\($0.filename) \($0.state)" }.joined(separator: " | ")
+        out["openedFile"] = openedFile?.lastPathComponent ?? "none"
+        out["filesDownloaded"] = ((try? FileManager.default.contentsOfDirectory(atPath: Store.downloads.path)) ?? []).sorted().joined(separator: " | ")
+        out["alertUp"] = "\(NSApp.modalWindow != nil)"
         out["downloadLocation"] = browser.settings.downloadLocation.rawValue
         // The folder the latest download went into.
         out["downloadedIn"] = browser.downloads.items.first?.destination?.deletingLastPathComponent().lastPathComponent ?? "none"
@@ -1445,8 +1478,8 @@ enum DebugDriver {
     }
 
     private static func mouse(_ type: NSEvent.EventType, at point: NSPoint, count: Int = 1, flags: NSEvent.ModifierFlags = [],
-                              button: Int = 2) {
-        guard let window else { return }
+                              button: Int = 2, in other: NSWindow? = nil) {
+        guard let window = other ?? window else { return }
         eventNumber += 1
         guard var event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: flags,
                                              timestamp: ProcessInfo.processInfo.systemUptime,

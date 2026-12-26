@@ -84,6 +84,7 @@ Each item is its own commit. The screen locked overnight, so the UI scripts (Tes
 - [x] The right-click menu says "Open Link in New Tab" for WebKit's "New Window" (a tab, behind the page), and adds "Open Link in New Window" (a Little Hop window; from a private window, another private window) and "Open Link in Private Window". Images, videos and frames say "New Tab" too
 - [x] "Download Linked File" and "Download Image" start downloads (WebKit hands them over through a delegate method Hop didn't answer, so they never began)
 - [x] A download shows a card in the window's corner: progress, then done (click to open, or show in Finder) or failed; the Dock's Downloads stack bounces. UI test runs download into their own folder
+- [x] The Downloads list can cancel a download, try a failed one again (from the start: the part that arrived is deleted, so WebKit's resume data has nothing to go on) and open a finished one; quitting in the middle of one asks. A replaced file goes to the Trash only once the new one is complete, and files Hop writes itself are written off the main thread
 - [x] ⌫ outside a text field no longer goes back (WebKit's default); the mouse's side buttons go back and forward
 - [x] ⌘W closes an empty private window, and closes Settings rather than a tab behind it
 - [x] Pages under a peek ignore the pointer, so nothing hovers or changes the cursor through the dimming

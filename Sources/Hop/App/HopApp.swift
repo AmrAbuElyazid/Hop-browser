@@ -4,6 +4,7 @@ import SwiftUI
 struct HopApp: App {
     static let mainWindowSize = CGSize(width: 1280, height: 820)
     @State private var browser = Browser.load()
+    @NSApplicationDelegateAdaptor private var quitting: QuitQuestion
 
     init() {
         // Disable macOS AppKit AutoFill heuristics that walk accessibility/view
@@ -70,6 +71,33 @@ struct HopApp: App {
             SettingsView()
                 .environment(browser)
         }
+    }
+}
+
+/// Asks before Hop quits in the middle of a download, which would stop it.
+final class QuitQuestion: NSObject, NSApplicationDelegate {
+    /// Whether to quit, given the names of what's still downloading.
+    var ask: ([String]) -> Bool = QuitQuestion.alert
+    private var asking = false
+
+    func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
+        let names = DownloadManager.arriving.map(\.filename)
+        guard !names.isEmpty else { return .terminateNow }
+        // ⌘Q again, with the question up.
+        guard !asking else { return .terminateCancel }
+        asking = true
+        defer { asking = false }
+        return ask(names) ? .terminateNow : .terminateCancel
+    }
+
+    private static func alert(_ names: [String]) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = names.count == 1 ? "Quit Hop and stop downloading “\(names[0])”?" : "Quit Hop and stop \(names.count) downloads?"
+        alert.informativeText = "The part that has arrived is deleted."
+        alert.addButton(withTitle: "Quit")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate()
+        return alert.runModal() == .alertFirstButtonReturn
     }
 }
 

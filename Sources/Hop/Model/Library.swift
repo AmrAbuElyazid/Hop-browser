@@ -331,5 +331,7 @@ final class Library {
         KeptPicture.cleanUp()
         PDFPreviewFiles.cleanUp()
         JSONFiles.cleanUp()
+        // Last, as a slow disk can keep it waiting.
+        DownloadManager.finishForQuit()
     }
 }

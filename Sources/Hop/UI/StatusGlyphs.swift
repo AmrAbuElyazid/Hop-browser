@@ -217,7 +217,7 @@ struct DownloadsGlyph: View {
                 doneTask?.cancel()
                 doneTask = nil
                 showDone = false
-            } else if wasBusy, downloads.items.first?.state == .finished {
+            } else if wasBusy, downloads.lastEnded?.state == .finished {
                 withAnimation(Motion.quick ?? Motion.fade) { showDone = true }
                 doneTask?.cancel()
                 doneTask = Task {
