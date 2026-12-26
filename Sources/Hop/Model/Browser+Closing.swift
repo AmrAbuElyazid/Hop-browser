@@ -16,11 +16,11 @@ final class TabClosing {
     func isAsking() { givesUp?.cancel() }
 }
 
-/// Closing by hand: ⌘W, a tab's close button and the like. A page with
-/// something not saved asks first, as it does before you leave it for
-/// another. Most answer at once. One that's stuck goes after five seconds, or
-/// as you ask again after one: no sooner, as a page can be slow to answer on
-/// a busy Mac, and going then would lose what it had to ask about. What Hop
+/// Closing by hand: ⌘W, a tab's close button, Archive Tab and the like. A
+/// page with something not saved asks first, as it does before you leave it
+/// for another. Most answer at once. One that's stuck goes after five seconds,
+/// or as you ask again after one: no sooner, as a page can be slow to answer
+/// on a busy Mac, and going then would lose what it had to ask about. What Hop
 /// closes itself uses `close`.
 extension Browser {
     func askToClose(_ tab: BrowserTab) { askToClose([tab]) }
@@ -28,6 +28,23 @@ extension Browser {
     /// Several at once, a split's say: all of them, or none if you stay on one.
     func askToClose(_ tabs: [BrowserTab]) {
         askPages(of: tabs) { [weak self] in tabs.forEach { self?.close($0, animated: true) } }
+    }
+
+    /// Archiving by hand asks as closing does. The timer doesn't come here:
+    /// it leaves alone a tab with something typed. A peek is asked first, as
+    /// it closes when another tab comes to the front.
+    func askToArchive(_ tab: BrowserTab) {
+        askPages(of: [peek, tab].compactMap(\.self)) { [weak self] in self?.archiveTab(tab) }
+    }
+
+    /// All the unpinned tabs of a space, or none if you stay on one.
+    func askToClearToday(_ space: Space) {
+        let asked = space.today.compactMap { tabs[$0] }
+        let asleep = asked.filter { !$0.isAwake }
+        askPages(of: [peek].compactMap(\.self) + asked) { [weak self] in
+            // One you woke while another was deciding hasn't had its say.
+            self?.askPages(of: asleep) { self?.clearToday(asked, in: space) }
+        }
     }
 
     /// The same for a split of pinned tabs, which unload together.
@@ -44,10 +61,15 @@ extension Browser {
         // A question is up: it's for you to answer.
         if asked.contains(where: \.askingToLeave) { return }
         // Asked again: without waiting any longer, if it's had its chance.
-        if let closing = asked.lazy.compactMap(\.closing).first {
-            guard ContinuousClock.now - closing.since > .seconds(1) else { return }
-            asked.forEach(forgetClosing)
-            return go()
+        // The others haven't, and still get to ask.
+        let waiting = asked.filter { $0.closing != nil }
+        if !waiting.isEmpty {
+            guard waiting.compactMap(\.closing).allSatisfy({ ContinuousClock.now - $0.since > .seconds(1) }) else { return }
+            for tab in waiting {
+                forgetClosing(tab)
+                ignoreClose(of: tab)
+            }
+            return askPages(of: asked.filter { tab in !waiting.contains { $0 === tab } }, then: go)
         }
         guard let next = asked.firstIndex(where: { $0.webView?.closesAtOnce() == false }) else { return go() }
         let tab = asked[next], rest = Array(asked[(next + 1)...])

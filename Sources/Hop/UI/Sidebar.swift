@@ -780,7 +780,6 @@ struct SpaceHeader: View {
 
 struct TodayDivider: View {
     @Environment(Browser.self) private var browser
-    @State private var confirming = false
     @State private var hovering = false
     @FocusState private var focused: Bool
 
@@ -796,18 +795,14 @@ struct TodayDivider: View {
                 .background(.primary.opacity(0.06), in: .capsule)
             Spacer()
             if count > 0 {
-                Button("Archive…") { confirming = true }
+                Button("Archive…") { browser.confirmClearToday() }
                     .buttonStyle(.plain)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.secondary)
                     .focused($focused)
-                    .opacity(hovering || focused || confirming ? 1 : 0)
+                    .opacity(hovering || focused ? 1 : 0)
                     .help(Shortcuts.shared.help("Archive Today’s Tabs", .archiveToday))
-                    .confirmationDialog("Archive all unpinned tabs in this space?", isPresented: $confirming) {
-                        Button("Archive All") { browser.clearToday() }
-                    } message: {
-                        Text("You can reopen archived pages from the Library.")
-                    }
+                    .testLabel("archive-today")
             }
         }
         .padding(.horizontal, 8)

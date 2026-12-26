@@ -1,0 +1,66 @@
+# Archiving by hand asks before it loses something typed, as closing does.
+activate
+call open "{web}/leave.html"
+waitfor loading false 5
+clickjs "#field"
+type "draft"
+key cmd+t
+type "archive tab"
+waitfor fieldText "archive tab"
+key return
+waitfor question "Close this page?" 10
+call cancelsheet
+waitfor question none 3
+expect selected "Leave fixture"
+expectjs "document.getElementById('field').value.toLowerCase()" draft
+
+# Archive Today's Tabs asks from the menu, the command bar and the sidebar.
+mainmenu Tabs "Archive Today’s Tabs"
+waitfor question "Archive all unpinned tabs in this space?" 3
+call cancelsheet
+waitfor question none 3
+key cmd+t
+type "archive today"
+waitfor fieldText "archive today"
+key return
+waitfor question "Archive all unpinned tabs in this space?" 3
+call cancelsheet
+waitfor question none 3
+# (Shown while the pointer is over it.)
+move archive-today
+click archive-today
+waitfor question "Archive all unpinned tabs in this space?" 3
+call cancelsheet
+waitfor question none 3
+expect today "Leave fixture | Wikipedia | Example Domain | Hacker News"
+
+# Then the page asks too: Stay keeps every tab.
+mainmenu Tabs "Archive Today’s Tabs"
+waitfor question "Archive all unpinned tabs in this space?" 3
+call acceptsheet
+waitfor question "Close this page?" 10
+call cancelsheet
+waitfor question none 3
+expect today "Leave fixture | Wikipedia | Example Domain | Hacker News"
+expectjs "document.getElementById('field').value.toLowerCase()" draft
+
+# With its window minimized, the page asks once it's back.
+minimize
+call askclose "Leave fixture"
+wait 2
+expect-has today "Leave fixture"
+restore
+waitfor question "Close this page?" 5
+call cancelsheet
+waitfor question none 3
+
+# With a Little Hop window in front, the question comes to the front.
+call openurl "{web}/welcome.html"
+waitfor keyWindow "Little Hop" 5
+mainmenu Tabs "Archive Today’s Tabs"
+waitfor question "Archive all unpinned tabs in this space?" 3
+call acceptsheet
+waitfor question "Close this page?" 10
+call acceptsheet
+waitfor today "" 3
+expect-has archive "Leave fixture"
