@@ -24,7 +24,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// starts again.
     private var lastDialog = Date.distantPast
     private var dialogsShown = 0
-    private var dialogsStopped = false
+    var dialogsStopped = false
     /// When the page's process last went away, to stop reloading one that
     /// keeps crashing.
     private var crashes: [Date] = []
@@ -870,10 +870,23 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
             browser.answerClose(tab, reply.accepted)
             return
         }
-        guard !dialogsStopped else { return completionHandler(true) }
+        // An agent's own command to leave or close it: the page stays.
+        if let tab, let browser, tab.closing?.isForAgent ?? browser.liveAgentServer?.pageAsks(tab, in: browser) ?? false {
+            completionHandler(false)
+            if closes { browser.answerClose(tab, false) } else { settleAfterStaying(webView) }
+            return
+        }
+        // Something else leaves it, perhaps an agent's click: you're asked,
+        // even with its dialogs stopped, or it stays.
+        let mustAsk = tab?.usedByAgent == true && !closes
+        guard mustAsk || !dialogsStopped else { return completionHandler(true) }
         guard let tab, let browser, let closing = tab.closing else {
             // Leaving for another page: asked over the page, if you can see it.
-            guard let window = Self.windowToAsk(over: webView) else { return completionHandler(true) }
+            guard let window = Self.windowToAsk(over: webView) else {
+                completionHandler(!mustAsk)
+                if mustAsk { settleAfterStaying(webView) }
+                return
+            }
             return askToLeave(webView, over: window, completionHandler)
         }
         // Closing: a tab that isn't in front, or whose video is off floating,
@@ -929,14 +942,17 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
             let leave = response == .alertFirstButtonReturn
             completionHandler(leave)
             if let tab = self?.tab { self?.browser?.answerClose(tab, leave) }
-            // Staying: WebKit keeps a load Hop started (an address typed,
-            // Reload, Back) as if still under way, and the tab shows its
-            // address. Saying where the page is puts that right; not when
-            // nothing is stuck (a page's own router would hear it).
-            if !leave, let webView, webView.isLoading {
-                webView.evaluateJavaScript("history.replaceState(history.state, '', location.href)", in: nil, in: .defaultClient) { _ in }
-            }
+            if !leave, let webView { self?.settleAfterStaying(webView) }
         }
+    }
+
+    /// Staying: WebKit keeps a load Hop started (an address typed, Reload,
+    /// Back) as if still under way, and the tab shows its address. Saying
+    /// where the page is puts that right; not when nothing is stuck (a page's
+    /// own router would hear it).
+    private func settleAfterStaying(_ webView: WKWebView) {
+        guard webView.isLoading else { return }
+        webView.evaluateJavaScript("history.replaceState(history.state, '', location.href)", in: nil, in: .defaultClient) { _ in }
     }
 
     // MARK: - Signing in to a site (HTTP authentication)
