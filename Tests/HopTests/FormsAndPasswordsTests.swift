@@ -18,6 +18,10 @@ import WebKit
         #expect(!Forms.isAllowed(scheme: "https", host: ""))
         #expect(!Forms.isAllowed(scheme: "data", host: "example.com"))
         #expect(!Forms.isAllowed(scheme: "http", host: "localhost.evil.com"))
+
+        // A site opened in spite of its certificate counts as http.
+        #expect(!Forms.isAllowed(scheme: "https", host: "example.com", isExcepted: true))
+        #expect(Forms.isAllowed(scheme: "https", host: "localhost", isExcepted: true))
     }
 }
 

@@ -11,12 +11,14 @@ struct SitePanel: View {
     var body: some View {
         let key = Browser.siteKey(url) ?? ""
         let prefs = browser.prefs(for: url)
-        let secure = url.scheme == "https"
+        let secure = browser.isSecure(url)
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 Label(key, systemImage: secure ? "lock.fill" : "globe")
                     .font(.headline)
-                Text(secure ? "The connection is encrypted." : "The connection isn’t encrypted.")
+                Text(secure ? "The connection is encrypted."
+                     : url.scheme == "https" ? "Opened anyway: Hop can’t check who’s answering."
+                     : "The connection isn’t encrypted.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

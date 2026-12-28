@@ -25,6 +25,8 @@ By default, Hop offers a separate Agent space with its own profile. A request fo
 
 Private windows, saved passwords and passkeys are always off limits. So are the domains in **Settings › Agents › Blocked Domains**: an agent can't open them, and a tab that's on one stays hidden from it. The same goes for a file on your Mac open in a tab, unless you approved its folder. You can pause or stop a session in Hop and review sessions in **Settings › Agents**.
 
+An agent can't open a site whose certificate Hop can't check. The card has no **Open Anyway** button in its tabs. A site you opened that way yourself is off limits too, and a tab that's on one stays hidden from it.
+
 ## MCP and agent skills
 
 Set your MCP client's command to `hop` and its argument to `mcp`. The server uses standard input and output. By default it opens a separate session and closes it when the client exits. Use `hop mcp --live` to request access to Hop windows.

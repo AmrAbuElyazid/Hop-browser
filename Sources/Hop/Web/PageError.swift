@@ -32,9 +32,18 @@ enum PageError {
     /// TabController.decidePolicy).
     static let cardURL = URL(string: "hop-error://card")!
 
+    /// Where the card's Open Anyway goes: nowhere, it tells Hop you clicked
+    /// it (see TabController.openAnyway).
+    static let openAnywayURL = URL(string: "hop-error://open-anyway")!
+
     /// Shows the card for `url` in its page's view.
-    static func show(_ kind: Kind, for url: URL?, in webView: WKWebView) {
+    static func show(_ kind: Kind, for url: URL?, certificate: CertificateExceptions.Verdict = .none, in webView: WKWebView) {
         guard let url else { return }
+        if case .mayOpen(let refused) = certificate {
+            (webView as? PageView)?.refusedCertificate = refused
+        } else {
+            (webView as? PageView)?.refusedCertificate = nil
+        }
         (webView as? PageView)?.failedURL = url
         (webView as? PageView)?.showingError = true
         let alternate = NSSelectorFromString("_loadAlternateHTMLString:baseURL:forUnreachableURL:")
@@ -42,7 +51,7 @@ enum PageError {
             // WebKit's own way for an error page: the address and the history
             // stay the page's, and reloading tries the page again.
             typealias Load = @convention(c) (AnyObject, Selector, NSString, NSURL?, NSURL) -> Void
-            unsafeBitCast(webView.method(for: alternate), to: Load.self)(webView, alternate, html(kind, url: url) as NSString, cardURL as NSURL, url as NSURL)
+            unsafeBitCast(webView.method(for: alternate), to: Load.self)(webView, alternate, html(kind, url: url, certificate: certificate) as NSString, cardURL as NSURL, url as NSURL)
         } else {
             // Without it, the page stays blank; Reload loads it again (see Browser.reload).
             (webView as? PageView)?.showingError = false
@@ -96,12 +105,24 @@ enum PageError {
     }
 
     #if DEBUG
-    static func htmlForTests(_ kind: Kind, url: URL) -> String { html(kind, url: url) }
+    static func htmlForTests(_ kind: Kind, url: URL, certificate: CertificateExceptions.Verdict = .none) -> String {
+        html(kind, url: url, certificate: certificate)
+    }
     #endif
 
-    private static func html(_ kind: Kind, url: URL) -> String {
+    private static func html(_ kind: Kind, url: URL, certificate: CertificateExceptions.Verdict) -> String {
         let host = url.host() ?? URLInput.display(url, hostOnly: true)
-        let title = escape(title(kind)), message = escape(message(kind, host: host))
+        let title = escape(title(kind))
+        var message = message(kind, host: host), openAnyway = ""
+        switch certificate {
+        case .none: break
+        case .mayOpen:
+            message = "Hop can’t check that this is really \(host), so it didn’t open the page. Open it anyway only if you know why, such as for your own router or server."
+            openAnyway = "<button id=\"open\" onclick=\"location.href = \(json(openAnywayURL.absoluteString))\">Open Anyway</button>"
+        case .changed:
+            message = "\(host) isn’t using the certificate you opened it with before, so Hop didn’t open the page. Someone else may be answering."
+        }
+        message = escape(message)
         let address = escape(url.absoluteString)
         return """
             <!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark">
@@ -115,12 +136,16 @@ enum PageError {
               #a { font-size: 12px; margin-top: 10px; word-break: break-all; }
               button { margin-top: 20px; font: inherit; font-size: 13px; padding: 6px 18px; border-radius: 7px;
                        border: 1px solid rgba(128, 128, 128, 0.45); background: ButtonFace; color: ButtonText; }
+              #open { display: block; margin: 14px auto 0; padding: 4px 8px; font-size: 12px;
+                      border: 0; background: none; color: GrayText; }
+              #open:hover { text-decoration: underline; }
             </style></head>
             <body><main>
               <h1>\(title)</h1>
               <p>\(message)</p>
               <p id="a">\(address)</p>
               <button id="retry" onclick="location.replace(\(json(url.absoluteString)))">Try Again</button>
+              \(openAnyway)
             </main></body></html>
             """
     }

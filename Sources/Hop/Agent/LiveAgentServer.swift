@@ -559,6 +559,12 @@ final class LiveAgentServer {
         }
         let key = LiveTabKey(windowID: browser.windowID, tabID: tab.id)
         let verdict = session.policy.validateNavigation(url)
+        if case .success = verdict, isExcepted(url, in: tab) {
+            let error = Self.exceptedError
+            // WebKit doesn't report a load that never started.
+            if isMainFrame { navWaiters.removeValue(forKey: key)?.resolve(.failure(error)) }
+            return .failure(error)
+        }
         if case .failure(let err) = verdict, isMainFrame, navWaiters[key] != nil {
             lastPolicyErrorByTab[key] = err
         }
@@ -574,8 +580,17 @@ final class LiveAgentServer {
         if case .failure = session.policy.validateNavigation(url) {
             return false
         }
-        return true
+        return !isExcepted(url, in: opener)
     }
+
+    /// What you opened in spite of its certificate is yours alone: an agent
+    /// can't go there, nor use a tab that's there.
+    private func isExcepted(_ url: URL, in tab: BrowserTab) -> Bool {
+        nonPrivateBrowsers().lazy.compactMap { $0.certificates(for: tab) }.first?.covers(.init(url)) == true
+    }
+
+    private static let exceptedError = AgentError.policyBlocked(
+        "Hop can't check this site's certificate. The person opened it anyway for themselves, not for agents.")
 
     /// Inherits agent tracking and opt-in debug observer onto popups opened by an agent-controlled tab.
     func didAdoptPopup(_ popupTab: BrowserTab, opener: BrowserTab, in browser: Browser) {
@@ -1312,7 +1327,8 @@ final class LiveAgentServer {
 
     /// Whether the tab's page is somewhere the session couldn't open itself:
     /// on Blocked Domains or outside an allow-list, a file on this Mac outside
-    /// the folders you approved, or an address that names no site. Both the
+    /// the folders you approved, an address that names no site, or one you
+    /// opened in spite of its certificate. Both the
     /// page's address and the tab's own count, so a tab still asleep, or one
     /// partway through a load, is judged by either. A blank page is whoever's
     /// wrote in it.
@@ -1322,7 +1338,7 @@ final class LiveAgentServer {
             // A page made in the browser is its maker's: `blob:https://site/…`.
             if url.scheme?.lowercased() == "blob" { url = URL(string: String(url.absoluteString.dropFirst("blob:".count))) ?? url }
             if case .failure = session.policy.validateNavigation(url) { return true }
-            return false
+            return isExcepted(url, in: tab)
         }
     }
 
@@ -1809,6 +1825,7 @@ final class LiveAgentServer {
         guard let webView = resolved.tab.webView else {
             throw AgentError.internalError("Tab webView is unavailable")
         }
+        if isExcepted(url, in: resolved.tab) { throw Self.exceptedError }
         let currentURL = webView.url
         let sameDoc: Bool = {
             guard let cur = currentURL else { return false }

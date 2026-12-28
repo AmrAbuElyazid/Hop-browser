@@ -37,6 +37,7 @@ Named Hop on 2026-11-18 (bundle id `sh.amr.hop`, from the amr.sh domain); rename
 - [x] Camera and microphone prompts, remembered per site; a tab shows when it's using them
 - [x] Browser shortcuts (⌘T, ⌘L, ⌘W, ⌘1–9…) answered before the page, as in Chrome
 - [x] Location prompts, remembered per site, with WebKit's geolocation provider; macOS's own question comes only after a site is allowed
+- [x] Open Anyway for a site whose certificate can't be checked (a router, a development server): the page's own site only, that exact certificate, in memory until Hop quits, with no lock, passwords, passkeys or remembered permissions. Never for agents, a changed or revoked certificate, or a site with HSTS
 - Fuller filter lists (EasyList-style), if the built-in list proves too short
 - [x] Private windows (⇧⌘N), as in Arc's incognito:
   - its own window, visibly marked, with a non-persistent `WKWebsiteDataStore` shared by its tabs, so its cookies and site data exist only in memory and are gone when it closes

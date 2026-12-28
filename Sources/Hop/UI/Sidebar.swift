@@ -175,7 +175,7 @@ struct AddressPill: View {
             if let site {
                 // The site's own settings: blocker, zoom, camera, data.
                 Button { showingSite = true } label: {
-                    Image(systemName: site.scheme == "https" ? "lock.fill" : "globe")
+                    Image(systemName: browser.isSecure(site) ? "lock.fill" : "globe")
                         .font(.system(size: 10))
                         .foregroundStyle(.secondary)
                         .frame(width: 26, height: 32)

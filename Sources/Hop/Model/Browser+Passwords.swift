@@ -46,7 +46,7 @@ extension Browser {
         defer { withAnimation(.snappy(duration: 0.18)) { passwordOffer = nil } }
         guard let target = fillTarget, let webView = target.webView, let tab = pageTab, webView === tab.webView,
               liveAgentServer?.shouldSuppressPasswordUI(for: tab, in: self) != true,
-              target.frame.securityOrigin.host.lowercased() == credential.host, Forms.allowed(target.frame.securityOrigin),
+              target.frame.securityOrigin.host.lowercased() == credential.host, Forms.allowed(target.frame.securityOrigin, in: webView, of: self),
               let secret = Passwords.password(for: credential) else { return }
         let frame = target.frame
         Task {

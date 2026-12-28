@@ -173,7 +173,10 @@ extension Browser {
         // no to that. A yes isn't, as it could be anyone's.
         if host.isEmpty, !tab.downloads.host.isEmpty, downloadsAnswer(for: tab.downloads.host, in: tab) == false { return false }
         let key = Self.siteKey(host: host)
-        return sites[key]?.downloads ?? tab.downloads.answers[Self.site(of: key)]
+        let remembered = sites[key]?.downloads, here = tab.downloads.answers[Self.site(of: key)]
+        // There only a no counts, whichever it is.
+        if isExcepted(host: key, in: tab) { return remembered == false || here == false ? false : nil }
+        return remembered ?? here
     }
 
     /// The site panel's answer, or a remembered one: it counts from now on in
@@ -218,7 +221,7 @@ extension Browser {
             if answer.answered {
                 if answer.remember {
                     setDownloads(answer.allowed, for: key)
-                } else {
+                } else if !(answer.allowed && isExcepted(host: key, in: tab)) {
                     gate.answers[Self.site(of: key)] = answer.allowed
                 }
                 return answer.allowed

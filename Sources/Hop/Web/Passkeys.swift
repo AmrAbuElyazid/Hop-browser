@@ -289,6 +289,10 @@ final class PasskeysHandler: NSObject, WKScriptMessageHandlerWithReply {
             return replyHandler(true, nil)
         }
         guard let origin else { return replyHandler(nil, "SecurityError") }
+        // A site opened in spite of its certificate could be anyone.
+        if Browser.owning(webView)?.certificates(for: webView)?.covers(.init(security)) == true {
+            return replyHandler(nil, "NotAllowedError")
+        }
         // A frame from another site inside the page doesn't get the page's passkeys.
         if !message.frameInfo.isMainFrame {
             guard let top = webView.shownURL,
