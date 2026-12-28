@@ -339,12 +339,11 @@ package nonisolated struct JSONFolding: Sendable {
             if !first, rows + added > levelRows { break }
             first = false
             rows += added
-            var below: [Int] = []
-            for node in level {
-                closed.clear(node)
-                for child in document.children(of: node) where containers[child] { below.append(child) }
-            }
-            level = below
+            for node in level { closed.clear(node) }
+            // Full: nothing below can open, and listing ten million items to
+            // find that out takes a while.
+            if rows >= levelRows { break }
+            level = level.flatMap { document.children(of: $0) }.filter { containers[$0] }
         }
         rebuild()
     }

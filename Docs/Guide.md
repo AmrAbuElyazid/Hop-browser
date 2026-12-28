@@ -75,9 +75,9 @@ Each private window has its own temporary site data. Hop skips history, address 
 
 ### PDFs and JSON
 
-The PDF toolbar has page, zoom, rotation, download and print controls, plus **Open in Preview**. Open the sidebar for thumbnails and the table of contents. WebKit handles locked PDFs.
+The PDF toolbar has page, zoom, rotation, download and print controls, plus **Open in Preview**. Type a page number to go there, or press `↑` and `↓` in the box to turn pages. Open the sidebar for thumbnails and the table of contents. WebKit handles locked PDFs.
 
-In a JSON document, click an arrow to fold a value or Option-click to fold everything inside it. `⌘F` searches inside closed objects and expands them to show matches. Right-click a value to copy it, its key or its path for JavaScript or jq. Selecting a whole folded object copies the full object.
+In a JSON document, click an arrow to fold a value or Option-click to fold everything inside it. `⌘F` searches inside closed objects and expands them to show matches. The toolbar shows the path to the selected value, leaving out the middle of a long one. Right-click a value to copy it, its key or its path for JavaScript or jq. Selecting a whole folded object copies the full object.
 
 **Raw** shows the original text. Hop preserves large numbers, key order and repeated keys. Invalid JSON shows the line and column of the error. The viewer accepts files up to half the Mac's memory and copies up to 100 MB at a time. Save the file for larger copies.
 
