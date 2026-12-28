@@ -101,6 +101,10 @@ final class Browser {
                     $0.pdfViewer?.clearFind()
                     $0.jsonViewer?.clearFind()
                 }
+                // A search still running isn't for the bar's next opening.
+                findGeneration += 1
+                expectedMatch = nil
+                findCount = nil
                 if oldValue { focusPage() }
             }
         }
@@ -111,6 +115,16 @@ final class Browser {
     private(set) var findRequests = 0
     var findQuery = ""
     var findMissed = false
+    /// Which match that search is on, of how many, once they're counted.
+    private(set) var findCount: FindCount?
+    /// Goes up with each search for the bar, and as what it said stops being
+    /// true: an answer to an earlier one is dropped.
+    @ObservationIgnored private(set) var findGeneration = 0
+    /// The search `findCount` is for.
+    @ObservationIgnored private(set) var countedSearch = 0
+    /// Where the next search for the same words is expected to land, for
+    /// matches WebKit can't tell apart (see FindCounter).
+    @ObservationIgnored private var expectedMatch: (query: String, count: FindCount)?
     var sidebarVisible = true
     /// The sidebar showing over the page while hidden, from hovering the window's edge.
     var sidebarPeeking = false
@@ -147,9 +161,13 @@ final class Browser {
     /// ⌃Tab held: the recent tabs and the one chosen (see Browser+Switcher).
     var switcher: Switcher?
     /// The article in front, in Reader.
-    var reader: ReaderPage?
+    var reader: ReaderPage? {
+        didSet { if reader != oldValue { [reader, oldValue].forEach { forgetFindAnswer(over: $0?.tabID) } } }
+    }
     /// The page's HTML in front, in View Page Source.
-    var source: SourcePage?
+    var source: SourcePage? {
+        didSet { if source != oldValue { [source, oldValue].forEach { forgetFindAnswer(over: $0?.tabID) } } }
+    }
     /// The page macOS is being asked about: whether its languages may be
     /// downloaded. The window showing it asks (see `translationRequest(in:)`).
     var translationConsent: TranslationConsent?
@@ -2168,7 +2186,7 @@ final class Browser {
         } else {
             // Open over another window's page, it leaves that one.
             findVisible = false
-            if findTabID != tab.id { findMissed = false }
+            if findTabID != tab.id { forgetFindAnswer() }
             findTabID = tab.id
             findVisible = true
         }
@@ -2188,48 +2206,99 @@ final class Browser {
         if findTabID.flatMap({ littleTabs[$0] }) == nil { findVisible = false }
     }
 
-    /// What a search of `tab` found, for the bar over it: Find Next in
-    /// another window doesn't change what this one's says.
-    private func searched(_ tab: BrowserTab, found: Bool) {
-        if findTabID == tab.id { findMissed = !found }
+    /// The page over which the bar gave its answer shows something else.
+    func forgetFindAnswer(over tabID: UUID?) {
+        if tabID == findTabID { forgetFindAnswer() }
+    }
+
+    private func forgetFindAnswer() {
+        findGeneration += 1
+        findMissed = false
+        findCount = nil
+        expectedMatch = nil
+    }
+
+    /// A search of `tab` starts. The number to answer it with, or nil if it
+    /// isn't for the bar: Find Next in another window doesn't change what
+    /// this one's says.
+    private func startSearch(of tab: BrowserTab, backwards: Bool) -> Int? {
+        guard findTabID == tab.id else { return nil }
+        findGeneration += 1
+        if let (query, count) = expectedMatch {
+            expectedMatch = query == findQuery ? (query, count.stepped(backwards: backwards)) : nil
+        }
+        return findGeneration
+    }
+
+    /// What that search found. The last count stays up until the new one is
+    /// in, so the bar doesn't blink as you type, but not for long.
+    private func searched(_ search: Int?, found: Bool) {
+        guard let search, search == findGeneration else { return }
+        findMissed = !found
+        guard found else { return findCount = nil }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            guard let self, search == findGeneration, countedSearch != search else { return }
+            findCount = nil
+        }
+    }
+
+    private func counted(_ search: Int?, _ count: FindCount) {
+        guard let search, search == findGeneration, findVisible else { return }
+        countedSearch = search
+        findCount = count
+        expectedMatch = (findQuery, count)
     }
 
     func find(backwards: Bool) {
         if let tab = pageTab, let pdf = tab.pdfViewer,
            reader?.tabID != tab.id, source?.tabID != tab.id {
             guard !findQuery.isEmpty else {
-                findMissed = false
+                forgetFindAnswer()
                 pdf.clearFind()
                 if !showsFind(over: tab) { showFind() }
                 return
             }
-            searched(tab, found: pdf.find(findQuery, backwards: backwards))
+            let search = startSearch(of: tab, backwards: backwards)
+            searched(search, found: pdf.find(findQuery, backwards: backwards) { [weak self] in self?.counted(search, $0) })
             return
         }
         // The JSON tree searches the whole file, closed values too, off the main thread.
         if let tab = pageTab, let json = tab.jsonViewer, json.mode == .tree, json.document != nil,
            reader?.tabID != tab.id, source?.tabID != tab.id {
             guard !findQuery.isEmpty else {
-                findMissed = false
+                forgetFindAnswer()
                 json.clearFind()
                 if !showsFind(over: tab) { showFind() }
                 return
             }
-            json.find(findQuery, backwards: backwards) { [weak self] found in self?.searched(tab, found: found) }
+            let search = startSearch(of: tab, backwards: backwards)
+            json.find(findQuery, backwards: backwards, counted: { [weak self] in self?.counted(search, $0) },
+                      done: { [weak self] in self?.searched(search, found: $0) })
             return
         }
         guard let tab = pageTab, let webView = frontWebView else { return }
         guard !findQuery.isEmpty else {
-            findMissed = false
+            forgetFindAnswer()
             if !showsFind(over: tab) { showFind() }
             return
         }
+        let query = findQuery
+        let search = startSearch(of: tab, backwards: backwards)
         let configuration = WKFindConfiguration()
         configuration.backwards = backwards
         configuration.wraps = true
         configuration.caseSensitive = false
-        webView.find(findQuery, configuration: configuration) { [weak self] result in
-            self?.searched(tab, found: result.matchFound)
+        webView.find(query, configuration: configuration) { [weak self, weak webView] result in
+            guard let self, let webView else { return }
+            searched(search, found: result.matchFound)
+            // Counting reads the whole page: only for the last letter typed so far.
+            guard result.matchFound, search == findGeneration, findVisible else { return }
+            FindCounter.count(query, in: webView) { [weak self] total, next, previous in
+                guard let self, search == findGeneration else { return }
+                let index = FindCounter.index(total: total, next: next, previous: previous,
+                                              expected: expectedMatch?.count.index, backwards: backwards)
+                counted(search, FindCount(total: total, index: index))
+            }
         }
     }
 

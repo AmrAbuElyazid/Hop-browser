@@ -178,6 +178,9 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         if (webView as? PageView)?.failedURL != nil { tab.title = "" }
         tab.readerAvailable = false
         browser?.pageNavigated(tab)
+        // Not for a new #part alone: some pages note there how far you've
+        // scrolled, and Find scrolls.
+        if tab.url.map(Self.withoutFragment) != Self.withoutFragment(url) { browser?.forgetFindAnswer(over: tab.id) }
         let hostChanged = tab.url?.host() != url.host()
         tab.url = url
         if hostChanged { tab.favicon = url.host().flatMap(Favicons.cached) }
@@ -522,6 +525,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         MediaCoordinator.shared.pageNavigated(tab)
         if tab.isMuted { PageMuter.set(true, on: webView) }
         browser.closePageViews(of: tab)
+        browser.forgetFindAnswer(over: tab.id)
         browser.dropQuestion(for: tab)
         if tab.hoveredLink != nil { tab.hoveredLink = nil }
         if tab.zoomPercent != nil { tab.zoomPercent = nil }

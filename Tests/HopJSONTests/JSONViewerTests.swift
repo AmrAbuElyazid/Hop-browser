@@ -224,6 +224,37 @@ private struct SplitMix64: RandomNumberGenerator {
             #expect(doc.find("Zz", from: 0) == nil)
         }
 
+        @Test func everyMatchIsListedOnceUpToALimit() throws {
+            let doc = try parse(#"{"Ada": "ada", "list": ["aaa", 11, "x"], "a: [": 1}"#)
+            // The same ones, in the same order, as going from one to the next.
+            for query in ["a", "aa", "ada", "1", ": [", "missing", ""] {
+                let starts = doc.matchStarts(query, limit: 100)
+                var walked: [Int] = []
+                var next = doc.find(query, from: 0)
+                while let match = next, match.range.lowerBound > walked.last ?? -1 {
+                    walked.append(match.range.lowerBound)
+                    next = doc.find(query, from: match.range.lowerBound + 1)
+                }
+                #expect(starts == walked)
+            }
+            #expect(doc.matchStarts("a", limit: 100).count == 8)
+            #expect(doc.matchStarts("a", limit: 3) == Array(doc.matchStarts("a", limit: 100).prefix(3)))
+        }
+
+        @Test func matchesInOneLongValueAreListedInOnePass() throws {
+            // Reading the whole value again for each match takes seconds here.
+            let filler = String(repeating: "x", count: 20_000_000)
+            let numbers = String(repeating: "1,", count: 10_000_000) + "1"
+            let doc = try parse("{\"text\": \"\(String(repeating: "a", count: 1001))\(filler)\", \"list\": [\(numbers)]}")
+            let clock = ContinuousClock()
+            for query in ["a", "1"] {
+                var starts: [Int] = []
+                let time = clock.measure { starts = doc.matchStarts(query, limit: 1001) }
+                #expect(starts.count == 1001)
+                #expect(time < .seconds(2), "\(query): \(time)")
+            }
+        }
+
         @Test func swarStringScanAtEveryAlignmentLengthAndBufferEnd() throws {
             // Valid plain, escaped, and UTF-8 strings across alignments 0..<32 and lengths 0..<48.
             for align in 0..<32 {

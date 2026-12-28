@@ -66,6 +66,7 @@ Each private window has its own temporary site data. Hop skips history, address 
 
 ## Reading and saving pages
 
+- **Find** (`⌘F`) shows which match you're on and how many there are, such as "2 of 5". After the last match it starts again at the first. Past 1,000 matches it says "More than 1,000". It works the same in Reader, page source, PDFs and JSON. PDFs in WebKit's viewer show no count.
 - **Reader** shows the article with page scripts disabled. The **A** buttons at its top change the text size and keep your place. Printing while Reader is open prints the article. Sites with their own print command get `⌘P` first.
 - **Translate** uses macOS on your Mac and translates into your preferred language. macOS may offer to download a language first. Hop keeps translating new text and skips code and form fields. Choose **Show Original** to switch back.
 - **View › Cast…** opens AirPlay for the page's video or points you to Screen Mirroring. A playing video floats when you switch tabs. Change this in **Settings › Tabs**.

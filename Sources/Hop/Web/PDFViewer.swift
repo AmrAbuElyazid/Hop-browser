@@ -53,6 +53,55 @@ struct PreparedPDF: @unchecked Sendable {
     let initialWidgetValues: [String: String]
 }
 
+/// Where a match is in a PDF: its page, and how far into the page's text.
+struct FindPlace: Comparable {
+    let page: Int
+    let start: Int
+
+    init?(_ selection: PDFSelection, in document: PDFDocument) {
+        guard let first = selection.pages.first else { return nil }
+        page = document.index(for: first)
+        start = selection.range(at: 0, on: first).location
+    }
+
+    static func < (a: FindPlace, b: FindPlace) -> Bool { (a.page, a.start) < (b.page, b.start) }
+}
+
+/// PDFKit's own search of the whole document, which goes on a little at a
+/// time between other things. Stops once there are too many to count.
+private final class FindListing: NSObject {
+    private let document: PDFDocument
+    private let done: ([FindPlace]) -> Void
+    private var places: [FindPlace] = []
+
+    init(_ query: String, in document: PDFDocument, done: @escaping ([FindPlace]) -> Void) {
+        self.document = document
+        self.done = done
+        super.init()
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(found(_:)), name: .PDFDocumentDidFindMatch, object: document)
+        center.addObserver(self, selector: #selector(finish), name: .PDFDocumentDidEndFind, object: document)
+        document.beginFindString(query, withOptions: [.caseInsensitive])
+    }
+
+    func stop() {
+        NotificationCenter.default.removeObserver(self)
+        document.cancelFindString()
+    }
+
+    @objc private func found(_ notification: Notification) {
+        guard let selection = notification.userInfo?[PDFDocumentFoundSelectionKey] as? PDFSelection,
+              let place = FindPlace(selection, in: document) else { return }
+        places.append(place)
+        if places.count > FindCount.limit { finish() }
+    }
+
+    @objc private func finish() {
+        stop()
+        done(places)
+    }
+}
+
 /// State and commands for Hop's native PDFKit viewer on one tab.
 @Observable
 final class PDFViewerModel {
@@ -85,6 +134,9 @@ final class PDFViewerModel {
     @ObservationIgnored private let initialWidgetValues: [String: String]
     @ObservationIgnored private var lastFindQuery = ""
     @ObservationIgnored private var currentFindSelection: PDFSelection?
+    /// Where each match for `lastFindQuery` is, once they're all listed.
+    @ObservationIgnored private var findPlaces: [FindPlace]?
+    @ObservationIgnored private var findListing: FindListing?
     @ObservationIgnored private var pendingInitialPosition: PDFViewerPosition?
     @ObservationIgnored private var pendingInitialPage: Int?
     @ObservationIgnored private var suppressPositionSave = false
@@ -283,13 +335,21 @@ final class PDFViewerModel {
         setSidebar(sidebar == .hidden ? .pages : .hidden)
     }
 
+    /// The PDF closed: PDFKit would go on listing to its end.
+    isolated deinit { findListing?.stop() }
+
+    /// Finds the next match; `counted` says which one it is and of how many,
+    /// at once if they're listed already, else when they are.
     @discardableResult
-    func find(_ query: String, backwards: Bool) -> Bool {
+    func find(_ query: String, backwards: Bool, counted: @escaping (FindCount) -> Void = { _ in }) -> Bool {
         guard !query.isEmpty else {
             clearFind()
             return false
         }
+        // PDFKit finds nothing while it's listing.
+        stopListing()
         if query != lastFindQuery {
+            findPlaces = nil
             currentFindSelection = nil
             lastFindQuery = query
         }
@@ -310,10 +370,33 @@ final class PDFViewerModel {
             let idx = document.index(for: page)
             if idx != NSNotFound { pageIndex = idx }
         }
+        if let findPlaces {
+            count(at: found, in: findPlaces, counted)
+        } else {
+            findListing = FindListing(query, in: document) { [weak self] places in
+                guard let self else { return }
+                findListing = nil
+                findPlaces = places
+                count(at: found, in: places, counted)
+            }
+        }
         return true
     }
 
+    private func count(at selection: PDFSelection, in places: [FindPlace], _ counted: (FindCount) -> Void) {
+        // Going backwards, PDFKit can stop between two of its own ("aa" in "aaa").
+        guard !places.isEmpty, let place = FindPlace(selection, in: document) else { return }
+        counted(FindCount(total: places.count, index: places.lastIndex { $0 <= place } ?? 0))
+    }
+
+    private func stopListing() {
+        findListing?.stop()
+        findListing = nil
+    }
+
     func clearFind() {
+        stopListing()
+        findPlaces = nil
         lastFindQuery = ""
         currentFindSelection = nil
         pdfView?.highlightedSelections = nil
