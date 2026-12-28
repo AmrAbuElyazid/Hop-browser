@@ -799,6 +799,101 @@ extension AllTests {
             #expect(stoppedNavResp.error?.code == "unauthorized")
         }
 
+        /// A pinned tab removed in one window goes from the others too, and an
+        /// agent waiting for a page in one of those copies hears at once.
+        @Test(arguments: ["tab", "space"])
+        func anAgentHearsOfATabRemovedInAnotherWindow(_ removed: String) async throws {
+            let slowHits = AtomicCounter()
+            let http = try LiveTestHTTPServer(routes: ["/slow": (200, "text/html", Data("<title>Slow</title>".utf8), 5000)],
+                                              onRequest: { if $0 == "/slow" { slowHits.increment() } })
+            let main = Scratch.browser()
+            let window = try #require(Browser.makeWindow(id: UUID(), library: main.library))
+            let (dir, sockURL) = try makeTempSocket()
+            defer {
+                http.stop()
+                main.settings.agentEnabled = false
+                main.library.teardownForTests()
+                try? FileManager.default.removeItem(at: dir)
+            }
+            let space = main.createSpace(name: "Work", tint: .green, profileID: main.currentSpace.profileID)
+            let tab = main.newTab(URL(string: "about:blank"), in: space)
+            main.togglePin(tab)
+            try #require(await eventually { window.tabs[tab.id] != nil })
+
+            main.library.liveAgentSocketOverride = sockURL
+            main.settings.agentEnabled = true
+            let server = try #require(main.liveAgentServer)
+            server.approvalHandler = { _ in
+                AgentApprovalDecision(approved: true, scope: .allSpaces, readOnly: false, allowEval: false, allowFiles: false, debug: false)
+            }
+            let client = AgentSocketClient(socketURL: sockURL)
+            let connect = try await sendAsync(client, AgentRequest(method: "request_session"))
+            let token = try #require(connect.result?["token"]?.stringValue)
+            let slow = http.baseURL + "/slow"
+            async let reply = sendAsync(client, AgentRequest(method: "goto", params: [
+                "tab": .string(tab.id.uuidString), "url": .string(slow), "timeout": .double(3),
+            ], token: token))
+            try #require(await eventually { slowHits.count > 0 })
+            #expect(main.isAgentControlled(tab))
+
+            if removed == "tab" {
+                window.remove(try #require(window.tabs[tab.id]))
+            } else {
+                window.delete(try #require(window.space(space.id)))
+            }
+            // Not a timeout, three seconds later.
+            #expect(try await reply.error?.code == "not_found")
+            #expect(main.tabs[tab.id] == nil)
+            #expect(!main.isAgentControlled(tab))
+        }
+
+        /// An agent that takes a tab, or the one beside it in a split, while Hop
+        /// saves what the tab's page needs to wake up keeps the page.
+        @Test(arguments: ["tab", "other pane"])
+        func anAgentTakingATabKeepsItFromSleeping(_ taken: String) async throws {
+            let browser = Scratch.browser()
+            let (dir, sockURL) = try makeTempSocket()
+            defer {
+                browser.settings.agentEnabled = false
+                browser.library.teardownForTests()
+                try? FileManager.default.removeItem(at: dir)
+            }
+            let idle = browser.newTab(URL(string: "about:blank"))
+            // Asleep already, so that only the idle tab is due to sleep.
+            let other = browser.newTab(URL(string: "about:blank"))
+            if taken == "other pane" {
+                browser.openInSplit(other, beside: idle, placement: .trailing, focusIncoming: false)
+            }
+            let agents = browser.newTab(URL(string: "about:blank"))
+            browser.sleep(other)
+            let webView = try #require(idle.webView)
+            try #require(await eventually { webView.url != nil && !webView.isLoading })
+
+            browser.library.liveAgentSocketOverride = sockURL
+            browser.settings.agentEnabled = true
+            let server = try #require(browser.liveAgentServer)
+            server.approvalHandler = { _ in
+                AgentApprovalDecision(approved: true, scope: .currentSpace, readOnly: true, allowEval: false, allowFiles: false, debug: false)
+            }
+            let client = AgentSocketClient(socketURL: sockURL)
+            let connect = try await sendAsync(client, AgentRequest(method: "request_session"))
+            let token = try #require(connect.result?["token"]?.stringValue)
+            #expect(try await sendAsync(client, AgentRequest(method: "snapshot", params: ["tab": .string(agents.id.uuidString)], token: token)).ok)
+            try #require(browser.isAgentControlled(agents) && !browser.isAgentControlled(idle))
+
+            for tab in [idle, other] { tab.lastActive = .now.addingTimeInterval(-7200) }
+            let wanted = taken == "tab" ? idle : other
+            // By the second question Hop has made its first checks and goes on
+            // to save the page; the third is the last thing it waits for.
+            let question = try await DraftQuestion(in: webView) {
+                if $0 == 2 { server.didAdoptPopup(wanted, opener: agents, in: browser) }
+            }
+            browser.runHousekeeping(sleepOverride: 60)
+            try await question.isAnswered(3)
+            #expect(browser.isAgentControlled(wanted))
+            #expect(idle.webView === webView)
+        }
+
         /// An offer to fill a password that's up when an agent takes the tab
         /// goes, and picking it at that moment fills nothing.
         @Test func anAgentTakingATabEndsItsFillOffer() async throws {

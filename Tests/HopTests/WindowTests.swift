@@ -57,6 +57,26 @@ extension AllTests {
             #expect(window.currentSpace.selectedTabID != pinned.id)
         }
 
+        /// A pinned tab that goes in one window leaves nothing behind in the others.
+        @Test(arguments: ["tab", "space"])
+        func aTabRemovedElsewhereLeavesNothingToWake(_ removed: String) async throws {
+            let main = Scratch.browser()
+            defer { main.library.teardownForTests() }
+            let window = try #require(Browser.makeWindow(id: UUID(), library: main.library))
+            let space = main.createSpace(name: "Work", tint: .green, profileID: main.currentSpace.profileID)
+            let pinned = main.newTab(URL(string: "about:blank#pin"), in: space)
+            main.togglePin(pinned)
+            await settle()
+            let copy = try #require(window.tabs[pinned.id])
+            copy.wakePicture = KeptPicture(Data([0xFF, 0xD8, 0xFF, 0xD9]), size: CGSize(width: 10, height: 10), inMemory: true)
+            KeptPlace.remember("[\"about:blank#pin\",\"#s\",\"\",50,0]", for: copy.id, in: window.windowID, keeping: [copy.id])
+            if removed == "tab" { main.remove(pinned) } else { main.delete(space) }
+            await settle()
+            #expect(window.tabs[copy.id] == nil)
+            #expect(!KeptPlace.hasKept(for: copy.id, in: window.windowID))
+            #expect(copy.wakePicture == nil)
+        }
+
         @Test func aTabArchivedElsewhereDoesntUndoAPin() async throws {
             let main = Scratch.browser()
             let window = try #require(Browser.makeWindow(id: UUID(), library: main.library))

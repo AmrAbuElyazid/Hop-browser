@@ -31,7 +31,7 @@ Press `⌘S` to hide the sidebar. Move the pointer to the left edge to see it ov
 
 Press `⌘T` and type a title or address. The command bar searches open tabs, history and the archive. It also runs commands. Try typing `reader`, `split` or `private`. Press `↓` and `↑` to go through the results. The field shows each one's address, which you can edit before pressing `↩`. Back on the top row, it shows what you typed. You can turn off address completion and search suggestions separately in **Settings › Browsing**.
 
-By default, background tabs sleep after 30 minutes. Hop keeps their scroll position and back and forward history. Tabs playing audio or using the camera stay awake.
+By default, background tabs sleep after 30 minutes. Hop keeps their scroll position and back and forward history. Tabs playing audio or using the camera stay awake. So do favorites and the pinned tabs of the space you're in, unless your Mac is about to run out of memory. Then they sleep too, and load again when you open them.
 
 Hover over **Today** and click **Archive…** to archive all unpinned tabs in this space. By default, Hop archives individual unpinned tabs after 12 hours of inactivity. Change either timer in **Settings › Tabs**. To browse the archive and history by day, open the Library with `⌘Y` and double-click an entry to reopen it. Press `⌘F` there to search it. You can clear the last hour of history, today's history or all of it.
 
