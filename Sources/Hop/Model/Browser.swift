@@ -1862,6 +1862,27 @@ final class Browser {
         siteKey(url).map { site(of: $0) } ?? ""
     }
 
+    /// The certificates you let through in a tab's profile.
+    func certificates(for tab: BrowserTab) -> CertificateExceptions? {
+        space(tab.spaceID).map { library.certificates(for: $0.profileID) }
+    }
+
+    func certificates(for webView: WKWebView) -> CertificateExceptions? {
+        allPages.first { $0.webView === webView }.flatMap(certificates(for:))
+    }
+
+    /// What you allowed a site isn't for whoever answers in its place: a yes
+    /// from before doesn't count there, nor is an answer kept.
+    func isExcepted(host: String, in tab: BrowserTab) -> Bool {
+        certificates(for: tab)?.covers(host: host) == true
+    }
+
+    /// Whether the lock shows for the page in front: https, with a
+    /// certificate that says who it's from.
+    func isSecure(_ url: URL) -> Bool {
+        url.scheme == "https" && pageTab.flatMap(certificates(for:))?.covers(.init(url)) != true
+    }
+
     func prefs(for url: URL?) -> SitePrefs {
         Self.siteKey(url).flatMap { sites[$0] } ?? SitePrefs()
     }
@@ -1921,7 +1942,7 @@ final class Browser {
         default: [prefs.camera, prefs.microphone]
         }
         if answers.contains(false) { return .deny }
-        if answers.allSatisfy({ $0 == true }) { return .grant }
+        if answers.allSatisfy({ $0 == true }), !isExcepted(host: host, in: tab) { return .grant }
         guard isShowing(tab), !askingForCapture, TabController.windowToAsk(over: webView) != nil else { return .deny }
         if selectedTab !== tab, tabs[tab.id] === tab { select(tab) }
 
@@ -1953,7 +1974,9 @@ final class Browser {
     /// for the page in front only. Private windows never remember.
     func askForLocation(host: String, tab: BrowserTab, in webView: WKWebView) async -> WKPermissionDecision {
         guard let key = Self.siteKey(URL(string: "https://" + host)) else { return .deny }
-        if let remembered = sites[key]?.location, !isPrivate { return remembered ? .grant : .deny }
+        if let remembered = sites[key]?.location, !isPrivate, !(remembered && isExcepted(host: host, in: tab)) {
+            return remembered ? .grant : .deny
+        }
         guard isShowing(tab), !askingForCapture, TabController.windowToAsk(over: webView) != nil else { return .deny }
         if selectedTab !== tab, tabs[tab.id] === tab { select(tab) }
         askingForCapture = true

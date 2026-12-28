@@ -69,4 +69,16 @@ import Testing
         // JSONSerialization escapes `/` as `\/` and `escape()` turns `"` into `&quot;`.
         #expect(html.contains("location.replace(&quot;https:\\/\\/example.com\\/path?"))
     }
+
+    @Test func onlyACertificateYouMayDecideOnOffersToOpenAnyway() throws {
+        let url = try #require(URL(string: "https://nas.example/"))
+        let site = try #require(CertificateExceptions.Site(url))
+        let untrusted = NSError(domain: NSURLErrorDomain, code: NSURLErrorServerCertificateUntrusted)
+        #expect(!PageError.htmlForTests(.failed(untrusted), url: url).contains("Open Anyway"))
+        #expect(!PageError.htmlForTests(.failed(untrusted), url: url, certificate: .changed).contains("Open Anyway"))
+        #expect(PageError.htmlForTests(.failed(untrusted), url: url, certificate: .mayOpen(.init(site: site, certificate: Data())))
+            .contains("Open Anyway"))
+        // No certificate came with it, so there's none to let through.
+        #expect(CertificateExceptions().verdict(on: untrusted) == .none)
+    }
 }

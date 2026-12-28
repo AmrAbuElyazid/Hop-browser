@@ -30,6 +30,9 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var crashes: [Date] = []
     /// The load Hop started for you last: an address you typed or picked.
     private var asked: WKNavigation?
+    /// The site whose certificate WebKit last refused, if it leaves going on to you.
+    private var lenientSite: CertificateExceptions.Site?
+    private var certificates: CertificateExceptions? { tab.flatMap { browser?.certificates(for: $0) } }
 
     init(tab: BrowserTab, browser: Browser, webView: WKWebView) {
         self.tab = tab
@@ -218,6 +221,10 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         let isMainFrame = action.targetFrame?.isMainFrame ?? true
         // Hop's own card for a page that couldn't open.
         if isMainFrame, url == PageError.cardURL, (webView as? PageView)?.showingError == true { return .allow }
+        if url == PageError.openAnywayURL {
+            openAnyway(action, in: webView)
+            return .cancel
+        }
         // A download asks its address for the file like any link, so an
         // agent's limits come first for it too.
         if let tab, let browser,
@@ -225,6 +232,10 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
                                                                       isDownload: action.shouldPerformDownload, tab: tab, in: browser) {
             if case .failure = verdict { return .cancel }
         }
+        // A site you opened in spite of its certificate isn't for another's
+        // page to show in a frame.
+        if !isMainFrame, let site = CertificateExceptions.Site(url), certificates?.covers(site) == true,
+           site != CertificateExceptions.Site(webView.shownURL) { return .cancel }
         let asker = Self.asker(of: action)
         tab?.downloads.asks(for: url, from: asker)
         // A tab a click opened came with that click, and no other.
@@ -279,6 +290,25 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
             ExternalLinks.offer(url, from: webView, clicked: clicked && Self.madeByYou(action))
         }
         return .cancel
+    }
+
+    /// Open Anyway on the card for a page with a certificate nothing vouches
+    /// for. Only your click on the card itself counts: its address is no
+    /// secret, so a page or the window that opened this one could go there too.
+    private func openAnyway(_ action: WKNavigationAction, in webView: WKWebView) {
+        let source = action.value(forKey: "sourceFrame") as? WKFrameInfo
+        guard let tab, let browser, let page = webView as? PageView, let refused = page.refusedCertificate,
+              webView.shownURL == PageError.cardURL, source?.isMainFrame == true, source?.webView === webView,
+              Self.madeByYou(action) else { return }
+        page.refusedCertificate = nil
+        // An agent may have taken the tab since the card came up. The page
+        // is tried again all the same, for a card without the button.
+        if !browser.isAgentControlled(tab) { certificates?.accept(refused) }
+        // Not from inside WebKit's call.
+        DispatchQueue.main.async { [weak tab, weak webView] in
+            guard let tab, let webView, tab.webView === webView else { return }
+            Browser.reload(webView, of: tab, byYou: true)
+        }
     }
 
     /// Whether a window a page opens can reach the page back: `window.open`'s
@@ -540,7 +570,14 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         if let tab, let browser { browser.liveAgentServer?.didFailNavigation(tab: tab, in: browser, navigation: navigation, error: error, isProvisional: true) }
         defer { if navigation == nil || navigation === asked { forgetAsked() } }
         guard PageError.shouldShow(error) else { return }
-        PageError.show(.failed(error), for: PageError.failingURL(error) ?? webView.url ?? tab?.url, in: webView)
+        var certificate = certificates?.verdict(on: error) ?? .none
+        // Never offered in a tab an agent has, nor for a site that forbids it
+        // (see CertificateExceptions.isStrict).
+        if case .mayOpen(let refused) = certificate,
+           refused.site != lenientSite || tab.flatMap({ browser?.isAgentControlled($0) }) != false { certificate = .none }
+        // Asked again for the next one.
+        lenientSite = nil
+        PageError.show(.failed(error), for: PageError.failingURL(error) ?? webView.url ?? tab?.url, certificate: certificate, in: webView)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
@@ -943,10 +980,24 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     /// A site asking for a name and password before its page (HTTP Basic,
     /// Digest or NTLM): a sheet over the page, only for one you're looking
-    /// at. The rest (certificates, client certificates) is WebKit's own.
+    /// at. The rest (certificates, client certificates) is WebKit's own,
+    /// but for a certificate you let through (see CertificateExceptions).
     func webView(_ webView: WKWebView, respondTo challenge: URLAuthenticationChallenge) async
         -> (URLSession.AuthChallengeDisposition, URLCredential?) {
         let space = challenge.protectionSpace
+        if space.authenticationMethod == NSURLAuthenticationMethodServerTrust, let trust = space.serverTrust {
+            switch certificates?.answer(to: space, on: webView.url) ?? .webKits {
+            case .open: return (.useCredential, URLCredential(trust: trust))
+            case .refuse: return (.cancelAuthenticationChallenge, nil)
+            case .webKits: break
+            }
+            // Asked now, since the card shows as soon as WebKit has refused.
+            if let site = CertificateExceptions.refusing(space, on: webView.url) {
+                let isStrict = await CertificateExceptions.isStrict(site.host, in: webView.configuration.websiteDataStore)
+                lenientSite = isStrict ? nil : site
+            }
+            return (.performDefaultHandling, nil)
+        }
         let methods = [NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest, NSURLAuthenticationMethodNTLM]
         guard methods.contains(space.authenticationMethod) else { return (.performDefaultHandling, nil) }
         // Only for the page's own site: an image or frame from elsewhere

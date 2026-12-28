@@ -102,14 +102,15 @@ enum Forms {
         return true;
         """
 
-    /// Where passwords are offered and saved: https, or this Mac.
-    static func allowed(_ origin: WKSecurityOrigin) -> Bool {
-        isAllowed(scheme: origin.protocol, host: origin.host)
+    /// Where passwords are offered and saved: https, or this Mac. A site
+    /// opened in spite of its certificate is no better known than an http one.
+    static func allowed(_ origin: WKSecurityOrigin, in webView: WKWebView, of browser: Browser) -> Bool {
+        isAllowed(scheme: origin.protocol, host: origin.host, isExcepted: browser.certificates(for: webView)?.covers(.init(origin)) == true)
     }
 
-    nonisolated static func isAllowed(scheme: String, host: String) -> Bool {
+    nonisolated static func isAllowed(scheme: String, host: String, isExcepted: Bool = false) -> Bool {
         let host = host.lowercased()
-        return !host.isEmpty && (scheme.lowercased() == "https" || host == "localhost" || host == "127.0.0.1")
+        return !host.isEmpty && ((scheme.lowercased() == "https" && !isExcepted) || host == "localhost" || host == "127.0.0.1")
     }
 }
 
@@ -121,11 +122,11 @@ final class FormsHandler: NSObject, WKScriptMessageHandler {
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: Any], let type = body["type"] as? String,
-              let webView = message.webView, Forms.allowed(message.frameInfo.securityOrigin) else { return }
+              let webView = message.webView else { return }
         let frame = message.frameInfo
         let host = frame.securityOrigin.host.lowercased()
         // The window its tab is in now: a tab dragged into a new window takes its page along.
-        guard let browser = Browser.owning(webView) ?? browser else { return }
+        guard let browser = Browser.owning(webView) ?? browser, Forms.allowed(frame.securityOrigin, in: webView, of: browser) else { return }
         switch type {
         case "focus":
             browser.signInFocused(host: host, frame: frame, in: webView)

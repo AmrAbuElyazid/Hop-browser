@@ -78,6 +78,7 @@ final class Library {
 
     @ObservationIgnored private var histories: [UUID: HistoryStore] = [:]
     @ObservationIgnored private var dataStores: [UUID: WKWebsiteDataStore] = [:]
+    @ObservationIgnored private var certificates: [UUID: CertificateExceptions] = [:]
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var terminateObserver: NSObjectProtocol?
     @ObservationIgnored private(set) var terminating = false
@@ -195,6 +196,14 @@ final class Library {
         return store
     }
 
+    /// Sites opened in spite of their certificate, until Hop quits.
+    func certificates(for profileID: UUID) -> CertificateExceptions {
+        if let kept = certificates[profileID] { return kept }
+        let new = CertificateExceptions()
+        certificates[profileID] = new
+        return new
+    }
+
     func history(for profileID: UUID) -> HistoryStore {
         if let history = histories[profileID] { return history }
         let history = HistoryStore(profileID: profileID, persistent: !isPrivate)
@@ -205,6 +214,7 @@ final class Library {
     /// A deleted profile's store and history let go.
     func forget(profile id: UUID) {
         dataStores[id] = nil
+        certificates[id] = nil
         histories[id] = nil
         SessionCookies.forget(profileID: id)
     }
@@ -212,6 +222,7 @@ final class Library {
     /// A private window closing: nothing of it stays.
     func forgetEverything() {
         dataStores = [:]
+        certificates = [:]
         histories = [:]
     }
 

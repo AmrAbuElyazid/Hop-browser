@@ -206,6 +206,8 @@ final class PageView: WKWebView {
     /// It shows the card for a page that couldn't open (see PageError): the
     /// page's address, which Reload tries again.
     var failedURL: URL?
+    /// The certificate its card offers to open the page in spite of, if it does.
+    var refusedCertificate: CertificateExceptions.Refused?
     /// That card is on its way (its load hasn't committed yet).
     var showingError = false
 

@@ -41,7 +41,7 @@ extension Browser {
     func ask(_ kind: PageQuestion.Kind, site: String, tab: BrowserTab) async -> PageAnswer {
         answerQuestion(.unanswered)
         let remembers: Bool = switch kind {
-        case .capture, .location, .download: !isPrivate && !site.isEmpty
+        case .capture, .location, .download: !isPrivate && !site.isEmpty && !isExcepted(host: site, in: tab)
         case .openApp: false
         }
         return await withCheckedContinuation { reply in

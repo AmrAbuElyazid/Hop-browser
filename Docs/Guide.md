@@ -87,6 +87,8 @@ To use WebKit's viewer for either format, turn off the corresponding viewer in *
 
 Click the lock by the address to control the blocker, camera, microphone, location and automatic downloads for that site, reset its zoom or clear its cookies and data.
 
+When Hop can't check a site's certificate, it shows a card instead of the page. For your own router, storage box or development server, choose **Open Anyway** on the card. Hop remembers that certificate for that site until you quit, or until you close the window if it's private. The site shows a globe instead of the lock, and Hop doesn't offer passwords or passkeys there. It asks each time before the site uses your camera, microphone or location, or starts a download by itself, even if you allowed that before. If the certificate changes, Hop stops again and doesn't offer to open the page. There is no **Open Anyway** for a revoked certificate, or for a site that only allows verified connections, as many banks do.
+
 Press `⌘+` or `⌘−` to zoom. The percentage appears briefly at the bottom of the page. Hop remembers each site’s zoom until you press `⌘0` to return to the default set in **Settings › Browsing**. A pinch shows the combined magnification without changing the saved zoom.
 
 Hop offers to save passwords in your login Keychain. Choose a saved login to fill it, or manage logins in **Settings › Passwords**. Hop's passkey and security key sheet requires [Apple's browser entitlement](Releasing.md#passkeys). Other builds use WebKit's WebAuthn support.
