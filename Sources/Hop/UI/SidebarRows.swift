@@ -502,13 +502,10 @@ struct FolderRow: View {
                            },
                            onEnd: { commit() })
                     .onAppear { draft = folder.name }
+                Spacer(minLength: 0)
             } else {
-                Text(folder.name)
-                    .font(.system(size: 13, weight: activeTab == nil ? .medium : .semibold))
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 0)
-            if !renaming {
+                SweepingTitle(text: folder.name, font: .system(size: 13, weight: activeTab == nil ? .medium : .semibold),
+                              hovering: hovering && !dragging && !lifted)
                 if let activeTab {
                     Favicon(tab: activeTab, plated: true)
                         .help(activeTab.displayTitle)

@@ -29,7 +29,7 @@ Press `⌘S` to hide the sidebar. Move the pointer to the left edge to see it ov
 
 ### Finding a tab
 
-Press `⌘T` and type a title or address. The command bar searches open tabs, history and the archive. It also runs commands. Try typing `reader`, `split` or `private`. Press `↓` and `↑` to go through the results. The field shows each one's address, which you can edit before pressing `↩`. Back on the top row, it shows what you typed. You can turn off address completion and search suggestions separately in **Settings › Browsing**.
+Press `⌘T` and type a title or address. The command bar searches open tabs, history and the archive. It also runs commands. Try typing `reader`, `split` or `new window`. Press `↓` and `↑` to go through the results. The field shows each one's address, which you can edit before pressing `↩`. Back on the top row, it shows what you typed. You can turn off address completion and search suggestions separately in **Settings › Browsing**.
 
 By default, background tabs sleep after 30 minutes. Hop keeps their scroll position and back and forward history. Tabs playing audio or using the camera stay awake.
 

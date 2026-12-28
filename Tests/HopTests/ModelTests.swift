@@ -761,13 +761,68 @@ extension AllTests {
 
         @Test func commandsNamedInFullComeFirst() {
             let browser = Scratch.browser()
-            _ = browser.newTab(URL(string: "https://example.com/")!)
+            defer { browser.library.teardownForTests() }
+            _ = browser.newTab(URL(string: "about:blank")!)
             let model = CommandBarModel(typed: "copy url")
             let items = CommandSearch.items(for: model, in: browser)
             #expect(items.first?.id == "c-copyURL")
             let partly = CommandSearch.items(for: CommandBarModel(typed: "new"), in: browser)
             #expect(partly.first?.id == "search")
-            #expect(partly.contains { $0.id == "c-newSpace" })
+            for id in ["c-newWindow", "c-newPrivateWindow", "c-newSpace", "c-newFolder"] {
+                #expect(partly.contains { $0.id == id })
+            }
+        }
+
+        @Test func newWindowIsACommandInEveryWindow() {
+            let browser = Scratch.browser()
+            let privateBrowser = Browser.makePrivate(settings: browser.settings)
+            defer {
+                privateBrowser.library.teardownForTests()
+                browser.library.teardownForTests()
+            }
+            for browser in [browser, privateBrowser] {
+                let items = CommandSearch.items(for: CommandBarModel(typed: "new window"), in: browser)
+                #expect(items.first?.title == "New Window")
+                #expect(items.first?.subtitle == Shortcuts.shared.glyphs(for: .newWindow))
+            }
+        }
+
+        /// What the command bar lists from `archive` (address, title; newest first), as places in it.
+        private func archivedRows(for typed: String, in archive: [(String, String)]) -> [Int] {
+            let browser = Scratch.browser()
+            defer { browser.library.teardownForTests() }
+            browser.archive = archive.enumerated().map { hoursAgo, page in
+                ArchivedTab(url: URL(string: page.0)!, title: page.1, archivedAt: .now.addingTimeInterval(-Double(hoursAgo) * 3600),
+                            spaceID: browser.currentSpaceID)
+            }
+            return CommandSearch.items(for: CommandBarModel(typed: typed), in: browser).compactMap { item in
+                guard case .archived(let archived) = item.kind else { return nil }
+                return browser.archive.firstIndex { $0.id == archived.id }
+            }
+        }
+
+        @Test func aPageArchivedManyTimesIsListedOnce() {
+            // The latest copy stands for the page, even when an older one fits what's typed better.
+            let rows = archivedRows(for: "lemon", in: [
+                ("https://cake.example/", "Lemon cake"), ("file:///tmp/guide.html", "Lemon guide"),
+                ("https://cake.example/", "Lemon"), ("https://cake.example/", "Lemon cake"),
+                ("file:///tmp/guide.html", "Lemon guide"), ("https://tart.example/", "Lemon tart"),
+            ])
+            #expect(rows.sorted() == [0, 1, 5])
+        }
+
+        @Test func anArchivedPageIsFoundWhateverElseItsAddressHeld() {
+            // Mail and the like keep each message after the #.
+            #expect(archivedRows(for: "invoice", in: [
+                ("https://mail.example/#inbox", "Inbox"), ("https://mail.example/#inbox/1", "Invoice from the printer"),
+            ]) == [1])
+            #expect(archivedRows(for: "printer", in: [
+                ("https://mail.example/#inbox/2", "Printer is offline"), ("https://mail.example/#inbox/1", "Invoice from the printer"),
+            ]).sorted() == [0, 1])
+            // The same address, under an older title.
+            #expect(archivedRows(for: "invoice", in: [
+                ("https://mail.example/", "Inbox"), ("https://mail.example/", "Invoice from the printer"),
+            ]) == [1])
         }
     }
 
