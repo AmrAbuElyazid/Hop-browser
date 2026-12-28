@@ -786,6 +786,55 @@ extension AllTests {
             #expect(store.recent().isEmpty)
         }
 
+        /// Moving over again hands in the same counts: they're the other
+        /// browser's totals, not visits since the last time.
+        @Test func mergingAgainCountsVisitsOnce() {
+            func page(_ address: String, _ visits: Int) -> HistoryEntry {
+                HistoryEntry(url: URL(string: address)!, title: "Page", lastVisit: .now.addingTimeInterval(-60), visits: visits)
+            }
+            let store = HistoryStore(profileID: UUID(), persistent: false)
+            // Places on one page (its fragments) are remembered as that page, visited that often in all.
+            let imported = [page("https://often.example/", 100), page("https://mail.example/#one", 20), page("https://mail.example/#two", 10)]
+            func visits(_ address: String) -> Int? { store.recent().first { $0.url.absoluteString == address }?.visits }
+            #expect(store.merge(imported) == 2)
+            #expect(store.merge(imported) == 0)
+            #expect(store.merge(imported) == 0)
+            #expect(visits("https://often.example/") == 100)
+            #expect(visits("https://mail.example/") == 30)
+            // Visited more there since, and more here than there.
+            store.merge([page("https://often.example/", 120), page("https://mail.example/", 5)])
+            #expect(visits("https://often.example/") == 120)
+            #expect(visits("https://mail.example/") == 30)
+        }
+
+        /// Two of Dia's profiles brought into one here are one history, read twice.
+        @Test func profilesGoingIntoOneAddUp() throws {
+            ImportSource.testBase = ImportTests.fixtures
+            let browser = Scratch.browser()
+            defer { browser.library.teardownForTests() }
+            func visited(_ address: String, _ visits: Int) -> HistoryEntry {
+                HistoryEntry(url: URL(string: address)!, title: "Page", lastVisit: .now.addingTimeInterval(-60), visits: visits)
+            }
+            let work = browser.createProfile(named: "Profile 9")
+            let bundle = ImportBundle(source: .dia, history: ["Profile 2": [visited("https://mail.example/", 20)],
+                                                              "Profile 9": [visited("https://mail.example/", 10)]])
+            for _ in 1...2 { _ = browser.migrate(bundle, into: work.id) }
+            #expect(browser.history(for: work.id).recent().map(\.visits) == [30])
+        }
+
+        /// A profile's history may still be loading when you move over again.
+        @Test func mergingWhileLoadingCountsVisitsOnce() async throws {
+            let id = UUID(), url = URL(string: "https://often.example/")!
+            defer { try? FileManager.default.removeItem(at: Store.historyURL(id)) }
+            let imported = [HistoryEntry(url: url, title: "Page", lastVisit: .now.addingTimeInterval(-60), visits: 100)]
+            Store.saveNow(imported, to: Store.historyURL(id))
+            let store = HistoryStore(profileID: id, asyncLoad: true)
+            store.record(url, title: "Page")
+            #expect(store.merge(imported) == 0)
+            await store.waitForLoad()
+            #expect(store.recent().map(\.visits) == [101])
+        }
+
         @Test func archiveEntriesCanBeRemoved() {
             let browser = Scratch.browser()
             let tab = browser.newTab(URL(string: "https://example.com/")!)

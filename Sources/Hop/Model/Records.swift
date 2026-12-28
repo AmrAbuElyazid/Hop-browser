@@ -177,6 +177,9 @@ nonisolated struct Snapshot: Codable, Sendable {
     var favorites: [String: [UUID]]? = nil
     /// Which Hop profile each browser profile was brought into.
     var importedProfiles: [String: UUID]? = nil
+    /// Which Hop profiles each browser profile's sign-ins were brought into.
+    /// Nil in a file from before Hop noted it.
+    var importedSignIns: [String: Set<UUID>]? = nil
     /// The other main windows open at quit, opened again at launch.
     var windows: [WindowRecord]? = nil
 }

@@ -172,8 +172,8 @@ final class Browser {
     @ObservationIgnored var hidingFillOffer: Task<Void, Never>?
     /// A tab or folder is being dragged in the sidebar.
     var sidebarDragging = false
-    /// Cookies brought over from another browser, still going into WebKit.
-    @ObservationIgnored var cookieImport: Task<Void, Never>?
+    /// The last move-over's cookies, still going into WebKit, and how many went in.
+    @ObservationIgnored var cookieImport: Task<Int, Never>?
     /// Opens Hop's other windows (Little Hop, private); its window sets it.
     @ObservationIgnored var openWindow: OpenWindowAction?
     /// The window this browser shows in, from when it's shown.

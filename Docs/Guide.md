@@ -4,7 +4,7 @@
 
 ## Moving from Arc or Dia
 
-Choose **File › Move Over from Dia or Arc…**. Pick a browser and check what you want to copy. Hop can import your sidebar, history, archived tabs, passwords and sign-ins. Your open tabs stay in the original browser. Run the import again to add anything new.
+Choose **File › Move Over from Dia or Arc…**. Pick a browser and check what you want to copy. Hop can import your sidebar, history, archived tabs, passwords and sign-ins. Your open tabs stay in the original browser. Run the import again to add anything new. Once a profile's sign-ins have come over, running it again keeps the ones Hop has. Passwords already saved in Hop are always kept.
 
 Hop keeps Arc's spaces and nested folders. For Dia, each top-level folder on the bookmarks bar becomes a space, and pinned tabs become favorites. macOS may ask for permission to read Dia's pins or import saved passwords and sign-ins. Some sites will ask you to sign in again.
 
