@@ -673,26 +673,10 @@ public final class HeadlessSession {
             case .failure(let err): throw err
             }
 
-        case "snapshot":
-            let tab = try resolveTab(id: tabID)
-            let opts = SnapshotOptions(
-                interactiveOnly: params["interactiveOnly"]?.boolValue ?? false,
-                compact: params["compact"]?.boolValue ?? false,
-                selector: params["selector"]?.stringValue,
-                maxDepth: params["maxDepth"]?.intValue,
-                maxChars: params["maxChars"]?.intValue ?? 40_000
-            )
-            let snap = try await driver.snapshot(on: tab.webView, options: opts)
-            return try JSONValue.fromEncodable(snap)
-
-        case "text":
-            let tab = try resolveTab(id: tabID)
-            return try await driver.text(
-                on: tab.webView,
-                reader: params["reader"]?.boolValue ?? false,
-                selector: params["selector"]?.stringValue,
-                maxChars: params["maxChars"]?.intValue ?? 60_000
-            )
+        case "snapshot", "text", "hover", "fill", "type", "select", "check", "scroll",
+             "console", "network", "eval", "list_tools", "call_tool":
+            let webView = try resolveTab(id: tabID).webView
+            return try await driver.perform(method, params: params, policy: policy) { (webView, false) }
 
         case "screenshot":
             let tab = try resolveTab(id: tabID)
@@ -738,24 +722,6 @@ public final class HeadlessSession {
             }
             return try await driver.pdf(on: tab.webView, mode: mode, outputURL: outURL)
 
-        case "console":
-            let tab = try resolveTab(id: tabID)
-            let entries = try await driver.consoleEntries(
-                on: tab.webView,
-                level: params["level"]?.stringValue,
-                clear: params["clear"]?.boolValue ?? false
-            )
-            return .object(["entries": try JSONValue.fromEncodable(entries)])
-
-        case "network":
-            let tab = try resolveTab(id: tabID)
-            let entries = try await driver.networkEntries(
-                on: tab.webView,
-                failedOnly: params["failedOnly"]?.boolValue ?? false,
-                clear: params["clear"]?.boolValue ?? false
-            )
-            return .object(["entries": try JSONValue.fromEncodable(entries)])
-
         case "click":
             let tab = try resolveTab(id: tabID)
             guard let target = params["target"]?.stringValue else {
@@ -769,56 +735,12 @@ public final class HeadlessSession {
                 trusted: params["trusted"]?.boolValue ?? false
             )
 
-        case "hover":
-            let tab = try resolveTab(id: tabID)
-            guard let target = params["target"]?.stringValue else {
-                throw AgentError.invalidParams("hover requires 'target'")
-            }
-            return try await driver.hover(on: tab.webView, target: target)
-
-        case "fill":
-            let tab = try resolveTab(id: tabID)
-            guard let target = params["target"]?.stringValue, let value = params["value"]?.stringValue else {
-                throw AgentError.invalidParams("fill requires 'target' and 'value'")
-            }
-            return try await driver.fill(on: tab.webView, target: target, value: value)
-
-        case "type":
-            let tab = try resolveTab(id: tabID)
-            guard let text = params["text"]?.stringValue else {
-                throw AgentError.invalidParams("type requires 'text'")
-            }
-            return try await driver.typeText(on: tab.webView, text: text)
-
         case "press":
             let tab = try resolveTab(id: tabID)
             guard let key = params["key"]?.stringValue else {
                 throw AgentError.invalidParams("press requires 'key'")
             }
             return try await driver.press(on: tab.webView, key: key, trusted: params["trusted"]?.boolValue ?? false)
-
-        case "select":
-            let tab = try resolveTab(id: tabID)
-            guard let target = params["target"]?.stringValue, let value = params["value"]?.stringValue else {
-                throw AgentError.invalidParams("select requires 'target' and 'value'")
-            }
-            return try await driver.select(on: tab.webView, target: target, value: value)
-
-        case "check":
-            let tab = try resolveTab(id: tabID)
-            guard let target = params["target"]?.stringValue else {
-                throw AgentError.invalidParams("check requires 'target'")
-            }
-            return try await driver.check(on: tab.webView, target: target, checked: params["checked"]?.boolValue ?? true)
-
-        case "scroll":
-            let tab = try resolveTab(id: tabID)
-            return try await driver.scroll(
-                on: tab.webView,
-                direction: params["direction"]?.stringValue,
-                target: params["target"]?.stringValue,
-                amount: params["amount"]?.intValue
-            )
 
         case "upload":
             let tab = try resolveTab(id: tabID)
@@ -863,28 +785,6 @@ public final class HeadlessSession {
             let value = params["value"]?.stringValue
             let timeout = params["timeout"]?.doubleValue ?? 15.0
             return try await driver.wait(on: tab.webView, kind: kind, value: value, timeoutSeconds: timeout, countsRequests: true)
-
-        case "eval":
-            let tab = try resolveTab(id: tabID)
-            guard let expr = params["expression"]?.stringValue else {
-                throw AgentError.invalidParams("eval requires 'expression'")
-            }
-            let value = try await driver.evaluate(on: tab.webView, expression: expr, policy: policy)
-            return .object(["value": value])
-
-        case "list_tools":
-            let tab = try resolveTab(id: tabID)
-            let tools = try await driver.listWebMCPTools(on: tab.webView)
-            return .object(["tools": try JSONValue.fromEncodable(tools)])
-
-        case "call_tool":
-            let tab = try resolveTab(id: tabID)
-            guard let name = params["name"]?.stringValue, !name.isEmpty else {
-                throw AgentError.invalidParams("call_tool requires 'name'")
-            }
-            let args = params["arguments"]?.objectValue ?? [:]
-            let timeout = params["timeout"]?.doubleValue ?? 15.0
-            return try await driver.callWebMCPTool(on: tab.webView, name: name, arguments: args, timeoutSeconds: timeout)
 
         case "viewport":
             guard let w = params["width"]?.intValue, let h = params["height"]?.intValue else {

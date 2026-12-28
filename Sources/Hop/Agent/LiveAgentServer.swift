@@ -1161,46 +1161,23 @@ final class LiveAgentServer {
             return try await handleReload(params: params, session: session)
         case "show":
             return try handleShow(params: params, session: session)
-        case "snapshot":
-            return try await handleSnapshot(params: params, session: session)
-        case "text":
-            return try await handleText(params: params, session: session)
+        case "snapshot", "text", "hover", "fill", "type", "select", "check", "scroll",
+             "console", "network", "eval", "list_tools", "call_tool":
+            return try await handlePageCommand(method, params: params, session: session)
         case "screenshot":
             return try await handleScreenshot(params: params, session: session)
         case "pdf":
             return try await handlePDF(params: params, session: session)
         case "click":
             return try await handleClick(params: params, session: session)
-        case "hover":
-            return try await handleHover(params: params, session: session)
-        case "fill":
-            return try await handleFill(params: params, session: session)
-        case "type":
-            return try await handleType(params: params, session: session)
         case "press":
             return try await handlePress(params: params, session: session)
-        case "select":
-            return try await handleSelect(params: params, session: session)
-        case "check":
-            return try await handleCheck(params: params, session: session)
-        case "scroll":
-            return try await handleScroll(params: params, session: session)
         case "upload":
             return try await handleUpload(params: params, session: session)
         case "dialog":
             return try handleDialogRPC(params: params, session: session)
         case "wait":
             return try await handleWait(params: params, session: session)
-        case "console":
-            return try await handleConsole(params: params, session: session)
-        case "network":
-            return try await handleNetwork(params: params, session: session)
-        case "eval":
-            return try await handleEval(params: params, session: session)
-        case "list_tools":
-            return try await handleListTools(params: params, session: session)
-        case "call_tool":
-            return try await handleCallTool(params: params, session: session)
         case "cookies":
             return try await handleCookies(params: params, session: session)
         case "viewport":
@@ -1871,32 +1848,35 @@ final class LiveAgentServer {
 
     // MARK: - Observation & Interaction
 
-    private func handleSnapshot(params: [String: JSONValue], session: LiveSessionState) async throws -> JSONValue {
-        let resolved = try resolveTab(params: params, session: session)
-        markTabControlled(resolved, by: session)
-        let webView = try await ensureAwakeWebView(for: resolved, session: session)
-        let options = SnapshotOptions(
-            interactiveOnly: params["interactiveOnly"]?.boolValue ?? false,
-            compact: params["compact"]?.boolValue ?? false,
-            selector: params["selector"]?.stringValue,
-            maxDepth: params["maxDepth"]?.intValue,
-            maxChars: params["maxChars"]?.intValue ?? 40_000
-        )
-        let snap = try await driver.snapshot(on: webView, options: options, isPDF: resolved.tab.pdfName != nil)
-        return try JSONValue.fromEncodable(snap)
+    /// Runs a command that needs only a page, in the tab it's for.
+    private func handlePageCommand(_ method: String, params: [String: JSONValue], session: LiveSessionState) async throws -> JSONValue {
+        if method == "eval" {
+            guard session.allowEval && session.policy.allowEval else {
+                throw AgentError.policyBlocked("JavaScript evaluation (eval) was not enabled for this live session")
+            }
+            guard params["expression"]?.stringValue?.isEmpty == false else {
+                throw AgentError.invalidParams("eval requires 'expression'")
+            }
+        }
+        return try await driver.perform(method, params: params, policy: session.policy) {
+            let resolved = try resolveTab(params: params, session: session)
+            markTabControlled(resolved, by: session)
+            if method == "console" || method == "network" {
+                try requireCapture(method.capitalized, for: resolved.key, session: session)
+            }
+            let webView = try await ensureAwakeWebView(for: resolved, session: session)
+            return (webView, resolved.tab.pdfName != nil)
+        }
     }
 
-    private func handleText(params: [String: JSONValue], session: LiveSessionState) async throws -> JSONValue {
-        let resolved = try resolveTab(params: params, session: session)
-        markTabControlled(resolved, by: session)
-        let webView = try await ensureAwakeWebView(for: resolved, session: session)
-        return try await driver.text(
-            on: webView,
-            reader: params["reader"]?.boolValue ?? false,
-            selector: params["selector"]?.stringValue,
-            maxChars: params["maxChars"]?.intValue ?? 60_000,
-            isPDF: resolved.tab.pdfName != nil
-        )
+    /// Throws unless you allowed console and network capture and it's on for the tab.
+    private func requireCapture(_ kind: String, for key: LiveTabKey, session: LiveSessionState) throws {
+        guard session.debugDefault else {
+            throw AgentError.policyBlocked("\(kind) capture was not enabled when this live session was approved. Reconnect with --debug and enable the consent toggle in Hop.")
+        }
+        guard session.debugTabKeys.contains(key) || !session.debugDisabledTabKeys.contains(key) else {
+            throw AgentError.policyBlocked("\(kind) capture is off for this tab. Run 'hop debug on --live' to re-enable it.")
+        }
     }
 
     private func handleScreenshot(params: [String: JSONValue], session: LiveSessionState) async throws -> JSONValue {
@@ -1997,37 +1977,6 @@ final class LiveAgentServer {
         )
     }
 
-    private func handleHover(params: [String: JSONValue], session: LiveSessionState) async throws -> JSONValue {
-        guard let target = params["target"]?.stringValue, !target.isEmpty else {
-            throw AgentError.invalidParams("Missing hover target")
-        }
-        let resolved = try resolveTab(params: params, session: session)
-        markTabControlled(resolved, by: session)
-        let webView = try await ensureAwakeWebView(for: resolved, session: session)
-        return try await driver.hover(on: webView, target: target)
-    }
-
-    private func handleFill(params: [String: JSONValue], session: LiveSessionState) async throws -> JSONValue {
-        guard let target = params["target"]?.stringValue, !target.isEmpty,
-              let value = params["value"]?.stringValue else {
-            throw AgentError.invalidParams("fill requires target and value")
-        }
-        let resolved = try resolveTab(params: params, session: session)
-        markTabControlled(resolved, by: session)
-        let webView = try await ensureAwakeWebView(for: resolved, session: session)
-        return try await driver.fill(on: webView, target: target, value: value)
-    }
-
-    private func handleType(params: [String: JSONValue], session: LiveSessionState) async throws -> JSONValue {
-        guard let text = params["text"]?.stringValue else {
-            throw AgentError.invalidParams("type requires text")
-        }
-        let resolved = try resolveTab(params: params, session: session)
-        markTabControlled(resolved, by: session)
-        let webView = try await ensureAwakeWebView(for: resolved, session: session)
-        return try await driver.typeText(on: webView, text: text)
-    }
-
     private func handlePress(params: [String: JSONValue], session: LiveSessionState) async throws -> JSONValue {
         guard let key = params["key"]?.stringValue, !key.isEmpty else {
             throw AgentError.invalidParams("press requires key")
@@ -2051,39 +2000,6 @@ final class LiveAgentServer {
             key: key,
             trusted: trusted,
             allowCommandShortcuts: false
-        )
-    }
-
-    private func handleSelect(params: [String: JSONValue], session: LiveSessionState) async throws -> JSONValue {
-        guard let target = params["target"]?.stringValue, !target.isEmpty,
-              let value = params["value"]?.stringValue else {
-            throw AgentError.invalidParams("select requires target and value")
-        }
-        let resolved = try resolveTab(params: params, session: session)
-        markTabControlled(resolved, by: session)
-        let webView = try await ensureAwakeWebView(for: resolved, session: session)
-        return try await driver.select(on: webView, target: target, value: value)
-    }
-
-    private func handleCheck(params: [String: JSONValue], session: LiveSessionState) async throws -> JSONValue {
-        guard let target = params["target"]?.stringValue, !target.isEmpty else {
-            throw AgentError.invalidParams("check requires target")
-        }
-        let resolved = try resolveTab(params: params, session: session)
-        markTabControlled(resolved, by: session)
-        let webView = try await ensureAwakeWebView(for: resolved, session: session)
-        return try await driver.check(on: webView, target: target, checked: params["checked"]?.boolValue ?? true)
-    }
-
-    private func handleScroll(params: [String: JSONValue], session: LiveSessionState) async throws -> JSONValue {
-        let resolved = try resolveTab(params: params, session: session)
-        markTabControlled(resolved, by: session)
-        let webView = try await ensureAwakeWebView(for: resolved, session: session)
-        return try await driver.scroll(
-            on: webView,
-            direction: params["direction"]?.stringValue,
-            target: params["target"]?.stringValue,
-            amount: params["amount"]?.intValue
         )
     }
 
@@ -2162,80 +2078,6 @@ final class LiveAgentServer {
                                            countsRequests: session.debugTabKeys.contains(resolved.key), check: stillAllowed)
         try stillAllowed()
         return result
-    }
-
-    private func handleConsole(params: [String: JSONValue], session: LiveSessionState) async throws -> JSONValue {
-        let resolved = try resolveTab(params: params, session: session)
-        markTabControlled(resolved, by: session)
-        guard session.debugDefault else {
-            throw AgentError.policyBlocked("Console capture was not enabled when this live session was approved. Reconnect with --debug and enable the consent toggle in Hop.")
-        }
-        let debugEnabled = session.debugTabKeys.contains(resolved.key)
-            || !session.debugDisabledTabKeys.contains(resolved.key)
-        guard debugEnabled else {
-            throw AgentError.policyBlocked("Console capture is off for this tab. Run 'hop debug on --live' to re-enable it.")
-        }
-        let webView = try await ensureAwakeWebView(for: resolved, session: session)
-        let entries = try await driver.consoleEntries(
-            on: webView,
-            level: params["level"]?.stringValue,
-            clear: params["clear"]?.boolValue ?? false
-        )
-        return .object(["entries": try JSONValue.fromEncodable(entries)])
-    }
-
-    private func handleNetwork(params: [String: JSONValue], session: LiveSessionState) async throws -> JSONValue {
-        let resolved = try resolveTab(params: params, session: session)
-        markTabControlled(resolved, by: session)
-        guard session.debugDefault else {
-            throw AgentError.policyBlocked("Network capture was not enabled when this live session was approved. Reconnect with --debug and enable the consent toggle in Hop.")
-        }
-        let debugEnabled = session.debugTabKeys.contains(resolved.key)
-            || !session.debugDisabledTabKeys.contains(resolved.key)
-        guard debugEnabled else {
-            throw AgentError.policyBlocked("Network capture is off for this tab. Run 'hop debug on --live' to re-enable it.")
-        }
-        let webView = try await ensureAwakeWebView(for: resolved, session: session)
-        let entries = try await driver.networkEntries(
-            on: webView,
-            failedOnly: params["failedOnly"]?.boolValue ?? false,
-            clear: params["clear"]?.boolValue ?? false
-        )
-        return .object(["entries": try JSONValue.fromEncodable(entries)])
-    }
-
-    private func handleEval(params: [String: JSONValue], session: LiveSessionState) async throws -> JSONValue {
-        guard session.allowEval && session.policy.allowEval else {
-            throw AgentError.policyBlocked("JavaScript evaluation (eval) was not enabled for this live session")
-        }
-        guard let expression = params["expression"]?.stringValue, !expression.isEmpty else {
-            throw AgentError.invalidParams("eval requires an expression")
-        }
-        let resolved = try resolveTab(params: params, session: session)
-        markTabControlled(resolved, by: session)
-        let webView = try await ensureAwakeWebView(for: resolved, session: session)
-        let val = try await driver.evaluate(on: webView, expression: expression, policy: session.policy)
-        return .object(["value": val])
-    }
-
-    private func handleListTools(params: [String: JSONValue], session: LiveSessionState) async throws -> JSONValue {
-        let resolved = try resolveTab(params: params, session: session)
-        markTabControlled(resolved, by: session)
-        let webView = try await ensureAwakeWebView(for: resolved, session: session)
-        let tools = try await driver.listWebMCPTools(on: webView)
-        return .object(["tools": try JSONValue.fromEncodable(tools)])
-    }
-
-    private func handleCallTool(params: [String: JSONValue], session: LiveSessionState) async throws -> JSONValue {
-        guard let name = params["name"]?.stringValue, !name.isEmpty else {
-            throw AgentError.invalidParams("call_tool requires 'name'")
-        }
-        let resolved = try resolveTab(params: params, session: session)
-        markTabControlled(resolved, by: session)
-        let webView = try await ensureAwakeWebView(for: resolved, session: session)
-        let args = params["arguments"]?.objectValue ?? [:]
-        let timeout = params["timeout"]?.doubleValue ?? 15.0
-        return try await driver.callWebMCPTool(on: webView, name: name, arguments: args, timeoutSeconds: timeout)
     }
 
     /// Inspects or clears cookies strictly scoped to the active tab's host in its profile store.

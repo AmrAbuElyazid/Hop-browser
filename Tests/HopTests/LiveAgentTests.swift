@@ -405,6 +405,143 @@ extension AllTests {
             #expect(read.result?["pageCount"]?.intValue == PDFDocument(data: file)?.pageCount)
         }
 
+        /// Each command that needs only a page answers the same in Hop's windows
+        /// as in a headless session.
+        @Test func pageCommandsAnswerAlikeLiveAndHeadless() async throws {
+            let html = """
+            <!doctype html>
+            <title>Both</title>
+            <style>body { margin: 0; height: 5000px } #b { position: fixed; left: 10px; top: 10px; width: 80px; height: 20px }</style>
+            <button id="b" onmouseover="this.dataset.seen = 1">Press</button>
+            <main style="padding-top: 60px">
+              <p id="p">Some words</p>
+              <input id="name" aria-label="Name">
+              <input id="tick" type="checkbox" aria-label="Tick">
+              <select id="pick" aria-label="Pick"><option value="a">First</option><option value="b">Second</option></select>
+              <form toolname="search" tooldescription="Searches" onsubmit="event.preventDefault()"><input name="q"></form>
+            </main>
+            <script>console.log('ready'); console.error('broken'); fetch('/missing').then(() => { document.querySelector('main').id = 'fetched' })</script>
+            """
+            let http = try LiveTestHTTPServer(routes: ["/both": (200, "text/html; charset=utf-8", Data(html.utf8), 0)])
+            defer { http.stop() }
+            let browser = Scratch.browser()
+            defer { browser.library.teardownForTests() }
+            let (dir, sockURL) = try makeTempSocket()
+            defer {
+                browser.settings.agentEnabled = false
+                try? FileManager.default.removeItem(at: dir)
+            }
+            browser.library.liveAgentSocketOverride = sockURL
+            browser.settings.agentEnabled = true
+            let server = try #require(browser.liveAgentServer)
+            server.approvalHandler = { _ in
+                AgentApprovalDecision(approved: true, scope: .agentSpace, readOnly: false, allowEval: true, allowFiles: false, debug: true)
+            }
+            let client = AgentSocketClient(socketURL: sockURL)
+            let token = try #require(try await sendAsync(client, AgentRequest(method: "request_session", params: ["allowEval": .bool(true), "debug": .bool(true)])).result?["token"]?.stringValue)
+            let headless = HeadlessSession(sessionName: "both", policy: AgentPolicy(allowEval: true))
+            defer { headless.stop() }
+
+            func live(_ method: String, _ params: [String: JSONValue]) async throws -> AgentResponse {
+                try await sendAsync(client, AgentRequest(method: method, params: params, token: token))
+            }
+            for (method, params) in [
+                ("open", ["url": .string(http.baseURL + "/both")]),
+                ("wait", ["kind": .string("selector"), "value": .string("#fetched")]),
+            ] as [(String, [String: JSONValue])] {
+                #expect(try await live(method, params).ok, "\(method)")
+                #expect(await headless.handle(AgentRequest(method: method, params: params)).ok, "\(method)")
+            }
+
+            let answered: [(String, [String: JSONValue])] = [
+                ("snapshot", [:]),
+                ("snapshot", ["interactiveOnly": .bool(true), "compact": .bool(true), "maxDepth": .int(6)]),
+                ("snapshot", ["selector": .string("#name")]),
+                ("text", [:]),
+                ("text", ["selector": .string("#p")]),
+                ("hover", ["target": .string("#b")]),
+                ("eval", ["expression": .string("document.getElementById('b').dataset.seen")]),
+                ("fill", ["target": .string("#name"), "value": .string("Ada")]),
+                ("fill", ["target": .string("#name"), "value": .string("")]),
+                ("type", ["text": .string("Grace")]),
+                ("eval", ["expression": .string("document.getElementById('name').value")]),
+                ("select", ["target": .string("#pick"), "value": .string("b")]),
+                ("check", ["target": .string("#tick")]),
+                ("check", ["target": .string("#tick"), "checked": .bool(false)]),
+                ("scroll", ["direction": .string("down"), "amount": .int(300)]),
+                ("console", [:]),
+                ("console", ["level": .string("error"), "clear": .bool(true)]),
+                ("console", [:]),
+                ("network", ["failedOnly": .bool(true), "clear": .bool(true)]),
+                ("network", [:]),
+                ("list_tools", [:]),
+                ("call_tool", ["name": .string("search"), "arguments": .object(["q": .string("hop")])]),
+            ]
+            let refused: [(String, [String: JSONValue])] = [
+                ("call_tool", ["name": .string("none")]),
+                ("hover", ["target": .string("#nowhere")]),
+                ("hover", [:]), ("hover", ["target": .string("")]),
+                ("fill", ["target": .string("#name")]), ("fill", ["target": .string(""), "value": .string("x")]),
+                ("type", [:]),
+                ("select", ["value": .string("b")]), ("select", ["target": .string(""), "value": .string("b")]),
+                ("check", [:]), ("check", ["target": .string("")]),
+                ("call_tool", [:]), ("call_tool", ["name": .string("")]),
+            ]
+            for (method, params, isAnswered) in answered.map({ ($0.0, $0.1, true) }) + refused.map({ ($0.0, $0.1, false) }) {
+                let one = try await live(method, params)
+                let other = await headless.handle(AgentRequest(method: method, params: params))
+                #expect(one.ok == isAnswered, "\(method) \(params)")
+                #expect(other.ok == isAnswered, "\(method) \(params)")
+                #expect(one.error == other.error, "\(method) \(params)")
+                #expect(Self.withoutTimes(one.result) == Self.withoutTimes(other.result), "\(method) \(params)")
+            }
+        }
+
+        private static func withoutTimes(_ value: JSONValue?) -> JSONValue? {
+            switch value {
+            case .object(let fields):
+                .object(fields.filter { !["ts", "durationMs"].contains($0.key) }.compactMapValues { withoutTimes($0) })
+            case .array(let items): .array(items.compactMap { withoutTimes($0) })
+            default: value
+            }
+        }
+
+        /// A command missing what it needs leaves the tabs alone: none is woken,
+        /// and none is marked as the agent's.
+        @Test func aCommandMissingItsTargetTakesNoTab() async throws {
+            let browser = Scratch.browser()
+            defer { browser.library.teardownForTests() }
+            let (dir, sockURL) = try makeTempSocket()
+            defer {
+                browser.settings.agentEnabled = false
+                try? FileManager.default.removeItem(at: dir)
+            }
+            browser.library.liveAgentSocketOverride = sockURL
+            browser.settings.agentEnabled = true
+            let server = try #require(browser.liveAgentServer)
+            server.approvalHandler = { _ in
+                AgentApprovalDecision(approved: true, scope: .currentSpace, readOnly: false, allowEval: true, allowFiles: false, debug: false)
+            }
+            // A tab that's asleep.
+            let tab = BrowserTab(spaceID: browser.currentSpace.id, url: URL(string: "about:blank"))
+            browser.tabs[tab.id] = tab
+            browser.currentSpace.today.append(tab.id)
+            let client = AgentSocketClient(socketURL: sockURL)
+            let token = try #require(try await sendAsync(client, AgentRequest(method: "request_session", params: ["allowEval": .bool(true)])).result?["token"]?.stringValue)
+            for method in ["hover", "fill", "type", "select", "check", "eval", "call_tool"] {
+                let reply = try await sendAsync(client, AgentRequest(method: method, params: ["tab": .string(tab.id.uuidString)], token: token))
+                #expect(reply.error?.code == "invalid_params", "\(method)")
+                #expect(!server.isTabControlled(tab, in: browser), "\(method)")
+                #expect(tab.webView == nil, "\(method)")
+            }
+            // Console capture that wasn't approved is refused before the page is asked.
+            for method in ["console", "network"] {
+                let reply = try await sendAsync(client, AgentRequest(method: method, params: ["tab": .string(tab.id.uuidString)], token: token))
+                #expect(reply.error?.code == "policy_blocked", "\(method)")
+                #expect(tab.webView == nil, "\(method)")
+            }
+        }
+
         @Test func liveTabOpenSnapshotInteractSplitDebugAndPasswordSuppression() async throws {
             let html = """
             <!doctype html>
