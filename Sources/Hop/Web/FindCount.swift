@@ -113,7 +113,7 @@ enum FindCounter {
     /// side. That settles it, except among matches that touch ("ll") and
     /// around frames, whose matches have no order between them: then it's
     /// the one a step from the last (`expected`), if it can be.
-    // ponytail: with no last one to go by, the nearest end. Off only for a
+    // With no last one to go by, the nearest end. Off only for a
     // search started inside a frame or a run like "lll"; the next press corrects it.
     static func index(total: Int, next: Int?, previous: Int?, expected: Int?, backwards: Bool) -> Int {
         // Nothing is selected any more: the search went a step on, or began at an end.

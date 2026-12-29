@@ -1,7 +1,5 @@
-# background
 # The find bar says which match you're on and how many there are ("2 of 5"):
 # on a page, in Reader, in a PDF and in a JSON file.
-raise
 call open "{web}/article.html"
 waitfor readerAvailable true 5
 # The bar first, as with ⌘F: the page drops its selection as the field takes
