@@ -721,6 +721,8 @@ final class LiveAgentServer {
             if session.touchedTabKeys.remove(key) != nil { changed = true }
             if session.debugTabKeys.remove(key) != nil { changed = true }
             if session.activeTabKey == key { session.activeTabKey = nil }
+            // Brought back later (⇧⌘T), it's yours.
+            session.ownTabIDs.removeAll { $0 == tabID }
         }
         if changed { publishState() }
     }

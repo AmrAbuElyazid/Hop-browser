@@ -865,6 +865,17 @@ extension AllTests {
             #expect(yours.webView?.title == "/one")
             #expect(try await open("/two") == first)
             #expect(try await send("open", ["url": .string(http.baseURL + "/one"), "tab": .string(UUID().uuidString)]).error?.code == "not_found")
+
+            // One of its own that was closed and that you bring back is yours.
+            browser.closePeek()
+            browser.close(try #require(browser.tabs.values.first { $0.id.uuidString == first }))
+            browser.reopenClosed()
+            #expect(browser.selectedTab?.id.uuidString == first)
+            #expect(try await open("/three") == second)
+            browser.close(try #require(browser.tabs.values.first { $0.id.uuidString == second }))
+            let third = try #require(try await open("/four"))
+            #expect(third != first && third != yours.id.uuidString)
+            #expect(browser.tabs.values.first { $0.id.uuidString == first }?.url?.path() == "/two")
         }
 
         /// An offer to fill a password that's up when an agent takes the tab
