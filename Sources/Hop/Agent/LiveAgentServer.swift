@@ -1312,12 +1312,12 @@ final class LiveAgentServer {
 
     /// Whether the tab's page is somewhere the session couldn't open itself:
     /// on Blocked Domains or outside an allow-list, a file on this Mac outside
-    /// the folders you approved, or an address that names no site. Both the
-    /// page's address and the tab's own count, so a tab still asleep, or one
-    /// partway through a load, is judged by either. A blank page is whoever's
-    /// wrote in it.
+    /// the folders you approved, or an address that names no site. The page on
+    /// screen counts, the one a load is to bring, and the tab's own address,
+    /// all it has while asleep: until the next page shows, the one before can
+    /// be read and clicked. A blank page is whoever's wrote in it.
     private func isBlockedByPolicy(_ tab: BrowserTab, session: LiveSessionState) -> Bool {
-        ([tab.webView?.url, tab.url] + tab.writers).contains { url in
+        ([tab.webView?.shownAddress, tab.webView?.url, tab.url] + tab.writers).contains { url in
             guard var url, url != .blank else { return false }
             // A page made in the browser is its maker's: `blob:https://site/…`.
             if url.scheme?.lowercased() == "blob" { url = URL(string: String(url.absoluteString.dropFirst("blob:".count))) ?? url }

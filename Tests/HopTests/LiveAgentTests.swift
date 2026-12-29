@@ -1165,6 +1165,85 @@ extension AllTests {
             }
         }
 
+        /// A page an agent may not see is out of its reach for as long as it's
+        /// on screen: while the next one you go to is still loading, too.
+        /// So is Hop's card for one that couldn't be opened, which names its address.
+        @Test(arguments: ["site", "file", "card"])
+        func aBlockedPageIsOutOfReachUntilTheNextOneShows(kind: String) async throws {
+            let bank = Data("<!doctype html><title>Bank</title>Balance 9876 <button id=\"pay\" onclick=\"document.title = 'Paid'\">Pay</button><iframe id=\"blank\"></iframe>".utf8)
+            let answer = DispatchSemaphore(value: 0)
+            let http = try LiveTestHTTPServer(routes: ["/": (200, "text/html", bank, 0), "/next": (200, "text/html", Data("<!doctype html><title>Next</title>Next".utf8), 0)],
+                                              onRequest: { path in if path == "/next" { _ = answer.wait(timeout: .now() + 20) } })
+            let file = Scratch.folder.appendingPathComponent("bank-\(UUID().uuidString.prefix(6)).html")
+            try bank.write(to: file)
+            let browser = Scratch.browser()
+            let (dir, sockURL) = try makeTempSocket()
+            defer {
+                answer.signal()
+                http.stop()
+                browser.settings.agentEnabled = false
+                browser.settings.agentDeniedDomains = []
+                for tab in Array(browser.tabs.values) { browser.close(tab) }
+                try? FileManager.default.removeItem(at: dir)
+                try? FileManager.default.removeItem(at: file)
+            }
+            browser.settings.agentDeniedDomains = ["localhost"]
+            let address = switch kind {
+            case "file": file
+            case "card": URL(string: "http://localhost:\(try LoopbackListener.closedPort())/reset?token=9876")!
+            default: URL(string: "http://localhost:\(http.port)/")!
+            }
+            let tab = browser.newTab(address)
+            try #require(await eventually { kind == "card" ? tab.webView?.shownURL == PageError.cardURL && tab.webView?.title?.isEmpty == false : tab.webView?.title == "Bank" })
+            let shown = tab.webView?.title
+            browser.library.liveAgentSocketOverride = sockURL
+            browser.settings.agentEnabled = true
+            let server = try #require(browser.liveAgentServer)
+            server.approvalHandler = { _ in
+                AgentApprovalDecision(approved: true, scope: .currentSpace, readOnly: false, allowEval: false, allowFiles: false, debug: false)
+            }
+            let client = AgentSocketClient(socketURL: sockURL)
+            let connect = try await sendAsync(client, AgentRequest(method: "request_session"))
+            let token = try #require(connect.result?["token"]?.stringValue)
+            func isOutOfReach(_ moment: String) async throws {
+                let tabs = try await sendAsync(client, AgentRequest(method: "tabs", token: token))
+                #expect(tabs.ok && !String(describing: tabs.result).contains(tab.id.uuidString), "\(moment)")
+                for method in ["text", "snapshot", "screenshot", "click"] {
+                    let reply = try await sendAsync(client, AgentRequest(method: method, params: ["tab": .string(tab.id.uuidString), "target": .string(kind == "card" ? "#retry" : "#pay")], token: token))
+                    #expect(reply.error?.code == "not_found", "\(method) \(moment): \(String(describing: reply.result))")
+                }
+                #expect(tab.webView?.title == shown, "\(moment)")
+            }
+            try await isOutOfReach("there")
+            let next = try #require(URL(string: "http://127.0.0.1:\(http.port)/next"))
+            browser.load(next, in: tab)
+            try #require(await eventually { tab.webView?.url == next })
+            // So is a blank window it opens meanwhile, from a blank frame at that.
+            if kind == "site" {
+                try #require(tab.url == next)
+                let webView = try #require(tab.webView)
+                webView.configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
+                let before = Set(browser.tabs.keys)
+                _ = try await webView.evaluateJavaScript("document.querySelector('#blank').contentWindow.eval(\"open('').document.body.innerHTML = 'Balance 9876'\"); 1",
+                                                         in: nil, contentWorld: .page)
+                let window = try #require(browser.tabs.keys.first { !before.contains($0) })
+                let reply = try await sendAsync(client, AgentRequest(method: "text", params: ["tab": .string(window.uuidString)], token: token))
+                #expect(reply.error?.code == "not_found", "\(reply)")
+            }
+            try await isOutOfReach("while the next one loads")
+            answer.signal()
+            try #require(await eventually { tab.webView?.title == "Next" })
+            let read = try await sendAsync(client, AgentRequest(method: "text", params: ["tab": .string(tab.id.uuidString)], token: token))
+            #expect(read.result?["text"]?.stringValue?.contains("Next") == true, "\(read)")
+
+            // The card for an address that isn't blocked is there for an agent to see.
+            let closed = try #require(URL(string: "http://127.0.0.1:\(try LoopbackListener.closedPort())/"))
+            browser.load(closed, in: tab)
+            try #require(await eventually { tab.webView?.shownURL == PageError.cardURL })
+            let tabs = try await sendAsync(client, AgentRequest(method: "tabs", token: token))
+            #expect(String(describing: tabs.result).contains(tab.id.uuidString))
+        }
+
         @Test func tabsOnABlockedDomainAreOutOfReach() async throws {
             // A tab already on a blocked domain, in a space the session may use,
             // used to be listed, read and clicked in like any other.
