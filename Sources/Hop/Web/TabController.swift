@@ -718,7 +718,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         // The click is the frame's that opens it, or one the page's view never saw.
         if picked == nil, !tab.followsLink, Self.madeByYou(action) { tab.downloads.acted(in: Self.asker(of: action)) }
         let openers = !Self.hasOpener(action, unknown: true) ? nil
-            : [(action.value(forKey: "sourceFrame") as? WKFrameInfo)?.request.url, tab.url].compactMap { $0 } + tab.writers
+            : [(action.value(forKey: "sourceFrame") as? WKFrameInfo)?.request.url, webView.shownAddress, tab.url].compactMap { $0 } + tab.writers
         // A pinned tab's link that opens a window, to another site: Peek, as a plain link would.
         if !agentDriven, picked == nil, let url, browser.peeksFromPin(url, in: tab, on: webView.url) {
             let popup = browser.peekPopup(configuration, from: tab, url: url)
