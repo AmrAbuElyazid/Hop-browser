@@ -262,7 +262,7 @@ final class HistoryStore {
         for item in items {
             guard let score = score(item), score > least else { continue }
             best.append((item, score))
-            guard best.count >= limit * 2 else { continue }
+            guard best.count / 2 >= limit else { continue }
             best.sort { $0.score > $1.score }
             best.removeLast(best.count - limit)
             least = best.last?.score ?? least
