@@ -335,6 +335,13 @@ extension AllTests {
             #expect(!domainBlocked.ok)
             #expect(domainBlocked.error?.code == "policy_blocked")
 
+            // Changed during the session, and kept the way Hop 0.7.12 wrote bücher.example.
+            browser.settings.agentDeniedDomains = ["b%c3%bccher.example", "https://vault.example"]
+            for page in ["https://bücher.example/", "https://xn--bcher-kva.example/", "https://vault.example/"] {
+                let blocked = try await sendAsync(client, AgentRequest(method: "open", params: ["url": .string(page)], token: rwToken))
+                #expect(blocked.error?.code == "policy_blocked", "\(page)")
+            }
+
             let fileBlocked = try await sendAsync(client, AgentRequest(method: "open", params: ["url": .string("file:///etc/hosts")], token: rwToken))
             #expect(!fileBlocked.ok)
             #expect(fileBlocked.error?.code == "policy_blocked")
