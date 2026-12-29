@@ -154,7 +154,8 @@ final class TabDragSession {
     /// 6pt hit halo) and updates `spaceTarget`.
     @discardableResult
     func aimAtSpaces(excluding currentSpaceID: UUID, allowed: Bool = true) -> UUID? {
-        guard allowed, !peekSlidOut else {
+        // (Not once it's called off: the pointer can still move before the drag ends.)
+        guard isActive, allowed, !peekSlidOut else {
             if spaceTarget != nil { spaceTarget = nil }
             return nil
         }
@@ -173,7 +174,7 @@ final class TabDragSession {
     /// grid holds open.
     func aimAtFavorites(with tab: BrowserTab?, in browser: Browser) {
         var drop: Int?
-        if let tab, !peekSlidOut, browser.canBeFavorite(tab) {
+        if isActive, let tab, !peekSlidOut, browser.canBeFavorite(tab) {
             if let slots = favoriteSlots {
                 if slots.zone.contains(location) { drop = slots.index(at: location) }
             } else if sidebarFrame.width > 0 {
@@ -191,7 +192,7 @@ final class TabDragSession {
     @discardableResult
     func aimOutside(allowed: Bool) -> Bool {
         var outside = false
-        if allowed, let size = window?.contentView?.bounds.size {
+        if isActive, allowed, let size = window?.contentView?.bounds.size {
             outside = location.x < -4 || location.y < -4 || location.x > size.width + 4 || location.y > size.height + 4
         }
         if outsideWindow != outside { outsideWindow = outside }
@@ -207,7 +208,7 @@ final class TabDragSession {
 
     /// Over the pages, where a carried tab would land, shown as a preview.
     func aimAtContent(dragging id: UUID?) {
-        if isOverContent, let id, let found = SplitDropZones(session: self).preview(at: location, dragging: id) {
+        if isActive, isOverContent, let id, let found = SplitDropZones(session: self).preview(at: location, dragging: id) {
             target = found.0
             if preview != found.1 { preview = found.1 }
         } else {

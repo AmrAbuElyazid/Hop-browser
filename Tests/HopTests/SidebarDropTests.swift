@@ -71,6 +71,30 @@ extension AllTests {
             #expect(browser.selectedTab?.url == more[0])
         }
 
+        /// They count as opened: closing the one in front shows the next, not an empty window.
+        @Test func closingADroppedTabShowsTheNextOne() throws {
+            let browser = Scratch.browser()
+            let more = (1...3).map { URL(string: "about:blank#\($0)")! }
+            browser.openDropped(more, at: .todayStart)
+            for url in more {
+                #expect(browser.selectedTab?.url == url)
+                if let tab = browser.selectedTab { browser.close(tab) }
+            }
+        }
+
+        /// The pointer can still move between Escape and the drag's end.
+        @Test func aDragCalledOffAimsAtNothing() {
+            let session = TabDragSession()
+            let dot = UUID()
+            session.sidebarFrame = CGRect(x: 0, y: 0, width: 240, height: 600)
+            session.spaceDots = [dot: CGRect(x: 100, y: 560, width: 18, height: 18)]
+            session.begin(.tab(UUID()), at: CGPoint(x: 109, y: 569))
+            #expect(session.aimAtSpaces(excluding: UUID()) == dot)
+            session.cancel()
+            session.aimAtSpaces(excluding: UUID())
+            #expect(session.spaceTarget == nil)
+        }
+
         @Test func droppedOnAFolderTheyGoInAtItsEndAndItStaysClosed() throws {
             let browser = Scratch.browser()
             let folder = Folder(name: "F", isOpen: false, children: [.tab(browser.newTab(page).id)])

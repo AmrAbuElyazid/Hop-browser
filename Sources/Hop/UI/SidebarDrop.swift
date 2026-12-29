@@ -39,14 +39,17 @@ extension Browser {
     /// Opens what was dropped on the sidebar as tabs where it landed, in
     /// order, the first in front.
     func openDropped(_ urls: [URL], at target: DropTarget) {
-        var target = target
+        var target = target, behind: [UUID] = []
         for (index, url) in urls.enumerated() {
             let tab = newTab(url, select: index == 0)
+            if index > 0 { behind.append(tab.id) }
             move(tab.id, to: target)
             // Onto a folder, each goes in at its end, which leaves it closed.
             if case .into = target { continue }
             target = .after(tab.id)
         }
+        // Opened, though not looked at yet: next in line as the one in front closes.
+        for id in behind.reversed() { currentSpace.openedBehind(id) }
     }
 }
 
