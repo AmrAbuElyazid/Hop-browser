@@ -9,7 +9,7 @@ expect selected "Example Domain"
 expect-has pinned "GitHub"
 mainmenu File "Reopen Closed Tab"
 mainmenu File "Reopen Closed Tab"
-waitfor today "Wikipedia | Hacker News | Example Domain" 3
+waitfor today "Example Domain | Wikipedia | Hacker News" 3
 
 # A pinned tab that's asleep away from its pinned page has nothing to unload,
 # so closing it changes nothing. Awake, it unloads and goes back.
@@ -28,6 +28,6 @@ expect-has pinned "Welcome fixture"
 call select "Welcome fixture"
 waitfor selectedURL "{web}/welcome.html" 5
 call askclose "Welcome fixture"
-waitfor selected "Wikipedia" 5
+waitfor selected "Example Domain" 5
 call select "Welcome fixture"
 waitfor selectedURL "{web}/links.html" 5

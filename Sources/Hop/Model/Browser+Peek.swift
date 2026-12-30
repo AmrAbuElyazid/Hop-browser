@@ -43,14 +43,14 @@ extension Browser {
         return webView
     }
 
-    /// The peek becomes a tab at the top of Today, without loading again.
+    /// The peek becomes a tab at the end of Today, without loading again.
     func keepPeek() {
         guard let tab = peek, let space = space(tab.spaceID) else { return }
         callOffClose(of: tab)
         withAnimation(Motion.slide(0.22)) {
             tab.openedFrom = space.selectedTabID
             tabs[tab.id] = tab
-            space.today.insert(tab.id, at: 0)
+            appendToToday(tab, in: space)
             peek = nil
             select(tab)
         }
@@ -64,7 +64,7 @@ extension Browser {
         let anchor = selectedTab?.spaceID == space.id ? selectedTab : nil
         withAnimation(Motion.slide(0.22)) {
             tabs[tab.id] = tab
-            space.today.insert(tab.id, at: 0)
+            appendToToday(tab, in: space)
             peek = nil
             if let anchor {
                 openInSplit(tab, beside: anchor, placement: .trailing, focusIncoming: true)

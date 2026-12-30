@@ -83,7 +83,8 @@ extension Browser {
             let leaving = others()
             // Or closing the one in front would open the next, only to close that too.
             if leaving.contains(where: { $0.id == space.selectedTabID }) { self.reselect(tab, in: space) }
-            leaving.forEach { self.close($0, animated: true) }
+            // The last one first: ⇧⌘T then puts them back at the end in the order they were.
+            leaving.reversed().forEach { self.close($0, animated: true) }
         }
     }
 

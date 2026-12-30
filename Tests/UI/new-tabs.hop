@@ -1,0 +1,38 @@
+activate
+# Tabs open at the bottom of Today, so the ones above keep their numbers.
+# In a short window the list scrolls to the new row.
+call resize 900 440
+wait 0.5
+expect today "Wikipedia | Example Domain | Hacker News"
+key cmd+6
+waitfor selected "Hacker News" 2
+
+# Opened behind the page: its row can be clicked, so it's in view.
+call openbehind "{web}/links.html"
+waitfor today "Wikipedia | Example Domain | Hacker News | Links fixture" 5
+expect selected "Hacker News"
+wait 0.5
+click "tab:Links fixture"
+waitfor selected "Links fixture" 2
+
+# In front, and again further down.
+call open "{web}/article.html"
+waitfor loading false 5
+call open "{web}/welcome.html"
+waitfor loading false 5
+call select "Wikipedia"
+wait 0.5
+click "tab:Welcome fixture"
+waitfor selected "Welcome fixture" 2
+
+# Closed and brought back: all of its row is in view, down to its lower edge.
+key cmd+w
+waitfor today "Wikipedia | Example Domain | Hacker News | Links fixture | A Long Article - The Daily Fixture" 2
+key cmd+shift+t
+waitfor selected "Welcome fixture" 2
+call select "Wikipedia"
+wait 0.5
+click "tab:Welcome fixture" 0.5 0.9
+waitfor selected "Welcome fixture" 2
+key cmd+6
+waitfor selected "Hacker News" 2

@@ -132,6 +132,9 @@ final class Browser {
     /// when it peeks until it's kept open, so a peek slides away as the card
     /// it was, and a kept-open sidebar slides away as it was.
     var sidebarFloating = false
+    /// A tab that just opened at the end of Today, until the sidebar has
+    /// scrolled to it.
+    var arrivingTabID: UUID?
     var renamingFolderID: UUID? {
         didSet { if renamingFolderID == nil, oldValue != nil { focusPage() } }
     }
@@ -870,6 +873,14 @@ final class Browser {
         scheduleSave()
     }
 
+    /// Puts a tab that's opening at the end of Today: the ones above keep
+    /// their places, and with them their ⌘1–⌘8.
+    func appendToToday(_ tab: BrowserTab, in space: Space) {
+        space.today.append(tab.id)
+        arrivingTabID = tab.id
+    }
+
+    /// A new tab, at the end of Today unless given a place.
     @discardableResult
     func newTab(_ url: URL?, in space: Space? = nil, select shouldSelect: Bool = true, at index: Int? = nil,
                 referer: String? = nil) -> BrowserTab {
@@ -877,14 +888,17 @@ final class Browser {
         let tab = BrowserTab(spaceID: space.id, url: url)
         tab.referer = referer
         tabs[tab.id] = tab
-        let slot = min(max(index ?? 0, 0), space.today.count)
-        space.today.insert(tab.id, at: slot)
+        if let index {
+            space.today.insert(tab.id, at: min(max(index, 0), space.today.count))
+        } else {
+            appendToToday(tab, in: space)
+        }
         if shouldSelect { select(tab) } else { wake(tab) }
         scheduleSave()
         return tab
     }
 
-    /// Duplicates `tab` right beside it (or at top of Today if pinned/favorite),
+    /// Duplicates `tab` right beside it (or at the end of Today if pinned/favorite),
     /// copying its back/forward `interactionState` so history and scroll carry over.
     @discardableResult
     func duplicate(_ tab: BrowserTab) -> BrowserTab? {
@@ -897,13 +911,11 @@ final class Browser {
             ?? (tab.webView?.url != nil ? tab.webView?.interactionState as? Data : nil)
             ?? tab.interactionState
         tabs[copy.id] = copy
-        let slot: Int
         if let idx = space.today.firstIndex(of: tab.id) {
-            slot = min(idx + 1, space.today.count)
+            space.today.insert(copy.id, at: idx + 1)
         } else {
-            slot = 0
+            appendToToday(copy, in: space)
         }
-        space.today.insert(copy.id, at: slot)
         select(copy)
         scheduleSave()
         return copy
@@ -990,7 +1002,7 @@ final class Browser {
         tab.openedFrom = origin(of: opener, in: space)
         tab.follow(from: opener, picked: picked)
         tabs[tab.id] = tab
-        space.today.insert(tab.id, at: 0)
+        appendToToday(tab, in: space)
         attach(webView, to: tab)
         if background { space.openedBehind(tab.id) } else { select(tab) }
         scheduleSave()
@@ -1187,7 +1199,7 @@ final class Browser {
         let leaving = split(containing: tab.id, in: space)?.tabIDs ?? [tab.id]
         let opened = Set(space.recent).intersection(space.allTabIDs).subtracting(leaving)
         if let origin = tab.openedFrom, opened.contains(origin) { return tabs[origin] }
-        // Safari puts these beside the page; here they're at the top of Today.
+        // Safari puts these beside the page; here they're at the end of Today.
         if let last = space.recent.first(where: opened.contains),
            let origin = tabs[last]?.openedFrom, leaving.contains(origin) { return tabs[last] }
         let stops = sidebarStops(in: space)
@@ -1306,7 +1318,7 @@ final class Browser {
                     // Its folder may be gone.
                     if !space.pinned.insert(.tab(tab.id), parent: folder, at: index) { space.pinned.append(.tab(tab.id)) }
                 case nil:
-                    space.today.insert(tab.id, at: 0)
+                    appendToToday(tab, in: space)
                 }
             }
             // If it was closed out of a split whose partner is still here, snap it back in.

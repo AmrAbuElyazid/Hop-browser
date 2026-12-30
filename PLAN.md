@@ -87,6 +87,7 @@ Each item is its own commit. The screen locked overnight, so the UI scripts (Tes
 - [x] The Downloads list can cancel a download, try a failed one again (from the start: the part that arrived is deleted, so WebKit's resume data has nothing to go on) and open a finished one; quitting in the middle of one asks. A replaced file goes to the Trash only once the new one is complete, and files Hop writes itself are written off the main thread
 - [x] ⌫ outside a text field no longer goes back (WebKit's default); the mouse's side buttons go back and forward
 - [x] ⌘W closes an empty private window, and closes Settings rather than a tab behind it
+- [x] Tabs open at the bottom of Today, not the top, so the ones above keep their places and ⌘1–⌘8 keep their tabs: New Tab, links, popups, a kept peek or Little Hop, and closed or archived tabs brought back. The sidebar scrolls to the new row. A split with a favorite goes first instead, which keeps the same numbers. A duplicate of a tab in Today still goes right below it; one of a pinned tab goes to the bottom
 - [x] Pages under a peek ignore the pointer, so nothing hovers or changes the cursor through the dimming
 
 ### Page menu (roadmap, from Arc and Dia)

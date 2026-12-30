@@ -19,7 +19,7 @@ final class Space: Identifiable {
     var source: String? { didSet { if source != oldValue { shared() } } }
 
     // Each window's own.
-    /// Unpinned tabs, newest first. They archive themselves after a while.
+    /// Unpinned tabs; new ones go at the end. They archive themselves after a while.
     var today: [UUID]
     var selectedTabID: UUID?
     /// Splits in this space, this window's own: whenever any member is

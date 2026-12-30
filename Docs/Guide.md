@@ -14,6 +14,7 @@ If you have several Hop profiles, choose where the browser's main profile should
 
 Click the space name to switch or edit spaces. You can also swipe two fingers across the sidebar or click a space dot. Each space has its own folders, pinned tabs and favorites. Two spaces that use the same profile share cookies, sign-ins and history. Choose different profiles to keep them separate.
 
+- New tabs open at the bottom of **Today**, so the tabs above keep their `⌘1` to `⌘8` shortcuts. Drag a tab to move it.
 - Hover over a tab and click the pin, or drag it above **Today**. Drag it back down to unpin it. An unpinned tab gets the full time in **Today** before it’s archived, however long ago you last opened it.
 - A dot on a pinned tab’s icon means you’ve left the page you pinned. Hover over the icon and click the return arrow, or right-click the tab and choose **Back to Pinned Page**. Unloading the tab also resets it to the original address. Press `⇧⌘T` to go back to the page you were on.
 - A dotted ring around a tab’s icon means the tab is asleep. Click the tab to wake it. The minus on a pinned tab unloads its page, so a sleeping one doesn’t have it.

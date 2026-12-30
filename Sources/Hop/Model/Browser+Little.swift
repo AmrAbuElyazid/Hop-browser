@@ -18,7 +18,7 @@ extension Browser {
         return tab.id
     }
 
-    /// The small window's page joins the main window, at the top of Today.
+    /// The small window's page joins the main window, at the end of Today.
     func keepLittle(_ id: UUID) {
         guard let tab = littleTabs.removeValue(forKey: id) else { return }
         callOffClose(of: tab)
@@ -28,7 +28,7 @@ extension Browser {
         let space = space(tab.spaceID) ?? currentSpace
         tab.spaceID = space.id
         tabs[tab.id] = tab
-        space.today.insert(tab.id, at: 0)
+        appendToToday(tab, in: space)
         select(tab)
         scheduleSave()
     }

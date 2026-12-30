@@ -1252,10 +1252,10 @@ extension AllTests {
         /// were on before; closing the last shows the one above.
         @Test func closingShowsTheTabBelowThenAbove() {
             let browser = Scratch.browser()
-            let last = browser.newTab(URL(string: "https://last.example/")!)
-            let below = browser.newTab(URL(string: "https://below.example/")!)
-            let closing = browser.newTab(URL(string: "https://closing.example/")!)
             let before = browser.newTab(URL(string: "https://before.example/")!)
+            let closing = browser.newTab(URL(string: "https://closing.example/")!)
+            let below = browser.newTab(URL(string: "https://below.example/")!)
+            let last = browser.newTab(URL(string: "https://last.example/")!)
             browser.select(before)
             browser.select(closing)
             browser.close(closing)
@@ -1301,9 +1301,9 @@ extension AllTests {
         /// page has somewhere of its own to go back to.
         @Test func closingShowsALinkOpenedBehindAfterItsOrigin() throws {
             let browser = Scratch.browser()
-            _ = browser.newTab(URL(string: "https://below.example/")!)
-            let page = browser.newTab(URL(string: "https://page.example/")!)
             _ = browser.newTab(URL(string: "https://above.example/")!)
+            let page = browser.newTab(URL(string: "https://page.example/")!)
+            _ = browser.newTab(URL(string: "https://below.example/")!)
             let link = URL(string: "https://link.example/")!
             browser.select(page)
             browser.openInNewTab(link, from: page, background: false)
@@ -1312,7 +1312,7 @@ extension AllTests {
             browser.close(opened)
             #expect(browser.selectedTab === page)
             browser.openInNewTab(link, from: page, background: true)
-            let behind = try #require(browser.currentSpace.today.first.flatMap { browser.tabs[$0] })
+            let behind = try #require(browser.currentSpace.today.last.flatMap { browser.tabs[$0] })
             browser.close(page)
             #expect(browser.selectedTab === behind)
         }
@@ -1340,10 +1340,9 @@ extension AllTests {
             let browser = Scratch.browser()
             let below = browser.newTab(URL(string: "https://below.example/")!)
             let origin = browser.newTab(URL(string: "https://origin.example/")!)
-            let next = browser.newTab(URL(string: "https://before.example/")!)
-            browser.select(origin)
             browser.open(URL(string: "https://opened.example/")!, mode: .newTab)
             let opened = try #require(browser.selectedTab)
+            let next = browser.newTab(URL(string: "https://next.example/")!)
             browser.close(origin)
             // Not simply the last one visited.
             browser.select(below)
@@ -1445,7 +1444,7 @@ extension AllTests {
             browser.select(left)
             browser.openInSplit(right, beside: left, focusIncoming: false)
             browser.openInNewTab(URL(string: "https://link.example/")!, from: right, background: true)
-            let link = try #require(browser.currentSpace.today.first.flatMap { browser.tabs[$0] })
+            let link = try #require(browser.currentSpace.today.last.flatMap { browser.tabs[$0] })
             let split = try #require(browser.split(containing: left.id, in: browser.currentSpace))
             browser.unloadPinnedSplit(split, in: browser.currentSpace)
             #expect(browser.selectedTab === link)

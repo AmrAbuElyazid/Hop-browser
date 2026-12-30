@@ -184,7 +184,7 @@ extension AllTests {
             let pinned = open("pinned", in: browser), favorite = open("favorite", in: browser)
             browser.move(pinned.id, to: .pinnedEnd)
             browser.addToFavorites(favorite)
-            let below = open("below", in: browser), kept = open("kept", in: browser), above = open("above", in: browser)
+            let above = open("above", in: browser), kept = open("kept", in: browser), below = open("below", in: browser)
             let space = browser.currentSpace
             let away = browser.createSpace(name: "Away", tint: .green, profileID: space.profileID)
             let elsewhere = browser.newTab(URL(string: "https://elsewhere.example/")!, in: away)
@@ -203,7 +203,7 @@ extension AllTests {
             // ⇧⌘T brings each back, in the order they were.
             browser.reopenClosed()
             browser.reopenClosed()
-            #expect(space.today == [above.id, below.id, kept.id])
+            #expect(space.today == [kept.id, above.id, below.id])
         }
 
         @Test func closingOtherTabsKeepsThePinnedTabYouAreOnInFront() {
@@ -293,7 +293,7 @@ extension AllTests {
             defer { page.close() }
             try await page.click("row")
             let browser = page.browser
-            let stuck = browser.newTab(URL(string: server.baseURL + "/busy.html"), select: false)
+            let stuck = browser.newTab(URL(string: server.baseURL + "/busy.html"), select: false, at: 0)
             browser.wake(stuck)
             let view = try #require(stuck.webView)
             try #require(await waitUntil(timeout: .seconds(10)) { !view.isLoading && stuck.title == "Busy" })
@@ -393,7 +393,7 @@ extension AllTests {
                 stuck.title == "Stuck" && !view.isLoading && [first, second].allSatisfy { $0.title == "Draft" && $0.webView?.isLoading == false }
             })
             for tab in [first, second] { browser.sleep(tab) }
-            try #require(browser.otherTabs(than: page.tab).map(\.id) == [first.id, second.id, stuck.id])
+            try #require(browser.otherTabs(than: page.tab).map(\.id) == [stuck.id, second.id, first.id])
             view.evaluateJavaScript("for (const end = Date.now() + 9000; Date.now() < end;) {}", in: nil, in: .page) { _ in }
             try await Task.sleep(for: .milliseconds(300))
 

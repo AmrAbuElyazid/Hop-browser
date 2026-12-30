@@ -475,10 +475,17 @@ struct SidebarList: View {
         })
         .scrollPosition($scroll)
         .scrollIndicators(.never)
+        // Room for a new row at once, not as it glides in: a scroll to it stops
+        // where the list ends at the time.
+        .transaction { if browser.arrivingTabID != nil { $0.animation = nil } }
         .onChange(of: browser.currentSpaceID) { cancelDrag() }
         .onChange(of: browser.renamingFolderID) { _, id in
             // Mount an offscreen folder's editor before the buffered keys arrive.
             if let id { scroll.scrollTo(id: SidebarElement.ID.row(id)) }
+        }
+        // From the start too: a window opened for a link has its tab before this.
+        .onChange(of: browser.arrivingTabID, initial: true) { _, id in
+            if let id { reveal(id) }
         }
         .onChange(of: session.cancels) {
             // Escape: put it back, and ignore the rest of this press.
@@ -492,6 +499,15 @@ struct SidebarList: View {
             ScrollMetrics(offset: geometry.contentOffset.y, viewport: geometry.containerSize.height,
                           content: geometry.contentSize.height)
         } action: { box.metrics = $1 }
+    }
+
+    /// A tab that opened at the end of a long Today would be out of sight, so
+    /// the list scrolls to it; not under a drag, nor where a split's row
+    /// further up shows it.
+    private func reveal(_ id: UUID) {
+        browser.arrivingTabID = nil
+        guard drag == nil, let row = layout(hiding: nil).today.last, row.id == id else { return }
+        withAnimation(Motion.glide) { scroll.scrollTo(id: SidebarElement.row(row).id) }
     }
 
     private func layout(hiding id: UUID?) -> SidebarLayout {
