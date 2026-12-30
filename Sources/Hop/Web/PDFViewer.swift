@@ -261,8 +261,10 @@ final class PDFViewerModel {
         notifyPosition()
     }
 
-    func nextPage() { go(toPage: pageIndex + 1) }
-    func previousPage() { go(toPage: pageIndex - 1) }
+    // Past either end there's no page to turn to, and going to this one
+    // again would jump to its top.
+    func nextPage() { if pageIndex < pageCount - 1 { go(toPage: pageIndex + 1) } }
+    func previousPage() { if pageIndex > 0 { go(toPage: pageIndex - 1) } }
 
     func go(to item: PDFOutlineItem) {
         pendingInitialPosition = nil

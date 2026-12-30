@@ -33,7 +33,9 @@ private struct PDFToolbar: View {
     @Environment(Browser.self) private var browser
     let tab: BrowserTab
     let pdf: PDFViewerModel
-    @State private var pageDraft = ""
+    /// What's typed in the page number box, until it's used or given up; nil
+    /// shows the page you're on.
+    @State private var pageDraft: String?
 
     private static let zoomPresets: [CGFloat] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 4.0]
 
@@ -78,21 +80,25 @@ private struct PDFToolbar: View {
             .testLabel("pdf-next")
 
             FocusField(name: "pdfpage",
-                       text: "\(pdf.pageIndex + 1)",
+                       text: pageDraft ?? "\(pdf.pageIndex + 1)",
                        placeholder: "",
                        fontSize: 12,
                        endsOnClickElsewhere: true,
                        autoFocus: false,
+                       showsTextWhileEditing: true,
                        onChange: { typed, _ in pageDraft = typed },
                        onCommand: { selector in
                            switch selector {
                            case #selector(NSResponder.insertNewline(_:)):
                                commitPage()
                            case #selector(NSResponder.cancelOperation(_:)):
-                               revertPageAndFocusPDF()
+                               pageDraft = nil
+                               focusPDF()
                            case #selector(NSResponder.moveUp(_:)):
+                               pageDraft = nil
                                pdf.previousPage()
                            case #selector(NSResponder.moveDown(_:)):
+                               pageDraft = nil
                                pdf.nextPage()
                            default:
                                return false
@@ -104,8 +110,6 @@ private struct PDFToolbar: View {
                 .padding(.horizontal, 4)
                 .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.primary.opacity(0.06)))
                 .testLabel("pdf-page-field")
-                .onAppear { pageDraft = "\(pdf.pageIndex + 1)" }
-                .onChange(of: pdf.pageIndex) { pageDraft = "\(pdf.pageIndex + 1)" }
 
             Text("of \(pdf.pageCount)")
                 .foregroundStyle(.secondary)
@@ -198,19 +202,10 @@ private struct PDFToolbar: View {
     }
 
     private func commitPage() {
-        let digits = pageDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let digits = (pageDraft ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        pageDraft = nil
         if let n = Int(digits), n >= 1 {
             pdf.go(toPage: n - 1)
-        }
-        pageDraft = "\(pdf.pageIndex + 1)"
-        focusPDF()
-    }
-
-    private func revertPageAndFocusPDF() {
-        let current = "\(pdf.pageIndex + 1)"
-        pageDraft = current
-        if let editor = pdf.pdfView?.window?.firstResponder as? NSTextView, editor.isFieldEditor {
-            editor.string = current
         }
         focusPDF()
     }
@@ -305,8 +300,9 @@ private struct PDFThumbnailsSidebar: View {
                 .padding(.vertical, 12)
                 .padding(.horizontal, 14)
             }
-            .onChange(of: pdf.pageIndex) { _, next in
-                withAnimation(.easeOut(duration: 0.18)) { scroller.scrollTo(next, anchor: .center) }
+            // Opens at the page you're on, then follows it.
+            .onChange(of: pdf.pageIndex, initial: true) { old, next in
+                withAnimation(old == next ? nil : .easeOut(duration: 0.18)) { scroller.scrollTo(next, anchor: .center) }
             }
         }
     }
