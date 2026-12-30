@@ -546,14 +546,15 @@ extension Browser {
         let members = split.tabIDs.compactMap { tabs[$0] }
         let front = members.first { $0.id == space.selectedTabID }
         let neighbor = front.flatMap { nextTab(closing: $0, in: space) }
-        // ⇧⌘T goes back to where they'd got to, all at once.
-        var away = members.filter(\.hasLeftPinnedHome)
+        // ⇧⌘T goes back to where they'd got to, all at once. (One asleep keeps its place.)
+        var away = members.filter { $0.isAwake && $0.hasLeftPinnedHome }
         if let index = away.firstIndex(where: { $0 === front }) { away.swapAt(0, index) }
         if let first = away.first {
             remember(ClosedTab(record: first.record, companions: away.dropFirst().map(\.record)))
         }
         for tab in members {
             space.recent.removeAll { $0 == tab.id }
+            guard tab.isAwake else { continue }
             sleep(tab, keepingState: false)
             tab.url = tab.pinnedURL
             tab.openedFrom = nil

@@ -146,12 +146,12 @@ struct PaneGrabber: View {
         }
         entries.append(.item("Replace With…") { browser.showCommandBar(.split(replacing: tab.id)) })
         if allPinned, let record {
-            entries.append(.item("Unload Split View") {
+            entries.append(.item("Unload Split View", help: TabMenu.unloadSplitHelp) {
                 browser.askToUnload(record, in: space)
             })
         } else {
             let shared = space.sharedTabIDs.contains(tab.id)
-            entries.append(.item(shared ? "Unload" : "Close Tab") {
+            entries.append(.item(shared ? "Unload" : "Close Tab", help: shared ? TabMenu.unloadHelp : nil) {
                 browser.askToClose(tab)
             })
         }
@@ -179,7 +179,7 @@ struct PaneGrabber: View {
 @MainActor
 enum ActionMenu {
     enum Entry {
-        case item(String, image: NSImage? = nil, enabled: Bool = true, () -> Void)
+        case item(String, image: NSImage? = nil, enabled: Bool = true, help: String? = nil, () -> Void)
         case divider
     }
 
@@ -208,10 +208,11 @@ enum ActionMenu {
             switch entry {
             case .divider:
                 menu.addItem(.separator())
-            case .item(let title, let image, let enabled, let action):
+            case .item(let title, let image, let enabled, let help, let action):
                 let item = NSMenuItem(title: title, action: #selector(Target.run(_:)), keyEquivalent: "")
                 item.tag = actions.count
                 item.isEnabled = enabled
+                item.toolTip = help
                 if let image {
                     item.image = image
                     item.preferredImageVisibility = .visible // macOS hides it otherwise

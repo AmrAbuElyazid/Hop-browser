@@ -15,9 +15,11 @@ If you have several Hop profiles, choose where the browser's main profile should
 Click the space name to switch or edit spaces. You can also swipe two fingers across the sidebar or click a space dot. Each space has its own folders, pinned tabs and favorites. Two spaces that use the same profile share cookies, sign-ins and history. Choose different profiles to keep them separate.
 
 - Hover over a tab and click the pin, or drag it above **Today**. Drag it back down to unpin it. An unpinned tab gets the full time in **Today** before it’s archived, however long ago you last opened it.
-- A dot on a pinned tab’s icon means you’ve left the page you pinned. Hover over the icon and click the return arrow, or right-click the tab and choose **Back to Pinned Page**. Closing the tab also resets it to the original address. Press `⇧⌘T` to go back to the page you were on.
+- A dot on a pinned tab’s icon means you’ve left the page you pinned. Hover over the icon and click the return arrow, or right-click the tab and choose **Back to Pinned Page**. Unloading the tab also resets it to the original address. Press `⇧⌘T` to go back to the page you were on.
+- A dotted ring around a tab’s icon means the tab is asleep. Click the tab to wake it. The minus on a pinned tab unloads its page, so a sleeping one doesn’t have it.
 - `⇧⌘T` also brings back a pinned tab or favorite you removed, in the same place.
 - Right-click a tab and choose **Add to Favorites** to put its icon at the top. Drag the icons to reorder them, or drag one down into the list to pin it, file it in a folder or move it to Today.
+- Right-click a tab in Today and choose **Close Other Tabs** to close the rest of Today in this space. Pinned tabs and favorites stay, and so does any split with one in it. If the tab is in a split, the whole split stays. Press `⇧⌘T` to bring the closed tabs back one at a time, up to 100 of them.
 - Use the folder button beside the space name to create a folder. The chevron beside it collapses or expands the top level, keeping nested folders as you left them. When a folder hides the current tab, Hop highlights the folder and shows the tab’s icon beside the item count.
 - Drop a tab on a folder to file it. Hover to open a closed folder. Drag left or right at the end of a folder to change the nesting level. Deleting a folder moves its tabs to Today, in the same order. Press Escape while dragging to put back what you’re carrying.
 - Drag a link from a page, or a file from Finder, into the list to open it as a tab where you let go. Web links work, and so do files Hop can show, such as web pages, PDFs, images, text, audio and video.
@@ -25,7 +27,7 @@ Click the space name to switch or edit spaces. You can also swipe two fingers ac
 
 <img src="../.github/assets/pinned-tabs.webp" width="524" alt="A dot marks the Earth tab after navigating away from its pinned page. With Missions collapsed, the highlight and NASA icon move to the folder.">
 
-Click the link beside the address to copy the URL. The gear at the bottom opens Settings.
+Click the link button beside the address to copy the page’s link. The gear at the bottom opens Settings.
 
 Press `⌘S` to hide the sidebar. Move the pointer to the left edge to see it over the page. Making a new folder brings it back while you type the name.
 
@@ -60,7 +62,7 @@ Links from a pinned tab to another site open in Peek by default. Change this in 
 
 Click the split button next to **New Tab** to choose a page to open alongside the current one. You can also drag a tab or favorite onto the page to add or replace a pane. Each split holds up to three panes and takes one row in the sidebar. You can keep several splits in a space.
 
-Drag a divider to resize the panes or double-click it to make them equal. Drag the handle at the top of a pane sideways to reorder it, or into the sidebar to separate it. `⇧⌘T` restores a closed pane to its split. Closing a split of pinned tabs leaves the group together, and `⇧⌘T` returns each pane to the page it was on.
+Drag a divider to resize the panes or double-click it to make them equal. Drag the handle at the top of a pane sideways to reorder it, or into the sidebar to separate it. **Separate Tab** takes one tab out of its split, and **Separate Tabs** ends the split. Both keep the tabs open. `⇧⌘T` restores a closed pane to its split. Closing a split of pinned tabs leaves the group together, and `⇧⌘T` returns each pane to the page it was on.
 
 ## Windows
 
@@ -126,7 +128,7 @@ These are the defaults. In **Settings › Shortcuts**, select a command and pres
 | Split View | Shortcut |
 | --- | --- |
 | Add a pane | `⌃⇧=` or `⌥↩` in the command bar |
-| Separate the current pane | `⌃⇧-` |
+| Separate Tab, for the current pane | `⌃⇧-` |
 | Swap panes | `⌃⇧\` |
 | Focus the previous or next pane | `⌃⇧[` or `⌃⇧]` |
 | Select a pane | `⌃⇧1` to `⌃⇧3` |
@@ -135,7 +137,7 @@ These are the defaults. In **Settings › Shortcuts**, select a command and pres
 | --- | --- |
 | Back or forward | `⌘[` or `⌘]` |
 | Reload or reload without cache | `⌘R` or `⌥⌘R` |
-| Copy URL | `⇧⌘C` |
+| Copy Link | `⇧⌘C` |
 | Find | `⌘F` |
 | Next or previous match | `⌘G` or `⇧⌘G` |
 | Zoom in, zoom out or reset | `⌘+`, `⌘−` or `⌘0` |

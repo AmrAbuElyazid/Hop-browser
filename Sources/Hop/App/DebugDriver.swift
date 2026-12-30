@@ -848,6 +848,11 @@ enum DebugDriver {
             guard args.count == 2, let tab = browser.debugTab(args[0]),
                   let hours = Double(args[1]) else { throw Failure("unopened TAB HOURS") }
             tab.lastActive = .now.addingTimeInterval(-hours * 3600)
+        case "closeothers":
+            // As Close Other Tabs in its row's menu does.
+            guard let title = args.first,
+                  let tab = browser.debugTab(title) else { throw Failure("no tab \(args)") }
+            browser.closeOtherTabs(than: tab)
         case "sleep":
             guard let title = args.first,
                   let tab = browser.debugTab(title) else { throw Failure("no tab \(args)") }

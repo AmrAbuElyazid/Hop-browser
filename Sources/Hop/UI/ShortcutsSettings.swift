@@ -6,7 +6,7 @@ import SwiftUI
 struct ShortcutsSettings: View {
     @Environment(Browser.self) private var browser
     @State private var search = ""
-    /// What the last change did to another command: "Was Copy URL’s".
+    /// What the last change did to another command: "Was Copy Link’s".
     @State private var note: (action: ShortcutAction, text: String)?
     private let recorder = ShortcutRecorder.shared
 

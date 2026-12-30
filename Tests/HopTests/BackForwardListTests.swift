@@ -64,11 +64,11 @@ extension AllTests {
         }
 
         private func titles(_ entries: [ActionMenu.Entry]) -> [String] {
-            entries.compactMap { if case .item(let title, _, _, _) = $0 { title } else { nil } }
+            entries.compactMap { if case .item(let title, _, _, _, _) = $0 { title } else { nil } }
         }
 
         private func choose(_ title: String, from entries: [ActionMenu.Entry]) throws {
-            for case .item(title, _, _, let action) in entries { return action() }
+            for case .item(title, _, _, _, let action) in entries { return action() }
             Issue.record("no \(title) in \(titles(entries))")
         }
 

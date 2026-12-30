@@ -27,6 +27,7 @@ extension Browser {
 
     /// Several at once, a split's say: all of them, or none if you stay on one.
     func askToClose(_ tabs: [BrowserTab]) {
+        let tabs = tabs.filter(\.canClose)
         askPages(of: tabs) { [weak self] in tabs.forEach { self?.close($0, animated: true) } }
     }
 
@@ -57,6 +58,30 @@ extension Browser {
             let asked = asked + asking
             guard split.tabIDs.allSatisfy(asked.contains) else { return self.askToUnload(split, in: space, asked: asked) }
             withAnimation(Motion.slide(0.22)) { self.unloadPinnedSplit(split, in: space) }
+        }
+    }
+
+    /// What Close Other Tabs closes: the rest of Today in the tab's space. Its
+    /// split stays with it, and one with a pinned tab or favorite in it stays
+    /// as it is.
+    func otherTabs(than tab: BrowserTab) -> [BrowserTab] {
+        guard let space = space(tab.spaceID), space.today.contains(tab.id) else { return [] }
+        let shared = space.sharedTabIDs
+        let staying = space.splits.filter { $0.tabIDs.contains(tab.id) || !shared.isDisjoint(with: $0.tabIDs) }
+        let kept = Set(staying.flatMap(\.tabIDs) + [tab.id])
+        return space.today.filter { !kept.contains($0) }.compactMap { tabs[$0] }
+    }
+
+    /// Asks them as `askToClose` does: all of them close, or none.
+    func closeOtherTabs(than tab: BrowserTab) {
+        let asked = otherTabs(than: tab)
+        askPages(of: asked) { [weak self] in
+            guard let self, let space = self.space(tab.spaceID) else { return }
+            // As it is by now: one pinned meanwhile stays.
+            let others = self.otherTabs(than: tab).filter { other in asked.contains { $0 === other } }
+            // Or closing the one in front would open the next, only to close that too.
+            if others.contains(where: { $0.id == space.selectedTabID }) { self.reselect(tab, in: space) }
+            others.forEach { self.close($0, animated: true) }
         }
     }
 

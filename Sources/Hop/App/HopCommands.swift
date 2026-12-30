@@ -89,7 +89,7 @@ struct HopCommands: Commands {
 
         CommandGroup(after: .pasteboard) {
             Divider()
-            Button("Copy URL") { browser.copySelectedURL() }
+            Button("Copy Link") { browser.copySelectedURL() }
                 .shortcut(.copyURL)
         }
 
@@ -179,7 +179,7 @@ struct HopCommands: Commands {
                     .shortcut(.openSplit)
                     .disabled(browser.selectedTab == nil || browser.activeLittleID != nil)
                 // The pane you're in comes out (a split of two ends).
-                Button("Separate Tabs") { browser.separateFocusedPane() }
+                Button("Separate Tab") { browser.separateFocusedPane() }
                     .shortcut(.separateSplit)
                     .disabled(browser.visibleSplit == nil)
                 Button("Swap Panes") { browser.swapPanes() }
