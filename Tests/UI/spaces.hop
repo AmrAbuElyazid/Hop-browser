@@ -9,7 +9,10 @@ call open "{web}/links.html"
 waitfor loading false 5
 
 # Drag a Today tab onto Play's dot: lights up the target mid-drag, then moves it.
+# The plus beside the dots isn't a target.
 press "tab:Links fixture"
+moveto "new-space"
+expect spaceTarget none
 moveto "spacedot:Play"
 expect spaceTarget Play
 release
