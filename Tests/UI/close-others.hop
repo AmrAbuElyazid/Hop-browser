@@ -1,0 +1,33 @@
+# background
+# Close Other Tabs leaves the tab itself and the pinned tabs, and Reopen Closed
+# Tab brings the rest back.
+wait 1
+expect today "Wikipedia | Example Domain | Hacker News"
+call closeothers "Example Domain"
+waitfor today "Example Domain" 3
+expect selected "Example Domain"
+expect-has pinned "GitHub"
+mainmenu File "Reopen Closed Tab"
+mainmenu File "Reopen Closed Tab"
+waitfor today "Wikipedia | Hacker News | Example Domain" 3
+
+# A pinned tab that's asleep away from its pinned page has nothing to unload,
+# so closing it changes nothing. Awake, it unloads and goes back.
+call open "{web}/links.html"
+waitfor selected "Links fixture" 5
+waitfor loading false 5
+mainmenu Tabs "Pin or Unpin Tab"
+js "document.querySelector('#welcome').click()"
+waitfor selected "Welcome fixture" 5
+waitfor loading false 5
+call select "Wikipedia"
+call sleep "Welcome fixture"
+call askclose "Welcome fixture"
+wait 0.5
+expect-has pinned "Welcome fixture"
+call select "Welcome fixture"
+waitfor selectedURL "{web}/welcome.html" 5
+call askclose "Welcome fixture"
+waitfor selected "Wikipedia" 5
+call select "Welcome fixture"
+waitfor selectedURL "{web}/links.html" 5

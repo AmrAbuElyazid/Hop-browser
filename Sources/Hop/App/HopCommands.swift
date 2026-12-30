@@ -66,7 +66,7 @@ struct HopCommands: Commands {
             Button("New Space…") { browser.creatingSpace = true }
                 .shortcut(.newSpace)
                 .disabled(browser.isPrivate)
-            Button("Move Over from Dia or Arc…") { main.importing = true }
+            Button("Move Over from Dia or Arc…") { browser.importing = true }
                 .disabled(browser.isPrivate)
             Divider()
             Button("Close Tab") { closeTabOrWindow() }
@@ -89,7 +89,7 @@ struct HopCommands: Commands {
 
         CommandGroup(after: .pasteboard) {
             Divider()
-            Button("Copy URL") { browser.copySelectedURL() }
+            Button("Copy Link") { browser.copySelectedURL() }
                 .shortcut(.copyURL)
         }
 
@@ -179,7 +179,7 @@ struct HopCommands: Commands {
                     .shortcut(.openSplit)
                     .disabled(browser.selectedTab == nil || browser.activeLittleID != nil)
                 // The pane you're in comes out (a split of two ends).
-                Button("Separate Tabs") { browser.separateFocusedPane() }
+                Button("Separate Tab") { browser.separateFocusedPane() }
                     .shortcut(.separateSplit)
                     .disabled(browser.visibleSplit == nil)
                 Button("Swap Panes") { browser.swapPanes() }
@@ -208,7 +208,7 @@ struct HopCommands: Commands {
                     .keyboardShortcut(KeyEquivalent(Character(String(n))))
             }
             Divider()
-            Button("Archive Today’s Tabs") { browser.clearToday() }
+            Button("Archive Today’s Tabs") { browser.confirmClearToday() }
                 .shortcut(.archiveToday)
         }
 

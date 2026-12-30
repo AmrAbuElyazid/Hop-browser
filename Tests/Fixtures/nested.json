@@ -1,0 +1,23 @@
+{
+  "trip": {
+    "city": "Lisbon",
+    "days": [
+      {
+        "title": "Saturday",
+        "bookings": {
+          "restaurants": [
+            {
+              "reservationDetails": {
+                "confirmationCodes": {
+                  "referenceNumber": "LX-2048",
+                  "guests": 2
+                }
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "currency": "EUR"
+}

@@ -100,3 +100,33 @@ expect settingsSearch json
 key cmd+w
 wait 0.5
 expect settingsSearch ""
+
+# A profile's new name is kept without Return: on going to another field or
+# another pane, or closing Settings. An emptied one goes back.
+key cmd+,
+wait 1
+click pane-profiles
+wait 0.5
+click "profile:Work" 0.2
+key cmd+a
+type "Office"
+click "profile:Personal" 0.2
+waitfor profiles "Personal | Office"
+key cmd+a
+key delete
+expect fieldText ""
+click "profile:Office" 0.2
+expect profiles "Personal | Office"
+click "profile:Personal" 0.2
+expect fieldText "Personal"
+key cmd+a
+type "Home"
+click pane-general
+waitfor profiles "Home | Office"
+click pane-profiles
+wait 0.5
+click "profile:Office" 0.2
+key cmd+a
+type "Studio"
+key cmd+w
+waitfor profiles "Home | Studio"

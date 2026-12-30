@@ -17,6 +17,9 @@ struct FocusField: NSViewRepresentable {
     var endsOnClickElsewhere = false
     /// Whether the field takes keyboard focus automatically when added to a window.
     var autoFocus = true
+    /// Whether `text` shows when it changes during an edit too. It has to be
+    /// kept up with what's typed, then, or each key would be undone.
+    var showsTextWhileEditing = false
     /// Raise it to give the field the keyboard again while it's on screen.
     var focusRequests = 0
     /// Offered as the user types: a longer text that starts with what was
@@ -67,7 +70,11 @@ struct FocusField: NSViewRepresentable {
         let focusAsked = context.coordinator.parent.focusRequests != focusRequests
         context.coordinator.parent = self
         // Text set from outside (not typed) shows up, without fighting the typist.
-        if field.currentEditor() == nil, field.stringValue != text { field.stringValue = text }
+        if let editor = field.currentEditor() as? NSTextView {
+            if showsTextWhileEditing { context.coordinator.replaceText(with: text, in: editor) }
+        } else if field.stringValue != text {
+            field.stringValue = text
+        }
         // After this update: the field losing the keyboard may change state of its own.
         if focusAsked { DispatchQueue.main.async { [weak field] in field?.focusAgain() } }
     }
@@ -113,17 +120,21 @@ struct FocusField: NSViewRepresentable {
             guard text != nil || before != nil else { return }
             let old = before ?? (editor.string, editor.selectedRange(), showing)
             let new = text ?? old.text
-            // Through the editor, so ⌘Z still has the right text to work on.
-            if new != editor.string {
-                previewing = true
-                editor.breakUndoCoalescing()
-                editor.insertText(new, replacementRange: NSRange(location: 0, length: (editor.string as NSString).length))
-                editor.breakUndoCoalescing()
-                previewing = false
-            }
+            replaceText(with: new, in: editor)
             editor.setSelectedRange(text == nil ? old.selection : NSRange(location: (new as NSString).length, length: 0))
             showing = text == nil ? old.showing : nil
             before = text == nil ? nil : old
+        }
+
+        /// Shows other text without it counting as typed. Through the editor,
+        /// so ⌘Z still has the right text to work on.
+        func replaceText(with text: String, in editor: NSTextView) {
+            guard text != editor.string else { return }
+            previewing = true
+            editor.breakUndoCoalescing()
+            editor.insertText(text, replacementRange: NSRange(location: 0, length: (editor.string as NSString).length))
+            editor.breakUndoCoalescing()
+            previewing = false
         }
 
         /// The completion becomes what's typed, as when you click in it. It
