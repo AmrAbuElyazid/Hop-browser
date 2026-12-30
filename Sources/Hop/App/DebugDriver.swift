@@ -1036,6 +1036,7 @@ enum DebugDriver {
         }.sorted().joined(separator: " | ")
         out["peekBlocking"] = browser.peek?.webView.map { "\(Blocker.shared.isOn($0.configuration.userContentController))" } ?? "none"
         out["findMissed"] = "\(browser.findMissed)"
+        out["findCount"] = browser.findCount?.text ?? "none"
         out["findBar"] = "\(browser.findVisible)"
         // The pages the find bar and the password card are drawn over.
         for card in ["find", "password"] {

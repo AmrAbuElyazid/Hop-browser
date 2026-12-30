@@ -114,7 +114,15 @@ struct PageNotices: View {
     var body: some View {
         let question = browser.pageQuestion.flatMap { $0.tabID == tab.id ? $0 : nil }
         VStack(alignment: .trailing, spacing: 8) {
-            if find { FindBar().testLabel("find-over:\(tab.id)") }
+            if find {
+                FindBar().testLabel("find-over:\(tab.id)")
+                    // Other words to search: a JSON file's text or its tree,
+                    // a PDF in the other viewer, the page as its translation
+                    // starts, finishes or goes.
+                    .onChange(of: tab.jsonViewer?.mode) { browser.forgetFindAnswer(over: tab.id) }
+                    .onChange(of: tab.pdfViewer == nil) { browser.forgetFindAnswer(over: tab.id) }
+                    .onChange(of: tab.translation) { browser.forgetFindAnswer(over: tab.id) }
+            }
             if let question { QuestionCard(question: question).id(question.id) }
             if password, let offer = browser.passwordOffer { PasswordCard(offer: offer).testLabel("password-over:\(tab.id)") }
         }

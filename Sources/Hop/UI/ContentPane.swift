@@ -436,6 +436,12 @@ struct ProgressLine: View {
 struct FindBar: View {
     @Environment(Browser.self) private var browser
 
+    /// What the search found, in words.
+    private var answer: String? {
+        guard !browser.findQuery.isEmpty else { return nil }
+        return browser.findMissed ? "Not found" : browser.findCount?.text
+    }
+
     var body: some View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
@@ -456,16 +462,20 @@ struct FindBar: View {
                            }
                            return true
                        })
-                .frame(width: 180)
-            if browser.findMissed, !browser.findQuery.isEmpty {
-                Text("Not found").font(.caption).foregroundStyle(.secondary)
+                .frame(minWidth: 80, maxWidth: 180)
+            if let answer {
+                Text(answer).font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).fixedSize()
             }
             RowButton(symbol: "chevron.up", help: Shortcuts.shared.help("Previous", .findPrevious)) { browser.find(backwards: true) }
+                .testLabel("find-previous")
             RowButton(symbol: "chevron.down", help: Shortcuts.shared.help("Next", .findNext)) { browser.find(backwards: false) }
+                .testLabel("find-next")
             RowButton(symbol: "xmark", help: "Close") { browser.findVisible = false }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
         .glassEffect(.regular, in: .capsule)
+        // The keyboard stays in the field, so VoiceOver is told.
+        .onChange(of: answer) { if let answer { AccessibilityNotification.Announcement(answer).post() } }
     }
 }
