@@ -262,12 +262,13 @@ extension Browser {
     }
 
     /// Reader, Source, CommandBar, FindBar, Peek, Switcher or rename closed:
-    /// the keys go back to the page, unless another text field or sheet has
-    /// taken them.
+    /// the keys go back to the page, or to Reader or Source over it, unless
+    /// another text field or sheet has taken them.
     func focusPage() {
         func attempt(in browser: Browser) {
-            guard browser.commandBar == nil, !browser.findVisible, browser.renamingFolderID == nil,
-                  let page = browser.pageTab?.webView, page.fullscreenState == .notInFullscreen,
+            guard browser.commandBar == nil, browser.renamingFolderID == nil,
+                  let tab = browser.pageTab, !browser.showsFind(over: tab),
+                  let page = browser.frontWebView, page.fullscreenState == .notInFullscreen,
                   !FloatWindow.shared.holds(page), let window = page.window,
                   window.attachedSheet == nil else { return }
             if let responder = window.firstResponder as? NSView,
@@ -333,10 +334,15 @@ extension Browser {
     nonisolated(unsafe) static var lastSaveFormat = SaveFormat.webArchive
 
     /// ⇧⌘S: the page as a web archive (with its pictures, as Safari saves
-    /// it), its source as it arrived, or a PDF in pages.
+    /// it), its source as it arrived, or a PDF in pages. A file the browser
+    /// shows (a CSV, text, an image) is saved as itself.
     func savePage(_ tab: BrowserTab? = nil) {
         guard let tab = tab ?? pageTab, let webView = tab.webView, let window = webView.window,
               !(window is FloatPanel), window.attachedSheet == nil else { return }
+        if tab.jsonViewer == nil, tab.pdfName == nil, let name = tab.fileName {
+            saveFile(name, of: tab, webView: webView, over: window)
+            return
+        }
         // A PDF is saved as itself, the file that arrived; JSON in Hop's viewer too.
         let chooser = tab.jsonViewer != nil ? SaveChooser(name: Self.fileName(for: tab), format: .json, formats: [.json])
             : tab.pdfName == nil ? SaveChooser(name: Self.fileName(for: tab), format: Self.lastSaveFormat)
@@ -347,34 +353,54 @@ extension Browser {
             do {
                 try await writePage(of: tab, webView: webView, as: format, to: url)
             } catch {
-                let alert = NSAlert()
-                alert.messageText = "Couldn’t save “\(url.lastPathComponent)”."
-                alert.informativeText = error.localizedDescription
-                _ = await alert.beginSheetModal(for: window)
+                await Self.showSaveFailure(error, name: url.lastPathComponent, over: window)
             }
         }
+    }
+
+    private func saveFile(_ name: String, of tab: BrowserTab, webView: WKWebView, over window: NSWindow) {
+        let address = tab.url
+        Task {
+            do {
+                // Until it's all here, or if it was stopped, WebKit has only part of it.
+                guard tab.fileLoaded else { throw SaveFailure.stillLoading }
+                let data = await webView.mainResourceData()
+                guard tab.webView === webView, tab.url == address, tab.fileName == name else { throw SaveFailure.movedOn }
+                guard let data else { throw SaveFailure.noFile }
+                downloads.save(data, named: name, from: isPrivate ? nil : address, over: window, asking: true)
+            } catch {
+                await Self.showSaveFailure(error, name: name, over: window)
+            }
+        }
+    }
+
+    private static func showSaveFailure(_ error: Error, name: String, over window: NSWindow) async {
+        let alert = NSAlert()
+        alert.messageText = "Couldn’t save “\(name)”."
+        alert.informativeText = error.localizedDescription
+        _ = await alert.beginSheetModal(for: window)
     }
 
     func writePage(of tab: BrowserTab, webView: WKWebView, as format: SaveFormat, to url: URL) async throws {
         switch format {
         case .json:
             guard let json = tab.jsonViewer else { throw SaveFailure.noSource }
-            try json.originalData.write(to: url, options: .atomic)
+            try await Self.write(json.originalData, to: url)
         case .webArchive:
             let data = try await withCheckedThrowingContinuation { continuation in
                 webView.createWebArchiveData { continuation.resume(with: $0) }
             }
-            try data.write(to: url, options: .atomic)
+            try await Self.write(data, to: url)
         case .pageSource:
             // A larger cap than the view's: a saved page shouldn't be cut.
             guard let fetched = await PageSource.fetch(webView, limit: 256 << 20) else { throw SaveFailure.noSource }
             guard !fetched.truncated else { throw SaveFailure.tooLarge }
             // The live page isn't the source as it arrived.
             guard !fetched.live else { throw SaveFailure.notRefetched }
-            try fetched.data.write(to: url, options: .atomic)
+            try await Self.write(fetched.data, to: url)
         case .pdf:
             if let pdf = tab.pdfViewer {
-                try pdf.currentData().write(to: url, options: .atomic)
+                try await Self.write(pdf.currentData(), to: url)
                 return
             }
             if tab.pdfName != nil {
@@ -384,7 +410,7 @@ extension Browser {
                 guard tab.webView === webView, tab.url == address, tab.pdfName != nil else { throw SaveFailure.movedOn }
                 guard tab.pdfLoaded else { throw SaveFailure.stillLoading }
                 if let original = await PDFPages.originalData(of: webView) {
-                    try original.write(to: url, options: .atomic)
+                    try await Self.write(original, to: url)
                     return
                 }
             }
@@ -392,8 +418,14 @@ extension Browser {
         }
     }
 
+    private static func write(_ data: Data, to url: URL) async throws {
+        try await withCheckedThrowingContinuation { done in
+            FileWriting.start { try data.write(to: url, options: .atomic) } then: { done.resume(with: $0) }
+        }
+    }
+
     enum SaveFailure: LocalizedError {
-        case noSource, tooLarge, notRefetched, noPDF, stillLoading, movedOn
+        case noSource, tooLarge, notRefetched, noPDF, noFile, stillLoading, movedOn
 
         var errorDescription: String? {
             switch self {
@@ -401,8 +433,9 @@ extension Browser {
             case .tooLarge: "The page’s source is larger than 256 MB."
             case .notRefetched: "The page couldn’t be fetched again for its source as it arrived. Save it as a Web Archive instead."
             case .noPDF: "The page couldn’t be made into a PDF."
-            case .stillLoading: "Not all of the PDF has arrived. Save it once it has."
-            case .movedOn: "The tab went on to another page before the PDF had arrived."
+            case .noFile: "The file couldn’t be read."
+            case .stillLoading: "Not all of the file has arrived. Save it once it has."
+            case .movedOn: "The tab went on to another page before the file had arrived."
             }
         }
     }

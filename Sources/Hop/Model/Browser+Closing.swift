@@ -25,26 +25,72 @@ final class TabClosing {
     func isAsking() { givesUp?.cancel() }
 }
 
-/// Closing by hand: ⌘W, a tab's close button and the like. A page with
-/// something not saved asks first, as it does before you leave it for
-/// another. Most answer at once. One that's stuck goes after five seconds, or
-/// as you ask again after one: no sooner, as a page can be slow to answer on
-/// a busy Mac, and going then would lose what it had to ask about. What Hop
+/// Closing by hand: ⌘W, a tab's close button, Archive Tab and the like. A
+/// page with something not saved asks first, as it does before you leave it
+/// for another. Most answer at once. One that's stuck goes after five seconds,
+/// or as you ask again after one: no sooner, as a page can be slow to answer
+/// on a busy Mac, and going then would lose what it had to ask about. What Hop
 /// closes itself uses `close`.
 extension Browser {
     func askToClose(_ tab: BrowserTab) { askToClose([tab]) }
 
     /// Several at once, a split's say: all of them, or none if you stay on one.
     func askToClose(_ tabs: [BrowserTab]) {
+        let tabs = tabs.filter(\.canClose)
         askPages(of: tabs) { [weak self] in tabs.forEach { self?.close($0, animated: true) } }
     }
 
+    /// Archiving by hand asks as closing does. The timer doesn't come here:
+    /// it leaves alone a tab with something typed. A peek is asked first, as
+    /// it closes when another tab comes to the front.
+    func askToArchive(_ tab: BrowserTab) {
+        askPages(of: [peek, tab].compactMap(\.self)) { [weak self] in self?.archiveTab(tab) }
+    }
+
+    /// All the unpinned tabs of a space, or none if you stay on one.
+    func askToClearToday(_ space: Space) {
+        let asked = space.today.compactMap { tabs[$0] }
+        let asleep = asked.filter { !$0.isAwake }
+        askPages(of: [peek].compactMap(\.self) + asked) { [weak self] in
+            // One you woke while another was deciding hasn't had its say.
+            self?.askPages(of: asleep) { self?.clearToday(asked, in: space) }
+        }
+    }
+
     /// The same for a split of pinned tabs, which unload together.
-    func askToUnload(_ split: SplitRecord, in space: Space) {
-        askPages(of: split.tabIDs.compactMap { tabs[$0] }) { [weak self] in
+    func askToUnload(_ split: SplitRecord, in space: Space, asked: [UUID] = []) {
+        let asking = split.tabIDs.filter { !asked.contains($0) }
+        askPages(of: asking.compactMap { tabs[$0] }) { [weak self] in
             // As it is by now.
             guard let self, let split = self.split(id: split.id, in: space), self.isAllPinned(split, in: space) else { return }
-            withAnimation(.snappy(duration: 0.22)) { self.unloadPinnedSplit(split, in: space) }
+            // One that joined it meanwhile hasn't been asked yet.
+            let asked = asked + asking
+            guard split.tabIDs.allSatisfy(asked.contains) else { return self.askToUnload(split, in: space, asked: asked) }
+            withAnimation(Motion.slide(0.22)) { self.unloadPinnedSplit(split, in: space) }
+        }
+    }
+
+    /// What Close Other Tabs closes: the rest of Today in the tab's space. Its
+    /// split stays with it, and one with a pinned tab or favorite in it stays
+    /// as it is.
+    func otherTabs(than tab: BrowserTab) -> [BrowserTab] {
+        guard let space = space(tab.spaceID), space.today.contains(tab.id) else { return [] }
+        let shared = space.sharedTabIDs
+        let staying = space.splits.filter { $0.tabIDs.contains(tab.id) || !shared.isDisjoint(with: $0.tabIDs) }
+        let kept = Set(staying.flatMap(\.tabIDs) + [tab.id])
+        return space.today.filter { !kept.contains($0) }.compactMap { tabs[$0] }
+    }
+
+    /// Asks them as `askToClose` does: all of them close, or none.
+    func closeOtherTabs(than tab: BrowserTab) {
+        let asked = otherTabs(than: tab)
+        askPages(of: asked) { [weak self] in
+            guard let self, let space = self.space(tab.spaceID) else { return }
+            // As it is by now: one pinned meanwhile stays.
+            let others = self.otherTabs(than: tab).filter { other in asked.contains { $0 === other } }
+            // Or closing the one in front would open the next, only to close that too.
+            if others.contains(where: { $0.id == space.selectedTabID }) { self.reselect(tab, in: space) }
+            others.forEach { self.close($0, animated: true) }
         }
     }
 
@@ -55,10 +101,15 @@ extension Browser {
         // You get your say, whatever an agent was told.
         for tab in asked where tab.closing?.isForAgent == true { callOffClose(of: tab) }
         // Asked again: without waiting any longer, if it's had its chance.
-        if let closing = asked.lazy.compactMap(\.closing).first {
-            guard ContinuousClock.now - closing.since > .seconds(1) else { return }
-            asked.forEach(forgetClosing)
-            return go()
+        // The others haven't, and still get to ask.
+        let waiting = asked.filter { $0.closing != nil }
+        if !waiting.isEmpty {
+            guard waiting.compactMap(\.closing).allSatisfy({ ContinuousClock.now - $0.since > .seconds(1) }) else { return }
+            for tab in waiting {
+                forgetClosing(tab)
+                ignoreClose(of: tab)
+            }
+            return askPages(of: asked.filter { tab in !waiting.contains { $0 === tab } }, then: go)
         }
         guard let next = asked.firstIndex(where: { $0.webView?.closesAtOnce() == false }) else { return go() }
         let tab = asked[next], rest = Array(asked[(next + 1)...])

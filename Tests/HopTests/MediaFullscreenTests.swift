@@ -320,6 +320,51 @@ extension AllTests {
             #expect(!t1.keepsPage)
         }
 
+        /// Paused from the audio bar, a player in a frame has its whole page's
+        /// media held. However its tab comes back on screen, the hold goes.
+        @Test func aPagePausedFromTheAudioBarIsLetGoHoweverItsTabComesBack() async throws {
+            // A tenth of a second of 8-bit silence.
+            var sound = Data("RIFF".utf8)
+            func add(_ value: UInt32, bytes: Int = 4) { withUnsafeBytes(of: value.littleEndian) { sound.append(contentsOf: $0.prefix(bytes)) } }
+            add(836); sound.append(Data("WAVEfmt ".utf8)); add(16); add(1, bytes: 2); add(1, bytes: 2)
+            add(8000); add(8000); add(1, bytes: 2); add(8, bytes: 2)
+            sound.append(Data("data".utf8)); add(800); sound.append(Data(repeating: 128, count: 800))
+            let silence = sound.base64EncodedString()
+
+            func check(_ route: String, _ comeBack: (Browser, _ home: Space, _ away: Space) async throws -> Void) async throws {
+                let browser = Scratch.browser()
+                defer { browser.library.teardownForTests() }
+                let home = browser.currentSpace
+                let tab = browser.newTab(nil)
+                let webView = try #require(tab.webView)
+                try await PageLoader.load("<audio id='a' src='data:audio/wav;base64,\(silence)'></audio>", in: webView)
+                let away = browser.createSpace(name: "Away", tint: .green, profileID: home.profileID)
+                tab.miniPlayerPaused = true
+                tab.miniPlayerSuspended = true
+                await webView.setAllMediaPlaybackSuspended(true)
+                #expect(await webView.requestMediaPlaybackState() == .suspended, "\(route)")
+                #expect(browser.backgroundAudioTabs.map(\.id) == [tab.id], "\(route)")
+
+                try await comeBack(browser, home, away)
+                #expect(browser.selectedTab === tab, "\(route)")
+                #expect(!tab.miniPlayerPaused && !tab.miniPlayerSuspended, "\(route)")
+                let deadline = Date.now.addingTimeInterval(5)
+                while await webView.requestMediaPlaybackState() == .suspended, .now < deadline {
+                    try await Task.sleep(for: .milliseconds(20))
+                }
+                #expect(await webView.requestMediaPlaybackState() != .suspended, "\(route)")
+            }
+            try await check("choosing the tab") { browser, home, _ in browser.select(browser.tabs[home.selectedTabID!]!) }
+            try await check("switching space") { browser, home, _ in browser.switchToSpace(home) }
+            try await check("deleting the space in front") { browser, _, away in browser.delete(away) }
+            try await check("deleting it in another window") { browser, _, away in
+                let other = try #require(Browser.makeWindow(id: UUID(), library: browser.library))
+                defer { other.closeWindow() }
+                other.delete(try #require(other.space(away.id)))
+                await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+            }
+        }
+
         @Test func closeFullscreenTabTargetsExactTabIncludingLittleHopAndPeek() {
             let browser = Scratch.browser()
             let mainTab = browser.newTab(URL(string: "https://main.example/")!)
