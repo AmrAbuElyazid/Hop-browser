@@ -235,6 +235,27 @@ extension AllTests {
             #expect(browser.currentSpace.today == [other.id])
         }
 
+        /// A pane that's asleep isn't unloaded, so there's nothing to bring back for it.
+        @Test func aSleepingPaneOfAnUnloadedSplitKeepsItsPlace() throws {
+            let browser = Scratch.browser()
+            let a = browser.newTab(address("a")), b = browser.newTab(address("b"))
+            browser.togglePin(a)
+            browser.togglePin(b)
+            browser.select(a)
+            browser.openInSplit(b, placement: .trailing, focusIncoming: true)
+            browser.load(address("a-deep"), in: a)
+            browser.load(address("b-deep"), in: b)
+            let split = try #require(browser.currentSpace.splits.first)
+            let other = browser.newTab(address("other"))
+            browser.sleep(a, keepingState: true)
+
+            browser.unloadPinnedSplit(split, in: browser.currentSpace)
+            #expect(a.url == address("a-deep") && b.url == address("b"))
+            browser.reopenClosed()
+            #expect(a.url == address("a-deep") && b.url == address("b-deep"))
+            #expect(browser.currentSpace.today == [other.id])
+        }
+
         // MARK: - Private windows
 
         /// Remembered while the window is open, as its closed tabs are, and
