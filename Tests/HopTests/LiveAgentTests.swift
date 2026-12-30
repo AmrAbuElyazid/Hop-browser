@@ -1788,6 +1788,8 @@ extension AllTests {
                 browser.sleep(tab)
                 server.resumeAgents(on: tab, in: browser)
                 _ = try await captured()
+                // Not to the blank page there is until its own comes.
+                try #require(await eventually { tab.webView?.title == "Page" && tab.webView?.isLoading == false })
                 try await log("four")
                 #expect(try await captured().contains("four"))
 
