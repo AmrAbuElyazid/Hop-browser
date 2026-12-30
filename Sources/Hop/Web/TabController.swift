@@ -224,17 +224,39 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// on https addresses too, or a site that sends those back to http never
     /// opens; one of those that fails still says so. Not for a form: WebKit's
     /// second try leaves out what was filled in. Nor while an agent drives
-    /// the tab, as it waits on the load it started.
+    /// the tab, as it waits on the load it started; nor on your own network
+    /// (see mayHaveHTTPS).
     private func preferHTTPS(for action: WKNavigationAction, _ preferences: WKWebpagePreferences) {
         let url = action.request.url
         isSecondTry = url != nil && url == triedSecurely
         if !isSecondTry { wasAsked = false }
         triedSecurely = nil
         guard action.request.httpMethod == "GET", let tab, let browser,
-              browser.liveAgentServer?.shouldSuppressPinPeek(for: tab, in: browser) != true else { return }
+              browser.liveAgentServer?.shouldSuppressPinPeek(for: tab, in: browser) != true,
+              url?.scheme?.lowercased() != "http" || url.map(Self.mayHaveHTTPS) == true else { return }
         preferences.preferredHTTPSNavigationPolicy = .automaticFallbackToHTTP
         if !isSecondTry, url?.scheme?.lowercased() == "http" { triedSecurely = url }
     }
+
+    /// Whether an http address is worth trying over HTTPS: a site on the
+    /// internet, at the usual port. A router, or a server at home or at work,
+    /// seldom has HTTPS, and one that ignores it takes the whole wait, each
+    /// time you open it.
+    static func mayHaveHTTPS(_ url: URL) -> Bool {
+        guard let host = url.host()?.lowercased() else { return false }
+        #if DEBUG
+        if host == hostWithHTTPS { return true }
+        #endif
+        guard url.port == nil || url.port == 80 else { return false }
+        let names = host.split(separator: ".")
+        guard names.count > 1, let last = names.last else { return false }
+        return !["local", "lan", "internal"].contains(last) && names.suffix(2) != ["home", "arpa"]
+    }
+
+    #if DEBUG
+    /// Tests: this name stands for a site on the internet, whatever its port.
+    static var hostWithHTTPS: String?
+    #endif
 
     private func decidePolicy(for action: WKNavigationAction, in webView: WKWebView) async -> WKNavigationActionPolicy {
         guard let url = action.request.url else { return action.shouldPerformDownload ? .download : .allow }

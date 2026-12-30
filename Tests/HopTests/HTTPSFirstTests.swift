@@ -6,10 +6,14 @@ import WebKit
 
 extension AllTests {
     /// An http address is tried over HTTPS first, and opens as it was when
-    /// that doesn't work. `localhost.` is this Mac without asking DNS; WebKit
-    /// leaves plain `localhost` and IP addresses as they are.
+    /// that doesn't work. `localhost.` is this Mac without asking DNS, and
+    /// stands for a site on the internet here; WebKit leaves plain
+    /// `localhost` and IP addresses as they are.
     @MainActor @Suite(.serialized) struct HTTPSFirstTests {
-        init() { _ = Scratch.folder }
+        init() {
+            _ = Scratch.folder
+            TabController.hostWithHTTPS = "localhost."
+        }
 
         /// A site with no HTTPS: it notes how each connection starts, and
         /// closes the secure ones. `/file.csv` is a file to save.
@@ -69,6 +73,27 @@ extension AllTests {
             #expect(tab.url == address)
             #expect(site.seen.first == "TLS")
             #expect(site.seen.last == "GET /page HTTP/1.1")
+        }
+
+        /// One that never answers over HTTPS would take four seconds each time.
+        @Test func aServerOnYourNetworkIsntTriedOverHTTPS() async throws {
+            TabController.hostWithHTTPS = nil
+            let site = try PlainSite(), browser = Scratch.browser()
+            defer { close(browser); site.stop() }
+            let tab = browser.newTab(try #require(URL(string: site.baseURL + "/page")))
+            #expect(await until { tab.title == "Plain" })
+            #expect(site.seen == ["GET /page HTTP/1.1"])
+        }
+
+        @Test func onlySitesOnTheInternetAreTriedOverHTTPS() throws {
+            TabController.hostWithHTTPS = nil
+            for address in ["http://example.com", "http://example.com:80/a", "http://WWW.Example.co.uk/", "http://local.example.com"] {
+                #expect(TabController.mayHaveHTTPS(try #require(URL(string: address))), "\(address)")
+            }
+            for address in ["http://router/", "http://nas.local", "http://NAS.LOCAL/", "http://printer.lan", "http://wiki.corp.internal",
+                            "http://pi.home.arpa", "http://nas.local.", "http://example.com:8080", "http://localhost"] {
+                #expect(!TabController.mayHaveHTTPS(try #require(URL(string: address))), "\(address)")
+            }
         }
 
         /// WebKit opens it again as a load of its own, still the one you asked for.

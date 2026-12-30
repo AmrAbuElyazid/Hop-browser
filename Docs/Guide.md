@@ -87,7 +87,7 @@ To use WebKit's viewer for either format, turn off the corresponding viewer in *
 
 Click the lock by the address to control the blocker, camera, microphone, location and automatic downloads for that site, reset its zoom or clear its cookies and data.
 
-Hop tries an `http://` address over HTTPS first. If the site doesn't answer that way, the page opens over HTTP as before. `localhost`, IP addresses, forms sent with POST and tabs an agent is controlling are left as they are.
+Hop tries an `http://` address over HTTPS first. If the site doesn't answer that way, the page opens over HTTP as before. Addresses on your own network (`localhost`, IP addresses, single-word names, and names ending in `.local`, `.lan`, `.internal` or `.home.arpa`), addresses with a port number, forms sent with POST and tabs an agent is controlling are left as they are.
 
 Press `⌘+` or `⌘−` to zoom. The percentage appears briefly at the bottom of the page. Hop remembers each site’s zoom until you press `⌘0` to return to the default set in **Settings › Browsing**. A pinch shows the combined magnification without changing the saved zoom.
 
