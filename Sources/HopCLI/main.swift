@@ -39,8 +39,8 @@ private nonisolated func printUsage() {
       --headed                Show a visible window for a new session
       --viewport <WxH>        Initial viewport for a new session (default: 1280x800)
       --allow-file <dir>      Allow file:// URLs & uploads inside <dir> (repeatable)
-      --allow-domain <host>   Restrict navigation/iframes to <host> (repeatable)
-      --deny-domain <host>    Block navigation/iframes to <host> (repeatable)
+      --allow-domain <host>   Restrict navigation/iframes to <host> and its subdomains (repeatable)
+      --deny-domain <host>    Block navigation/iframes to <host> and its subdomains (repeatable)
       --no-eval               Disable JavaScript eval for a new session
       --idle-timeout <sec>    Headless daemon idle shutdown (default: 900; 0 disables)
 
