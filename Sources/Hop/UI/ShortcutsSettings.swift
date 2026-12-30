@@ -195,6 +195,7 @@ final class ShortcutRecorder {
 
     @ObservationIgnored private var onRecord: ((Shortcut?) -> Void)?
     @ObservationIgnored private var monitor: Any?
+    @ObservationIgnored private var resign: Any?
     /// The field a click just stopped, so the same click doesn't start it again.
     @ObservationIgnored private var stoppedByClick: (action: ShortcutAction, at: Date)?
 
@@ -211,11 +212,17 @@ final class ShortcutRecorder {
             let swallowed = MainActor.assumeIsolated { ShortcutRecorder.shared.take(event) }
             return swallowed ? nil : event
         }
+        // Left on, it would take the first keys pressed on coming back.
+        resign = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { ShortcutRecorder.shared.stop() }
+        }
     }
 
     func stop() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
+        if let resign { NotificationCenter.default.removeObserver(resign) }
+        resign = nil
         onRecord = nil
         if action != nil { action = nil }
         if !held.isEmpty { held = "" }

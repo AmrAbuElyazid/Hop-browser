@@ -82,8 +82,8 @@ final class Browser {
     /// Non-private live agent server (always `nil` in Private windows or when disabled).
     var liveAgentServer: LiveAgentServer? { isPrivate ? nil : library.liveAgentServer }
 
-    func controllingAgentSession(for tab: BrowserTab) -> LiveSessionRecord? {
-        liveAgentServer?.controllingSession(for: tab, in: self)
+    func agents(on tab: BrowserTab) -> TabAgents? {
+        liveAgentServer?.agents(on: tab, in: self)
     }
 
     func isAgentControlled(_ tab: BrowserTab) -> Bool {
@@ -101,14 +101,30 @@ final class Browser {
                     $0.pdfViewer?.clearFind()
                     $0.jsonViewer?.clearFind()
                 }
+                // A search still running isn't for the bar's next opening.
+                findGeneration += 1
+                expectedMatch = nil
+                findCount = nil
                 if oldValue { focusPage() }
             }
         }
     }
+    /// The page the find bar was opened for: it shows over that one only.
+    private(set) var findTabID: UUID?
     /// Goes up each time Find is asked for with its bar already open.
     private(set) var findRequests = 0
     var findQuery = ""
     var findMissed = false
+    /// Which match that search is on, of how many, once they're counted.
+    private(set) var findCount: FindCount?
+    /// Goes up with each search for the bar, and as what it said stops being
+    /// true: an answer to an earlier one is dropped.
+    @ObservationIgnored private(set) var findGeneration = 0
+    /// The search `findCount` is for.
+    @ObservationIgnored private(set) var countedSearch = 0
+    /// Where the next search for the same words is expected to land, for
+    /// matches WebKit can't tell apart (see FindCounter).
+    @ObservationIgnored private var expectedMatch: (query: String, count: FindCount)?
     var sidebarVisible = true
     /// The sidebar showing over the page while hidden, from hovering the window's edge.
     var sidebarPeeking = false
@@ -145,9 +161,13 @@ final class Browser {
     /// ⌃Tab held: the recent tabs and the one chosen (see Browser+Switcher).
     var switcher: Switcher?
     /// The article in front, in Reader.
-    var reader: ReaderPage?
+    var reader: ReaderPage? {
+        didSet { if reader != oldValue { [reader, oldValue].forEach { forgetFindAnswer(over: $0?.tabID) } } }
+    }
     /// The page's HTML in front, in View Page Source.
-    var source: SourcePage?
+    var source: SourcePage? {
+        didSet { if source != oldValue { [source, oldValue].forEach { forgetFindAnswer(over: $0?.tabID) } } }
+    }
     /// The page macOS is being asked about: whether its languages may be
     /// downloaded. The window showing it asks (see `translationRequest(in:)`).
     var translationConsent: TranslationConsent?
@@ -159,6 +179,8 @@ final class Browser {
     var passwordOffer: PasswordOffer? {
         didSet { if passwordOffer == nil { passwordSaveFailed = false } }
     }
+    /// The page that card is for: it shows over that one only (see `offersPassword`).
+    var passwordTabID: UUID?
     /// The Keychain refused the last save; the card says so.
     var passwordSaveFailed = false
     /// A page's question on a card over it (camera, location, another app).
@@ -172,8 +194,8 @@ final class Browser {
     @ObservationIgnored var hidingFillOffer: Task<Void, Never>?
     /// A tab or folder is being dragged in the sidebar.
     var sidebarDragging = false
-    /// Cookies brought over from another browser, still going into WebKit.
-    @ObservationIgnored var cookieImport: Task<Void, Never>?
+    /// The last move-over's cookies, still going into WebKit, and how many went in.
+    @ObservationIgnored var cookieImport: Task<Int, Never>?
     /// Opens Hop's other windows (Little Hop, private); its window sets it.
     @ObservationIgnored var openWindow: OpenWindowAction?
     /// The window this browser shows in, from when it's shown.
@@ -330,7 +352,7 @@ final class Browser {
     /// but isn't counted on). The first window's pages are kept for when it
     /// opens again, and fall silent.
     func windowWillClose() {
-        liveAgentServer?.windowClosed(windowID)
+        liveAgentServer?.windowClosed(windowID, keepingTabs: library.main === self)
         // A Little Hop window's question is still there to answer.
         dropMainQuestion()
         if isPrivate {
@@ -580,6 +602,7 @@ final class Browser {
         let store = dataStore(for: space.profileID)
         let webView = WebFactory.makeWebView(dataStore: store, browser: self)
         attach(webView, to: tab)
+        liveAgentServer?.tabWoke(tab, in: self)
 
         let wakeScripts = [KeptSession.restoreScript(for: tab.id, in: windowID),
                            KeptPlace.restoreScript(for: tab.id, in: windowID)].compactMap { $0 }
@@ -635,10 +658,17 @@ final class Browser {
         guard let webView = tab.webView, !tab.isLoading, tab.url != nil else { return }
         webView.evaluateJavaScript("document.readyState", in: nil, in: .defaultClient) { [weak tab, weak webView] result in
             MainActor.assumeIsolated {
+                // On macOS 27 a dead page's answer is an unsupported result,
+                // which text never is.
                 guard case .failure(let error) = result,
-                      (error as? WKError)?.code == .webContentProcessTerminated,
+                      [.webContentProcessTerminated, .javaScriptResultTypeIsUnsupported].contains((error as? WKError)?.code),
                       let tab, let webView, tab.webView === webView else { return }
-                Self.reload(webView, of: tab)
+                // WebKit drops a load it's asked for while it answers. By then
+                // it may have said the page died, which loads it again too.
+                DispatchQueue.main.async { [weak tab, weak webView] in
+                    guard let tab, let webView, tab.webView === webView, !webView.isLoading else { return }
+                    Self.reload(webView, of: tab)
+                }
             }
         }
     }
@@ -799,7 +829,8 @@ final class Browser {
             return
         }
         if peek !== tab { closePeek() }
-        passwordOffer = nil
+        // A peek or a Little Hop window becoming a tab brings its card along.
+        if passwordTabID != tab.id { dropMainPasswordOffer() }
         let previous = selectedTab
         let before = shownTabs(in: currentSpace)
         let focusedBefore = previous?.id
@@ -822,16 +853,11 @@ final class Browser {
         let after = shownTabs(in: space)
         if let question = pageQuestion, !after.contains(question.tabID) { dropMainQuestion() }
         for id in before.subtracting(after) { tabs[id]?.lastActive = now }
-        for id in after {
-            if let shown = tabs[id] {
-                shown.lastActive = now
-                if shown.miniPlayerPaused { MediaCoordinator.shared.releaseMiniPlayerPause(shown) }
-            }
-        }
+        for id in after { tabs[id]?.lastActive = now }
         closePageViews(keeping: visiblePageIDs)
         if previous !== tab {
             screenChanged(from: before, to: after, focusedLeaving: focusedBefore)
-            findVisible = false
+            closeMainFind()
             GlassPanes.unsettle(window)
         }
         flushPendingTranslations(for: after)
@@ -990,7 +1016,7 @@ final class Browser {
     @ObservationIgnored var asksToLeave: [UUID] = []
 
     func close(_ tab: BrowserTab, animated: Bool) {
-        if animated { withAnimation(.snappy(duration: 0.22)) { close(tab) } } else { close(tab) }
+        if animated { withAnimation(Motion.slide(0.22)) { close(tab) } } else { close(tab) }
     }
 
     func close(_ tab: BrowserTab) { close(tab, remembering: true) }
@@ -1081,6 +1107,7 @@ final class Browser {
             tabs[tab.id] = nil
             KeptSession.move(tab.id, from: windowID, to: id)
             KeptPlace.move(tab.id, from: windowID, to: id)
+            liveAgentServer?.tabMoved(tab.id, from: windowID, to: id)
             // Nothing of this window's goes with it: its reader or source, a float being decided.
             closePageViews(of: tab)
             tab.floatGeneration += 1
@@ -1229,7 +1256,7 @@ final class Browser {
         closed.record.pinnedURL = nil
         closed.record.lastActive = .now
         let tab = BrowserTab(record: closed.record)
-        withAnimation(.snappy(duration: 0.25)) {
+        withAnimation(Motion.slide(0.25)) {
             tabs[tab.id] = tab
             space.today.insert(tab.id, at: 0)
             // If it was closed out of a split whose partner is still here, snap it back in.
@@ -1462,15 +1489,14 @@ final class Browser {
         closePeek()
         closePageViews()
         // The password card and any question were for a page in the space left.
-        passwordOffer = nil
-        fillTarget = nil
+        dropMainPasswordOffer()
         dropMainQuestion()
         let before = shownTabs(in: currentSpace)
         let focusedBefore = selectedTab?.id
         let now = Date.now
         for id in before { tabs[id]?.lastActive = now }
         currentSpaceID = space.id
-        findVisible = false
+        closeMainFind()
         if let tab = selectedTab {
             wake(tab)
             tab.lastActive = now
@@ -1573,12 +1599,13 @@ final class Browser {
         if currentSpaceID == space.id {
             currentSpaceID = spaces[0].id
             // Everything now on screen, a split's every pane.
-            findVisible = false
-            passwordOffer = nil
-            fillTarget = nil
+            closeMainFind()
+            dropMainPasswordOffer()
             closePageViews()
             GlassPanes.unsettle(window)
-            for id in shownTabs(in: currentSpace) { if let tab = tabs[id] { wake(tab) } }
+            let shown = shownTabs(in: currentSpace)
+            for id in shown { if let tab = tabs[id] { wake(tab) } }
+            screenChanged(from: [], to: shown)
         }
         scheduleSave()
     }
@@ -1790,18 +1817,21 @@ final class Browser {
     func screenChanged(from leavingIDs: Set<UUID>, to arrivingIDs: Set<UUID>, focusedLeaving: UUID? = nil) {
         let left = leavingIDs.subtracting(arrivingIDs)
         let arrived = arrivingIDs.subtracting(leavingIDs)
-        // A question on a page that's out of sight now would wait for good.
+        // A question on a page that's out of sight now would wait for good, and
+        // so would its find bar and password card.
         for id in left {
-            if let tab = tabs[id] {
-                dropQuestion(for: tab)
-                dropFillOffer(for: tab)
-            }
+            guard let tab = tabs[id] else { continue }
+            dropQuestion(for: tab)
+            closeFind(over: tab)
+            if passwordTabID == id { dropMainPasswordOffer() }
         }
         for id in arrived {
             guard let tab = tabs[id] else { continue }
             // A float still being decided for it is called off.
             tab.floatGeneration += 1
             tab.floatPending = false
+            // Paused from the audio bar: its own Play button works again.
+            if tab.miniPlayerPaused { MediaCoordinator.shared.releaseMiniPlayerPause(tab) }
             // Back in its page at once, so the tab arrives showing it.
             if settings.floatVideos, FloatWindow.shared.holds(tab.webView) { FloatWindow.shared.end() }
         }
@@ -2144,7 +2174,7 @@ final class Browser {
         // Out of sight: coming in as a kept-open sidebar, not a card.
         if !sidebarVisible, !sidebarPeeking { sidebarFloating = false }
         GlassPanes.unsettle(window)
-        withAnimation(.snappy(duration: 0.25)) {
+        withAnimation(Motion.slide(0.25)) {
             sidebarVisible.toggle()
             sidebarPeeking = false
         }
@@ -2161,7 +2191,7 @@ final class Browser {
         GlassPanes.unsettle(window)
         // Still out of sight, so it takes the card's look at once.
         sidebarFloating = true
-        withAnimation(.snappy(duration: 0.22)) { sidebarPeeking = true }
+        withAnimation(Motion.slide(0.22)) { sidebarPeeking = true }
     }
 
     /// What's showing in the focused pane: source or article while one is up
@@ -2176,57 +2206,143 @@ final class Browser {
 
     /// Opens the find bar, or puts the keyboard back in the one that's open.
     func showFind() {
-        guard frontWebView != nil else { return }
+        guard let tab = pageTab, frontWebView != nil else { return }
         KeyBuffer.hold(for: "find")
-        if findVisible { findRequests += 1 } else { findVisible = true }
+        if showsFind(over: tab) {
+            findRequests += 1
+        } else {
+            // Open over another window's page, it leaves that one.
+            findVisible = false
+            if findTabID != tab.id { forgetFindAnswer() }
+            findTabID = tab.id
+            findVisible = true
+        }
+    }
+
+    /// Whether the find bar is over this page: the one it was opened for.
+    func showsFind(over tab: BrowserTab) -> Bool { findVisible && findTabID == tab.id }
+
+    /// The page the find bar was opened for is going.
+    func closeFind(over tab: BrowserTab) {
+        if showsFind(over: tab) { findVisible = false }
+    }
+
+    /// The main window shows something else: its find bar goes. A Little Hop
+    /// window's stays.
+    func closeMainFind() {
+        if findTabID.flatMap({ littleTabs[$0] }) == nil { findVisible = false }
+    }
+
+    /// The page over which the bar gave its answer shows something else.
+    func forgetFindAnswer(over tabID: UUID?) {
+        if tabID == findTabID { forgetFindAnswer() }
+    }
+
+    private func forgetFindAnswer() {
+        findGeneration += 1
+        findMissed = false
+        findCount = nil
+        expectedMatch = nil
+    }
+
+    /// A search of `tab` starts. The number to answer it with, or nil if it
+    /// isn't for the bar: Find Next in another window doesn't change what
+    /// this one's says.
+    private func startSearch(of tab: BrowserTab, backwards: Bool) -> Int? {
+        guard findTabID == tab.id else { return nil }
+        findGeneration += 1
+        if let (query, count) = expectedMatch {
+            expectedMatch = query == findQuery ? (query, count.stepped(backwards: backwards)) : nil
+        }
+        return findGeneration
+    }
+
+    /// What that search found. The last count stays up until the new one is
+    /// in, so the bar doesn't blink as you type, but not for long.
+    private func searched(_ search: Int?, found: Bool) {
+        guard let search, search == findGeneration else { return }
+        findMissed = !found
+        guard found else { return findCount = nil }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            guard let self, search == findGeneration, countedSearch != search else { return }
+            findCount = nil
+        }
+    }
+
+    private func counted(_ search: Int?, _ count: FindCount) {
+        guard let search, search == findGeneration, findVisible else { return }
+        countedSearch = search
+        findCount = count
+        expectedMatch = (findQuery, count)
     }
 
     func find(backwards: Bool) {
         if let tab = pageTab, let pdf = tab.pdfViewer,
            reader?.tabID != tab.id, source?.tabID != tab.id {
             guard !findQuery.isEmpty else {
-                findMissed = false
+                forgetFindAnswer()
                 pdf.clearFind()
-                if !findVisible { showFind() }
+                if !showsFind(over: tab) { showFind() }
                 return
             }
-            findMissed = !pdf.find(findQuery, backwards: backwards)
+            let search = startSearch(of: tab, backwards: backwards)
+            searched(search, found: pdf.find(findQuery, backwards: backwards) { [weak self] in self?.counted(search, $0) })
             return
         }
         // The JSON tree searches the whole file, closed values too, off the main thread.
         if let tab = pageTab, let json = tab.jsonViewer, json.mode == .tree, json.document != nil,
            reader?.tabID != tab.id, source?.tabID != tab.id {
             guard !findQuery.isEmpty else {
-                findMissed = false
+                forgetFindAnswer()
                 json.clearFind()
-                if !findVisible { showFind() }
+                if !showsFind(over: tab) { showFind() }
                 return
             }
-            json.find(findQuery, backwards: backwards) { [weak self] found in self?.findMissed = !found }
+            let search = startSearch(of: tab, backwards: backwards)
+            json.find(findQuery, backwards: backwards, counted: { [weak self] in self?.counted(search, $0) },
+                      done: { [weak self] in self?.searched(search, found: $0) })
             return
         }
-        guard let webView = frontWebView else { return }
+        guard let tab = pageTab, let webView = frontWebView else { return }
         guard !findQuery.isEmpty else {
-            findMissed = false
-            if !findVisible { showFind() }
+            forgetFindAnswer()
+            if !showsFind(over: tab) { showFind() }
             return
         }
+        let query = findQuery
+        let search = startSearch(of: tab, backwards: backwards)
         let configuration = WKFindConfiguration()
         configuration.backwards = backwards
         configuration.wraps = true
         configuration.caseSensitive = false
-        webView.find(findQuery, configuration: configuration) { [weak self] result in
-            self?.findMissed = !result.matchFound
+        webView.find(query, configuration: configuration) { [weak self, weak webView] result in
+            guard let self, let webView else { return }
+            searched(search, found: result.matchFound)
+            // Counting reads the whole page: only for the last letter typed so far.
+            guard result.matchFound, search == findGeneration, findVisible else { return }
+            FindCounter.count(query, in: webView) { [weak self] total, next, previous in
+                guard let self, search == findGeneration else { return }
+                let index = FindCounter.index(total: total, next: next, previous: previous,
+                                              expected: expectedMatch?.count.index, backwards: backwards)
+                counted(search, FindCount(total: total, index: index))
+            }
         }
     }
 
     // MARK: - Told by a tab's controller
 
-    func didFinishLoading(_ tab: BrowserTab, in webView: WKWebView) {
+    /// `recorded`: the address the page moved to as it loaded, if any (see `didPushPage`).
+    func didFinishLoading(_ tab: BrowserTab, in webView: WKWebView, recorded: URL?) {
         guard let url = webView.url, let space = space(tab.spaceID) else { return }
         if !isPrivate {
             // WebKit gives a PDF an empty title; the tab has its name.
-            history(for: space.profileID).record(url, title: webView.title.flatMap { $0.isEmpty ? nil : $0 } ?? tab.title)
+            let title = webView.title.flatMap { $0.isEmpty ? nil : $0 } ?? tab.title
+            let history = history(for: space.profileID)
+            if let recorded, HistoryStore.key(recorded) == HistoryStore.key(url) {
+                history.updateTitle(url, title)
+            } else {
+                history.record(url, title: title)
+            }
             Favicons.refresh(for: tab, webView: webView)
         }
         Task { [weak tab] in
@@ -2234,6 +2350,13 @@ final class Browser {
             if let tab, tab.webView === webView { tab.readerAvailable = article }
         }
         scheduleSave()
+    }
+
+    /// A single-page site went to another of its pages. The title is still
+    /// the last page's: the new one's follows (see `titleChanged`).
+    func didPushPage(_ tab: BrowserTab, url: URL) {
+        guard !isPrivate, let space = space(tab.spaceID) else { return }
+        history(for: space.profileID).record(url, title: "")
     }
 
     /// Titles tick on some sites, so a title change saves nothing by itself.
