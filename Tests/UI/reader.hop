@@ -51,3 +51,19 @@ type "https://example.com/"
 key return
 wait 1
 expect reader none
+
+# The find bar comes up below Reader's heading, clear of its buttons.
+call open "{web}/article.html"
+waitfor readerAvailable true 5
+key cmd+shift+r
+waitfor reader "A Long Article | The Daily Fixture | Ada Lovelace" 3
+wait 0.5
+key cmd+f
+waitfor responder field:find
+key escape
+waitfor findBar false
+waitfor cardHasKeys true
+key cmd+f
+waitfor responder field:find
+click reader-close
+waitfor reader none 2

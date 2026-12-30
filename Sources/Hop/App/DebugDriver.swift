@@ -947,6 +947,9 @@ enum DebugDriver {
             out["responder"] = "none"
         }
 
+        // Reader or page source has the keyboard, and the page under it doesn't.
+        out["cardHasKeys"] = "\(window?.firstResponder is CardWebView)"
+
         let space = browser.currentSpace
         out["space"] = space.name
         out["spaces"] = browser.spaces.map(\.name).joined(separator: " | ")
@@ -965,6 +968,7 @@ enum DebugDriver {
             out["commandSelection"] = "\(model.selection(in: items))"
         }
         out["zoomed"] = "\(window?.isZoomed ?? false)"
+        out["fullScreen"] = "\(window?.styleMask.contains(.fullScreen) ?? false)"
         // Which monitor the window is on, and whether its views fit it (see DebugDisplays).
         out["screen"] = DebugDisplays.name(of: window?.screen)
         out["fits"] = DebugDisplays.fit(of: window, browser: browser, sidebar: DebugLabels.frames["sidebar"] ?? .zero,
@@ -1033,6 +1037,11 @@ enum DebugDriver {
         out["peekBlocking"] = browser.peek?.webView.map { "\(Blocker.shared.isOn($0.configuration.userContentController))" } ?? "none"
         out["findMissed"] = "\(browser.findMissed)"
         out["findBar"] = "\(browser.findVisible)"
+        // The pages the find bar and the password card are drawn over.
+        for card in ["find", "password"] {
+            let over = browser.allPages.filter { DebugLabels.frames["\(card)-over:\($0.id)"] != nil }
+            out[card + "Over"] = over.isEmpty ? "none" : over.map(\.displayTitle).sorted().joined(separator: " | ")
+        }
         out["library"] = "\(browser.showingLibrary)"
         out["switcher"] = browser.switcher.map { s in s.tabs.compactMap { browser.tabs[$0]?.displayTitle }.enumerated()
             .map { $0.offset == s.index ? "[\($0.element)]" : $0.element }.joined(separator: " | ") } ?? "none"

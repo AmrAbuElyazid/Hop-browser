@@ -79,6 +79,7 @@ extension Browser {
     func closePeek(later: Bool = false) {
         guard let tab = peek else { return }
         closePageViews(of: tab)
+        closeFind(over: tab)
         withAnimation(.snappy(duration: 0.22)) { peek = nil }
         if later {
             DispatchQueue.main.async { [weak self] in self?.sleep(tab, keepingState: false) }

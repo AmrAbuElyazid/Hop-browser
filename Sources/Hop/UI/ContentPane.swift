@@ -31,16 +31,14 @@ struct ContentPane: View {
             if let peek = browser.peek {
                 PeekCard(tab: peek)
                 // Over a peek, these belong to it.
-                if let page = browser.reader, page.tabID == peek.id, browser.activeLittleID == nil {
+                if let page = browser.reader, page.tabID == peek.id {
                     ReaderCard(page: page)
                 }
-                if let page = browser.source, page.tabID == peek.id, browser.activeLittleID == nil {
+                if let page = browser.source, page.tabID == peek.id {
                     SourceCard(page: page)
                 }
                 // In the peek's page, under its header.
-                PageNotices(tab: peek,
-                            find: browser.findVisible && browser.activeLittleID == nil && browser.pageTab?.webView != nil,
-                            password: browser.activeLittleID == nil,
+                PageNotices(tab: peek, find: browser.showsFind(over: peek), password: browser.offersPassword(over: peek),
                             top: peek.viewerBarHeight)
                     .padding(.top, PeekCard.inset.top + PeekCard.headerHeight)
                     .padding(.bottom, PeekCard.inset.top)
@@ -49,12 +47,11 @@ struct ContentPane: View {
         }
     }
 
-    /// Which pane each card goes over. A Little Hop window shows these
-    /// itself, for its own page; a peek's go over the peek.
+    /// Which pane each card goes over: its own page's. A Little Hop window
+    /// shows its page's itself; a peek's go over the peek.
     private func overlays(shown: [BrowserTab]) -> PaneOverlays {
-        guard browser.activeLittleID == nil, browser.peek == nil else { return PaneOverlays() }
+        guard browser.peek == nil else { return PaneOverlays() }
         let ids = Set(shown.map(\.id))
-        let focused = browser.selectedTab.flatMap { ids.contains($0.id) ? $0.id : nil }
         var overlays = PaneOverlays()
         if let page = browser.reader, ids.contains(page.tabID), browser.littleTabs[page.tabID] == nil {
             overlays.reader = page.tabID
@@ -62,14 +59,8 @@ struct ContentPane: View {
         if let page = browser.source, ids.contains(page.tabID), browser.littleTabs[page.tabID] == nil {
             overlays.source = page.tabID
         }
-        if browser.passwordOffer != nil {
-            // Over the page whose form asked, else the focused one.
-            let target = browser.fillTarget?.webView
-            overlays.password = shown.first { target != nil && $0.webView === target }?.id ?? focused
-        }
-        if browser.findVisible, browser.selectedTab?.webView != nil {
-            overlays.find = focused
-        }
+        overlays.password = shown.first(where: browser.offersPassword)?.id
+        overlays.find = shown.first { $0.webView != nil && browser.showsFind(over: $0) }?.id
         return overlays
     }
 }
@@ -92,6 +83,15 @@ struct WebContent: NSViewRepresentable {
 
     func updateNSView(_ host: WebHost, context: Context) {
         host.show(webView, isFocused: isFocused && visible, visible: visible, keepAliveHidden: keepAliveHidden)
+    }
+}
+
+extension NSView {
+    /// An Escape the page here had no use for goes on to the window, unless
+    /// that would only take it out of full screen (see WebHost).
+    func passOnEscape(_ sender: Any?) {
+        if window?.styleMask.contains(.fullScreen) == true { return }
+        nextResponder?.tryToPerform(#selector(NSResponder.cancelOperation(_:)), with: sender)
     }
 }
 
@@ -192,7 +192,7 @@ final class WebHost: NSView {
     /// fullscreen, matching Safari. HTML5 fullscreen videos live in WebKit's
     /// own fullscreen window and still exit on Escape as expected.
     override func cancelOperation(_ sender: Any?) {
-        if wanted != nil, window?.styleMask.contains(.fullScreen) == true { return }
+        if wanted != nil { return passOnEscape(sender) }
         nextResponder?.tryToPerform(#selector(NSResponder.cancelOperation(_:)), with: sender)
     }
 

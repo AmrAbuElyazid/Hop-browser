@@ -262,12 +262,13 @@ extension Browser {
     }
 
     /// Reader, Source, CommandBar, FindBar, Peek, Switcher or rename closed:
-    /// the keys go back to the page, unless another text field or sheet has
-    /// taken them.
+    /// the keys go back to the page, or to Reader or Source over it, unless
+    /// another text field or sheet has taken them.
     func focusPage() {
         func attempt(in browser: Browser) {
-            guard browser.commandBar == nil, !browser.findVisible, browser.renamingFolderID == nil,
-                  let page = browser.pageTab?.webView, page.fullscreenState == .notInFullscreen,
+            guard browser.commandBar == nil, browser.renamingFolderID == nil,
+                  let tab = browser.pageTab, !browser.showsFind(over: tab),
+                  let page = browser.frontWebView, page.fullscreenState == .notInFullscreen,
                   !FloatWindow.shared.holds(page), let window = page.window,
                   window.attachedSheet == nil else { return }
             if let responder = window.firstResponder as? NSView,

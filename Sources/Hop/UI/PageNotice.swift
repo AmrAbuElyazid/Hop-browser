@@ -114,9 +114,9 @@ struct PageNotices: View {
     var body: some View {
         let question = browser.pageQuestion.flatMap { $0.tabID == tab.id ? $0 : nil }
         VStack(alignment: .trailing, spacing: 8) {
-            if find { FindBar() }
+            if find { FindBar().testLabel("find-over:\(tab.id)") }
             if let question { QuestionCard(question: question).id(question.id) }
-            if password, let offer = browser.passwordOffer { PasswordCard(offer: offer) }
+            if password, let offer = browser.passwordOffer { PasswordCard(offer: offer).testLabel("password-over:\(tab.id)") }
         }
         .padding(10)
         .padding(.top, top)
