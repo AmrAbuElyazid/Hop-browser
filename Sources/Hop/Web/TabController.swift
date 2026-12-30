@@ -38,6 +38,12 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var pushed: URL?
     /// The load under way, until its page shows or it ends without one.
     private var loading: WKNavigation?
+    /// The http address WebKit is trying over HTTPS, and whether you asked
+    /// for it. When that doesn't work it opens the address as it was, as
+    /// another load, without saying the first one failed.
+    private var triedSecurely: URL?
+    private var wasAsked = false
+    private var isSecondTry = false
 
     init(tab: BrowserTab, browser: Browser, webView: WKWebView) {
         self.tab = tab
@@ -213,6 +219,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         if action.targetFrame?.isMainFrame == true, let browser {
             AutoplayController.apply(browser.settings.autoplay, to: preferences)
         }
+        if action.targetFrame?.isMainFrame == true { preferHTTPS(for: action, preferences) }
         let policy = await decidePolicy(for: action, in: webView)
         if policy == .allow, action.targetFrame?.isMainFrame == true {
             mainFrameDecision += 1
@@ -230,6 +237,44 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
         return (policy, preferences)
     }
+
+    /// HTTPS first, and the address as it was if that doesn't work. Asked for
+    /// on https addresses too, or a site that sends those back to http never
+    /// opens; one of those that fails still says so. Not for a form: WebKit's
+    /// second try leaves out what was filled in. Nor while an agent drives
+    /// the tab, as it waits on the load it started; nor on your own network
+    /// (see mayHaveHTTPS).
+    private func preferHTTPS(for action: WKNavigationAction, _ preferences: WKWebpagePreferences) {
+        let url = action.request.url
+        isSecondTry = url != nil && url == triedSecurely
+        if !isSecondTry { wasAsked = false }
+        triedSecurely = nil
+        guard action.request.httpMethod == "GET", let tab, let browser,
+              browser.liveAgentServer?.shouldSuppressPinPeek(for: tab, in: browser) != true,
+              url?.scheme?.lowercased() != "http" || url.map(Self.mayHaveHTTPS) == true else { return }
+        preferences.preferredHTTPSNavigationPolicy = .automaticFallbackToHTTP
+        if !isSecondTry, url?.scheme?.lowercased() == "http" { triedSecurely = url }
+    }
+
+    /// Whether an http address is worth trying over HTTPS: a site on the
+    /// internet, at the usual port. A router, or a server at home or at work,
+    /// seldom has HTTPS, and one that ignores it takes the whole wait, each
+    /// time you open it.
+    static func mayHaveHTTPS(_ url: URL) -> Bool {
+        guard let host = url.host()?.lowercased() else { return false }
+        #if DEBUG
+        if host == hostWithHTTPS { return true }
+        #endif
+        guard url.port == nil || url.port == 80 else { return false }
+        let names = host.split(separator: ".")
+        guard names.count > 1, let last = names.last else { return false }
+        return !["localhost", "local", "lan", "internal"].contains(last) && names.suffix(2) != ["home", "arpa"]
+    }
+
+    #if DEBUG
+    /// Tests: this name stands for a site on the internet, whatever its port.
+    static var hostWithHTTPS: String?
+    #endif
 
     private func decidePolicy(for action: WKNavigationAction, in webView: WKWebView) async -> WKNavigationActionPolicy {
         guard let url = action.request.url else { return action.shouldPerformDownload ? .download : .allow }
@@ -510,6 +555,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
             page.showingError = false
         }
         if navigation === asked { asked = nil }
+        triedSecurely = nil
         settleAddress()
         let wasJSON = tab?.jsonTitle != nil
         let suggested = webView.url.map(Self.withoutFragment).flatMap { responseNames[$0] }
@@ -572,6 +618,15 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     /// A page that couldn't open says why, instead of staying blank.
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        if isSecondTry, wasAsked, navigation !== asked {
+            // The address you asked for, without HTTPS: still yours.
+            asked = navigation
+            tab?.downloads.triesAgain(navigation)
+            // WebKit went back to the page's address in between.
+            urlChanged(webView.url)
+        }
+        isSecondTry = false
+        wasAsked = navigation === asked
         tab?.downloads.started(navigation)
         loading = navigation
         loadingDecision = mainFrameDecision
@@ -593,6 +648,9 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
                 Blocker.shared.tune(webView.configuration.userContentController, on: browser.blocksAds(on: shown))
             }
         }
+        // Stopped, or failed for good: a page going there later is the page's doing.
+        triedSecurely = nil
+        isSecondTry = false
         defer { if navigation == nil || navigation === asked { forgetAsked() } }
         guard PageError.shouldShow(error) else { return }
         PageError.show(.failed(error), for: PageError.failingURL(error) ?? webView.url ?? tab?.url, in: webView)
