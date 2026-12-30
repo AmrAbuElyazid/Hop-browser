@@ -546,6 +546,12 @@ extension Browser {
         let members = split.tabIDs.compactMap { tabs[$0] }
         let front = members.first { $0.id == space.selectedTabID }
         let neighbor = front.flatMap { nextTab(closing: $0, in: space) }
+        // ⇧⌘T goes back to where they'd got to, all at once.
+        var away = members.filter(\.hasLeftPinnedHome)
+        if let index = away.firstIndex(where: { $0 === front }) { away.swapAt(0, index) }
+        if let first = away.first {
+            remember(ClosedTab(record: first.record, companions: away.dropFirst().map(\.record)))
+        }
         for tab in members {
             space.recent.removeAll { $0 == tab.id }
             sleep(tab, keepingState: false)
