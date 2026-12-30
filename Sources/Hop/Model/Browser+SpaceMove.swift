@@ -174,6 +174,7 @@ extension Browser {
 
         validateSplits(in: source)
         validateSplits(in: dest)
+        liveAgentServer?.tabsChangedSpace()
 
         if follow {
             closePeek()

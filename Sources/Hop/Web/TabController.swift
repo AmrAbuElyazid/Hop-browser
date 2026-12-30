@@ -375,6 +375,11 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         // A tab a click opened, for an address Hop loads: its page asked.
         if forLink, source.host.isEmpty, let opener = tab.opener { source.host = opener.downloads.host }
         let host = source.host
+        // An agent's isn't saved if you'd be asked where over a tab you've taken back.
+        if browser.downloads.location == .ask, browser.liveAgentServer?.couldCoverYours(tab, in: browser) == true {
+            browser.downloads.track(download) { _ in false }
+            return closeIfOnlyForDownload()
+        }
         // An agent driving the tab has limits of its own.
         if tab.downloads.takes(source, forLink: forLink)
             || browser.downloadsAnswer(for: host, in: tab) == true
@@ -718,7 +723,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         // The click is the frame's that opens it, or one the page's view never saw.
         if picked == nil, !tab.followsLink, Self.madeByYou(action) { tab.downloads.acted(in: Self.asker(of: action)) }
         let openers = !Self.hasOpener(action, unknown: true) ? nil
-            : [(action.value(forKey: "sourceFrame") as? WKFrameInfo)?.request.url, tab.url].compactMap { $0 } + tab.writers
+            : [(action.value(forKey: "sourceFrame") as? WKFrameInfo)?.request.url, webView.shownAddress, tab.url].compactMap { $0 } + tab.writers
         // A pinned tab's link that opens a window, to another site: Peek, as a plain link would.
         if !agentDriven, picked == nil, let url, browser.peeksFromPin(url, in: tab, on: webView.url) {
             let popup = browser.peekPopup(configuration, from: tab, url: url)
@@ -738,6 +743,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         let openInBackground = picked == .backgroundTab
             || action.modifierFlags.contains(.command)
             || (agentDriven && tab.spaceID != browser.currentSpaceID)
+            || browser.liveAgentServer?.couldCoverYours(tab, in: browser) == true
         // A peek whose page can hear back from the window (to sign in, say)
         // stays, as a tab. Otherwise one that comes in front closes it, but
         // not from inside WebKit's call: its page is the one asking.
