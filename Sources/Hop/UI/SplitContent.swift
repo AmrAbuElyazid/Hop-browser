@@ -285,7 +285,7 @@ struct PaneStage: View {
     }
 
     private func endLift() {
-        withAnimation(.snappy(duration: 0.25)) { lift = nil }
+        withAnimation(Motion.slide(0.25)) { lift = nil }
         if case .pane? = session.source { session.end() }
         ignorePointer(false)
     }
@@ -388,7 +388,8 @@ struct PaneView: View {
             }
         }
         .animation(.easeInOut(duration: 0.15), value: appearsActive)
-        .animation(.easeInOut(duration: 0.15), value: focused)
+        // For its outline, but the whole pane moves with it.
+        .animation(Motion.reduced ? nil : .easeInOut(duration: 0.15), value: focused)
         // Clicks land in the page, not in SwiftUI; this notices them pass.
         // Only ones on this pane's page count, not on a card over it.
         .background {

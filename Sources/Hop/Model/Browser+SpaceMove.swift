@@ -50,7 +50,7 @@ extension Browser {
         }
 
         let now = Date.now
-        withAnimation(.snappy(duration: 0.25)) {
+        withAnimation(Motion.slide(0.25)) {
             var sourceFavorites = source.favorites
             var sourcePinned = source.pinned
             var sourceToday = source.today

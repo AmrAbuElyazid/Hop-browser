@@ -62,7 +62,7 @@ struct PeekCard: View {
             .padding(.horizontal, Self.inset.horizontal)
             .padding(.vertical, Self.inset.top)
         }
-        .transition(.scale(scale: 0.97).combined(with: .opacity))
+        .transition(Motion.reduced ? .opacity : .scale(scale: 0.97).combined(with: .opacity))
     }
 }
 
