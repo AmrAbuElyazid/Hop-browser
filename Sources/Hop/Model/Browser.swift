@@ -580,6 +580,7 @@ final class Browser {
         let store = dataStore(for: space.profileID)
         let webView = WebFactory.makeWebView(dataStore: store, browser: self)
         attach(webView, to: tab)
+        liveAgentServer?.tabWoke(tab, in: self)
 
         let wakeScripts = [KeptSession.restoreScript(for: tab.id, in: windowID),
                            KeptPlace.restoreScript(for: tab.id, in: windowID)].compactMap { $0 }

@@ -161,6 +161,8 @@ extension Browser {
             }
         }
 
+        liveAgentServer?.tabsChangedSpace()
+
         // Phase 4: validate, wake what's visible, and notify floating video / page views.
         for (space, _) in pairs { validateSplits(in: space) }
         let shownAfter = shownTabs(in: currentSpace)

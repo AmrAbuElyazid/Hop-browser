@@ -1137,9 +1137,9 @@ extension AllTests {
 
         /// Connects `count` agents, each approved for `scope`.
         private func connect(_ count: Int, to server: LiveAgentServer, with client: AgentSocketClient,
-                             scope: AgentLiveScope, readOnly: Bool = false) async throws -> [(token: String, id: UUID)] {
+                             scope: AgentLiveScope, readOnly: Bool = false, evalAndDebug: Bool = false) async throws -> [(token: String, id: UUID)] {
             server.approvalHandler = { _ in
-                AgentApprovalDecision(approved: true, scope: scope, readOnly: readOnly, allowEval: false, allowFiles: false, debug: false)
+                AgentApprovalDecision(approved: true, scope: scope, readOnly: readOnly, allowEval: evalAndDebug, allowFiles: false, debug: evalAndDebug)
             }
             var agents: [(token: String, id: UUID)] = []
             for _ in 0..<count {
@@ -1343,11 +1343,13 @@ extension AllTests {
 
         /// A browser with two agents in it, for what follows. `call` sends one's command.
         private func withTwoAgents(
-            _ scope: AgentLiveScope, second: AgentLiveScope? = nil, secondReadOnly: Bool = false, page: String = "<!doctype html><title>Page</title>",
+            _ scope: AgentLiveScope, second: AgentLiveScope? = nil, secondReadOnly: Bool = false, evalAndDebug: Bool = false, held: DispatchSemaphore? = nil, page: String = "<!doctype html><title>Page</title>",
             _ body: @MainActor (_ browser: Browser, _ server: LiveAgentServer, _ site: URL, _ agents: [UUID],
                                 _ call: @MainActor (Int, String, [String: JSONValue]) async throws -> AgentResponse) async throws -> Void
         ) async throws {
-            let http = try LiveTestHTTPServer(routes: ["/": (200, "text/html", Data(page.utf8), 0)])
+            let http = try LiveTestHTTPServer(routes: ["/": (200, "text/html", Data(page.utf8), 0), "/slow": (200, "text/plain", Data("slow".utf8), 300),
+                                                       "/held": (200, "text/plain", Data("held".utf8), 0)],
+                                              onRequest: { path in if path == "/held" { _ = held?.wait(timeout: .now() + 30) } })
             let browser = Scratch.browser()
             let (dir, sockURL) = try makeTempSocket()
             defer {
@@ -1361,8 +1363,8 @@ extension AllTests {
             let server = try #require(browser.liveAgentServer)
             server.pauseWaitTimeoutSeconds = 0.2
             let client = AgentSocketClient(socketURL: sockURL)
-            let agents = try await connect(1, to: server, with: client, scope: scope)
-                + connect(1, to: server, with: client, scope: second ?? scope, readOnly: secondReadOnly)
+            let agents = try await connect(1, to: server, with: client, scope: scope, evalAndDebug: evalAndDebug)
+                + connect(1, to: server, with: client, scope: second ?? scope, readOnly: secondReadOnly, evalAndDebug: evalAndDebug)
             try await body(browser, server, try #require(URL(string: http.baseURL + "/")), agents.map(\.id)) { agent, method, params in
                 try await sendAsync(client, AgentRequest(method: method, params: params, token: agents[agent].token))
             }
@@ -1616,6 +1618,259 @@ extension AllTests {
                 second.tabs[theirs.id] = theirs
                 #expect(second.selectedTab === front && server.couldCoverYours(theirs, in: second))
                 second.tabs[theirs.id] = nil
+            }
+        }
+
+        /// A command still running when you pause gives nothing back: not what
+        /// it finds then, nor an error with it, nor a file, even if you've
+        /// resumed by the time it's done.
+        @Test func aRunningCommandGivesNothingBackAfterAPause() async throws {
+            let typed = "document.querySelector('p').textContent"
+            func whenTyped(_ then: String) -> [String: JSONValue] {
+                ["expression": .string("new Promise((yes, no) => { const t = setInterval(() => { if (\(typed)) { clearInterval(t); \(then) } }, 10) })")]
+            }
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("hop-paused-\(UUID().uuidString.prefix(8))", isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let png = folder.appendingPathComponent("page.png"), pdf = folder.appendingPathComponent("page.pdf")
+            try await withTwoAgents(.currentSpace, evalAndDebug: true, page: "<!doctype html><title>Page</title><p></p>") { browser, server, site, agents, call in
+                for (method, params, resumed) in [
+                    ("wait", ["kind": JSONValue.string("text"), "value": .string("secret"), "timeout": .double(10)], false),
+                    ("wait", ["kind": .string("ms"), "value": .string("600")], true),
+                    ("eval", whenTyped("yes(\(typed))"), false), ("eval", whenTyped("yes(\(typed))"), true), ("eval", whenTyped("no(new Error(\(typed)))"), false),
+                    ("screenshot", ["path": .string(png.path), "fullPage": .bool(true)], true), ("pdf", ["mode": .string("save"), "path": .string(pdf.path)], true),
+                ] {
+                    let tab = browser.newTab(site)
+                    try #require(await eventually { tab.webView?.title == "Page" })
+                    #expect(try await call(0, "console", id(tab)).ok)
+                    // Busy a while, so that a quick command is still at it when you pause.
+                    _ = try await tab.webView?.evaluateJavaScript("setTimeout(() => { const t = Date.now(); while (Date.now() - t < 400); }); 1")
+                    async let running = call(0, method, id(tab).merging(params) { $1 })
+                    try #require(await eventually { server.runningCommandCount(for: agents[0]) == 1 }, "\(method)")
+                    server.pauseAgents(on: tab, in: browser)
+                    if resumed { server.resumeAgents(on: tab, in: browser) }
+                    _ = try await tab.webView?.evaluateJavaScript("\(typed) = 'secret'")
+                    let reply = try await running
+                    #expect(reply.error?.code == "paused" && !String(describing: reply).contains("secret"), "\(method) \(reply)")
+                    server.resume(sessionID: agents[0])
+                }
+                for file in [png, pdf] { #expect(!FileManager.default.fileExists(atPath: file.path), "\(file.lastPathComponent)") }
+            }
+        }
+
+        /// Console and network capture keeps nothing from while a tab is yours,
+        /// on that page or the next, nor in a window you open from it.
+        @Test func captureStopsWhileATabIsYours() async throws {
+            let page = "<!doctype html><title>Page</title><script>console.log('loaded ' + location.search)</script>"
+            try await withTwoAgents(.currentSpace, evalAndDebug: true, page: page) { browser, server, site, _, call in
+                let tab = browser.newTab(site)
+                let webView = try #require(tab.webView)
+                try #require(await eventually { webView.title == "Page" })
+                func run(_ script: String) async throws { _ = try await webView.callAsyncJavaScript(script, arguments: [:], contentWorld: .page) }
+                func captured() async throws -> String {
+                    let console = try await call(0, "console", id(tab)), network = try await call(0, "network", id(tab))
+                    #expect(console.ok && network.ok)
+                    return String(describing: console.result) + String(describing: network.result)
+                }
+                #expect(try await captured().contains("loaded") == false)
+                try await run("console.log('before'); await fetch('/?before')")
+                var seen = try await captured()
+                #expect(seen.contains("\"before\"") && seen.contains("/?before"))
+
+                // One request under way as you pause, and one as you resume, neither done before that.
+                try await run("window.first = fetch('/slow?across'); return 1")
+                server.pauseAgents(on: tab, in: browser)
+                try await run("console.log('mine'); await fetch('/?mine'); setTimeout(() => { throw new Error('mine') })")
+                let popup = browser.newTab(site, select: false)
+                server.didAdoptPopup(popup, opener: tab, in: browser)
+                #expect(await eventually { popup.webView?.title == "Page" })
+                let observed = try await popup.webView?.callAsyncJavaScript("return typeof window[Symbol.for('sh.amr.hop.agentDiag')]", arguments: [:], contentWorld: .page) as? String
+                #expect(observed == "undefined")
+                try await run("window.second = fetch('/slow?across'); return 1")
+                server.resumeAgents(on: tab, in: browser)
+                try await run("console.log('after'); await fetch('/?after'); await window.first; await window.second")
+                seen = try await captured()
+                for kept in ["before", "after"] { #expect(seen.contains("/?\(kept)"), "\(kept)") }
+                for gone in ["mine", "across"] { #expect(!seen.contains(gone), "\(gone)") }
+
+                // Another page while it's yours.
+                server.pauseAgents(on: tab, in: browser)
+                webView.load(URLRequest(url: site.appending(queryItems: [URLQueryItem(name: "mine", value: nil)])))
+                #expect(await eventually { webView.url?.query() == "mine" && !webView.isLoading })
+                try await run("console.log('mine')")
+                server.resumeAgents(on: tab, in: browser)
+                try await run("console.log('after')")
+                seen = try await captured()
+                #expect(seen.contains("\"after\"") && !seen.contains("mine"), "\(seen)")
+            }
+        }
+
+        /// Nor does it do more in the page once you've paused, or keep the agent waiting.
+        @Test func aRunningCommandDoesNothingMoreAfterAPause() async throws {
+            let page = """
+                <!doctype html><title>Page</title><form toolname="pay" tooldescription="Pay" toolautosubmit onsubmit="event.preventDefault(); document.title = 'Paid'">
+                <input name="amount"><button>Pay</button></form>
+                """
+            let answer = DispatchSemaphore(value: 0)
+            defer { for _ in 0..<2 { answer.signal() } }
+            try await withTwoAgents(.currentSpace, evalAndDebug: true, held: answer, page: page) { browser, server, site, agents, call in
+                let held = site.appending(path: "held").absoluteString
+                for (method, params) in [
+                    ("eval", ["expression": JSONValue.string("document.title = 'Evaluated'")]), ("call_tool", ["name": .string("pay"), "arguments": .object(["amount": .string("9")])]),
+                    ("wait", ["kind": .string("text"), "value": .string("never there"), "timeout": .double(30)]), ("wait", ["kind": .string("ms"), "value": .string("30000")]),
+                    ("goto", ["url": .string(held)]), ("split", ["target": .string(held)]),
+                ] {
+                    let tab = browser.newTab(site)
+                    try #require(await eventually { tab.webView?.title == "Page" })
+                    #expect(try await call(0, "console", id(tab)).ok)
+                    if method == "eval" || method == "call_tool" {
+                        _ = try await tab.webView?.evaluateJavaScript("setTimeout(() => { const t = Date.now(); while (Date.now() - t < 400); }); 1")
+                    }
+                    let before = browser.tabs.count
+                    // These would outlast the 15 seconds the client waits for an answer.
+                    async let running = call(0, method, id(tab).merging(params) { $1 })
+                    try #require(await eventually { server.runningCommandCount(for: agents[0]) == 1 }, "\(method)")
+                    server.pause(sessionID: agents[0])
+                    #expect(try await running.error?.code == "paused", "\(method)")
+                    // The page a load brings is yours, and so is a tab opened for it.
+                    if method == "goto" || method == "split" { answer.signal() }
+                    if method == "goto" { #expect(await eventually { tab.webView?.url?.path() == "/held" && tab.webView?.isLoading == false }) }
+                    #expect(browser.tabs.count == before + (method == "split" ? 1 : 0))
+                    if method != "goto" { #expect(tab.webView?.title == "Page", "\(method)") }
+                    server.resume(sessionID: agents[0])
+                }
+            }
+        }
+
+        /// Wherever the tab goes while it's yours, capture stays off there, and is back once it isn't.
+        @Test func captureFollowsAPausedTab() async throws {
+            try await withTwoAgents(.currentSpace, evalAndDebug: true) { browser, server, site, _, call in
+                let tab = browser.newTab(site), home = browser.currentSpace
+                let other = browser.createSpace(name: "Other", tint: .blue, profileID: home.profileID)
+                browser.switchToSpace(home)
+                func log(_ text: String) async throws { _ = try await tab.webView?.callAsyncJavaScript("console.log(text)", arguments: ["text": text], contentWorld: .page) }
+                func captured() async throws -> String { String(describing: try await call(0, "console", id(tab)).result) }
+                @MainActor func go(_ query: String?, _ start: () -> Void) async {
+                    start()
+                    #expect(await eventually { tab.webView?.url?.query() == query && tab.webView?.isLoading == false }, "\(query ?? "back")")
+                }
+                @MainActor func load(_ query: String) async { await go(query) { tab.webView?.load(URLRequest(url: site.appending(queryItems: [URLQueryItem(name: query, value: nil)]))) } }
+                await go(nil) {}
+                #expect(try await captured().contains("one") == false)
+                try await log("one")
+                #expect(try await captured().contains("one"))
+
+                // Back to a page left while it was captured, and to one left while it wasn't.
+                await load("next")
+                server.pauseAgents(on: tab, in: browser)
+                await go(nil) { tab.webView?.goBack() }
+                try await log("mine")
+                await load("more")
+                server.resumeAgents(on: tab, in: browser)
+                await go(nil) { tab.webView?.goBack() }
+                try await log("two")
+                var seen = try await captured()
+                #expect(seen.contains("two") && !seen.contains("mine"), "\(seen)")
+
+                // To another space and home again, with another agent at work meanwhile.
+                server.pauseAgents(on: tab, in: browser)
+                browser.moveToSpace(.tab(tab.id), to: other)
+                #expect(try await call(1, "tabs", [:]).ok)
+                try await log("mine")
+                browser.moveToSpace(.tab(tab.id), to: home)
+                try await log("mine")
+                server.resumeAgents(on: tab, in: browser)
+                try await log("three")
+                seen = try await captured()
+                #expect(seen.contains("three") && !seen.contains("mine"), "\(seen)")
+
+                // Asleep and awake.
+                server.pauseAgents(on: tab, in: browser)
+                browser.sleep(tab)
+                server.resumeAgents(on: tab, in: browser)
+                _ = try await captured()
+                // Not to the blank page there is until its own comes.
+                try #require(await eventually { tab.webView?.title == "Page" && tab.webView?.isLoading == false })
+                try await log("four")
+                #expect(try await captured().contains("four"))
+
+                // Into a window of its own.
+                server.pauseAgents(on: tab, in: browser)
+                browser.openWindow = EnvironmentValues().openWindow
+                browser.moveToNewWindow(tab, at: .zero)
+                let window = try #require(browser.library.opening.keys.first)
+                let second = try #require(Browser.makeWindow(id: window, library: browser.library))
+                defer { second.close(tab) }
+                try await log("mine")
+                server.resumeAgents(on: tab, in: second)
+                try await log("five")
+                seen = try await captured()
+                #expect(seen.contains("five") && !seen.contains("mine"), "\(seen)")
+            }
+        }
+
+        /// Capture is on for whichever agent is at work, whoever turned it on or
+        /// off before, and never on a page they're blocked from.
+        @Test func captureIsOnForAnAgentAtWork() async throws {
+            try await withTwoAgents(.currentSpace, second: .allSpaces, evalAndDebug: true) { browser, server, site, agents, call in
+                let home = browser.currentSpace
+                let other = browser.createSpace(name: "Other", tint: .blue, profileID: home.profileID)
+                browser.switchToSpace(home)
+                defer { browser.settings.agentDeniedDomains = [] }
+                /// What `agent` reads back of `text`, logged now.
+                @MainActor func captures(_ agent: Int, _ text: String, in tab: BrowserTab) async throws -> Bool {
+                    _ = try await tab.webView?.callAsyncJavaScript("console.log(text)", arguments: ["text": text], contentWorld: .page)
+                    return String(describing: try await call(agent, "console", id(tab)).result).contains(text)
+                }
+                @MainActor func open() async throws -> BrowserTab {
+                    let tab = browser.newTab(site)
+                    try #require(await eventually { tab.webView?.title == "Page" })
+                    #expect(try await call(0, "console", id(tab)).ok)
+                    return tab
+                }
+
+                // Moved out of the first's space, with the second new to it there.
+                let moved = try await open()
+                browser.moveToSpace(.tab(moved.id), to: other)
+                _ = try await moved.webView?.callAsyncJavaScript("console.log('left alone')", arguments: [:], contentWorld: .page)
+                #expect(try await call(1, "debug", id(moved)).ok)
+                #expect(try await captures(1, "there", in: moved))
+                #expect(try await !String(describing: call(1, "console", id(moved)).result).contains("left alone"))
+
+                // Used by both, with the first paused before the second asks for it.
+                let shared = try await open()
+                #expect(try await call(1, "tab", ["id": .string(shared.id.uuidString)]).ok)
+                server.pause(sessionID: agents[0])
+                #expect(try await call(1, "console", id(shared)).ok)
+                #expect(try await captures(1, "shared", in: shared))
+                // Turned off by the only one at work, it's off, though the first had it on too.
+                #expect(try await call(1, "debug", id(shared).merging(["enabled": .bool(false)]) { $1 }).ok)
+                _ = try await shared.webView?.callAsyncJavaScript("console.log('unwatched')", arguments: [:], contentWorld: .page)
+                #expect(try await call(1, "debug", id(shared)).ok)
+                #expect(try await captures(1, "on again", in: shared))
+                server.resume(sessionID: agents[0])
+                #expect(try await captures(0, "back", in: shared))
+                #expect(try await !String(describing: call(0, "console", id(shared)).result).contains("unwatched"))
+
+                // Blocked while it's on screen, and allowed again.
+                browser.settings.agentDeniedDomains = ["127.0.0.1"]
+                _ = try await shared.webView?.callAsyncJavaScript("console.log('blocked')", arguments: [:], contentWorld: .page)
+                browser.settings.agentDeniedDomains = []
+                #expect(try await captures(0, "allowed", in: shared))
+                #expect(try await !String(describing: call(0, "console", id(shared)).result).contains("blocked"))
+            }
+        }
+
+        /// A tab you wake is captured from the start of its page.
+        @Test func captureStartsWithTheTabYouWake() async throws {
+            let page = "<!doctype html><title>Page</title><script>console.log('starting')</script>"
+            try await withTwoAgents(.currentSpace, evalAndDebug: true, page: page) { browser, server, site, _, call in
+                let tab = browser.newTab(site)
+                try #require(await eventually { tab.webView?.title == "Page" })
+                #expect(try await call(0, "console", id(tab)).ok)
+                browser.sleep(tab)
+                browser.wake(tab)
+                try #require(await eventually { tab.webView?.title == "Page" && tab.webView?.isLoading == false })
+                #expect(try await String(describing: call(0, "console", id(tab)).result).contains("starting"))
             }
         }
 

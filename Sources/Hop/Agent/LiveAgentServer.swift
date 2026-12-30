@@ -213,6 +213,8 @@ final class LiveAgentServer {
         var lastCommandFinishedAt: Date?
         var policy: AgentPolicy
         var paused = false
+        /// How often you've paused it, so a command knows when you have since it began.
+        var pauses = 0
         var revoked = false
         var activeTabKey: LiveTabKey?
         /// The tab its last command was for. A popup that command opened
@@ -360,6 +362,7 @@ final class LiveAgentServer {
         for session in activeSessions.values {
             session.policy.deniedDomains = library.settings.agentDeniedDomains
         }
+        syncCaptures()
     }
 
     // MARK: - User Controls (Consent, Pause/Resume, Stop)
@@ -405,8 +408,11 @@ final class LiveAgentServer {
 
     func pause(sessionID: UUID) {
         guard let session = activeSessions[sessionID], !session.revoked else { return }
+        if !session.paused { session.pauses += 1 }
         session.paused = true
         session.lastActivityAt = .now
+        // The page still loads, for you, but the agent isn't told how that went.
+        endNavigations(of: session, with: .paused("Agent session was paused by the user in Hop"))
         publishState()
     }
 
@@ -429,6 +435,10 @@ final class LiveAgentServer {
     #if DEBUG
     func pauseWaiterCount(for sessionID: UUID) -> Int {
         activeSessions[sessionID]?.pauseWaiters.count ?? 0
+    }
+
+    func runningCommandCount(for sessionID: UUID) -> Int {
+        activeSessions[sessionID]?.inFlightCommands ?? 0
     }
 
     /// Called each time a running `wait` checks its tab is still allowed.
@@ -465,12 +475,7 @@ final class LiveAgentServer {
         }
 
         // Cancel any in-flight navigations and pending file uploads owned by this session.
-        let navKeys = navWaiters.filter { $0.value.sessionID == session.id }.map(\.key)
-        for key in navKeys {
-            if let waiter = navWaiters.removeValue(forKey: key) {
-                waiter.resolve(.failure(AgentError.unauthorized("Live agent session was stopped by the user in Hop")))
-            }
-        }
+        endNavigations(of: session, with: .unauthorized("Live agent session was stopped by the user in Hop"))
         let uploadKeys = pendingUploadsByTab.filter { $0.value.sessionID == session.id }.map(\.key)
         for key in uploadKeys {
             pendingUploadsByTab.removeValue(forKey: key)
@@ -487,6 +492,14 @@ final class LiveAgentServer {
                     await AgentPageDriver.disableWebMCPShimNow(on: webView)
                 }
             }
+        }
+    }
+
+    /// Ends the session's waits for a page to load.
+    private func endNavigations(of session: LiveSessionState, with error: AgentError) {
+        for (key, waiter) in navWaiters where waiter.sessionID == session.id {
+            navWaiters.removeValue(forKey: key)
+            waiter.resolve(.failure(error))
         }
     }
 
@@ -521,6 +534,7 @@ final class LiveAgentServer {
         sessions = records
         controlledTabs = tabMap
         agentSpaceSessions = spaceMap
+        syncCaptures()
         // An offer already up when an agent takes the tab goes.
         for browser in nonPrivateBrowsers() {
             guard let page = browser.fillTarget?.webView,
@@ -583,6 +597,32 @@ final class LiveAgentServer {
         return agents.allSatisfy(\.paused) && !agents.contains { $0 === session }
             && !(agents.isEmpty && departedAgents(on: tab, in: browser).isEmpty)
     }
+
+    /// Console and network capture, and page tools, are on where an agent that
+    /// has them is at work: not in a tab you've taken back, one out of its
+    /// reach, or on a page it's blocked from. The only place that switches them
+    /// on or off. Asked again whenever that may have changed, and as each page
+    /// comes up, since Back brings one as it was when you left it.
+    private func syncCapture(on tab: BrowserTab, in browser: Browser) {
+        let key = LiveTabKey(windowID: browser.windowID, tabID: tab.id)
+        guard let webView = tab.webView, activeSessions.values.contains(where: { $0.debugTabKeys.contains(key) }) else { return }
+        let on = workingStates(for: tab, in: browser).contains { $0.debugTabKeys.contains(key) && !isBlockedByPolicy(tab, session: $0) }
+        Blocker.shared.setAgentScripts(on ? Self.captureScripts : [], on: webView.configuration.userContentController)
+        AgentPageDriver.capture(on, on: webView)
+    }
+
+    private static let captureScripts = [AgentPageDriver.makeDebugObserverUserScript(), AgentPageDriver.makeWebMCPShimUserScript()]
+
+    private func syncCaptures() {
+        for key in Set(activeSessions.values.flatMap(\.debugTabKeys)) {
+            if let browser = nonPrivateBrowsers().first(where: { $0.windowID == key.windowID }), let tab = browser.tabs[key.tabID] {
+                syncCapture(on: tab, in: browser)
+            }
+        }
+    }
+
+    /// A tab that slept lost what captured its page. Back before it loads.
+    func tabWoke(_ tab: BrowserTab, in browser: Browser) { syncCapture(on: tab, in: browser) }
 
     /// Whether a tab on screen in the window, in any pane of a split, is one
     /// you've taken back. Another agent then can't show a different one there,
@@ -715,9 +755,7 @@ final class LiveAgentServer {
         (workingStates(for: opener, in: browser).first ?? agents.last)?.activeTabKey = popupKey
         for session in agents {
             session.touchedTabKeys.insert(popupKey)
-            if session.debugDefault || session.debugTabKeys.contains(openerKey), let webView = popupTab.webView {
-                enableDebugObserverSync(for: popupKey, webView: webView, session: session)
-            }
+            if session.debugDefault || session.debugTabKeys.contains(openerKey) { session.debugTabKeys.insert(popupKey) }
         }
         publishState()
     }
@@ -731,6 +769,7 @@ final class LiveAgentServer {
         if let waiter = navWaiters[key], waiter.matches(navigation) {
             waiter.didCommit = true
         }
+        syncCapture(on: tab, in: browser)
     }
 
     func didFinishNavigation(tab: BrowserTab, in browser: Browser, navigation: WKNavigation?) {
@@ -877,6 +916,9 @@ final class LiveAgentServer {
         publishState()
     }
 
+    /// Tabs went to another space, where other agents may reach them.
+    func tabsChangedSpace() { publishState() }
+
     /// `keepingTabs`: the first window's pages stay for when it opens again, and so do the agents on them.
     func windowClosed(_ windowID: UUID, keepingTabs: Bool = false) {
         if pendingApproval?.targetWindowID == windowID {
@@ -989,12 +1031,16 @@ final class LiveAgentServer {
                 throw AgentError.readOnly("Session was approved as read-only; '\(request.method)' is not permitted")
             }
 
-            let result = try await dispatch(method: request.method, params: params, session: session)
-
-            // Re-check revocation after awaiting any async work so stopped sessions never return success.
-            if session.revoked {
-                throw AgentError.unauthorized("Live agent session was stopped by the user in Hop")
+            // Stopped or paused while it ran, it gives back nothing, an error from the page included.
+            let uninterrupted = uninterrupted(session)
+            let result: JSONValue
+            do {
+                result = try await dispatch(method: request.method, params: params, session: session)
+            } catch {
+                try uninterrupted()
+                throw error
             }
+            try uninterrupted()
             return .success(id: request.id, result: result)
         } catch let err as AgentError {
             return .failure(id: request.id, error: err)
@@ -1631,40 +1677,22 @@ final class LiveAgentServer {
         }
         let wantDebug = (enableDebugIfNeeded && session.debugDefault)
             || (session.debugDefault && !session.debugDisabledTabKeys.contains(resolved.key))
-        if wantDebug {
-            if !session.debugTabKeys.contains(resolved.key) {
-                await enableDebugObserver(for: resolved.key, webView: webView, session: session, injectImmediately: !willLoadExplicitURL)
-                // Stopped or paused meanwhile.
-                try checkRunning(session)
-            }
+        if wantDebug, session.debugTabKeys.insert(resolved.key).inserted {
+            syncCapture(on: resolved.tab, in: resolved.browser)
         }
         return webView
     }
 
-    /// Throws once you've stopped or paused the session.
-    private func checkRunning(_ session: LiveSessionState) throws {
-        if session.revoked { throw AgentError.unauthorized("Live agent session was stopped by the user in Hop") }
-        if session.paused { throw AgentError.paused("Agent session is paused by the user in Hop; wait for the user to click Resume and retry") }
-    }
-
-    private func enableDebugObserver(for key: LiveTabKey, webView: WKWebView, session: LiveSessionState, injectImmediately: Bool) async {
-        session.debugTabKeys.insert(key)
-        Blocker.shared.setAgentScripts(
-            [AgentPageDriver.makeDebugObserverUserScript(), AgentPageDriver.makeWebMCPShimUserScript()],
-            on: webView.configuration.userContentController
-        )
-        if injectImmediately {
-            await AgentPageDriver.injectDebugObserverNow(on: webView)
-            await AgentPageDriver.injectWebMCPShimNow(on: webView)
+    /// Throws once you've stopped the session or paused it since now, even if
+    /// you've resumed it by then: what a command found may be what you did.
+    private func uninterrupted(_ session: LiveSessionState) -> () throws -> Void {
+        let pauses = session.pauses
+        return {
+            if session.revoked { throw AgentError.unauthorized("Live agent session was stopped by the user in Hop") }
+            guard session.pauses == pauses else {
+                throw AgentError.paused("The user paused the agent in Hop while this command ran, so its result is dropped. It may have gone through: once they click Resume, look at the page before you retry")
+            }
         }
-    }
-
-    private func enableDebugObserverSync(for key: LiveTabKey, webView: WKWebView, session: LiveSessionState) {
-        session.debugTabKeys.insert(key)
-        Blocker.shared.setAgentScripts(
-            [AgentPageDriver.makeDebugObserverUserScript(), AgentPageDriver.makeWebMCPShimUserScript()],
-            on: webView.configuration.userContentController
-        )
     }
 
     private func tabInfo(for resolved: ResolvedTab, session: LiveSessionState, titleOverride: String? = nil) -> TabInfo {
@@ -1734,6 +1762,7 @@ final class LiveAgentServer {
     }
 
     private func handleSplit(params: [String: JSONValue], session: LiveSessionState) async throws -> JSONValue {
+        let uninterrupted = uninterrupted(session)
         guard let rawTarget = params["target"]?.stringValue, !rawTarget.isEmpty else {
             throw AgentError.invalidParams("Missing tab ID or URL for split")
         }
@@ -1800,9 +1829,9 @@ final class LiveAgentServer {
             _ = try await ensureAwakeWebView(for: resolvedNew, session: session, enableDebugIfNeeded: debugRequested, willLoadExplicitURL: true)
             try await loadAndWait(url: url, on: resolvedNew, session: session, timeout: timeout)
         } catch {
-            // Avoid leaving a stray broken split pane behind when initial load fails.
+            // Avoid leaving a stray broken split pane behind when initial load fails, unless you've taken it over.
             let failedID = newTab.id
-            if anchor.browser.tabs[failedID] === newTab {
+            if anchor.browser.tabs[failedID] === newTab, (try? uninterrupted()) != nil {
                 anchor.browser.close(newTab)
             }
             session.activeTabKey = anchor.key
@@ -1833,12 +1862,16 @@ final class LiveAgentServer {
         let webView = try await ensureAwakeWebView(for: resolved, session: session)
         if enabled {
             session.debugDisabledTabKeys.remove(resolved.key)
-            await enableDebugObserver(for: resolved.key, webView: webView, session: session, injectImmediately: true)
+            session.debugTabKeys.insert(resolved.key)
+            syncCapture(on: resolved.tab, in: resolved.browser)
         } else {
             session.debugDisabledTabKeys.insert(resolved.key)
             session.debugTabKeys.remove(resolved.key)
             let stillDebugged = activeSessions.values.contains { $0.debugTabKeys.contains(resolved.key) }
-            if !stillDebugged {
+            if stillDebugged {
+                // For another agent, but only if it's at work here.
+                syncCapture(on: resolved.tab, in: resolved.browser)
+            } else {
                 Blocker.shared.setAgentScripts([], on: webView.configuration.userContentController)
                 await AgentPageDriver.disableDebugObserverNow(on: webView)
                 await AgentPageDriver.disableWebMCPShimNow(on: webView)
@@ -2124,6 +2157,7 @@ final class LiveAgentServer {
     }
 
     private func handleScreenshot(params: [String: JSONValue], session: LiveSessionState) async throws -> JSONValue {
+        let uninterrupted = uninterrupted(session)
         let resolved = try resolveTab(params: params, session: session)
         markTabControlled(resolved, by: session)
         let webView = try await ensureAwakeWebView(for: resolved, session: session)
@@ -2149,11 +2183,13 @@ final class LiveAgentServer {
             fullPage: params["fullPage"]?.boolValue ?? false,
             target: params["element"]?.stringValue,
             allowOverwrite: !session.readOnly,
-            retina: params["retina"]?.boolValue ?? false
+            retina: params["retina"]?.boolValue ?? false,
+            check: uninterrupted
         )
     }
 
     private func handlePDF(params: [String: JSONValue], session: LiveSessionState) async throws -> JSONValue {
+        let uninterrupted = uninterrupted(session)
         let resolved = try resolveTab(params: params, session: session)
         markTabControlled(resolved, by: session)
         let webView = try await ensureAwakeWebView(for: resolved, session: session)
@@ -2179,11 +2215,13 @@ final class LiveAgentServer {
             mode: mode,
             outputURL: outURL,
             cachedPDFData: cachedData,
-            allowOverwrite: !session.readOnly
+            allowOverwrite: !session.readOnly,
+            check: uninterrupted
         )
     }
 
     private func handleClick(params: [String: JSONValue], session: LiveSessionState) async throws -> JSONValue {
+        let uninterrupted = uninterrupted(session)
         guard let target = params["target"]?.stringValue, !target.isEmpty else {
             throw AgentError.invalidParams("Missing click target")
         }
@@ -2194,7 +2232,7 @@ final class LiveAgentServer {
         // Asked before every press: you may have stopped or paused the agent,
         // or gone to another tab or page, since the one before.
         let stillAllowed: () throws -> Void = {
-            try self.checkRunning(session)
+            try uninterrupted()
             guard self.allowedTabs(for: session).contains(where: { $0.tab === resolved.tab }) else {
                 throw AgentError.policyBlocked("The tab is now out of the session's reach.")
             }
@@ -2367,19 +2405,22 @@ final class LiveAgentServer {
     }
 
     private func handleWait(params: [String: JSONValue], session: LiveSessionState) async throws -> JSONValue {
+        let uninterrupted = uninterrupted(session)
         let resolved = try resolveTab(params: params, session: session)
         markTabControlled(resolved, by: session)
         let webView = try await ensureAwakeWebView(for: resolved, session: session)
         let kind = params["kind"]?.stringValue ?? "load"
         let value = params["value"]?.stringValue
         let timeout = clampedTimeout(params["timeout"]?.doubleValue ?? 20.0)
-        // Asked before every look at the page and once more at the end: the tab
-        // may move to a blocked domain, or its domain be blocked, mid-wait. It
-        // stops at once, so nothing found there, nor how long it took, goes back.
+        // Asked before every look at the page and once more at the end: you may
+        // pause the agent, the tab move to a blocked domain, or its domain be
+        // blocked, mid-wait. It stops at once, so nothing found there, nor how
+        // long it took, goes back.
         let stillAllowed: () throws -> Void = {
             #if DEBUG
             self.onWaitCheckForTesting?()
             #endif
+            try uninterrupted()
             if self.isBlockedByPolicy(resolved.tab, session: session) {
                 throw AgentError.policyBlocked("The tab is now on a page blocked by policy.")
             }
@@ -2431,6 +2472,7 @@ final class LiveAgentServer {
     }
 
     private func handleEval(params: [String: JSONValue], session: LiveSessionState) async throws -> JSONValue {
+        let uninterrupted = uninterrupted(session)
         guard session.allowEval && session.policy.allowEval else {
             throw AgentError.policyBlocked("JavaScript evaluation (eval) was not enabled for this live session")
         }
@@ -2440,7 +2482,7 @@ final class LiveAgentServer {
         let resolved = try resolveTab(params: params, session: session)
         markTabControlled(resolved, by: session)
         let webView = try await ensureAwakeWebView(for: resolved, session: session)
-        let val = try await driver.evaluate(on: webView, expression: expression, policy: session.policy)
+        let val = try await driver.evaluate(on: webView, expression: expression, policy: session.policy, check: uninterrupted)
         return .object(["value": val])
     }
 
@@ -2453,6 +2495,7 @@ final class LiveAgentServer {
     }
 
     private func handleCallTool(params: [String: JSONValue], session: LiveSessionState) async throws -> JSONValue {
+        let uninterrupted = uninterrupted(session)
         guard let name = params["name"]?.stringValue, !name.isEmpty else {
             throw AgentError.invalidParams("call_tool requires 'name'")
         }
@@ -2461,12 +2504,13 @@ final class LiveAgentServer {
         let webView = try await ensureAwakeWebView(for: resolved, session: session)
         let args = params["arguments"]?.objectValue ?? [:]
         let timeout = params["timeout"]?.doubleValue ?? 15.0
-        return try await driver.callWebMCPTool(on: webView, name: name, arguments: args, timeoutSeconds: timeout)
+        return try await driver.callWebMCPTool(on: webView, name: name, arguments: args, timeoutSeconds: timeout, check: uninterrupted)
     }
 
     /// Inspects or clears cookies strictly scoped to the active tab's host in its profile store.
     /// Never exposes raw cookie values (especially `HttpOnly` session cookies).
     private func handleCookies(params: [String: JSONValue], session: LiveSessionState) async throws -> JSONValue {
+        let uninterrupted = uninterrupted(session)
         let resolved = try resolveTab(params: params, session: session)
         markTabControlled(resolved, by: session)
         let host = (resolved.tab.webView?.url?.host() ?? resolved.tab.url?.host())?.lowercased()
@@ -2486,6 +2530,7 @@ final class LiveAgentServer {
 
         if action == "clear" {
             for cookie in matching {
+                try uninterrupted()
                 await store.deleteCookie(cookie)
             }
             return .object(["cleared": .int(matching.count), "host": host.map { .string($0) } ?? .null])

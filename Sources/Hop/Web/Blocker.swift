@@ -45,6 +45,7 @@ final class Blocker {
     }
 
     func setAgentScripts(_ scripts: [WKUserScript], on controller: WKUserContentController) {
+        if agentScripts.object(forKey: controller) as? [WKUserScript] ?? [] == scripts { return }
         if scripts.isEmpty {
             agentScripts.removeObject(forKey: controller)
         } else {
