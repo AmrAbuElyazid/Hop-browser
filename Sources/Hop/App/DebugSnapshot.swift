@@ -78,7 +78,8 @@ enum DebugSnapshot {
         func shown(_ window: NSWindow) -> Bool { window.isVisible && window.contentView != nil && [.normal, .floating].contains(window.level) }
         let found = panel ? NSApp.windows.first { $0 is NSPanel && $0.isVisible && $0.alphaValue > 0 }
             : NSApp.keyWindow.flatMap({ shown($0) ? $0 : nil }) ?? NSApp.windows.first(where: shown)
-        guard let window = found else {
+        // A sheet is pictured with the window it's over, so the picture is that window's size.
+        guard let window = found?.sheetParent ?? found else {
             throw CaptureFailure(panel ? "no panel" : "no window")
         }
         let content = try await SCShareableContent.currentProcess

@@ -151,10 +151,10 @@ final class DownloadManager {
     /// A file the page hands over whole (the download button on a PDF's
     /// bar): written into the downloads folder under a name not taken, or
     /// where the save panel says, marked as from the web, and listed like a
-    /// download.
-    func save(_ data: Data, named name: String, from origin: URL?, over window: NSWindow? = nil) {
+    /// download. `asking`: the panel, whatever the setting.
+    func save(_ data: Data, named name: String, from origin: URL?, over window: NSWindow? = nil, asking: Bool = false) {
         let name = DownloadDelegate.safeName(name)
-        guard location == .ask else {
+        guard asking || location == .ask else {
             write(data, to: delegate.unused(name, in: folder), from: origin)
             return
         }

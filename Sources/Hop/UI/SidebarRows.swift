@@ -19,13 +19,11 @@ struct TabRow: View {
             SweepingTitle(text: tab.displayTitle, font: .system(size: 13, weight: selected ? .semibold : .regular),
                           hovering: hovered && !lifted)
                 .foregroundStyle(selected || tab.isAwake ? .primary : .secondary)
-            if let agentSession = browser.controllingAgentSession(for: tab) {
-                Image(systemName: agentSession.paused ? "pause.circle.fill" : "sparkles")
+            if let agents = browser.agents(on: tab) {
+                Image(systemName: agents.paused ? "pause.circle.fill" : "sparkles")
                     .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(agentSession.paused ? .orange : .purple)
-                    .help(agentSession.paused
-                          ? "\(agentSession.clientName) (Paused)"
-                          : "Controlled by \(agentSession.clientName)")
+                    .foregroundStyle(agents.paused ? .orange : .purple)
+                    .help(agents.paused ? "Paused: \(agents.names)" : "Controlled by \(agents.names)")
             }
             if tab.usingCamera || tab.usingMicrophone {
                 Image(systemName: tab.usingCamera ? "video.fill" : "mic.fill")
@@ -305,9 +303,9 @@ private struct SplitSegment: View {
         HStack(spacing: 6) {
             SidebarTabIcon(tab: tab, lifted: lifted)
                 .overlay(alignment: .topTrailing) {
-                    if let agentSession = browser.controllingAgentSession(for: tab) {
+                    if let agents = browser.agents(on: tab) {
                         Circle()
-                            .fill(agentSession.paused ? Color.orange : Color.purple)
+                            .fill(agents.paused ? Color.orange : Color.purple)
                             .frame(width: 6, height: 6)
                             .offset(x: 2, y: -2)
                     } else if tab.usingCamera || tab.usingMicrophone {
@@ -502,13 +500,10 @@ struct FolderRow: View {
                            },
                            onEnd: { commit() })
                     .onAppear { draft = folder.name }
+                Spacer(minLength: 0)
             } else {
-                Text(folder.name)
-                    .font(.system(size: 13, weight: activeTab == nil ? .medium : .semibold))
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 0)
-            if !renaming {
+                SweepingTitle(text: folder.name, font: .system(size: 13, weight: activeTab == nil ? .medium : .semibold),
+                              hovering: hovering && !dragging && !lifted)
                 if let activeTab {
                     Favicon(tab: activeTab, plated: true)
                         .help(activeTab.displayTitle)

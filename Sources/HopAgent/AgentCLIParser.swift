@@ -245,10 +245,19 @@ public nonisolated enum AgentCLIParser {
             globals.allowFiles.append(try nextValue(arg))
             return true
         case "--allow-domain":
-            globals.allowDomains.append(try nextValue(arg))
+            let typed = try nextValue(arg)
+            // One that starts with `-` is the next option, after a domain left out.
+            guard let domain = AgentDomain.rule(from: typed, alone: true), !domain.hasPrefix("-") else {
+                throw AgentError.invalidParams("--allow-domain takes a domain on its own, such as example.com, not '\(typed)'")
+            }
+            globals.allowDomains.append(domain)
             return true
         case "--deny-domain":
-            globals.denyDomains.append(try nextValue(arg))
+            let typed = try nextValue(arg)
+            guard let domain = AgentDomain.rule(from: typed), !domain.hasPrefix("-") else {
+                throw AgentError.invalidParams("--deny-domain takes a domain, such as example.com, not '\(typed)'")
+            }
+            globals.denyDomains.append(domain)
             return true
         case "--no-eval":
             globals.allowEval = false

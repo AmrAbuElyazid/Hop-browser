@@ -56,7 +56,7 @@ enum Motion {
 
     /// Low Power Mode or thermal >= .serious: springs simplify to a short ease-out.
     static var light: Bool {
-        (testLowPower ?? MotionState.shared.lowPower) || MotionState.shared.hot
+        testLowPower ?? (MotionState.shared.lowPower || MotionState.shared.hot)
     }
 
     /// Big things moving between places (sidebar reorder, favorites grid).
@@ -67,6 +67,12 @@ enum Motion {
     /// Arrivals, row releases, overlays settling in.
     static var settle: Animation? {
         reduced ? nil : light ? .easeOut(duration: 0.16) : .spring(response: 0.30, dampingFraction: 0.86)
+    }
+
+    /// The window's own parts moving over: the sidebar, split panes, Peek,
+    /// a download's card.
+    static func slide(_ duration: TimeInterval) -> Animation? {
+        reduced ? nil : light ? .easeOut(duration: 0.16) : .snappy(duration: duration)
     }
 
     /// Selection pills and keyboard moves.

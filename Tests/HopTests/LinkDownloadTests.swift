@@ -5,22 +5,32 @@ import Testing
 import WebKit
 @testable import Hop
 
-/// A loopback server for links: pages by path, and any `.csv` as a file to
-/// save, whose body comes a moment after its headers. A path in `redirects`
-/// sends you on, `/slow` keeps you waiting, and one under `/private/` wants the name "hop" and the
-/// password "secret". It keeps each request's path and `Referer`.
+/// A loopback server for links: pages by path, files a browser shows by
+/// path, and any other `.csv` as a file to save, whose body comes a moment
+/// after its headers. A path in `redirects` sends you on, `/slow` keeps you
+/// waiting, and one under `/private/` wants the name "hop" and the password
+/// "secret". It keeps each request's path and `Referer`.
 nonisolated final class LinkTestServer: @unchecked Sendable {
+    struct ShownFile {
+        var type: String
+        var body: Data
+        /// Bytes promised that never come.
+        var missing = 0
+    }
+
     var port: UInt16 { listener.port }
     private let listener: LoopbackListener
     private let queue = DispatchQueue(label: "sh.amr.hop.tests.links", attributes: .concurrent)
     private let pages: [String: String]
+    private let shown: [String: ShownFile]
     private let redirects: [String: String]
     private let lock = NSLock()
     private var seen: [(path: String, referer: String?)] = []
     private var files: Set<String> = []
 
-    init(pages: [String: String], redirects: [String: String] = [:]) throws {
+    init(pages: [String: String], shown: [String: ShownFile] = [:], redirects: [String: String] = [:]) throws {
         self.pages = pages
+        self.shown = shown
         self.redirects = redirects
         listener = try LoopbackListener()
         listener.start(on: queue) { [weak self] client in
@@ -67,6 +77,8 @@ nonisolated final class LinkTestServer: @unchecked Sendable {
         lock.unlock()
         if path == "/nothing", !isFile {
             send(Data("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n".utf8), to: client)
+        } else if let file = shown[path] {
+            send(Data("HTTP/1.1 200 OK\r\nContent-Type: \(file.type)\r\nContent-Length: \(file.body.count + file.missing)\r\nConnection: close\r\n\r\n".utf8) + file.body, to: client)
         } else if path == "/slow" {
             // Answers too late to matter.
             usleep(2_000_000)

@@ -12,6 +12,8 @@ click "folder:Reading"
 dragby "tab:GitHub" 30 0
 expect pinned "GitHub | [Reading closed] | >WebKit Documentation | >[Docs] | >>Swift.org"
 click "folder:Reading"
+# Let it finish opening: rows below it are still moving.
+wait 0.5
 
 # Reorder Today.
 drag "tab:Hacker News" "tab:Wikipedia" 0.2
