@@ -143,16 +143,21 @@ struct SidebarTopBar: View {
             }
             .testLabel("sidebar-toggle")
             Divider().frame(height: 13).padding(.horizontal, 3)
-            SidebarIconButton(symbol: "chevron.left", help: Shortcuts.shared.help("Back", .back), disabled: !(tab?.canGoBack ?? false)) {
+            SidebarIconButton(symbol: "chevron.left", help: Shortcuts.shared.help("Back", .back), disabled: !(tab?.canGoBack ?? false),
+                              menu: { browser.pageEntries(forward: false) }) {
                 browser.goBack()
             }
-            SidebarIconButton(symbol: "chevron.right", help: Shortcuts.shared.help("Forward", .forward), disabled: !(tab?.canGoForward ?? false)) {
+            .testLabel("back")
+            SidebarIconButton(symbol: "chevron.right", help: Shortcuts.shared.help("Forward", .forward), disabled: !(tab?.canGoForward ?? false),
+                              menu: { browser.pageEntries(forward: true) }) {
                 browser.goForward()
             }
+            .testLabel("forward")
             SidebarIconButton(symbol: loading ? "xmark" : "arrow.clockwise", help: loading ? "Stop" : Shortcuts.shared.help("Reload", .reload),
                               disabled: tab == nil) {
-                if loading { browser.stopLoading() } else { browser.reload() }
+                if loading { browser.stopLoading() } else { browser.reloadClicked(with: NSEvent.modifierFlags) }
             }
+            .testLabel("reload")
         }
         .padding(.leading, 72)   // the window's traffic lights sit here
         .frame(height: 30)
