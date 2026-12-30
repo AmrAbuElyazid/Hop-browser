@@ -94,6 +94,7 @@ private struct JSONToolbar: View {
                 HStack(spacing: 4) { actions }
                 overflowMenu
             }
+            .testLabel("json-actions")
         }
         .padding(.horizontal, 10)
         .font(.system(size: 12))
@@ -113,11 +114,22 @@ private struct JSONToolbar: View {
     }
 
     /// The root, then each key or index down to the value picked (or the
-    /// first row in view); long paths keep their start and end.
+    /// first row in view). Long paths keep their start and their last four,
+    /// or fewer to fit; with room for neither, the last one is cut short.
     private var crumbs: some View {
         let all = json.crumbs
-        let shown: [JSONCrumb?] = all.count > 6 ? [all[0], nil] + all.suffix(4) : all
-        return HStack(spacing: 1) {
+        return ViewThatFits(in: .horizontal) {
+            ForEach((1...(all.count > 6 ? 4 : max(1, all.count - 1))).reversed(), id: \.self) { kept in
+                crumbRow(all.count > kept + 1 ? [all[0], nil] + all.suffix(kept) : all)
+            }
+            crumbRow(all.count > 1 ? [nil, all.last] : all, squeezed: true)
+        }
+        .layoutPriority(-1)
+        .testLabel("json-crumbs")
+    }
+
+    private func crumbRow(_ shown: [JSONCrumb?], squeezed: Bool = false) -> some View {
+        HStack(spacing: 1) {
             ForEach(Array(shown.enumerated()), id: \.offset) { index, crumb in
                 if index > 0 {
                     Image(systemName: "chevron.compact.right")
@@ -136,7 +148,7 @@ private struct JSONToolbar: View {
                             .lineLimit(1)
                             .truncationMode(.middle)
                             .frame(maxWidth: 160)
-                            .fixedSize(horizontal: true, vertical: false)
+                            .fixedSize(horizontal: !squeezed, vertical: false)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 3)
                             .contentShape(Rectangle())
@@ -152,8 +164,6 @@ private struct JSONToolbar: View {
             }
         }
         .lineLimit(1)
-        .layoutPriority(-1)
-        .testLabel("json-crumbs")
     }
 
     private var size: some View {

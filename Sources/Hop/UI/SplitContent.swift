@@ -134,7 +134,8 @@ struct PaneStage: View {
                             PaneGrabber(tab: tab, split: split, index: index,
                                         dragging: lift?.id == tab.id,
                                         onDrag: { paneDragged(tab, index: index, frames: frames, value: $0) },
-                                        onEnd: { paneDropped(tab) })
+                                        onEnd: { paneDropped(tab) },
+                                        onPressEnd: panePressEnded)
                                 .frame(width: frame.width, height: 40, alignment: .top)
                                 .offset(x: frame.minX, y: frame.minY - 8)
                         }
@@ -285,8 +286,15 @@ struct PaneStage: View {
         }
     }
 
+    /// The press is over. A pane still carried wasn't let go but called off
+    /// (macOS cut the drag short): it goes back.
+    private func panePressEnded() {
+        ignoringLift = false
+        if lift != nil { endLift() }
+    }
+
     private func endLift() {
-        withAnimation(.snappy(duration: 0.25)) { lift = nil }
+        withAnimation(Motion.slide(0.25)) { lift = nil }
         if case .pane? = session.source { session.end() }
         ignorePointer(false)
     }
@@ -351,20 +359,20 @@ struct PaneView: View {
                 if let page = browser.source, overlays.source == tab.id {
                     SourceCard(page: page)
                 }
-                let agentSession = covered ? nil : browser.controllingAgentSession(for: tab)
-                if let agentSession {
-                    AgentTakeoverBanner(session: agentSession)
+                let agents = covered ? nil : browser.agents(on: tab)
+                if let agents {
+                    AgentTakeoverBanner(tab: tab, agents: agents)
                         .padding(.top, tab.viewerBarHeight)
                 }
                 PageNotices(tab: tab, find: overlays.find == tab.id, password: overlays.password == tab.id,
-                            top: (!covered ? tab.viewerBarHeight : 0)
-                                + (agentSession != nil ? AgentTakeoverBanner.height + 10 : 0))
+                            top: (covered ? CardWebView.headingHeight : tab.viewerBarHeight)
+                                + (agents != nil ? AgentTakeoverBanner.height + 10 : 0))
             }
         }
         .opacity(visible ? 1 : 0)
         .allowsHitTesting(visible)
         .overlay {
-            if visible, let agentSession = browser.controllingAgentSession(for: tab), !agentSession.paused {
+            if visible, let agents = browser.agents(on: tab), !agents.paused {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(Color.purple.opacity(0.65), lineWidth: 1.5)
                     .allowsHitTesting(false)
@@ -389,7 +397,8 @@ struct PaneView: View {
             }
         }
         .animation(.easeInOut(duration: 0.15), value: appearsActive)
-        .animation(.easeInOut(duration: 0.15), value: focused)
+        // For its outline, but the whole pane moves with it.
+        .animation(Motion.reduced ? nil : .easeInOut(duration: 0.15), value: focused)
         // Clicks land in the page, not in SwiftUI; this notices them pass.
         // Only ones on this pane's page count, not on a card over it.
         .background {
@@ -427,6 +436,8 @@ struct SplitDivider: View {
     @State private var hovering = false
     @State private var start: [Double]?
     @State private var snapped: Double?
+    /// Resets on its own if macOS cuts the drag short, with no end to it.
+    @GestureState private var pressing = false
 
     /// The narrowest a pane gets, as a share: 300pt, or less in a narrow
     /// window, and never under what the model keeps.
@@ -476,11 +487,13 @@ struct SplitDivider: View {
         .animation(.snappy(duration: 0.15), value: dragging)
         .testLabel(index == 0 ? "split-divider" : "split-divider-\(index)")
         .offset(x: leading.maxX, y: leading.minY)
+        .onChange(of: pressing) { if !pressing, start != nil { finish() } }
         .onDisappear { if start != nil { finish(committing: false) } }
     }
 
     private var drag: some Gesture {
         DragGesture(minimumDistance: 3, coordinateSpace: .global)
+            .updating($pressing) { _, pressing, _ in pressing = true }
             .onChanged { value in
                 if start == nil {
                     start = widths

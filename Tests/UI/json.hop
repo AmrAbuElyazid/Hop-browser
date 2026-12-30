@@ -217,3 +217,16 @@ call open "file://{data}/big.json"
 waitfor jsonLoad "failed: Too large to view here. On this Mac, Hop views JSON files up to 33 MB." 10
 expect json loading
 call jsoncap 0
+
+# A deep path in the smallest window: the bar drops its middle, and its
+# buttons stay in reach.
+call open "{web}/nested.json"
+waitfor json hop 5
+call jsonselect "trip/days/0/bookings/restaurants/0/reservationDetails/confirmationCodes/referenceNumber"
+call resize 760 560
+click json-mode 0.8 0.5
+waitfor jsonMode raw 2
+click json-mode 0.2 0.5
+waitfor jsonMode tree 2
+click json-download
+waitfor downloads "nested.json finished | big.json finished" 5

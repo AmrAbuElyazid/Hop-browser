@@ -143,16 +143,21 @@ struct SidebarTopBar: View {
             }
             .testLabel("sidebar-toggle")
             Divider().frame(height: 13).padding(.horizontal, 3)
-            SidebarIconButton(symbol: "chevron.left", help: Shortcuts.shared.help("Back", .back), disabled: !(tab?.canGoBack ?? false)) {
+            SidebarIconButton(symbol: "chevron.left", help: Shortcuts.shared.help("Back", .back), disabled: !(tab?.canGoBack ?? false),
+                              menu: { browser.pageEntries(forward: false) }) {
                 browser.goBack()
             }
-            SidebarIconButton(symbol: "chevron.right", help: Shortcuts.shared.help("Forward", .forward), disabled: !(tab?.canGoForward ?? false)) {
+            .testLabel("back")
+            SidebarIconButton(symbol: "chevron.right", help: Shortcuts.shared.help("Forward", .forward), disabled: !(tab?.canGoForward ?? false),
+                              menu: { browser.pageEntries(forward: true) }) {
                 browser.goForward()
             }
+            .testLabel("forward")
             SidebarIconButton(symbol: loading ? "xmark" : "arrow.clockwise", help: loading ? "Stop" : Shortcuts.shared.help("Reload", .reload),
                               disabled: tab == nil) {
-                if loading { browser.stopLoading() } else { browser.reload() }
+                if loading { browser.stopLoading() } else { browser.reloadClicked(with: NSEvent.modifierFlags) }
             }
+            .testLabel("reload")
         }
         .padding(.leading, 72)   // the window's traffic lights sit here
         .frame(height: 30)
@@ -183,6 +188,7 @@ struct AddressPill: View {
                 }
                 .buttonStyle(.plain)
                 .help("Site Settings")
+                .accessibilityLabel("Site Settings")
                 .testLabel("site-button")
                 .popover(isPresented: $showingSite, arrowEdge: .bottom) { SitePanel(url: site) }
             }
@@ -834,7 +840,6 @@ struct SpaceHeader: View {
 
 struct TodayDivider: View {
     @Environment(Browser.self) private var browser
-    @State private var confirming = false
     @State private var hovering = false
     @FocusState private var focused: Bool
 
@@ -850,18 +855,14 @@ struct TodayDivider: View {
                 .background(.primary.opacity(0.06), in: .capsule)
             Spacer()
             if count > 0 {
-                Button("Archive…") { confirming = true }
+                Button("Archive…") { browser.confirmClearToday() }
                     .buttonStyle(.plain)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.secondary)
                     .focused($focused)
-                    .opacity(hovering || focused || confirming ? 1 : 0)
+                    .opacity(hovering || focused ? 1 : 0)
                     .help(Shortcuts.shared.help("Archive Today’s Tabs", .archiveToday))
-                    .confirmationDialog("Archive all unpinned tabs in this space?", isPresented: $confirming) {
-                        Button("Archive All") { browser.clearToday() }
-                    } message: {
-                        Text("You can reopen archived pages from the Library.")
-                    }
+                    .testLabel("archive-today")
             }
         }
         .padding(.horizontal, 8)
