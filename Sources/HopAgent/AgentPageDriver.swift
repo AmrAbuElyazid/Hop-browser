@@ -28,16 +28,6 @@ public final class AgentPageDriver {
         controller.addUserScript(makeDebugObserverUserScript())
     }
 
-    /// Injects the opt-in `.page`-world console/network ring buffer into an already-loaded document.
-    public static func injectDebugObserverNow(on webView: WKWebView) async {
-        _ = try? await webView.callAsyncJavaScript(
-            AgentScripts.debugObserverScript,
-            arguments: [:],
-            in: nil,
-            contentWorld: .page
-        )
-    }
-
     /// Builds the opt-in `.page`-world WebMCP (`navigator.modelContext` / `document.modelContext`) shim.
     /// Never registers any `WKScriptMessageHandler` in `.page` world.
     public static func makeWebMCPShimUserScript() -> WKUserScript {
@@ -54,16 +44,6 @@ public final class AgentPageDriver {
         controller.addUserScript(makeWebMCPShimUserScript())
     }
 
-    /// Injects the opt-in `.page`-world WebMCP shim into an already-loaded document.
-    public static func injectWebMCPShimNow(on webView: WKWebView) async {
-        _ = try? await webView.callAsyncJavaScript(
-            AgentScripts.webMCPShimScript,
-            arguments: [:],
-            in: nil,
-            contentWorld: .page
-        )
-    }
-
     /// Disables and cleans up the `.page`-world WebMCP shim in the currently loaded document.
     public static func disableWebMCPShimNow(on webView: WKWebView) async {
         _ = try? await webView.callAsyncJavaScript(
@@ -72,6 +52,14 @@ public final class AgentPageDriver {
             in: nil,
             contentWorld: .page
         )
+    }
+
+    /// Whether the currently loaded document's console and requests are kept.
+    /// The debug observer and WebMCP shim are put there first if they're to be
+    /// and aren't. Sent at once, ahead of anything asked of the page after this.
+    public static func capture(_ on: Bool, on webView: WKWebView) {
+        let scripts = (on ? [AgentScripts.debugObserverScript, AgentScripts.webMCPShimScript] : []) + [AgentScripts.recordDebugScript]
+        webView.callAsyncJavaScript(scripts.joined(separator: "\n"), arguments: ["on": on], in: nil, in: .page) { _ in }
     }
 
     /// Disables and cleans up the `.page`-world debug observer in the currently loaded document.
@@ -140,7 +128,9 @@ public final class AgentPageDriver {
         ])
     }
 
-    public func screenshot(on webView: WKWebView, to outputURL: URL, fullPage: Bool, target: String?, allowOverwrite: Bool = true, retina: Bool = false) async throws -> JSONValue {
+    /// `check` runs before anything is written; throwing leaves no file (the agent was paused meanwhile, say).
+    public func screenshot(on webView: WKWebView, to outputURL: URL, fullPage: Bool, target: String?, allowOverwrite: Bool = true, retina: Bool = false,
+                           check: (() throws -> Void)? = nil) async throws -> JSONValue {
         let config = WKSnapshotConfiguration()
         config.afterScreenUpdates = true
 
@@ -173,6 +163,7 @@ public final class AgentPageDriver {
         } catch {
             throw AgentError.internalError("Screenshot failed: \(error.localizedDescription)")
         }
+        try check?()
 
         let bitmap: NSBitmapImageRep
         if !retina,
@@ -239,7 +230,9 @@ public final class AgentPageDriver {
         ])
     }
 
-    public func pdf(on webView: WKWebView, mode: String, outputURL: URL? = nil, cachedPDFData: Data? = nil, allowOverwrite: Bool = true) async throws -> JSONValue {
+    /// `check`: as for a screenshot.
+    public func pdf(on webView: WKWebView, mode: String, outputURL: URL? = nil, cachedPDFData: Data? = nil, allowOverwrite: Bool = true,
+                    check: (() throws -> Void)? = nil) async throws -> JSONValue {
         let data: Data
         if let cachedPDFData {
             data = cachedPDFData
@@ -251,6 +244,7 @@ public final class AgentPageDriver {
             }
         }
 
+        try check?()
         if mode == "save" {
             guard let outputURL else {
                 throw AgentError.invalidParams("pdf save requires an output file path")
@@ -508,7 +502,8 @@ public final class AgentPageDriver {
         on webView: WKWebView,
         name: String,
         arguments: [String: JSONValue],
-        timeoutSeconds: TimeInterval = 15.0
+        timeoutSeconds: TimeInterval = 15.0,
+        check: (() throws -> Void)? = nil
     ) async throws -> JSONValue {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
@@ -544,6 +539,8 @@ public final class AgentPageDriver {
             )
         }
 
+        // Filling in the form instead: not if the agent was paused meanwhile, say.
+        try check?()
         let declRaw = try await runAgentJS(
             webView,
             body: AgentScripts.callDeclarativeWebMCPToolScript,
@@ -624,7 +621,8 @@ public final class AgentPageDriver {
         ])
     }
 
-    public func evaluate(on webView: WKWebView, expression: String, policy: AgentPolicy) async throws -> JSONValue {
+    /// `check` runs before the page's own world is touched; throwing leaves it be (the agent was paused meanwhile, say).
+    public func evaluate(on webView: WKWebView, expression: String, policy: AgentPolicy, check: (() throws -> Void)? = nil) async throws -> JSONValue {
         guard policy.allowEval else {
             throw AgentError.policyBlocked("JavaScript eval is disabled by session policy")
         }
@@ -636,6 +634,7 @@ public final class AgentPageDriver {
             arguments: ["expr": expression]
         ))?.boolValue ?? false
 
+        try check?()
         if isExpression {
             return try await runPageJS(webView, body: "return (\n\(expression)\n)", arguments: [:])
         } else {
@@ -661,7 +660,11 @@ public final class AgentPageDriver {
         if kind == "ms" {
             let ms = Int(value ?? "") ?? 500
             let clamped = max(0, min(30_000, ms))
-            try await Task.sleep(for: .milliseconds(clamped))
+            let end = ContinuousClock.now + .milliseconds(clamped)
+            while ContinuousClock.now < end {
+                try check?()
+                try await Task.sleep(for: min(.milliseconds(50), end - .now))
+            }
             return .object(["waited": .bool(true), "ms": .int(clamped)])
         }
 

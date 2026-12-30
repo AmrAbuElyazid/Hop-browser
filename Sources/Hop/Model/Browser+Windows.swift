@@ -33,6 +33,7 @@ extension Browser {
         for id in gone {
             if let tab = tabs[id] { teardown(tab) }
             tabs[id] = nil
+            liveAgentServer?.tabClosed(id, in: windowID)
         }
         spaces = next
         if space(currentSpaceID) == nil {
@@ -149,6 +150,7 @@ extension Browser {
                 if !stillShared.contains(id), !allToday.contains(id), let tab = tabs[id] {
                     teardown(tab)
                     tabs[id] = nil
+                    liveAgentServer?.tabClosed(id, in: windowID)
                 }
             }
             if wasSelectedRemoved, let next = preferredNext ?? previousTab(in: space),
@@ -157,6 +159,8 @@ extension Browser {
                 space.visited(next.id)
             }
         }
+
+        liveAgentServer?.tabsChangedSpace()
 
         // Phase 4: validate, wake what's visible, and notify floating video / page views.
         for (space, _) in pairs { validateSplits(in: space) }

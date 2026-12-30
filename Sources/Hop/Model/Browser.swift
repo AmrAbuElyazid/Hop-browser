@@ -82,8 +82,8 @@ final class Browser {
     /// Non-private live agent server (always `nil` in Private windows or when disabled).
     var liveAgentServer: LiveAgentServer? { isPrivate ? nil : library.liveAgentServer }
 
-    func controllingAgentSession(for tab: BrowserTab) -> LiveSessionRecord? {
-        liveAgentServer?.controllingSession(for: tab, in: self)
+    func agents(on tab: BrowserTab) -> TabAgents? {
+        liveAgentServer?.agents(on: tab, in: self)
     }
 
     func isAgentControlled(_ tab: BrowserTab) -> Bool {
@@ -352,7 +352,7 @@ final class Browser {
     /// but isn't counted on). The first window's pages are kept for when it
     /// opens again, and fall silent.
     func windowWillClose() {
-        liveAgentServer?.windowClosed(windowID)
+        liveAgentServer?.windowClosed(windowID, keepingTabs: library.main === self)
         // A Little Hop window's question is still there to answer.
         dropMainQuestion()
         if isPrivate {
@@ -602,6 +602,7 @@ final class Browser {
         let store = dataStore(for: space.profileID)
         let webView = WebFactory.makeWebView(dataStore: store, browser: self)
         attach(webView, to: tab)
+        liveAgentServer?.tabWoke(tab, in: self)
 
         let wakeScripts = [KeptSession.restoreScript(for: tab.id, in: windowID),
                            KeptPlace.restoreScript(for: tab.id, in: windowID)].compactMap { $0 }
@@ -1104,6 +1105,7 @@ final class Browser {
             tabs[tab.id] = nil
             KeptSession.move(tab.id, from: windowID, to: id)
             KeptPlace.move(tab.id, from: windowID, to: id)
+            liveAgentServer?.tabMoved(tab.id, from: windowID, to: id)
             // Nothing of this window's goes with it: its reader or source, a float being decided.
             closePageViews(of: tab)
             tab.floatGeneration += 1
