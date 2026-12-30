@@ -118,3 +118,19 @@ import Testing
             #expect(!again.holdToQuit)
         }
     }
+
+extension AllTests {
+    @MainActor @Suite struct ShortcutRecorderTests {
+        /// Left on, it would take the first keys pressed on coming back to Hop.
+        @Test func leavingHopStopsRecording() {
+            let recorder = ShortcutRecorder.shared
+            defer { recorder.stop() }
+            var recorded = false
+            recorder.toggle(.toggleSidebar) { _ in recorded = true }
+            #expect(recorder.isRecording)
+            NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: NSApp)
+            #expect(!recorder.isRecording)
+            #expect(!recorded)
+        }
+    }
+}

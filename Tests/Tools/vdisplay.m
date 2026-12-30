@@ -89,7 +89,10 @@ int main(int argc, const char *argv[]) {
         descriptor.sizeInMillimeters = CGSizeMake(25.4 * width / 110.0, 25.4 * height / 110.0);
         descriptor.productID = 0x4850;
         descriptor.vendorID = 0x484f;
-        descriptor.serialNum = (unsigned int)getpid();
+        // One size and scale is always the same monitor, since macOS remembers
+        // each one it has seen, and slows down once it knows hundreds. A side
+        // fits in 15 bits and the scale in 2, so no two share a number.
+        descriptor.serialNum = width << 17 | height << 2 | scale;
         descriptor.whitePoint = CGPointMake(0.3125, 0.3291);
         descriptor.redPrimary = CGPointMake(0.6797, 0.3203);
         descriptor.greenPrimary = CGPointMake(0.2559, 0.6983);
@@ -98,7 +101,7 @@ int main(int argc, const char *argv[]) {
 
         CGVirtualDisplay *display = [[CGVirtualDisplay alloc] initWithDescriptor:descriptor];
         if (!display || display.displayID == 0) {
-            fprintf(stderr, "vdisplay: macOS made no display\n");
+            fprintf(stderr, "vdisplay: macOS made no display (it takes one of each size and scale at a time)\n");
             return 1;
         }
         CGVirtualDisplaySettings *settings = [[CGVirtualDisplaySettings alloc] init];

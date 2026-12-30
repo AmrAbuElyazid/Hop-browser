@@ -13,12 +13,18 @@
 #   click LABEL [fx fy [count]]    click a labeled view (fx/fy: where inside it, 0–1)
 #   drag FROM TO [fy [dx [hold]]]  drag one labeled view to another (fy: how far down TO)
 #   dragby LABEL DX DY             drag a labeled view by an offset
+#   dropin LABEL ADDRESS [fy [dx]] drop a link (or a file: address) from another app there;
+#                                  dragin only holds it over it
 #   call ACTION [args]             set something up directly (open URL, newFolder, peek…)
 #   expect NAME VALUE              check the state; `dump` lists every NAME
 #   waitfor NAME VALUE [SECONDS]   wait (up to 2s) for the state to become VALUE
 #   expect-has NAME TEXT           check NAME contains TEXT
 #   snapshot OUT.png | dump | show NAME | labels | wait SECONDS | log TEXT | quit (as ⌘Q, saving)
 #   popup LABEL TITLE [FX]         pick from a labeled pop-up button's menu (FX: where across it to click)
+#   row N click|double|menu [TITLE]  a row of the list in front (0 is the first, section titles
+#                                  count): clicked, double-clicked, or TITLE from its right-click menu
+#   hold LABEL | rightclick LABEL  open the menu a button has besides its click, and go on while it's open
+#   menupick TITLE                 pick from it, or from a page's right-click menu
 #   scrollend                      scroll the window in front to its end (Settings' last section)
 #   raise                          put Hop's window on top without taking the keys (for "# background")
 #   screenshot OUT.png [panel]     the window as the screen shows it, pixel for pixel (must be on
@@ -33,7 +39,7 @@
 #   fullscreen on|off | minimize | restore | hideapp | unhideapp
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
-[[ $# -ge 1 ]] || { sed -n '2,33p' "$0"; exit 2; }
+[[ $# -ge 1 ]] || { sed -n '2,39p' "$0"; exit 2; }
 
 # The stand-in monitor scripts plug in and out (display add|remove).
 if [[ ! -x build/vdisplay || Tests/Tools/vdisplay.m -nt build/vdisplay ]]; then

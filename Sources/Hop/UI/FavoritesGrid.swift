@@ -2,8 +2,8 @@ import SwiftUI
 
 /// The favorites: site icons in rows above the pinned tabs, each space
 /// its own. Drag one among the others to reorder (they
-/// step aside as it passes), or out onto the pages to open it in a split;
-/// right-click for more.
+/// step aside as it passes), down into the list to pin or unpin it there, or
+/// out onto the pages to open it in a split; right-click for more.
 struct FavoritesGrid: View {
     @Environment(Browser.self) private var browser
     @Environment(TabDragSession.self) private var session
@@ -23,6 +23,8 @@ struct FavoritesGrid: View {
     @State private var width: CGFloat = 0
     @State private var box = LayoutBox()
     @State private var dragging: UUID?
+    /// How the one carried looks anywhere but over the list.
+    @State private var tileGhost = TabDragSession.Ghost.none
     /// The order before the drag, for putting it back on Escape.
     @State private var originalOrder: [UUID]?
     /// A drag called off: ignored until the mouse comes up.
@@ -148,8 +150,9 @@ struct FavoritesGrid: View {
                     dragging = tab.id
                     originalOrder = browser.currentSpace.favorites
                     session.begin(.favorite(tab.id), at: value.location)
-                    session.ghost = .tile(size: frame.size, grab: CGSize(width: value.startLocation.x - frame.minX,
-                                                                         height: value.startLocation.y - frame.minY))
+                    tileGhost = .tile(size: frame.size, grab: CGSize(width: value.startLocation.x - frame.minX,
+                                                                     height: value.startLocation.y - frame.minY))
+                    session.ghost = tileGhost
                     browser.sidebarDragging = true
                 }
                 track(value.location)
@@ -161,6 +164,17 @@ struct FavoritesGrid: View {
         guard let id = dragging, let tab = browser.tabs[id], browser.isFavorite(tab) else { return cancelled() }
         session.location = point
         session.followPeek(in: browser)
+        // Out of the favorites, the ones it passed on its way go back where they were.
+        if session.favoriteSlots?.zone.contains(point) != true, let originalOrder {
+            browser.restoreFavorites(originalOrder, in: browser.currentSpace)
+        }
+        var isOverList = false
+        defer {
+            if !isOverList {
+                session.list?.area.leave()
+                if session.ghost != tileGhost { withAnimation(.snappy(duration: 0.18)) { session.ghost = tileGhost } }
+            }
+        }
         if session.aimAtSpaces(excluding: browser.currentSpaceID, allowed: !browser.isPrivate) != nil {
             // Back in from outside the window, straight onto a space.
             session.aimOutside(allowed: false)
@@ -182,6 +196,9 @@ struct FavoritesGrid: View {
             return
         }
         session.willLand = true
+        // Over the list: a slot opens there, as for a dragged tab.
+        isOverList = session.list?.area.visit(id, point) == true
+        if isOverList { return }
         // Over another favorite: it steps aside, to the side the drag came from.
         let list = browser.currentSpace.favorites
         guard let (otherID, _) = box.tileFrames.first(where: { $0.key != id && list.contains($0.key) && $0.value.contains(point) }),
@@ -197,21 +214,20 @@ struct FavoritesGrid: View {
             return
         }
         guard let id = dragging else { return }
+        if session.wasCalledOff() { return cancelled() }
         let target = session.target
         let spaceTarget = session.spaceTarget
         let outside = session.outsideWindow ? session.screenLocation : nil
-        let savedOrder = originalOrder
+        let slot = session.list?.area.land()
         end()
         if let outside, let tab = browser.tabs[id] {
-            if let savedOrder { browser.restoreFavorites(savedOrder, in: browser.currentSpace) }
             browser.moveToNewWindow(tab, at: outside)
         } else if let destID = spaceTarget, let dest = browser.space(destID) {
-            if let savedOrder { browser.restoreFavorites(savedOrder, in: browser.currentSpace) }
             browser.moveToSpace(.tab(id), to: dest)
         } else if let target, let tab = browser.tabs[id] {
-            // Favorites it passed on its way to the page go back where they were.
-            if let savedOrder { browser.restoreFavorites(savedOrder, in: browser.currentSpace) }
             withAnimation(.snappy(duration: 0.25)) { browser.dropInSplit(tab, at: target) }
+        } else if let slot {
+            withAnimation(.snappy(duration: 0.25)) { browser.move(id, to: slot) }
         }
     }
 
@@ -231,6 +247,7 @@ struct FavoritesGrid: View {
     }
 
     private func end() {
+        session.list?.area.leave()
         dragging = nil
         originalOrder = nil
         browser.sidebarDragging = false

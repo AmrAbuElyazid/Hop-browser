@@ -66,7 +66,7 @@ struct HopCommands: Commands {
             Button("New Space…") { browser.creatingSpace = true }
                 .shortcut(.newSpace)
                 .disabled(browser.isPrivate)
-            Button("Move Over from Dia or Arc…") { main.importing = true }
+            Button("Move Over from Dia or Arc…") { browser.importing = true }
                 .disabled(browser.isPrivate)
             Divider()
             Button("Close Tab") { closeTabOrWindow() }
@@ -208,7 +208,7 @@ struct HopCommands: Commands {
                     .keyboardShortcut(KeyEquivalent(Character(String(n))))
             }
             Divider()
-            Button("Archive Today’s Tabs") { browser.clearToday() }
+            Button("Archive Today’s Tabs") { browser.confirmClearToday() }
                 .shortcut(.archiveToday)
         }
 

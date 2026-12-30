@@ -36,6 +36,23 @@ extension AllTests {
     }
 
     @MainActor @Suite(.serialized) struct ModelTests {
+        @Test func blockedDomainsAreAddedOnceInTheOrderTheyRead() {
+            var settings = AppSettings()
+            for typed in ["wall.com", "https://bücher.de/konto", "apple.com", "*.BÜCHER.de", "apple.com:8443"] {
+                let added = settings.blockAgentDomain(typed)
+                #expect(added, "\(typed)")
+            }
+            #expect(settings.agentDeniedDomains == ["apple.com", "xn--bcher-kva.de", "wall.com"])
+            let refused = !settings.blockAgentDomain("not a domain")
+            #expect(refused && settings.agentDeniedDomains.count == 3)
+            // Kept by Hop 0.7.12, so it's there already.
+            settings.agentDeniedDomains = ["b%c3%bccher.de"]
+            let known = settings.blockAgentDomain("bücher.de")
+            #expect(known && settings.agentDeniedDomains == ["b%c3%bccher.de"])
+            let added = settings.blockAgentDomain("cafe.de") && settings.blockAgentDomain("apple.com")
+            #expect(added && settings.agentDeniedDomains == ["apple.com", "b%c3%bccher.de", "cafe.de"])
+        }
+
         init() {
             _ = Scratch.folder
             ImportSource.testBase = ImportTests.fixtures
@@ -761,13 +778,68 @@ extension AllTests {
 
         @Test func commandsNamedInFullComeFirst() {
             let browser = Scratch.browser()
-            _ = browser.newTab(URL(string: "https://example.com/")!)
+            defer { browser.library.teardownForTests() }
+            _ = browser.newTab(URL(string: "about:blank")!)
             let model = CommandBarModel(typed: "copy url")
             let items = CommandSearch.items(for: model, in: browser)
             #expect(items.first?.id == "c-copyURL")
             let partly = CommandSearch.items(for: CommandBarModel(typed: "new"), in: browser)
             #expect(partly.first?.id == "search")
-            #expect(partly.contains { $0.id == "c-newSpace" })
+            for id in ["c-newWindow", "c-newPrivateWindow", "c-newSpace", "c-newFolder"] {
+                #expect(partly.contains { $0.id == id })
+            }
+        }
+
+        @Test func newWindowIsACommandInEveryWindow() {
+            let browser = Scratch.browser()
+            let privateBrowser = Browser.makePrivate(settings: browser.settings)
+            defer {
+                privateBrowser.library.teardownForTests()
+                browser.library.teardownForTests()
+            }
+            for browser in [browser, privateBrowser] {
+                let items = CommandSearch.items(for: CommandBarModel(typed: "new window"), in: browser)
+                #expect(items.first?.title == "New Window")
+                #expect(items.first?.subtitle == Shortcuts.shared.glyphs(for: .newWindow))
+            }
+        }
+
+        /// What the command bar lists from `archive` (address, title; newest first), as places in it.
+        private func archivedRows(for typed: String, in archive: [(String, String)]) -> [Int] {
+            let browser = Scratch.browser()
+            defer { browser.library.teardownForTests() }
+            browser.archive = archive.enumerated().map { hoursAgo, page in
+                ArchivedTab(url: URL(string: page.0)!, title: page.1, archivedAt: .now.addingTimeInterval(-Double(hoursAgo) * 3600),
+                            spaceID: browser.currentSpaceID)
+            }
+            return CommandSearch.items(for: CommandBarModel(typed: typed), in: browser).compactMap { item in
+                guard case .archived(let archived) = item.kind else { return nil }
+                return browser.archive.firstIndex { $0.id == archived.id }
+            }
+        }
+
+        @Test func aPageArchivedManyTimesIsListedOnce() {
+            // The latest copy stands for the page, even when an older one fits what's typed better.
+            let rows = archivedRows(for: "lemon", in: [
+                ("https://cake.example/", "Lemon cake"), ("file:///tmp/guide.html", "Lemon guide"),
+                ("https://cake.example/", "Lemon"), ("https://cake.example/", "Lemon cake"),
+                ("file:///tmp/guide.html", "Lemon guide"), ("https://tart.example/", "Lemon tart"),
+            ])
+            #expect(rows.sorted() == [0, 1, 5])
+        }
+
+        @Test func anArchivedPageIsFoundWhateverElseItsAddressHeld() {
+            // Mail and the like keep each message after the #.
+            #expect(archivedRows(for: "invoice", in: [
+                ("https://mail.example/#inbox", "Inbox"), ("https://mail.example/#inbox/1", "Invoice from the printer"),
+            ]) == [1])
+            #expect(archivedRows(for: "printer", in: [
+                ("https://mail.example/#inbox/2", "Printer is offline"), ("https://mail.example/#inbox/1", "Invoice from the printer"),
+            ]).sorted() == [0, 1])
+            // The same address, under an older title.
+            #expect(archivedRows(for: "invoice", in: [
+                ("https://mail.example/", "Inbox"), ("https://mail.example/", "Invoice from the printer"),
+            ]) == [1])
         }
     }
 
@@ -784,6 +856,107 @@ extension AllTests {
             #expect(store.recent().map(\.title) == ["Old"])
             store.remove(URL(string: "https://old.example/")!)
             #expect(store.recent().isEmpty)
+        }
+
+        /// Moving over again hands in the same counts: they're the other
+        /// browser's totals, not visits since the last time.
+        @Test func mergingAgainCountsVisitsOnce() {
+            func page(_ address: String, _ visits: Int) -> HistoryEntry {
+                HistoryEntry(url: URL(string: address)!, title: "Page", lastVisit: .now.addingTimeInterval(-60), visits: visits)
+            }
+            let store = HistoryStore(profileID: UUID(), persistent: false)
+            // Places on one page (its fragments) are remembered as that page, visited that often in all.
+            let imported = [page("https://often.example/", 100), page("https://mail.example/#one", 20), page("https://mail.example/#two", 10)]
+            func visits(_ address: String) -> Int? { store.recent().first { $0.url.absoluteString == address }?.visits }
+            #expect(store.merge(imported) == 2)
+            #expect(store.merge(imported) == 0)
+            #expect(store.merge(imported) == 0)
+            #expect(visits("https://often.example/") == 100)
+            #expect(visits("https://mail.example/") == 30)
+            // Visited more there since, and more here than there.
+            store.merge([page("https://often.example/", 120), page("https://mail.example/", 5)])
+            #expect(visits("https://often.example/") == 120)
+            #expect(visits("https://mail.example/") == 30)
+        }
+
+        /// Two of Dia's profiles brought into one here are one history, read twice.
+        @Test func profilesGoingIntoOneAddUp() throws {
+            ImportSource.testBase = ImportTests.fixtures
+            let browser = Scratch.browser()
+            defer { browser.library.teardownForTests() }
+            func visited(_ address: String, _ visits: Int) -> HistoryEntry {
+                HistoryEntry(url: URL(string: address)!, title: "Page", lastVisit: .now.addingTimeInterval(-60), visits: visits)
+            }
+            let work = browser.createProfile(named: "Profile 9")
+            let bundle = ImportBundle(source: .dia, history: ["Profile 2": [visited("https://mail.example/", 20)],
+                                                              "Profile 9": [visited("https://mail.example/", 10)]])
+            for _ in 1...2 { _ = browser.migrate(bundle, into: work.id) }
+            #expect(browser.history(for: work.id).recent().map(\.visits) == [30])
+        }
+
+        /// A profile's history may still be loading when you move over again.
+        @Test func mergingWhileLoadingCountsVisitsOnce() async throws {
+            let id = UUID(), url = URL(string: "https://often.example/")!
+            defer { try? FileManager.default.removeItem(at: Store.historyURL(id)) }
+            let imported = [HistoryEntry(url: url, title: "Page", lastVisit: .now.addingTimeInterval(-60), visits: 100)]
+            Store.saveNow(imported, to: Store.historyURL(id))
+            let store = HistoryStore(profileID: id, asyncLoad: true)
+            store.record(url, title: "Page")
+            #expect(store.merge(imported) == 0)
+            await store.waitForLoad()
+            #expect(store.recent().map(\.visits) == [101])
+        }
+
+        /// "acme" is spread through "Packing checklist for the camping weekend", which was read later.
+        @Test func searchingListsRealMatchesBestFirst() {
+            let store = HistoryStore(profileID: UUID(), persistent: false)
+            func page(_ host: String, _ title: String, days: Double) -> HistoryEntry {
+                HistoryEntry(url: URL(string: "https://\(host).example/")!, title: title, lastVisit: .now.addingTimeInterval(-86_400 * days), visits: 1)
+            }
+            store.merge([
+                page("trips", "Packing checklist for the camping weekend", days: 0.1),
+                page("notes", "Megacme", days: 1),
+                page("shop", "Acme invoices", days: 40),
+            ])
+            #expect(store.recent(matching: "acme").map(\.title) == ["Acme invoices", "Megacme"])
+            // The command bar still offers what only has the letters in order.
+            #expect(store.search("acme", limit: 10).count == 3)
+        }
+
+        @Test func aHigherLimitListsMoreOfHistoryInTheSameOrder() {
+            let store = HistoryStore(profileID: UUID(), persistent: false)
+            store.merge((0..<1000).map { n in
+                HistoryEntry(url: URL(string: "https://example.com/\(n)")!, title: "Page \(n)", lastVisit: .now.addingTimeInterval(-60 * Double(n)), visits: 1)
+            })
+            let all = (0..<1000).map { "Page \($0)" }
+            #expect(store.recent(limit: 300).map(\.title) == Array(all.prefix(300)))
+            #expect(store.recent(limit: 600).map(\.title) == Array(all.prefix(600)))
+            #expect(store.recent(limit: 5000).map(\.title) == all)
+            let found = store.recent(matching: "page", limit: 5000).map(\.title)
+            #expect(found.count == 1000)
+            #expect(store.recent(matching: "page", limit: 300).map(\.title) == Array(found.prefix(300)))
+        }
+
+        /// The command bar's first letter shouldn't have to build the index.
+        @Test func theSearchIndexIsReadyAfterAnImportOrAPartialClear() {
+            let store = HistoryStore(profileID: UUID(), persistent: false)
+            store.merge([
+                HistoryEntry(url: URL(string: "https://old.example/")!, title: "Old", lastVisit: .now.addingTimeInterval(-7200), visits: 1),
+                HistoryEntry(url: URL(string: "https://new.example/")!, title: "New", lastVisit: .now, visits: 1),
+            ])
+            #expect(store.indexed?.count == 2)
+            store.clear(since: .now.addingTimeInterval(-3600))
+            #expect(store.indexed?.count == 1)
+        }
+
+        @Test func searchFollowsATitleChange() {
+            let store = HistoryStore(profileID: UUID(), persistent: false)
+            let url = URL(string: "https://example.com/")!
+            store.record(url, title: "Loading")
+            #expect(store.search("loading", limit: 5).count == 1)
+            store.updateTitle(url, "Inbox")
+            #expect(store.search("loading", limit: 5).isEmpty)
+            #expect(store.search("inbox", limit: 5).map(\.title) == ["Inbox"])
         }
 
         @Test func archiveEntriesCanBeRemoved() {

@@ -3064,9 +3064,31 @@ extension JSONDocument {
     /// unaccented letters. Only keys and values are searched, each on its
     /// own: not the punctuation and spacing between them.
     package func find(_ query: String, from offset: Int, backwards: Bool = false, cancelled: () -> Bool = { false }) -> Match? {
+        var found: Match?
+        search(query, from: offset, backwards: backwards, cancelled: cancelled) {
+            found = $0
+            return false
+        }
+        return found
+    }
+
+    /// Where every match for `query` starts, from the top, up to `limit` of
+    /// them: the ones `find` goes through.
+    package func matchStarts(_ query: String, limit: Int, cancelled: () -> Bool = { false }) -> [Int] {
+        var starts: [Int] = []
+        search(query, from: 0, backwards: false, cancelled: cancelled) {
+            starts.append($0.range.lowerBound)
+            return starts.count < limit
+        }
+        return starts
+    }
+
+    /// Gives `visit` each match in turn, once around the file, for as long
+    /// as it says to go on.
+    private func search(_ query: String, from offset: Int, backwards: Bool, cancelled: () -> Bool, visit: (Match) -> Bool) {
         let needle = Array(query.utf8).map(Self.fold)
-        guard !needle.isEmpty else { return nil }
-        return withBytes { p, count -> Match? in
+        guard !needle.isEmpty else { return }
+        withBytes { p, count in
             let first = needle[0]
             let firstUpper = first >= 0x61 && first <= 0x7A ? first - 0x20 : first
             let rest = needle.count
@@ -3075,9 +3097,22 @@ extension JSONDocument {
                 for k in 1..<rest where Self.fold(p[i + k]) != needle[k] { return false }
                 return true
             }
+            /// The key or value the last match was in, kept so that a long
+            /// one isn't read to its end again for each match in it.
+            var entry: (node: Int, inKey: Bool, text: Range<Int>)?
             func check(_ i: Int) -> Match? {
                 guard matches(at: i) else { return nil }
-                return match(at: i, length: rest, p: p, count: count)
+                if entry?.text.contains(i) != true { entry = self.entry(at: i, p: p, count: count) }
+                guard let entry, i + rest <= entry.text.upperBound else { return nil }
+                // In a packed array, within one of its numbers: like everywhere
+                // else, not its brackets, commas or spacing.
+                if p[entry.text.lowerBound] == 0x5B {
+                    for k in i..<(i + rest) {
+                        let c = p[k]
+                        if c == 0x5B || c == 0x5D || c == 0x2C || c == 0x20 || c == 0x0A || c == 0x0D || c == 0x09 { return nil }
+                    }
+                }
+                return Match(node: entry.node, inKey: entry.inKey, range: i..<(i + rest))
             }
             /// Where the next byte that could start a match is, before `to`:
             /// the first letter in either case, each remembered until passed,
@@ -3100,8 +3135,8 @@ extension JSONDocument {
                     let floor = pass == 0 ? 0 : start
                     if pass == 1 { i = count - 1 }
                     while i >= floor {
-                        if i & 0xFFFFF == 0, cancelled() { return nil }
-                        if p[i] == first || p[i] == firstUpper, let m = check(i) { return m }
+                        if i & 0xFFFFF == 0, cancelled() { return }
+                        if p[i] == first || p[i] == firstUpper, let m = check(i), !visit(m) { return }
                         i -= 1
                     }
                 }
@@ -3113,15 +3148,14 @@ extension JSONDocument {
                     var checked = from
                     while let at = nextCandidate(i, to) {
                         if at - checked > 1 << 24 {
-                            if cancelled() { return nil }
+                            if cancelled() { return }
                             checked = at
                         }
-                        if let m = check(at) { return m }
+                        if let m = check(at), !visit(m) { return }
                         i = at + 1
                     }
                 }
             }
-            return nil
         }
     }
 
@@ -3129,8 +3163,9 @@ extension JSONDocument {
         c >= 0x41 && c <= 0x5A ? c + 0x20 : c
     }
 
-    /// The key or value that holds bytes `i ..< i + length` entirely, if any.
-    private func match(at i: Int, length: Int, p: UnsafePointer<UInt8>, count: Int) -> Match? {
+    /// The key at byte `i`, or else the last value to start by then, which
+    /// can end before it.
+    private func entry(at i: Int, p: UnsafePointer<UInt8>, count: Int) -> (node: Int, inKey: Bool, text: Range<Int>)? {
         // The first entry starting after i, by halves: entries are in the
         // order they appear, so their starts only grow.
         var lo = 0, hi = nodes.count
@@ -3141,21 +3176,11 @@ extension JSONDocument {
         let after = lo
         // A key comes just before its value.
         if after < nodes.count, let open = keyOffset(after), open <= i {
-            let close = Self.endOfString(p, from: open + 1, count: count)
-            return i + length <= close ? Match(node: after, inKey: true, range: i..<(i + length)) : nil
+            return (after, true, open..<Self.endOfString(p, from: open + 1, count: count))
         }
         let before = after - 1
         guard before >= 0, !hasChildren(before), !isClosing(before),
-              (!isContainer(before) || isPacked(before)),
-              i + length <= end(of: before) else { return nil }
-        // In a packed array, within one of its numbers: like everywhere
-        // else, not its brackets, commas or spacing.
-        if p[offset(of: before)] == 0x5B {
-            for k in i..<(i + length) {
-                let c = p[k]
-                if c == 0x5B || c == 0x5D || c == 0x2C || c == 0x20 || c == 0x0A || c == 0x0D || c == 0x09 { return nil }
-            }
-        }
-        return Match(node: before, inKey: false, range: i..<(i + length))
+              (!isContainer(before) || isPacked(before)) else { return nil }
+        return (before, false, offset(of: before)..<end(of: before))
     }
 }

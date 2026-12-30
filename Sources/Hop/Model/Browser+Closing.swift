@@ -16,11 +16,11 @@ final class TabClosing {
     func isAsking() { givesUp?.cancel() }
 }
 
-/// Closing by hand: ⌘W, a tab's close button and the like. A page with
-/// something not saved asks first, as it does before you leave it for
-/// another. Most answer at once. One that's stuck goes after five seconds, or
-/// as you ask again after one: no sooner, as a page can be slow to answer on
-/// a busy Mac, and going then would lose what it had to ask about. What Hop
+/// Closing by hand: ⌘W, a tab's close button, Archive Tab and the like. A
+/// page with something not saved asks first, as it does before you leave it
+/// for another. Most answer at once. One that's stuck goes after five seconds,
+/// or as you ask again after one: no sooner, as a page can be slow to answer
+/// on a busy Mac, and going then would lose what it had to ask about. What Hop
 /// closes itself uses `close`.
 extension Browser {
     func askToClose(_ tab: BrowserTab) { askToClose([tab]) }
@@ -31,12 +31,33 @@ extension Browser {
         askPages(of: tabs) { [weak self] in tabs.forEach { self?.close($0, animated: true) } }
     }
 
+    /// Archiving by hand asks as closing does. The timer doesn't come here:
+    /// it leaves alone a tab with something typed. A peek is asked first, as
+    /// it closes when another tab comes to the front.
+    func askToArchive(_ tab: BrowserTab) {
+        askPages(of: [peek, tab].compactMap(\.self)) { [weak self] in self?.archiveTab(tab) }
+    }
+
+    /// All the unpinned tabs of a space, or none if you stay on one.
+    func askToClearToday(_ space: Space) {
+        let asked = space.today.compactMap { tabs[$0] }
+        let asleep = asked.filter { !$0.isAwake }
+        askPages(of: [peek].compactMap(\.self) + asked) { [weak self] in
+            // One you woke while another was deciding hasn't had its say.
+            self?.askPages(of: asleep) { self?.clearToday(asked, in: space) }
+        }
+    }
+
     /// The same for a split of pinned tabs, which unload together.
-    func askToUnload(_ split: SplitRecord, in space: Space) {
-        askPages(of: split.tabIDs.compactMap { tabs[$0] }) { [weak self] in
+    func askToUnload(_ split: SplitRecord, in space: Space, asked: [UUID] = []) {
+        let asking = split.tabIDs.filter { !asked.contains($0) }
+        askPages(of: asking.compactMap { tabs[$0] }) { [weak self] in
             // As it is by now.
             guard let self, let split = self.split(id: split.id, in: space), self.isAllPinned(split, in: space) else { return }
-            withAnimation(.snappy(duration: 0.22)) { self.unloadPinnedSplit(split, in: space) }
+            // One that joined it meanwhile hasn't been asked yet.
+            let asked = asked + asking
+            guard split.tabIDs.allSatisfy(asked.contains) else { return self.askToUnload(split, in: space, asked: asked) }
+            withAnimation(Motion.slide(0.22)) { self.unloadPinnedSplit(split, in: space) }
         }
     }
 

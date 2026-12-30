@@ -177,6 +177,9 @@ nonisolated struct Snapshot: Codable, Sendable {
     var favorites: [String: [UUID]]? = nil
     /// Which Hop profile each browser profile was brought into.
     var importedProfiles: [String: UUID]? = nil
+    /// Which Hop profiles each browser profile's sign-ins were brought into.
+    /// Nil in a file from before Hop noted it.
+    var importedSignIns: [String: Set<UUID>]? = nil
     /// The other main windows open at quit, opened again at launch.
     var windows: [WindowRecord]? = nil
 }
@@ -257,6 +260,7 @@ nonisolated struct AppSettings: Codable, Equatable, Sendable {
     /// Whether live agent sessions default to permitting arbitrary JS `eval`.
     var agentAllowEval = false
     /// Domains that live agents may never navigate to (main frame, iframes, popups).
+    /// Added with `blockAgentDomain`; an older Hop kept some in forms that `AgentDomain` still has to read.
     var agentDeniedDomains: [String] = []
     /// Dedicated Hop-owned profile UUID created for the isolated Agent Space (never matches user profiles by name).
     var agentProfileID: UUID? = nil
@@ -317,6 +321,18 @@ nonisolated struct AppSettings: Codable, Equatable, Sendable {
         agentProfileID = try? c.decode(UUID.self, forKey: .agentProfileID)
         sidebarWidth = min(AppSettings.widestSidebar, max(AppSettings.narrowestSidebar,
                            (try? c.decode(Double.self, forKey: .sidebarWidth)) ?? 256))
+    }
+
+    /// Adds what someone typed to Blocked Domains, once. False when it names no domain.
+    mutating func blockAgentDomain(_ typed: String) -> Bool {
+        guard let domain = AgentDomain.rule(from: typed) else { return false }
+        if !agentDeniedDomains.contains(where: { AgentDomain.rule(from: $0) == domain }) {
+            agentDeniedDomains.append(domain)
+            // In the order they read, not by the `xn--…` they're kept as.
+            func shown(_ kept: String) -> String { AgentDomain.rule(from: kept).map(AgentDomain.displayName) ?? kept }
+            agentDeniedDomains.sort { shown($0).localizedStandardCompare(shown($1)) == .orderedAscending }
+        }
+        return true
     }
 }
 

@@ -30,6 +30,29 @@ waitfor pdfPage "3 of 3" 2
 click pdf-prev
 waitfor pdfPage "2 of 3" 2
 
+# Its number follows the arrow keys pressed in it, and what isn't a page
+# number goes back to the page you're on.
+click pdf-page-field
+key down
+waitfor pdfPage "3 of 3" 2
+waitfor fieldText "3" 2
+key up
+waitfor pdfPage "2 of 3" 2
+waitfor fieldText "2" 2
+key cmd+a
+type "abc"
+key return
+waitfor responder HopPDFView 2
+click pdf-page-field
+expect fieldText "2"
+type "3"
+key escape
+waitfor responder HopPDFView 2
+expect pdfPage "2 of 3"
+click pdf-page-field
+expect fieldText "2"
+key escape
+
 # Zoom, fit width, ⌘0 actual size (never stored as site zoom).
 zoomto 2
 expect pdfScale "2.00"
