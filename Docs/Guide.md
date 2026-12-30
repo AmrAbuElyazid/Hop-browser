@@ -39,7 +39,7 @@ By default, background tabs sleep after 30 minutes. Hop keeps their scroll posit
 
 A page that asks for a name and password before it opens waits in the background and asks when you go to its tab. A page that stops working loads again by itself. If that happens three times in a minute, Hop stops and shows a card with **Try Again**.
 
-Hover over **Today** and click **Archive…** to archive all unpinned tabs in this space. By default, Hop archives individual unpinned tabs after 12 hours of inactivity. Change either timer in **Settings › Tabs**. To browse the archive and history by day, open the Library with `⌘Y` and double-click an entry to reopen it. History includes the pages you visit inside sites that move between pages without reloading. Scroll down for older history. Press `⌘F` there to search it: history lists the best match first, and `↩` opens the first result. `↓` moves into the list, where the arrow keys choose an entry and `↩` opens it. You can clear the last hour of history, today's history or all of it.
+Hover over **Today** and click **Archive…** to archive all unpinned tabs in this space. **Tabs › Archive Today’s Tabs** and the command bar do the same, and all three ask first. By default, Hop archives individual unpinned tabs after 12 hours of inactivity. Change either timer in **Settings › Tabs**. To browse the archive and history by day, open the Library with `⌘Y` and double-click an entry to reopen it. History includes the pages you visit inside sites that move between pages without reloading. Scroll down for older history. Press `⌘F` there to search it: history lists the best match first, and `↩` opens the first result. `↓` moves into the list, where the arrow keys choose an entry and `↩` opens it. You can clear the last hour of history, today's history or all of it.
 
 ### Links and Split View
 
@@ -54,7 +54,7 @@ Hover over **Today** and click **Archive…** to archive all unpinned tabs in th
 | Right-click selected text | Choose **Search with** to search for it in a new tab, using the search engine in **Settings › Browsing**. |
 | Middle-click a tab | Close it. If it was active, Hop returns to the tab it was opened from, or shows the next one down (the one above if it was last). |
 
-Links from a pinned tab to another site open in Peek by default. Change this in **Settings › Tabs**. A mouse's side buttons go back and forward in the pane under the pointer. A page with changes you haven't saved asks before its tab closes.
+Links from a pinned tab to another site open in Peek by default. Change this in **Settings › Tabs**. A mouse's side buttons go back and forward in the pane under the pointer. A page that warns you about unsaved changes asks before you close its tab, and before Archive Tab or Archive Today’s Tabs archives it. If you choose **Stay** while archiving all of Today, none of its tabs are archived.
 
 Click the split button next to **New Tab** to choose a page to open alongside the current one. You can also drag a tab or favorite onto the page to add or replace a pane. Each split holds up to three panes and takes one row in the sidebar. You can keep several splits in a space.
 
