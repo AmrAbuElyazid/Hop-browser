@@ -15,6 +15,7 @@ struct DownloadsButton: View {
         .modifier(IconButtonChrome())
         .help("Downloads")
         .accessibilityLabel("Downloads")
+        .testLabel("downloads-button")
         .popover(isPresented: $showing, arrowEdge: .top) {
             DownloadsList(downloads: browser.downloads)
         }
@@ -34,7 +35,7 @@ struct DownloadsList: View {
             } else {
                 ScrollView {
                     VStack(spacing: 0) {
-                        ForEach(downloads.items) { DownloadRow(item: $0) }
+                        ForEach(downloads.items) { DownloadRow(downloads: downloads, item: $0) }
                     }
                 }
                 .frame(maxHeight: 360)
@@ -54,13 +55,16 @@ struct DownloadsList: View {
     }
 }
 
+/// One download in the list: click a finished one to open it, or stop one
+/// that's running, or try again.
 struct DownloadRow: View {
+    let downloads: DownloadManager
     let item: DownloadItem
 
     var body: some View {
+        let done = item.state == .finished
         HStack(spacing: 10) {
-            Image(nsImage: item.destination.map { NSWorkspace.shared.icon(forFile: $0.path) }
-                  ?? NSWorkspace.shared.icon(for: .data))
+            Image(nsImage: item.icon)
                 .resizable()
                 .frame(width: 28, height: 28)
             VStack(alignment: .leading, spacing: 3) {
@@ -74,20 +78,33 @@ struct DownloadRow: View {
                     Text("Done").font(.caption).foregroundStyle(.secondary)
                 case .failed:
                     Text("Failed").font(.caption).foregroundStyle(.red)
+                case .canceled:
+                    Text("Canceled").font(.caption).foregroundStyle(.secondary)
                 }
             }
             Spacer(minLength: 0)
-            if item.state == .finished, let destination = item.destination {
-                Button { NSWorkspace.shared.activateFileViewerSelecting([destination]) } label: {
-                    Image(systemName: "magnifyingglass")
+            if item.isArriving {
+                RowButton(symbol: "xmark", help: "Cancel") { downloads.cancel(item) }
+                    .testLabel("download-cancel:\(item.filename)")
+            }
+            if item.canRetry {
+                RowButton(symbol: "arrow.clockwise", help: "Try Again") { downloads.retry(item) }
+                    .testLabel("download-retry:\(item.filename)")
+            }
+            if done, let destination = item.destination {
+                RowButton(symbol: "magnifyingglass", help: "Show in Finder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([destination])
                 }
-                .buttonStyle(.borderless)
-                .help("Show in Finder")
-                .accessibilityLabel("Show in Finder")
             }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
+        .contentShape(Rectangle())
+        .onTapGesture { downloads.open(item) }
+        .accessibilityElement(children: .contain)
+        .accessibilityActions { if done { Button("Open") { downloads.open(item) } } }
+        .help(done ? "Open \(item.filename)" : "")
+        .testLabel("download:\(item.filename)")
     }
 }
 
@@ -117,8 +134,7 @@ private struct DownloadCard: View {
     var body: some View {
         let done = item.state == .finished
         HStack(spacing: 10) {
-            // The file's own icon once it's there; until then, its kind's.
-            Image(nsImage: done ? item.destination.map { NSWorkspace.shared.icon(forFile: $0.path) } ?? kindIcon : kindIcon)
+            Image(nsImage: item.icon)
                 .resizable()
                 .frame(width: 28, height: 28)
             VStack(alignment: .leading, spacing: 3) {
@@ -133,6 +149,8 @@ private struct DownloadCard: View {
                     Text("Downloaded").font(.system(size: 11)).foregroundStyle(.secondary)
                 case .failed:
                     Text("Download failed").font(.system(size: 11)).foregroundStyle(.red)
+                case .canceled:
+                    Text("Download canceled").font(.system(size: 11)).foregroundStyle(.secondary)
                 }
             }
             Spacer(minLength: 0)
@@ -148,22 +166,20 @@ private struct DownloadCard: View {
         .padding(.vertical, 8)
         .noticeSurface(cornerRadius: 14)
         .contentShape(Rectangle())
-        .onTapGesture { openFile() }
+        .onTapGesture { downloads.open(item) }
         .accessibilityElement(children: .contain)
-        .accessibilityActions { if done { Button("Open") { openFile() } } }
+        .accessibilityActions { if done { Button("Open") { downloads.open(item) } } }
         .onHover { downloads.hold($0) }
         .help(done ? "Open \(item.filename)" : "")
         .testLabel("download-card")
     }
+}
 
-    private func openFile() {
-        guard item.state == .finished, let destination = item.destination else { return }
-        NSWorkspace.shared.open(destination)
-        downloads.dismissAnnouncement()
-    }
-
-    private var kindIcon: NSImage {
-        let ext = (item.filename as NSString).pathExtension
+private extension DownloadItem {
+    /// The file's own icon once it's there; until then, its kind's.
+    var icon: NSImage {
+        if state == .finished, let destination { return NSWorkspace.shared.icon(forFile: destination.path) }
+        let ext = (filename as NSString).pathExtension
         return NSWorkspace.shared.icon(for: UTType(filenameExtension: ext) ?? .data)
     }
 }

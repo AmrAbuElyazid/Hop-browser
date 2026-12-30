@@ -100,7 +100,7 @@ extension AllTests {
             let item = DownloadItem(filename: "list.pdf")
             item.state = .finished
             item.destination = Scratch.folder.appendingPathComponent("list.pdf")
-            await expectSpoken(["Show in Finder"], in: DownloadRow(item: item))
+            await expectSpoken(["Show in Finder"], in: DownloadRow(downloads: Scratch.browser().downloads, item: item))
         }
 
         @Test func pdfToolbarButtonsAreNamedForWhatTheyDo() async {
