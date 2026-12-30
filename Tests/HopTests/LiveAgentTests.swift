@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import HopAgent
+import SwiftUI
 import Testing
 import WebKit
 @testable import Hop
@@ -1132,6 +1133,672 @@ extension AllTests {
             browser.settings.agentDeniedDomains = ["127.0.0.1"]
             let blocked = try await sendAsync(client, read)
             #expect(blocked.error?.code == "not_found", "read \(blocked.result?["text"]?.stringValue ?? "nothing")")
+        }
+
+        /// Connects `count` agents, each approved for `scope`.
+        private func connect(_ count: Int, to server: LiveAgentServer, with client: AgentSocketClient,
+                             scope: AgentLiveScope, readOnly: Bool = false) async throws -> [(token: String, id: UUID)] {
+            server.approvalHandler = { _ in
+                AgentApprovalDecision(approved: true, scope: scope, readOnly: readOnly, allowEval: false, allowFiles: false, debug: false)
+            }
+            var agents: [(token: String, id: UUID)] = []
+            for _ in 0..<count {
+                let reply = try await sendAsync(client, AgentRequest(method: "request_session"))
+                agents.append((try #require(reply.result?["token"]?.stringValue),
+                               try #require(reply.result?["sessionId"]?.stringValue.flatMap(UUID.init(uuidString:)))))
+            }
+            return agents
+        }
+
+        /// "Pause for me" says you have control of the tab, so no agent may go
+        /// on in it: not one that used it earlier, nor one that comes to it now.
+        @Test(arguments: [AgentLiveScope.agentSpace, .currentSpace, .allSpaces])
+        func pauseHoldsEveryAgentOnTheTab(scope: AgentLiveScope) async throws {
+            let page = "<!doctype html><title>0</title><button id=\"b\" onclick=\"document.title = +document.title + 1\">b</button>"
+            let http = try LiveTestHTTPServer(routes: ["/": (200, "text/html", Data(page.utf8), 0)])
+            let browser = Scratch.browser()
+            let (dir, sockURL) = try makeTempSocket()
+            defer {
+                http.stop()
+                browser.settings.agentEnabled = false
+                for tab in Array(browser.tabs.values) { browser.close(tab) }
+                try? FileManager.default.removeItem(at: dir)
+            }
+            browser.library.liveAgentSocketOverride = sockURL
+            browser.settings.agentEnabled = true
+            let server = try #require(browser.liveAgentServer)
+            server.pauseWaitTimeoutSeconds = 0.2
+            let client = AgentSocketClient(socketURL: sockURL)
+            let agents = try await connect(3, to: server, with: client, scope: scope)
+            let opened = try await sendAsync(client, AgentRequest(method: "open", params: ["url": .string(http.baseURL + "/"), "newTab": .bool(true)], token: agents[0].token))
+            let id = try #require(opened.result?["tab"]?["id"]?.stringValue)
+            let tab = try #require(browser.tabs.values.first { $0.id.uuidString == id })
+            let title = { tab.webView?.title }
+            func click(_ agent: Int) async throws -> AgentResponse {
+                try await sendAsync(client, AgentRequest(method: "click", params: ["tab": .string(id), "target": .string("#b")], token: agents[agent].token))
+            }
+            #expect(try await click(0).ok)
+            #expect(try await click(1).ok)
+            try #require(await eventually { title() == "2" })
+            #expect(server.agents(on: tab, in: browser)?.sessions.map(\.id) == [agents[0].id, agents[1].id])
+
+            server.pauseAgents(on: tab, in: browser)
+            let shown = try #require(server.agents(on: tab, in: browser))
+            #expect(shown.paused)
+            #expect(shown.sessions.map(\.id) == [agents[0].id, agents[1].id])
+            for agent in agents.indices {
+                #expect(try await click(agent).error?.code == "paused", "agent \(agent)")
+            }
+            // The third never used the tab, so it isn't paused, but this one is yours.
+            #expect(server.sessions.filter { !$0.paused }.map(\.id) == [agents[2].id])
+            let short = String(id.prefix(8))
+            for method in ["text", "snapshot", "screenshot", "close", "show", "reload"] {
+                let reply = try await sendAsync(client, AgentRequest(method: method, params: ["tab": .string(short)], token: agents[2].token))
+                #expect(reply.error?.code == "paused", "\(method): \(String(describing: reply.error))")
+            }
+            let tabs = try await sendAsync(client, AgentRequest(method: "tabs", token: agents[2].token))
+            #expect(tabs.ok && !String(describing: tabs.result).contains(id))
+            #expect(title() == "2")
+
+            server.resumeAgents(on: tab, in: browser)
+            for agent in agents.indices { #expect(try await click(agent).ok, "agent \(agent)") }
+            #expect(await eventually { title() == "5" })
+
+            // Stop ends the ones that used the tab, all three by now.
+            server.stopAgents(on: tab, in: browser)
+            #expect(server.sessions.isEmpty)
+            #expect(server.agents(on: tab, in: browser) == nil)
+        }
+
+        /// While you type in a tab you've paused, another agent in the same
+        /// space works behind it: it can't bring its own tab to the front.
+        @Test func aPausedTabStaysInFront() async throws {
+            let http = try LiveTestHTTPServer(routes: ["/": (200, "text/html", Data("<!doctype html><title>Page</title><input autofocus>".utf8), 0)])
+            let browser = Scratch.browser()
+            let (dir, sockURL) = try makeTempSocket()
+            defer {
+                http.stop()
+                browser.settings.agentEnabled = false
+                for tab in Array(browser.tabs.values) { browser.close(tab) }
+                try? FileManager.default.removeItem(at: dir)
+            }
+            let first = browser.newTab(URL(string: http.baseURL + "/"))
+            let yours = browser.newTab(URL(string: http.baseURL + "/"))
+            let otherSpace = browser.createSpace(name: "Other", tint: .blue, profileID: browser.currentSpace.profileID)
+            browser.select(yours)
+            browser.library.liveAgentSocketOverride = sockURL
+            browser.settings.agentEnabled = true
+            let server = try #require(browser.liveAgentServer)
+            let client = AgentSocketClient(socketURL: sockURL)
+            let agents = try await connect(2, to: server, with: client, scope: .allSpaces)
+            #expect(try await sendAsync(client, AgentRequest(method: "text", params: ["tab": .string(yours.id.uuidString)], token: agents[0].token)).ok)
+            server.pauseAgents(on: yours, in: browser)
+
+            let other = agents[1].token
+            // Without a tab named, a command isn't sent to another of yours instead.
+            #expect(try await sendAsync(client, AgentRequest(method: "text", token: other)).error?.code == "paused")
+            let opened = try await sendAsync(client, AgentRequest(method: "open", params: ["url": .string(http.baseURL + "/")], token: other))
+            let openedID = try #require(opened.result?["tab"]?["id"]?.stringValue)
+            #expect(![first.id.uuidString, yours.id.uuidString].contains(openedID))
+            #expect(browser.selectedTab === yours)
+            #expect(try await sendAsync(client, AgentRequest(method: "tab", params: ["id": .string(first.id.uuidString)], token: other)).ok)
+            #expect(browser.selectedTab === yours)
+            for (method, params) in [("show", ["tab": JSONValue.string(first.id.uuidString)]), ("space", ["space": .string(otherSpace.id.uuidString)]),
+                                     ("split", ["target": .string(http.baseURL + "/")]), ("split", ["target": .string(openedID)])] {
+                #expect(try await sendAsync(client, AgentRequest(method: method, params: params, token: other)).error?.code == "paused", "\(method)")
+                #expect(browser.selectedTab === yours, "\(method)")
+            }
+
+            server.resumeAgents(on: yours, in: browser)
+            #expect(try await sendAsync(client, AgentRequest(method: "tab", params: ["id": .string(first.id.uuidString)], token: other)).ok)
+            #expect(browser.selectedTab === first)
+        }
+
+        /// Pausing one agent on a tab leaves the limits of another that's still working there.
+        @Test func blockedDomainsHoldWhileAnotherAgentIsPaused() async throws {
+            let bankHits = AtomicCounter()
+            let http = try LiveTestHTTPServer(routes: ["/": (200, "text/html", Data("""
+                <!doctype html><title>Links</title><a id="bank" href="#" onclick="document.title = 'Clicked'">Bank</a> <a id="next" href="/next">Next</a>
+                <script>document.getElementById('bank').href = 'http://localhost:' + location.port + '/bank'</script>
+                """.utf8), 0), "/next": (200, "text/html", Data("<!doctype html><title>Next</title>".utf8), 0)],
+                                              onRequest: { path in if path == "/bank" { bankHits.increment() } })
+            let browser = Scratch.browser()
+            let (dir, sockURL) = try makeTempSocket()
+            defer {
+                http.stop()
+                browser.settings.agentEnabled = false
+                browser.settings.agentDeniedDomains = []
+                for tab in Array(browser.tabs.values) { browser.close(tab) }
+                try? FileManager.default.removeItem(at: dir)
+            }
+            browser.settings.agentDeniedDomains = ["localhost"]
+            browser.library.liveAgentSocketOverride = sockURL
+            browser.settings.agentEnabled = true
+            let server = try #require(browser.liveAgentServer)
+            let client = AgentSocketClient(socketURL: sockURL)
+            let agents = try await connect(2, to: server, with: client, scope: .currentSpace)
+            let opened = try await sendAsync(client, AgentRequest(method: "open", params: ["url": .string(http.baseURL + "/"), "newTab": .bool(true)], token: agents[0].token))
+            let id = try #require(opened.result?["tab"]?["id"]?.stringValue)
+            let tab = try #require(browser.tabs.values.first { $0.id.uuidString == id })
+            #expect(try await sendAsync(client, AgentRequest(method: "text", params: ["tab": .string(id)], token: agents[1].token)).ok)
+            let bank = try #require(URL(string: "http://localhost:\(http.port)/bank"))
+            // In Settings › Agents, one at a time.
+            for (paused, working) in [(agents[0], agents[1]), (agents[1], agents[0])] {
+                server.resume(sessionID: working.id)
+                server.pause(sessionID: paused.id)
+                #expect(server.agents(on: tab, in: browser)?.sessions.map(\.id) == [working.id])
+                let verdict = server.policyForNavigation(url: bank, isMainFrame: true, tab: tab, in: browser)
+                #expect(throws: AgentError.self) { try verdict?.get() }
+                #expect(!server.allowPopup(url: bank, opener: tab, in: browser))
+                #expect(server.shouldSuppressPinPeek(for: tab, in: browser))
+            }
+            // For real, with the second paused: the click lands, and goes nowhere.
+            for (target, title) in [("#bank", "Clicked"), ("#next", "Next")] {
+                #expect(try await sendAsync(client, AgentRequest(method: "click", params: ["tab": .string(id), "target": .string(target)], token: agents[0].token)).ok)
+                #expect(await eventually { tab.webView?.title == title }, "\(target)")
+            }
+            #expect(bankHits.count == 0)
+
+            // With both paused, the tab is yours, and so is where it goes.
+            server.pauseAgents(on: tab, in: browser)
+            #expect(server.policyForNavigation(url: bank, isMainFrame: true, tab: tab, in: browser) == nil)
+        }
+
+        /// A window opened from a tab two agents use is held with it, and only
+        /// the agent that opened it moves there.
+        @Test func aPopupBelongsToEveryAgentOnItsOpener() async throws {
+            let http = try LiveTestHTTPServer(routes: ["/": (200, "text/html", Data("<!doctype html><title>Page</title>".utf8), 0)])
+            let browser = Scratch.browser()
+            let (dir, sockURL) = try makeTempSocket()
+            defer {
+                http.stop()
+                browser.settings.agentEnabled = false
+                for tab in Array(browser.tabs.values) { browser.close(tab) }
+                try? FileManager.default.removeItem(at: dir)
+            }
+            browser.library.liveAgentSocketOverride = sockURL
+            browser.settings.agentEnabled = true
+            let server = try #require(browser.liveAgentServer)
+            let client = AgentSocketClient(socketURL: sockURL)
+            let agents = try await connect(2, to: server, with: client, scope: .currentSpace)
+            let opened = try await sendAsync(client, AgentRequest(method: "open", params: ["url": .string(http.baseURL + "/"), "newTab": .bool(true)], token: agents[0].token))
+            let id = try #require(opened.result?["tab"]?["id"]?.stringValue)
+            let opener = try #require(browser.tabs.values.first { $0.id.uuidString == id })
+            for agent in [1, 0] {
+                #expect(try await sendAsync(client, AgentRequest(method: "text", params: ["tab": .string(id)], token: agents[agent].token)).ok)
+            }
+            let popup = browser.newTab(URL(string: http.baseURL + "/"), select: false)
+            server.didAdoptPopup(popup, opener: opener, in: browser)
+            #expect(server.agents(on: popup, in: browser)?.sessions.map(\.id) == agents.map(\.id))
+            // One more from the same tab is the same agent's, though it's in the first by now.
+            let second = browser.newTab(URL(string: http.baseURL + "/"), select: false)
+            server.didAdoptPopup(second, opener: opener, in: browser)
+            for (agent, expected) in [(0, second), (1, opener)] {
+                let status = try await sendAsync(client, AgentRequest(method: "status", token: agents[agent].token))
+                #expect(status.result?["activeTabId"]?.stringValue == expected.id.uuidString, "agent \(agent)")
+            }
+            server.pauseAgents(on: popup, in: browser)
+            #expect(!server.sessions.contains { !$0.paused })
+        }
+
+        /// A browser with two agents in it, for what follows. `call` sends one's command.
+        private func withTwoAgents(
+            _ scope: AgentLiveScope, second: AgentLiveScope? = nil, secondReadOnly: Bool = false, page: String = "<!doctype html><title>Page</title>",
+            _ body: @MainActor (_ browser: Browser, _ server: LiveAgentServer, _ site: URL, _ agents: [UUID],
+                                _ call: @MainActor (Int, String, [String: JSONValue]) async throws -> AgentResponse) async throws -> Void
+        ) async throws {
+            let http = try LiveTestHTTPServer(routes: ["/": (200, "text/html", Data(page.utf8), 0)])
+            let browser = Scratch.browser()
+            let (dir, sockURL) = try makeTempSocket()
+            defer {
+                http.stop()
+                browser.settings.agentEnabled = false
+                for tab in Array(browser.tabs.values) { browser.close(tab) }
+                try? FileManager.default.removeItem(at: dir)
+            }
+            browser.library.liveAgentSocketOverride = sockURL
+            browser.settings.agentEnabled = true
+            let server = try #require(browser.liveAgentServer)
+            server.pauseWaitTimeoutSeconds = 0.2
+            let client = AgentSocketClient(socketURL: sockURL)
+            let agents = try await connect(1, to: server, with: client, scope: scope)
+                + connect(1, to: server, with: client, scope: second ?? scope, readOnly: secondReadOnly)
+            try await body(browser, server, try #require(URL(string: http.baseURL + "/")), agents.map(\.id)) { agent, method, params in
+                try await sendAsync(client, AgentRequest(method: method, params: params, token: agents[agent].token))
+            }
+        }
+
+        private func id(_ tab: BrowserTab) -> [String: JSONValue] { ["tab": .string(tab.id.uuidString)] }
+
+        /// A window another agent's click opens stays behind the tab you've paused.
+        @Test func aPopupOpensBehindAPausedTab() async throws {
+            let page = "<!doctype html><title>Page</title><a id=\"window\" href=\"/\" target=\"_blank\">Window</a>"
+            try await withTwoAgents(.currentSpace, page: page) { browser, server, site, _, call in
+                let theirs = browser.newTab(site), yours = browser.newTab(site)
+                theirs.webView?.configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
+                try #require(await eventually { theirs.webView?.title == "Page" && yours.webView?.title == "Page" })
+                #expect(try await call(0, "text", id(yours)).ok)
+                let click = id(theirs).merging(["target": .string("#window")]) { $1 }
+                let before = browser.tabs.count
+                server.pauseAgents(on: yours, in: browser)
+                #expect(try await call(1, "click", click).ok)
+                #expect(await eventually { browser.tabs.count == before + 1 })
+                #expect(browser.selectedTab === yours)
+                // As ever once it isn't yours alone.
+                server.resumeAgents(on: yours, in: browser)
+                #expect(try await call(1, "click", click).ok)
+                #expect(await eventually { browser.tabs.count == before + 2 })
+                #expect(browser.selectedTab !== yours)
+            }
+        }
+
+        /// A tab you've paused holds the window from any pane of a split.
+        @Test func aPausedPaneStaysOnScreen() async throws {
+            try await withTwoAgents(.allSpaces) { browser, server, site, _, call in
+                let elsewhere = browser.newTab(site), yours = browser.newTab(site), beside = browser.newTab(site)
+                browser.openInSplit(beside, beside: yours, placement: .trailing, focusIncoming: true)
+                let shown = browser.shownTabs(in: browser.currentSpace)
+                #expect(shown == [yours.id, beside.id] && browser.selectedTab === beside)
+                let other = browser.createSpace(name: "Other", tint: .blue, profileID: browser.currentSpace.profileID)
+                browser.select(beside)
+                #expect(try await call(0, "text", id(yours)).ok)
+                server.pauseAgents(on: yours, in: browser)
+                for (method, params) in [("show", id(elsewhere)), ("space", ["space": .string(other.id.uuidString)]), ("split", id(beside).merging(["target": .string(site.absoluteString)]) { $1 }),
+                                         // Nor is the pane beside it there to use: a file or a sign-in it asks for would come over yours.
+                                         ("click", id(beside).merging(["target": .string("body")]) { $1 }), ("text", id(beside)),
+                                         ("reload", id(beside)), ("press", id(beside).merging(["key": .string("Enter")]) { $1 })] {
+                    #expect(try await call(1, method, params).error?.code == "paused", "\(method)")
+                }
+                #expect(try await call(1, "tab", ["id": .string(elsewhere.id.uuidString)]).ok)
+                #expect(try await call(1, "open", ["url": .string(site.absoluteString), "newTab": .bool(true)]).ok)
+                #expect(browser.shownTabs(in: browser.currentSpace) == shown && browser.selectedTab === beside)
+                // Out of sight, each is on its own: the one beside it is there to use, and yours isn't, in a split or out.
+                browser.select(elsewhere)
+                #expect(try await call(1, "text", id(beside)).ok)
+                for (anchor, target) in [(elsewhere, yours.id.uuidString), (beside, site.absoluteString)] {
+                    let split = try await call(1, "split", id(anchor).merging(["target": .string(target)]) { $1 })
+                    #expect(split.error?.code == "paused" && browser.selectedTab === elsewhere, "\(target)")
+                }
+            }
+        }
+
+        /// An agent that leaves while you have it paused doesn't leave the tab to the next one.
+        @Test(arguments: [AgentLiveScope.agentSpace, .currentSpace, .allSpaces])
+        func aTabStaysYoursWhenItsAgentLeaves(scope: AgentLiveScope) async throws {
+            try await withTwoAgents(scope) { browser, server, site, agents, call in
+                let opened = try await call(0, "open", ["url": .string(site.absoluteString), "newTab": .bool(true)])
+                let tab = try #require(browser.tabs.values.first { $0.id.uuidString == opened.result?["tab"]?["id"]?.stringValue })
+                server.pauseAgents(on: tab, in: browser)
+                #expect(try await call(0, "disconnect", [:]).ok)
+                #expect(server.agents(on: tab, in: browser)?.paused == true)
+                #expect(browser.isAgentControlled(tab))
+                #expect(try await call(1, "text", id(tab)).error?.code == "paused")
+                #expect(try await call(0, "text", id(tab)).error?.code == "unauthorized")
+                // Only the tab is kept: the session is over, and takes up no room.
+                #expect(server.sessions.map(\.id) == [agents[1]])
+                server.resumeAgents(on: tab, in: browser)
+                #expect(server.agents(on: tab, in: browser)?.sessions.map(\.id) == (scope == .agentSpace ? [agents[1]] : nil))
+                #expect(try await call(1, "text", id(tab)).ok)
+
+                // Stop frees it too, and so does closing it. A tab opened later isn't held.
+                server.pauseAgents(on: tab, in: browser)
+                #expect(try await call(1, "disconnect", [:]).ok)
+                #expect(server.agents(on: tab, in: browser)?.paused == true && server.sessions.isEmpty)
+                let later = browser.newTab(site, in: browser.space(tab.spaceID))
+                #expect(server.agents(on: later, in: browser) == nil)
+                server.stopAgents(on: tab, in: browser)
+                #expect(!browser.isAgentControlled(tab))
+            }
+        }
+
+        /// In the Agent space, a tab no agent has used is every agent's there.
+        /// Paused, on it or in Settings, it stays theirs when one leaves.
+        @Test(arguments: [false, true]) func anUnusedTabKeepsItsAgentsOncePaused(inSettings: Bool) async throws {
+            try await withTwoAgents(.agentSpace) { browser, server, site, agents, call in
+                let space = try #require(server.sessions.first?.spaceID.flatMap(browser.space))
+                let tab = browser.newTab(site, in: space)
+                #expect(server.agents(on: tab, in: browser)?.sessions.count == 2)
+                @MainActor func pause() {
+                    if inSettings { agents.forEach { server.pause(sessionID: $0) } } else { server.pauseAgents(on: tab, in: browser) }
+                }
+                pause()
+                #expect(try await call(0, "disconnect", [:]).ok)
+                #expect(server.agents(on: tab, in: browser)?.sessions.map(\.id) == agents)
+                // The one still there is let in again, on the tab or in Settings.
+                if inSettings { server.resume(sessionID: agents[1]) } else { server.resumeAgents(on: tab, in: browser) }
+                #expect(try await call(1, "text", id(tab)).ok)
+                #expect(server.agents(on: tab, in: browser)?.sessions.map(\.id) == [agents[1]])
+                pause()
+                #expect(try await call(1, "disconnect", [:]).ok)
+                #expect(server.agents(on: tab, in: browser)?.paused == true)
+            }
+        }
+
+        /// Pausing one agent leaves the Agent space's other tabs to the others:
+        /// it isn't on one it never used, to hinder them there or be resumed with it.
+        @Test func pausingOneAgentLeavesUnusedTabsToTheOthers() async throws {
+            try await withTwoAgents(.agentSpace) { browser, server, site, agents, call in
+                let space = try #require(server.sessions.first?.spaceID.flatMap(browser.space))
+                let used = browser.newTab(site, in: space), unused = browser.newTab(site, in: space)
+                #expect(try await call(0, "text", id(used)).ok)
+                server.pauseAgents(on: used, in: browser)
+                #expect(try await call(1, "text", id(unused)).ok)
+                server.pauseAgents(on: unused, in: browser)
+                #expect(server.agents(on: unused, in: browser)?.sessions.map(\.id) == [agents[1]])
+                server.resumeAgents(on: unused, in: browser)
+                #expect(server.agents(on: used, in: browser)?.paused == true)
+
+                // A tab opened once both are paused is both's, and stays the other's when one leaves.
+                server.pauseAgents(on: unused, in: browser)
+                let later = browser.newTab(site, in: space)
+                #expect(try await call(0, "disconnect", [:]).ok)
+                #expect(server.agents(on: later, in: browser)?.sessions.map(\.id) == agents)
+                server.resume(sessionID: agents[1])
+                #expect(try await call(1, "text", id(later)).ok)
+            }
+        }
+
+        /// An agent that left holds only the tabs that were yours then, and none that another works in again.
+        @Test func anAgentThatLeftHoldsNoTabAnotherWorksIn() async throws {
+            try await withTwoAgents(.currentSpace) { (browser, server, site, agents, call) async throws in
+                let shared = browser.newTab(site), alone = browser.newTab(site), again = browser.newTab(site)
+                for tab in [shared, alone, again] { #expect(try await call(0, "text", id(tab)).ok) }
+                for tab in [shared, again] { #expect(try await call(1, "text", id(tab)).ok) }
+                server.pause(sessionID: agents[0])
+                server.pauseAgents(on: again, in: browser)
+                server.resume(sessionID: agents[1])
+                #expect(try await call(0, "disconnect", [:]).ok)
+                #expect(server.agents(on: alone, in: browser)?.paused == true)
+                server.stopAgents(on: shared, in: browser)
+                for tab in [shared, again] { #expect(!browser.isAgentControlled(tab)) }
+                #expect(server.agents(on: alone, in: browser)?.paused == true)
+            }
+            // The other one resumed only after that.
+            try await withTwoAgents(.currentSpace) { (browser, server, site, agents, call) async throws in
+                let tab = browser.newTab(site)
+                for agent in 0..<2 { #expect(try await call(agent, "text", id(tab)).ok) }
+                server.pauseAgents(on: tab, in: browser)
+                #expect(try await call(0, "disconnect", [:]).ok)
+                // A window opened from it is yours too, though no agent is left on the first.
+                let popup = browser.newTab(site, select: false)
+                server.didAdoptPopup(popup, opener: tab, in: browser)
+                server.resume(sessionID: agents[1])
+                #expect(server.agents(on: tab, in: browser)?.sessions.map(\.id) == [agents[1]])
+                #expect(try await call(1, "disconnect", [:]).ok)
+                #expect(!browser.isAgentControlled(tab))
+            }
+        }
+
+        /// A tab that's yours in one space stays so there, whatever agents do that can't reach it or have it elsewhere.
+        @Test func aHeldTabIsLetGoOnlyInItsOwnSpace() async throws {
+            for scopes in [(AgentLiveScope.allSpaces, AgentLiveScope.currentSpace), (.currentSpace, .allSpaces)] {
+                try await withTwoAgents(scopes.0, second: scopes.1) { (browser, server, site, agents, call) async throws in
+                    let home = browser.currentSpace
+                    let other = browser.createSpace(name: "Other", tint: .blue, profileID: home.profileID)
+                    browser.switchToSpace(home)
+                    let tab = browser.newTab(site)
+                    #expect(try await call(0, "text", id(tab)).ok)
+                    if scopes.0 == .allSpaces { #expect(try await call(1, "text", id(tab)).ok) }
+                    server.pauseAgents(on: tab, in: browser)
+                    #expect(try await call(0, "disconnect", [:]).ok)
+                    browser.moveToSpace(.tab(tab.id), to: other)
+                    if scopes.0 == .allSpaces {
+                        // The second can't reach it there, so having it back at work changes nothing.
+                        server.resume(sessionID: agents[1])
+                        #expect(server.agents(on: tab, in: browser)?.paused == true)
+                    } else {
+                        // Not held in the other space, where the second uses it. Back home it's yours again once the second is gone.
+                        #expect(try await call(1, "text", id(tab)).ok)
+                        browser.moveToSpace(.tab(tab.id), to: home)
+                        #expect(server.agents(on: tab, in: browser)?.sessions.map(\.id) == [agents[1]])
+                        #expect(try await call(1, "disconnect", [:]).ok)
+                        #expect(server.agents(on: tab, in: browser)?.sessions.map(\.id) == [agents[0]])
+                    }
+                }
+            }
+        }
+
+        /// A window you open from a tab that's still yours, its agent gone, is yours as well.
+        @Test(arguments: [AgentLiveScope.agentSpace, .allSpaces])
+        func aPopupFromAHeldTabIsHeld(scope: AgentLiveScope) async throws {
+            try await withTwoAgents(scope) { browser, server, site, _, call in
+                let opened = try await call(0, "open", ["url": .string(site.absoluteString), "newTab": .bool(true)])
+                let opener = try #require(browser.tabs.values.first { $0.id.uuidString == opened.result?["tab"]?["id"]?.stringValue })
+                server.pauseAgents(on: opener, in: browser)
+                #expect(try await call(0, "disconnect", [:]).ok)
+                let popup = browser.newTab(site, in: browser.space(opener.spaceID), select: false)
+                server.didAdoptPopup(popup, opener: opener, in: browser)
+                #expect(server.agents(on: popup, in: browser)?.paused == true)
+                #expect(try await call(1, "text", id(popup)).error?.code == "paused")
+                server.resumeAgents(on: popup, in: browser)
+                #expect(try await call(1, "text", id(popup)).ok)
+                #expect(try await call(1, "text", id(opener)).ok)
+            }
+        }
+
+        /// The panel that asks where to save a file would come up over your tab, whichever tab the file is from.
+        @Test func aDownloadDoesntAskOverAPausedTab() async throws {
+            let page = """
+                <!doctype html><title>Page</title><a id="held" download="held.txt" href="data:text/plain,a">Held</a>
+                <a id="free" download="free.txt" href="data:text/plain,b">Free</a>
+                """
+            try await withTwoAgents(.currentSpace, page: page) { browser, server, site, _, call in
+                var asked: [String] = []
+                browser.settings.downloadLocation = .ask
+                browser.downloads.choose = { name, _, _ in asked.append(name); return nil }
+                defer { browser.settings.downloadLocation = .downloads }
+                let theirs = browser.newTab(site), yours = browser.newTab(site)
+                try #require(await eventually { theirs.webView?.title == "Page" })
+                #expect(try await call(0, "text", id(yours)).ok)
+                server.pauseAgents(on: yours, in: browser)
+                #expect(try await call(1, "click", id(theirs).merging(["target": .string("#held")]) { $1 }).ok)
+                // The page loads again only once that click is dealt with.
+                #expect(try await call(1, "goto", id(theirs).merging(["url": .string(site.absoluteString)]) { $1 }).ok)
+                #expect(asked.isEmpty)
+                server.resumeAgents(on: yours, in: browser)
+                #expect(try await call(1, "click", id(theirs).merging(["target": .string("#free")]) { $1 }).ok)
+                #expect(await eventually { asked == ["free.txt"] })
+
+                // From the pane beside yours it's your own click, as agents are kept off that one.
+                browser.openInSplit(theirs, beside: yours, placement: .trailing, focusIncoming: false)
+                #expect(try await call(0, "text", id(yours)).ok)
+                server.pauseAgents(on: yours, in: browser)
+                #expect(!server.couldCoverYours(theirs, in: browser))
+                _ = try await theirs.webView?.evaluateJavaScript("document.querySelector('#held').click()")
+                #expect(await eventually { asked == ["free.txt", "held.txt"] })
+
+                // One from a tab out of sight in another window would come up here too.
+                let second = try #require(Browser.makeWindow(id: UUID(), library: browser.library))
+                defer { second.closeWindow() }
+                let behind = second.newTab(site), front = second.newTab(site)
+                server.tabMoved(theirs.id, from: browser.windowID, to: second.windowID)
+                #expect(!server.couldCoverYours(behind, in: second))
+                second.tabs[theirs.id] = theirs
+                #expect(second.selectedTab === front && server.couldCoverYours(theirs, in: second))
+                second.tabs[theirs.id] = nil
+            }
+        }
+
+        /// A pinned tab removed in one window goes in the others, and its agents with it.
+        @Test func aPinnedTabRemovedInAnotherWindowIsForgotten() async throws {
+            try await withTwoAgents(.currentSpace) { browser, server, site, _, call in
+                let pinned = browser.newTab(site)
+                browser.togglePin(pinned)
+                #expect(try await call(0, "text", id(pinned)).ok)
+                let second = try #require(Browser.makeWindow(id: UUID(), library: browser.library))
+                defer { second.closeWindow() }
+                let copy = try #require(second.tabs[pinned.id])
+                // As if it had used the copy there, not the one here.
+                server.tabMoved(pinned.id, from: browser.windowID, to: second.windowID)
+                #expect(server.agents(on: copy, in: second) != nil)
+                browser.remove(pinned)
+                browser.library.passOnNow()
+                #expect(second.tabs[pinned.id] == nil)
+                #expect(server.controlledTabs.isEmpty)
+            }
+        }
+
+        /// The tab you've paused stays yours when you move it.
+        @Test func aPausedTabMovesWithItsAgents() async throws {
+            try await withTwoAgents(.currentSpace) { browser, server, site, _, call in
+                let home = browser.currentSpace
+                let other = browser.createSpace(name: "Other", tint: .blue, profileID: home.profileID)
+                browser.switchToSpace(home)
+                let tab = browser.newTab(site), theirs = browser.newTab(site)
+                #expect(try await call(0, "text", id(tab)).ok)
+                server.pauseAgents(on: tab, in: browser)
+                browser.moveToSpace(.tab(tab.id), to: other)
+                // Out of their space, no agent has it.
+                #expect(server.agents(on: tab, in: browser) == nil)
+                #expect(try await call(1, "text", id(theirs)).ok)
+                browser.moveToSpace(.tab(tab.id), to: home)
+                #expect(server.agents(on: tab, in: browser)?.paused == true)
+                #expect(try await call(1, "text", id(tab)).error?.code == "paused")
+
+                // With the window closed and opened again, its tabs were there all along.
+                browser.windowWillClose()
+                #expect(server.agents(on: tab, in: browser)?.paused == true)
+                #expect(try await call(1, "text", id(tab)).error?.code == "paused")
+
+                // Dragged into a window of its own.
+                browser.openWindow = EnvironmentValues().openWindow
+                browser.moveToNewWindow(tab, at: .zero)
+                let window = try #require(browser.library.opening.keys.first)
+                let second = try #require(Browser.makeWindow(id: window, library: browser.library))
+                defer { second.close(tab) }
+                #expect(second.tabs[tab.id] === tab)
+                #expect(server.agents(on: tab, in: second)?.paused == true)
+                #expect(try await call(1, "text", id(tab)).error?.code == "paused")
+                server.resumeAgents(on: tab, in: second)
+                #expect(try await call(1, "text", id(tab)).ok)
+            }
+        }
+
+        /// A dialog is answered by an agent at work in its tab, not with what
+        /// it said to answer somewhere else.
+        @Test(arguments: [AgentLiveScope.agentSpace, .currentSpace])
+        func aDialogIsAnsweredFromItsOwnTab(scope: AgentLiveScope) async throws {
+            try await withTwoAgents(scope, secondReadOnly: true) { browser, server, site, _, call in
+                @MainActor func open() async throws -> BrowserTab {
+                    let opened = try await call(0, "open", ["url": .string(site.absoluteString), "newTab": .bool(true)])
+                    return try #require(browser.tabs.values.first { $0.id.uuidString == opened.result?["tab"]?["id"]?.stringValue })
+                }
+                @MainActor func ask(_ tab: BrowserTab) -> (accepted: Bool, text: String?)? {
+                    server.handleDialog(kind: "prompt", message: "Name?", defaultText: nil, tab: tab, in: browser)
+                }
+                func arm(_ text: String) async throws {
+                    #expect(try await call(0, "dialog", ["action": .string("accept"), "text": .string(text)]).ok)
+                }
+                if scope == .agentSpace {
+                    // Said before its first command in a tab, it's for whichever asks.
+                    let space = try #require(server.sessions.first?.spaceID.flatMap(browser.space))
+                    let unused = browser.newTab(site, in: space)
+                    try await arm("for any")
+                    #expect(ask(unused)?.text == "for any")
+                }
+                let first = try await open(), second = try await open()
+                try await arm("for the second")
+                // In your own space, the first's is left to you. In the agent's, it's dismissed.
+                let answer = ask(first)
+                #expect(answer?.text == nil && (answer == nil) == (scope == .currentSpace))
+                #expect(ask(second)?.text == "for the second")
+                #expect(ask(second)?.text == nil, "used once")
+
+                // Nor once the tab it was for has closed.
+                let third = try await open()
+                try await arm("for the third")
+                browser.close(third)
+                #expect(ask(first)?.text == nil && ask(second)?.text == nil)
+
+                // Still its to answer in the tab whose popup it's in now.
+                #expect(try await call(0, "text", id(second)).ok)
+                try await arm("again")
+                server.didAdoptPopup(browser.newTab(site, select: false), opener: second, in: browser)
+                #expect(ask(second)?.text == "again")
+
+                // An agent that can only read doesn't answer for the one that acts.
+                #expect(try await call(0, "text", id(second)).ok)
+                try await arm("mine")
+                #expect(try await call(1, "text", id(second)).ok)
+                #expect(ask(second)?.text == "mine")
+            }
+        }
+
+        /// A folder approved for one agent isn't opened to another that uses the
+        /// same tab: not by a frame, a download, a window or the tab going there.
+        @Test func aSharedTabOpensOnlyWhatEveryAgentMay() async throws {
+            let folder = Scratch.folder.appendingPathComponent("shared-\(UUID().uuidString.prefix(6))", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let open = folder.appendingPathComponent("open.html"), secret = folder.appendingPathComponent("secret.html")
+            for file in [open, secret] { try Data("<!doctype html><title>\(file.lastPathComponent)</title><a id=\"a\" href=\"secret.html\">Secret</a>".utf8).write(to: file) }
+            let browser = Scratch.browser()
+            let (dir, sockURL) = try makeTempSocket()
+            defer {
+                browser.settings.agentEnabled = false
+                for tab in Array(browser.tabs.values) { browser.close(tab) }
+                try? FileManager.default.removeItem(at: dir)
+            }
+            browser.library.liveAgentSocketOverride = sockURL
+            browser.settings.agentEnabled = true
+            let server = try #require(browser.liveAgentServer)
+            server.approvalHandler = { _ in
+                AgentApprovalDecision(approved: true, scope: .currentSpace, readOnly: false, allowEval: false, allowFiles: true, debug: false)
+            }
+            let client = AgentSocketClient(socketURL: sockURL)
+            let tab = browser.newTab(open)
+            try #require(await eventually { tab.webView?.title == "open.html" })
+            func opens(_ url: URL) -> [Bool] {
+                let ways = [(false, false), (true, true), (true, false)].map { isMainFrame, isDownload in
+                    server.policyForNavigation(url: url, isMainFrame: isMainFrame, isDownload: isDownload, tab: tab, in: browser)
+                }
+                return ways.map { if case .success = $0 { true } else { false } } + [server.allowPopup(url: url, opener: tab, in: browser)]
+            }
+            var tokens: [String] = []
+            for (path, all) in [(folder.path, true), (open.path, false)] {
+                let connected = try await sendAsync(client, AgentRequest(method: "request_session", params: ["allowFiles": .array([.string(path)])]))
+                tokens.append(try #require(connected.result?["token"]?.stringValue))
+                // One that has yet to use the tab doesn't hinder the first.
+                #expect(opens(secret).allSatisfy { $0 } == (tokens.count == 2))
+                #expect(try await sendAsync(client, AgentRequest(method: "text", params: id(tab), token: tokens[tokens.count - 1])).ok)
+                #expect(opens(secret) == Array(repeating: all, count: 4))
+                if all {
+                    // The first went there and back while it had the tab to itself.
+                    for file in [secret, open] {
+                        let gone = try await sendAsync(client, AgentRequest(method: "goto", params: id(tab).merging(["url": .string(file.absoluteString)]) { $1 }, token: tokens[0]))
+                        #expect(gone.ok, "\(file.lastPathComponent)")
+                    }
+                }
+                #expect(opens(open) == Array(repeating: true, count: 4))
+            }
+            // The first is told so, and has it in a tab of its own.
+            let here = try await sendAsync(client, AgentRequest(method: "goto", params: id(tab).merging(["url": .string(secret.absoluteString)]) { $1 }, token: tokens[0]))
+            #expect(here.error?.code == "policy_blocked" && here.error?.message.contains("new tab") == true, "\(here)")
+            let back = try await sendAsync(client, AgentRequest(method: "back", params: id(tab), token: tokens[0]))
+            #expect(back.error?.code == "policy_blocked", "\(back)")
+            let there = try await sendAsync(client, AgentRequest(method: "open", params: ["url": .string(secret.absoluteString), "newTab": .bool(true)], token: tokens[0]))
+            #expect(there.ok)
+            // The shared one is as it was, for both.
+            for token in tokens { #expect(try await sendAsync(client, AgentRequest(method: "text", params: id(tab), token: token)).ok) }
+        }
+
+        @Test func theBannerNamesEveryAgent() throws {
+            func session(_ name: String, paused: Bool = false, readOnly: Bool = false) -> LiveSessionRecord {
+                LiveSessionRecord(id: UUID(), clientName: name, ancestrySummary: "", scope: .agentSpace, spaceID: nil, spaceName: nil,
+                                  readOnly: readOnly, allowEval: false, debug: false, paused: paused, createdAt: .now)
+            }
+            #expect(TabAgents([]) == nil)
+            #expect(TabAgents([session("Claude")])?.summary == "Claude is controlling this tab")
+            #expect(TabAgents([session("Claude", paused: true)])?.summary == "Claude is paused — you have control")
+            #expect(TabAgents([session("Claude"), session("Codex")])?.summary == "Claude and Codex are controlling this tab")
+            #expect(TabAgents([session("Claude", paused: true), session("Codex", paused: true)])?.summary == "Claude and Codex are paused — you have control")
+            #expect(TabAgents([session("Claude"), session("Codex"), session("Claude")])?.summary == "Claude (2) and Codex are controlling this tab")
+            // One still working: you don't have control yet, whoever else is paused.
+            let mixed = try #require(TabAgents([session("Claude"), session("Codex", paused: true)]))
+            #expect(!mixed.paused)
+            #expect(mixed.summary == "Claude is controlling this tab")
+            #expect(TabAgents([session("Claude", readOnly: true), session("Codex")])?.readOnly == false)
+            #expect(TabAgents([session("Claude", readOnly: true), session("Codex", readOnly: true)])?.readOnly == true)
         }
 
         /// A file open in a tab is out of reach unless its folder was approved.

@@ -33,6 +33,7 @@ extension Browser {
         for id in gone {
             if let tab = tabs[id] { teardown(tab) }
             tabs[id] = nil
+            liveAgentServer?.tabClosed(id, in: windowID)
         }
         spaces = next
         if space(currentSpaceID) == nil {
@@ -150,6 +151,7 @@ extension Browser {
                 if !stillShared.contains(id), !allToday.contains(id), let tab = tabs[id] {
                     teardown(tab)
                     tabs[id] = nil
+                    liveAgentServer?.tabClosed(id, in: windowID)
                 }
             }
             if wasSelectedRemoved, let next = preferredNext ?? previousTab(in: space),
