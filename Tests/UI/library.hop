@@ -50,3 +50,17 @@ waitfor sheetOpen false
 key cmd+f
 waitfor findBar true
 key escape
+
+# A page of a site that changes its address without loading is in the history.
+call open "{web}/article.html"
+waitfor loading false 5
+js "history.pushState(0, '', '/lemon-cake'); document.title = 'Lemon cake'"
+waitfor selected "Lemon cake"
+js "history.pushState(0, '', '/lemon-tart'); document.title = 'Lemon tart'"
+waitfor selected "Lemon tart"
+key cmd+t
+type "lemon cake"
+waitfor fieldText "lemon cake"
+expect-has commandItems "| Lemon cake"
+key escape
+waitfor commandBar none

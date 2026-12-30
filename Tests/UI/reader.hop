@@ -67,3 +67,9 @@ key cmd+f
 waitfor responder field:find
 click reader-close
 waitfor reader none 2
+# A link to a section of the same article keeps the button.
+call open "{web}/article.html"
+waitfor readerAvailable true 5
+clickjs ".share-buttons a"
+waitfor selectedURL "{web}/article.html#"
+expect readerAvailable true
