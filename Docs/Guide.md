@@ -37,7 +37,7 @@ A name with a common file ending, such as `node.js` or `package.json`, is a sear
 
 By default, background tabs sleep after 30 minutes. Hop keeps their scroll position and back and forward history. Tabs playing audio or using the camera stay awake.
 
-Hover over **Today** and click **Archive…** to archive all unpinned tabs in this space. By default, Hop archives individual unpinned tabs after 12 hours of inactivity. Change either timer in **Settings › Tabs**. To browse the archive and history by day, open the Library with `⌘Y` and double-click an entry to reopen it. History includes the pages you visit inside sites that move between pages without reloading. Press `⌘F` there to search it. You can clear the last hour of history, today's history or all of it.
+Hover over **Today** and click **Archive…** to archive all unpinned tabs in this space. By default, Hop archives individual unpinned tabs after 12 hours of inactivity. Change either timer in **Settings › Tabs**. To browse the archive and history by day, open the Library with `⌘Y` and double-click an entry to reopen it. History includes the pages you visit inside sites that move between pages without reloading. Scroll down for older history. Press `⌘F` there to search it: history lists the best match first, and `↩` opens the first result. `↓` moves into the list, where the arrow keys choose an entry and `↩` opens it. You can clear the last hour of history, today's history or all of it.
 
 ### Links and Split View
 
