@@ -177,7 +177,8 @@ final class LiveAgentServer {
         var revoked = false
         var activeTabKey: LiveTabKey?
         /// The tabs it opened itself, the one it used last at the end: `open`
-        /// goes on there, not in one of yours that it only read.
+        /// goes on there, not in one of yours that it only read. One you've
+        /// pinned is yours too.
         var ownTabIDs: [UUID] = []
         var touchedTabKeys: Set<LiveTabKey> = []
         var debugTabKeys: Set<LiveTabKey> = []
@@ -1723,7 +1724,7 @@ final class LiveAgentServer {
         if !newTabRequested, params["tab"]?.stringValue?.isEmpty == false {
             target = try resolveTab(params: params, session: session)
         } else if !newTabRequested,
-                  let own = session.ownTabIDs.reversed().lazy.compactMap({ id in allowed.first { $0.tab.id == id } }).first {
+                  let own = session.ownTabIDs.reversed().lazy.compactMap({ id in allowed.first { $0.tab.id == id && !$0.tab.isPinned } }).first {
             target = own
         } else {
             guard let browser = targetNonPrivateBrowser() else {
