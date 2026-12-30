@@ -572,9 +572,10 @@ enum DebugDriver {
     private static func importFixture(_ name: String?) async throws {
         guard let browser = Browser.debugShared else { throw Failure("no browser") }
         let source: ImportSource = name == "dia" ? .dia : .arc
-        let bundle = await ImportBundle.read(source, sidebar: true, history: true, archive: true)
-        let result = browser.migrate(bundle)
-        log("imported \(result.spaces) spaces, \(result.tabs) tabs, \(result.favorites) favorites, \(result.history) history, \(result.archived) archived")
+        let bundle = await ImportBundle.read(source, sidebar: true, history: true, archive: true, cookies: true)
+        var result = browser.migrate(bundle)
+        result.cookies = await browser.cookieImport?.value ?? 0
+        log("imported \(result.spaces) spaces, \(result.tabs) tabs, \(result.favorites) favorites, \(result.history) history, \(result.archived) archived, \(result.cookies) cookies")
         try await Task.sleep(for: .milliseconds(250))
     }
 
