@@ -114,9 +114,17 @@ struct PageNotices: View {
     var body: some View {
         let question = browser.pageQuestion.flatMap { $0.tabID == tab.id ? $0 : nil }
         VStack(alignment: .trailing, spacing: 8) {
-            if find { FindBar() }
+            if find {
+                FindBar().testLabel("find-over:\(tab.id)")
+                    // Other words to search: a JSON file's text or its tree,
+                    // a PDF in the other viewer, the page as its translation
+                    // starts, finishes or goes.
+                    .onChange(of: tab.jsonViewer?.mode) { browser.forgetFindAnswer(over: tab.id) }
+                    .onChange(of: tab.pdfViewer == nil) { browser.forgetFindAnswer(over: tab.id) }
+                    .onChange(of: tab.translation) { browser.forgetFindAnswer(over: tab.id) }
+            }
             if let question { QuestionCard(question: question).id(question.id) }
-            if password, let offer = browser.passwordOffer { PasswordCard(offer: offer) }
+            if password, let offer = browser.passwordOffer { PasswordCard(offer: offer).testLabel("password-over:\(tab.id)") }
         }
         .padding(10)
         .padding(.top, top)
@@ -163,6 +171,24 @@ private struct ZoomIndicator: View {
     }
 }
 
+/// Has VoiceOver say what came up: a card doesn't take the keyboard, so
+/// nothing else would tell you it's there.
+enum Spoken {
+    #if DEBUG
+    /// Tests listen in here.
+    static var heard: ((String) -> Void)?
+    #endif
+
+    static func announce(_ text: String) {
+        #if DEBUG
+        heard?(text)
+        #endif
+        var said = AttributedString(text)
+        said.accessibilitySpeechAnnouncementPriority = .high
+        AccessibilityNotification.Announcement(said).post()
+    }
+}
+
 /// A page's question: may it use the camera, know where you are, open an app.
 struct QuestionCard: View {
     @Environment(Browser.self) private var browser
@@ -192,6 +218,7 @@ struct QuestionCard: View {
         }
         .testLabel("question")
         .task(id: question.id) {
+            Spoken.announce(title)
             armed = false
             try? await Task.sleep(for: .milliseconds(600))
             armed = true

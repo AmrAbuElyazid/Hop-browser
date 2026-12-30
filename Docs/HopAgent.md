@@ -23,7 +23,11 @@ Live access is off by default. To allow it, turn on **Settings › Agents › Al
 
 By default, Hop offers a separate Agent space with its own profile. A request for `--scope current` or `--scope all` covers the current space or all regular spaces. You can restrict access to reading, and choose whether to allow JavaScript evaluation or console and network capture.
 
-Private windows, saved passwords and passkeys are always off limits. So are the domains in **Settings › Agents › Blocked Domains**: an agent can't open them, and a tab that's on one stays hidden from it. The same goes for a file on your Mac open in a tab, unless you approved its folder. You can pause or stop a session in Hop and review sessions in **Settings › Agents**.
+Private windows, saved passwords and passkeys are always off limits. So are the domains in **Settings › Agents › Blocked Domains**: an agent can't open them or their subdomains, and a tab that's on one stays hidden from it. Enter a domain such as `bank.com` or `bücher.de`, or paste a whole address, which blocks its domain. The same goes for a file on your Mac open in a tab, unless you approved its folder. You can pause or stop a session in Hop and review sessions in **Settings › Agents**.
+
+When an agent uses a tab, a banner over the page says so. **Pause for me** gives the tab back to you: every agent that used it waits, and no other agent can see it, put another tab in front of it, or use a tab beside it in Split View. That lasts until you press **Resume** or **Stop**, even if the agent leaves in the meantime. **Stop** ends the sessions the banner names.
+
+A command still running when you pause gives nothing back, and console and network capture stops until you press **Resume**. Pausing can't call back a script an agent has already left in the page with `eval`: if you allowed that, reload the page before you type something private.
 
 ## MCP and agent skills
 
