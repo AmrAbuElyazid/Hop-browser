@@ -35,17 +35,15 @@ extension Browser {
     /// it leaves alone a tab with something typed. A peek is asked first, as
     /// it closes when another tab comes to the front.
     func askToArchive(_ tab: BrowserTab) {
-        askPages(of: [peek, tab].compactMap(\.self)) { [weak self] in self?.archiveTab(tab) }
+        askAll({ [weak self] in [self?.peek, tab].compactMap(\.self) }) { [weak self] in self?.archiveTab(tab) }
     }
 
     /// All the unpinned tabs of a space, or none if you stay on one.
     func askToClearToday(_ space: Space) {
         let asked = space.today.compactMap { tabs[$0] }
-        let asleep = asked.filter { !$0.isAwake }
-        askPages(of: [peek].compactMap(\.self) + asked) { [weak self] in
-            // One you woke while another was deciding hasn't had its say.
-            self?.askPages(of: asleep) { self?.clearToday(asked, in: space) }
-        }
+        askAll({ [weak self] in
+            [self?.peek].compactMap(\.self) + asked.filter { self?.tabs[$0.id] === $0 && space.today.contains($0.id) }
+        }) { [weak self] in self?.clearToday(asked, in: space) }
     }
 
     /// The same for a split of pinned tabs, which unload together.
@@ -72,17 +70,31 @@ extension Browser {
         return space.today.filter { !kept.contains($0) }.compactMap { tabs[$0] }
     }
 
-    /// Asks them as `askToClose` does: all of them close, or none.
+    /// Asks them as `askToClose` does: all of them close, or none. A peek is
+    /// asked too, even over the tab that stays: it closes when a page behind
+    /// it comes to the front to ask.
     func closeOtherTabs(than tab: BrowserTab) {
         let asked = otherTabs(than: tab)
-        askPages(of: asked) { [weak self] in
+        guard !asked.isEmpty else { return }
+        // As it is by now: one pinned meanwhile stays.
+        let others = { [weak self] in self?.otherTabs(than: tab).filter { other in asked.contains { $0 === other } } ?? [] }
+        askAll({ [weak self] in [self?.peek].compactMap(\.self) + others() }) { [weak self] in
             guard let self, let space = self.space(tab.spaceID) else { return }
-            // As it is by now: one pinned meanwhile stays.
-            let others = self.otherTabs(than: tab).filter { other in asked.contains { $0 === other } }
+            let leaving = others()
             // Or closing the one in front would open the next, only to close that too.
-            if others.contains(where: { $0.id == space.selectedTabID }) { self.reselect(tab, in: space) }
-            others.forEach { self.close($0, animated: true) }
+            if leaving.contains(where: { $0.id == space.selectedTabID }) { self.reselect(tab, in: space) }
+            leaving.forEach { self.close($0, animated: true) }
         }
+    }
+
+    /// Asks the pages that are leaving, then any that turned up while those
+    /// were deciding (a tab you woke, a peek you opened), until all have had
+    /// their say.
+    private func askAll(_ leaving: @escaping () -> [BrowserTab], asked: [WKWebView] = [], then go: @escaping () -> Void) {
+        let pages = leaving().filter { tab in tab.webView.map { !asked.contains($0) } ?? false }
+        guard !pages.isEmpty else { return go() }
+        let views = pages.compactMap(\.webView)
+        askPages(of: pages) { [weak self] in self?.askAll(leaving, asked: asked + views, then: go) }
     }
 
     /// Asks each tab's page in turn whether it may go, then does it.
