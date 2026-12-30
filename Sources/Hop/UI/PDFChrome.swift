@@ -244,6 +244,7 @@ struct ViewerBarButton: View {
         .onHover { hovering = $0 }
         .disabled(disabled)
         .help(help)
+        .accessibilityLabel(help)
     }
 }
 

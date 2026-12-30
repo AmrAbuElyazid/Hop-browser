@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import WebKit
 @testable import HopAgent
 
 @Suite("AgentPolicy & Paths")
@@ -60,6 +61,148 @@ nonisolated struct AgentPolicyTests {
                 Issue.record("Expected \(bad) to be blocked")
             }
         }
+    }
+
+    /// Every way of writing a domain that's taken as a rule has to block it.
+    @Test(arguments: [
+        ("bank.com", "https://bank.com/"),
+        ("  Bank.COM  ", "https://login.bank.com/"),
+        ("https://bank.com", "https://bank.com/"),
+        ("https://user:secret@bank.com:8443/login?a=b#c", "https://bank.com/"),
+        ("bank.com:8443", "https://bank.com:8443/"),
+        ("bank.com/", "https://bank.com/"),
+        ("*.bank.com", "https://bank.com/"),
+        ("https://*.bank.com", "https://www.bank.com/"),
+        (".bank.com.", "https://bank.com./"),
+        ("localhost:18790", "http://localhost:18790/"),
+        ("bücher.de", "https://xn--bcher-kva.de/"),
+        ("BÜCHER.de", "https://shop.xn--bcher-kva.de/"),
+        ("bu\u{308}cher.de", "https://xn--bcher-kva.de/"),
+        ("*.bücher.de", "https://xn--bcher-kva.de/"),
+        ("xn--bcher-kva.de", "https://xn--bcher-kva.de/"),
+        // What Hop 0.7.12 and earlier kept for bücher.de.
+        ("b%c3%bccher.de", "https://xn--bcher-kva.de/"),
+        ("faß.de", "https://xn--fa-hia.de/"),
+        ("例え.テスト", "https://xn--r8jz45g.xn--zckzah/"),
+        ("bank。com", "https://bank.com/"),
+        ("127.0.0.1", "http://127.0.0.1:3000/"),
+        ("127.1", "http://127.0.0.1/"),
+        ("0x7f.1", "http://127.0.0.1/"),
+        ("[::1]:3000", "http://[::1]:3000/"),
+        ("::1", "http://[::1]/"),
+        ("0:0:0:0:0:0:0:1", "http://[::1]/"),
+        ("[::ffff:127.0.0.1]", "http://[::ffff:7f00:1]/"),
+        ("127.0x", "http://127.0.0.0/"),
+        // To WebKit a `\\` is a `/`, and one slash after `https:` is enough.
+        ("https://bank.com\\login", "https://bank.com/"),
+        ("https://bank.com\\@evil.example", "https://bank.com/"),
+        ("https://bank.com\\\u{301}@evil.example", "https://bank.com/"),
+        ("https:/bank.com", "https://bank.com/"),
+        ("https:bank.com", "https://bank.com/"),
+        ("http:80", "http://0.0.0.80/"),
+        ("https://bank.com:/", "https://bank.com/"),
+        ("my--bank.bücher.de", "https://my--bank.xn--bcher-kva.de/"),
+        ("HTTPS:\\\\bank.com", "https://bank.com/"),
+        ("bank.com/login?next=https://evil.example/", "https://bank.com/"),
+    ])
+    func domainRuleBlocks(typed: String, page: String) throws {
+        let url = try #require(URL(string: page))
+        #expect(throws: AgentError.self) { try AgentPolicy(deniedDomains: [typed]).validateNavigation(url).get() }
+        var changed = AgentPolicy()
+        changed.deniedDomains = [typed]
+        #expect(throws: AgentError.self) { try changed.validateNavigation(url).get() }
+        let globals = try AgentCLIParser.parse(["--deny-domain", typed, "status"]).0
+        #expect(throws: AgentError.self) { try AgentPolicy(deniedDomains: globals.denyDomains).validateNavigation(url).get() }
+        // The daemon is started with the rule already read once.
+        #expect(try AgentCLIParser.parse(["--deny-domain", globals.denyDomains[0], "status"]).0.denyDomains == globals.denyDomains)
+        for other in ["https://other.example/", "https://evil.example/"] {
+            #expect(throws: Never.self) { try AgentPolicy(deniedDomains: [typed]).validateNavigation(URL(string: other)!).get() }
+        }
+    }
+
+    /// The other way round: a page's address in a form other than WebKit's.
+    @Test(arguments: ["https://bücher.de/", "https://b%C3%BCcher.de/", "https://BÜCHER.de./", "https://a~b.b%C3%BCcher.de/",
+                      "https://my--bank.b%C3%BCcher.de/", "https://a-.b%C3%BCcher.de/", "https://-%C3%BC.b%C3%BCcher.de/", "https://a%7Bb.b%C3%BCcher.de/",
+                      "https://a..b%C3%BCcher.de/", "https://my--bank.b%C3%BCcher.de./", "https://my--bank%E3%80%82b%C3%BCcher.de/",
+                      "http://127.1/", "http://0x7f.1/", "http://127.0.0.1./", "http://[0:0:0:0:0:0:0:1]/"])
+    func domainRuleBlocksAnAddressHoweverItsWritten(page: String) throws {
+        let policy = AgentPolicy(deniedDomains: ["bücher.de", "127.0.0.1", "::1"])
+        #expect(throws: AgentError.self) { try policy.validateNavigation(try #require(URL(string: page))).get() }
+    }
+
+    /// Anything else is refused, not kept as a rule that matches nothing.
+    @Test(arguments: ["", "   ", "https://", "/bank.com", "bank com", "bank.com, other.com", "bank.*", "*bank.com", "*", ".",
+                      "bank..com", "*..bank.com", ".*.bank.com", "bank.com..", "bank.com/ other.com", "bank.com\u{0}",
+                      "about:blank", "file:///Users/me", "file://localhost/etc", "mailto:me@bank.com", "me@bank.com",
+                      "javascript://bank.com/", "://bank.com", "tel:12345", "ftp:21/pub", "about:1234", "bank.com:", "https:", "https://a@.com/", "bank.com:99999", "[bank.com]", "[127.0.0.1]",
+                      "1.2.3.4.5", "999.1.1.1", "*.127.0.0.1", "127.0.0.1..", "4294967296", "6425673729", "99999999999999999999",
+                      "[::1", "*.[::1]", "[fe80::1%25en0]", "::1\u{0}:3000", "[::1\u{0}/a]", "%3A%3A1", "::00001", "::ffff:0177.0.0.1"])
+    func notADomain(typed: String) {
+        #expect(AgentDomain.rule(from: typed) == nil)
+        #expect(AgentPolicy(deniedDomains: [typed]).deniedDomains.isEmpty)
+        // Without a rule left in it, an allow-list would allow every site.
+        for page in ["https://bank.com/", "http://127.0.0.1/", "http://[::1]/", "https://other.example/"] {
+            #expect(throws: AgentError.self, "\(page)") { try AgentPolicy(allowedDomains: [typed]).validateNavigation(URL(string: page)!).get() }
+        }
+        #expect(throws: AgentError.self) { try AgentCLIParser.parse(["--deny-domain", typed, "status"]) }
+        #expect(throws: AgentError.self) { try AgentCLIParser.parse(["--allow-domain", typed, "status"]) }
+    }
+
+    /// An allow-list rule never lets in more than was asked for: one with a
+    /// port or a path isn't widened to the whole domain.
+    @Test func allowRuleIsADomainOnItsOwn() throws {
+        for typed in ["https://example.com", "example.com:8080", "example.com/", "me@example.com", "[::1]:3000"] {
+            #expect(throws: AgentError.self, "\(typed)") { try AgentCLIParser.parse(["--allow-domain", typed, "status"]) }
+            let policy = AgentPolicy(allowedDomains: [typed])
+            for page in ["https://example.com/", "http://[::1]:3000/", "https://other.example/"] {
+                #expect(throws: AgentError.self, "\(typed) \(page)") { try policy.validateNavigation(URL(string: page)!).get() }
+            }
+        }
+        let globals = try AgentCLIParser.parse(["--allow-domain", "Bücher.de", "--allow-domain", "::1", "status"]).0
+        #expect(globals.allowDomains == ["xn--bcher-kva.de", "::1"])
+        let policy = AgentPolicy(allowedDomains: globals.allowDomains)
+        #expect(throws: Never.self) { try policy.validateNavigation(URL(string: "https://xn--bcher-kva.de/")!).get() }
+        #expect(throws: Never.self) { try policy.validateNavigation(URL(string: "http://[::1]:3000/")!).get() }
+        #expect(throws: AgentError.self) { try policy.validateNavigation(URL(string: "https://example.com/")!).get() }
+    }
+
+    @Test func anOptionIsNotADomain() {
+        for flag in ["--deny-domain", "--allow-domain"] {
+            // The daemon is started with the rule as read, so what's left counts too.
+            for typed in ["--no-eval", " --no-eval", "*.-a.example"] {
+                #expect(throws: AgentError.self, "\(flag) \(typed)") { try AgentCLIParser.parse([flag, typed, "status"]) }
+            }
+        }
+    }
+
+    /// WebKit has the last word on what a page's host is, and on what can't be one.
+    @MainActor @Test func domainRulesAreWrittenAsWebKitWritesHosts() async throws {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        let webView = WKWebView(frame: .zero, configuration: configuration)
+        let names = ["bücher.de", "BÜCHER.de", "bu\u{308}cher.de", "b%C3%BCcher.de", "%62ank.com", "faß.de", "ｂａｎｋ.com", "bank。com",
+                     "i❤.ws", "☃.net", "مثال.إختبار", "例え.テスト", "ΒΌΛΟΣ.com", "xn--bcher-kva.de", "a_b.com", "a-.com", "İstanbul.com",
+                     "my--bank.com", "my--bank.bücher.de", "a-.bücher.de", "-a。bücher.de", "xn--bcher-kva.bücher.de",
+                     "127.1", "0x7f.1", "0177.0.0.1", "2130706433", "1.2.3", "8.8.8.8", "0x", "127.0x", "0X7F.1", "00000000000000000001",
+                     "１２７.1", "1.2.3.0xg", "4294967295", "1.16777215", "1.2.65535", "4294967296", "1.16777216", "1.2.65536", "1.2.3.256",
+                     "256.1", "08", "0x100000000", "6425673729", "99999999999999999999", "1.2.3.4.5", "1..2", "bank.com／a", "bank.com＠a", "bank％.com",
+                     "[::1]", "[0:0:0:0:0:0:0:1]", "[1:0:0:2::3]", "[FE80::00A1]", "[::00001]", "[1:2:3:4:5:6:7::]", "[1:2:3:4:5:6:7:8::]",
+                     "[::0177.0.0.1]", "[::1.2.3]", "[::1.2.3.256]", "[bank.com]", "bank.com\\a", "a:b@bank.com", "a\\b@bank.com", "bank.com:80"]
+        for name in names {
+            let host = try await webView.callAsyncJavaScript("try { return new URL('https://' + name + '/').hostname } catch { return null }", arguments: ["name": name],
+                                                             contentWorld: .defaultClient) as? String
+            // Brackets are only part of the URL.
+            let page = host.map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "[]")) }
+            #expect(AgentDomain.rule(from: "https://\(name)/") == page, "\(name)")
+            if let page { #expect(AgentDomain.host(page) == page, "\(name)") }
+        }
+    }
+
+    @Test func domainRuleIsShownAsItReads() {
+        #expect(AgentDomain.displayName("xn--bcher-kva.de") == "bücher.de")
+        #expect(AgentDomain.displayName("bank.com") == "bank.com")
+        #expect(AgentDomain.displayName("127.0.0.1") == "127.0.0.1")
+        #expect(AgentDomain.displayName("::1") == "::1")
     }
 
     @Test func fileURLPolicyBlocksSymlinkAndPrefixEscape() throws {

@@ -502,6 +502,7 @@ struct ProfileRow: View {
             Button(role: .destructive, action: onDelete) { Image(systemName: "trash") }
                 .buttonStyle(.borderless)
                 .disabled(browser.profiles.count < 2)
+                .accessibilityLabel("Delete \(profile.name)")
         }
         .onAppear { name = profile.name }
     }
