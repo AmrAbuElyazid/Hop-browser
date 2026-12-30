@@ -77,6 +77,7 @@ extension Browser {
     /// agent's to close by then.
     func closeForAgent(_ tab: BrowserTab, ifStill isAllowed: @escaping () -> Bool) async -> Bool {
         guard tab.closing == nil, !tab.askingToLeave else { return false }
+        tab.usedByAgent = true
         guard tab.webView?.closesAtOnce() == false else { close(tab); return true }
         var isClosed = false
         let closing = TabClosing(isForAgent: true, asksTwice: tab.ignoringClose != nil) { [weak self, weak tab] goes in

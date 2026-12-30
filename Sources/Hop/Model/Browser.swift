@@ -886,9 +886,11 @@ final class Browser {
         tab.pendingWakeState = nil
         tab.interactionState = nil
         if let webView = tab.webView {
-            let load = tab.wakeLoadGeneration
+            // (Whatever an agent does with it meanwhile, but not after another of yours.)
+            let load = UUID()
+            tab.sentElsewhere = load
             whereItCanAsk(tab) {
-                if tab.webView === webView, tab.wakeLoadGeneration == load { WebFactory.load(url, in: webView) }
+                if tab.webView === webView, tab.sentElsewhere == load { WebFactory.load(url, in: webView) }
             }
         } else {
             wake(tab)

@@ -1148,7 +1148,10 @@ extension AllTests {
             #expect(draft.browser.selectedTab === draft.tab)
             #expect(await draft.isKept(afterAsking: 2))
 
+            // Also when an agent tries to send it somewhere just then.
             draft.browser.load(one, in: draft.tab)
+            #expect(try await sendAsync(draft.client, draft.request("goto", ["url": .string(draft.address.absoluteString)])).error?.code == "navigation_failed")
+            #expect(!draft.asks)
             draft.page.window.orderFront(nil)
             #expect(await eventually { draft.asks })
             draft.answer(.alertFirstButtonReturn)
