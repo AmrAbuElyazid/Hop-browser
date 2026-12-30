@@ -886,8 +886,7 @@ final class Browser {
         tab.pendingWakeState = nil
         tab.interactionState = nil
         if let webView = tab.webView {
-            WebFactory.load(url, in: webView)
-            tab.controller?.openedByYou(url)
+            if WebFactory.load(url, in: webView) != nil { tab.controller?.openedByYou(url) }
         } else {
             wake(tab)
         }

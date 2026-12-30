@@ -11,9 +11,13 @@ final class TabClosing {
     fileprivate var isChecking = false
     /// It's an agent closing it: a page that asks stays, and you aren't asked.
     let isForAgent: Bool
+    /// WebKit was asking the page already, for an agent or a close called off
+    /// since, so it asks twice.
+    fileprivate let asksTwice: Bool
 
-    fileprivate init(isForAgent: Bool = false, reply: @escaping (Bool) -> Void) {
+    fileprivate init(isForAgent: Bool = false, asksTwice: Bool = false, reply: @escaping (Bool) -> Void) {
         self.isForAgent = isForAgent
+        self.asksTwice = asksTwice
         self.reply = reply
     }
 
@@ -58,7 +62,7 @@ extension Browser {
         }
         guard let next = asked.firstIndex(where: { $0.webView?.closesAtOnce() == false }) else { return go() }
         let tab = asked[next], rest = Array(asked[(next + 1)...])
-        let closing = TabClosing { [weak self] goes in if goes { self?.askPages(of: rest, then: go) } }
+        let closing = TabClosing(asksTwice: tab.ignoringClose != nil) { [weak self] goes in if goes { self?.askPages(of: rest, then: go) } }
         tab.closing = closing
         tab.ignoringClose = nil
         closing.givesUp = Task { [weak self, weak tab] in
@@ -109,9 +113,9 @@ extension Browser {
         forgetClosing(tab)
         closing.reply(goes)
         // Still here, as another of its split is being asked: that decides
-        // for both, not WebKit saying this one may go. Or you stayed: a page
-        // an agent was closing too has been asked twice, and you've answered.
-        if tab.closing == nil { ignoreClose(of: tab) }
+        // for both, not WebKit saying this one may go. Or you stayed, and the
+        // page is about to ask again: you've answered.
+        if tab.closing == nil, goes || closing.asksTwice { ignoreClose(of: tab) }
     }
 
     /// What WebKit has yet to say about closing a tab counts for nothing. It

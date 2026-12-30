@@ -1130,17 +1130,42 @@ extension AllTests {
             #expect(await eventually { draft.asks })
         }
 
-        /// A tab an agent has used is still yours to send elsewhere, out of sight too.
-        @Test func aPageYouSendElsewhereOutOfSightGoes() async throws {
+        /// You send a tab an agent has used elsewhere from out of sight: it
+        /// comes to the front to ask, and stays if it can't.
+        @Test func aPageYouSendElsewhereOutOfSightAsksInFront() async throws {
             let draft = try await Draft(self)
             defer { draft.close() }
             let one = try #require(URL(string: draft.http.baseURL + "/one"))
+            draft.browser.newTab(try #require(URL(string: "about:blank")))
             draft.page.window.orderOut(nil)
             #expect(try await sendAsync(draft.client, draft.request("goto", ["url": .string(one.absoluteString)])).error?.code == "navigation_failed")
-            #expect(draft.isKept)
+            #expect(draft.isKept && draft.browser.selectedTab !== draft.tab)
+
             draft.browser.load(one, in: draft.tab)
+            #expect(await eventually(.seconds(4)) { draft.browser.selectedTab === draft.tab })
+            #expect(await eventually(.seconds(4)) { !draft.tab.askingToLeave })
+            #expect(draft.isKept)
+
+            draft.browser.load(one, in: draft.tab)
+            #expect(await eventually(.seconds(4)) { draft.tab.askingToLeave })
+            draft.page.window.orderFront(nil)
+            #expect(await eventually { draft.asks })
+            draft.answer(.alertFirstButtonReturn)
             #expect(await eventually(.seconds(5)) { draft.page.webView.title == "One" })
-            #expect(!draft.asks)
+        }
+
+        /// You leave a busy page that an agent is trying to close: you're still asked.
+        @Test func leavingAPageAnAgentIsClosingAsksYou() async throws {
+            let draft = try await Draft(self)
+            defer { draft.close() }
+            draft.hangs(1.5)
+            let closes = Task { try await sendAsync(draft.client, draft.request("close")) }
+            #expect(await eventually { draft.tab.closing != nil })
+            draft.browser.load(try #require(URL(string: draft.http.baseURL + "/one")), in: draft.tab)
+            #expect(try await closes.value.error?.code == "navigation_failed")
+            #expect(await eventually(.seconds(4)) { draft.asks })
+            draft.answer(.alertFirstButtonReturn)
+            #expect(await eventually(.seconds(5)) { draft.page.webView.title == "One" })
         }
 
         /// An offer to fill a password that's up when an agent takes the tab
