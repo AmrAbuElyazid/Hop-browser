@@ -91,7 +91,7 @@ extension AllTests {
                 #expect(TabController.mayHaveHTTPS(try #require(URL(string: address))), "\(address)")
             }
             for address in ["http://router/", "http://nas.local", "http://NAS.LOCAL/", "http://printer.lan", "http://wiki.corp.internal",
-                            "http://pi.home.arpa", "http://nas.local.", "http://example.com:8080", "http://localhost"] {
+                            "http://pi.home.arpa", "http://nas.local.", "http://example.com:8080", "http://localhost", "http://app.localhost."] {
                 #expect(!TabController.mayHaveHTTPS(try #require(URL(string: address))), "\(address)")
             }
         }

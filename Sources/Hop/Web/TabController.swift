@@ -250,7 +250,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         guard url.port == nil || url.port == 80 else { return false }
         let names = host.split(separator: ".")
         guard names.count > 1, let last = names.last else { return false }
-        return !["local", "lan", "internal"].contains(last) && names.suffix(2) != ["home", "arpa"]
+        return !["localhost", "local", "lan", "internal"].contains(last) && names.suffix(2) != ["home", "arpa"]
     }
 
     #if DEBUG
