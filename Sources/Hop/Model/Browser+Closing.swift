@@ -109,8 +109,9 @@ extension Browser {
         forgetClosing(tab)
         closing.reply(goes)
         // Still here, as another of its split is being asked: that decides
-        // for both, not WebKit saying this one may go.
-        if goes, tab.closing == nil { ignoreClose(of: tab) }
+        // for both, not WebKit saying this one may go. Or you stayed: a page
+        // an agent was closing too has been asked twice, and you've answered.
+        if tab.closing == nil { ignoreClose(of: tab) }
     }
 
     /// What WebKit has yet to say about closing a tab counts for nothing. It

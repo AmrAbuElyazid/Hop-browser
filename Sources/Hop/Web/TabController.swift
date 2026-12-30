@@ -30,6 +30,9 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var crashes: [Date] = []
     /// The load Hop started for you last: an address you typed or picked.
     private var asked: WKNavigation?
+    /// Whether you had Hop open an address, not an agent, and the page that's
+    /// there may still ask about it.
+    private var leavesForYou = false
 
     init(tab: BrowserTab, browser: Browser, webView: WKWebView) {
         self.tab = tab
@@ -143,7 +146,15 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     // MARK: - The address
 
     /// Hop started a load: its address shows from now on, before it answers.
-    func opened(_ navigation: WKNavigation?) { asked = navigation }
+    func opened(_ navigation: WKNavigation?) {
+        asked = navigation
+        leavesForYou = false
+    }
+
+    /// It was you who had Hop start it. (A place in the same page doesn't leave it.)
+    func openedByYou(_ url: URL) {
+        leavesForYou = webView?.shownURL.map(Self.withoutFragment) != Self.withoutFragment(url)
+    }
 
     /// Shows the address of the page on screen. `WKWebView.url` is already
     /// the next page's while that one loads, so a page could send itself to
@@ -169,6 +180,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// What you asked for won't show after all: the address is the page's again.
     private func forgetAsked() {
         asked = nil
+        leavesForYou = false
         settleAddress()
     }
 
@@ -196,6 +208,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
             AutoplayController.apply(browser.settings.autoplay, to: preferences)
         }
         let policy = await decidePolicy(for: action, in: webView)
+        if policy != .allow, action.targetFrame?.isMainFrame == true { leavesForYou = false }
         if policy == .allow, action.targetFrame?.isMainFrame == true {
             mainFrameDecision += 1
             let decision = mainFrameDecision
@@ -532,6 +545,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// A page that couldn't open says why, instead of staying blank.
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         tab?.downloads.started(navigation)
+        leavesForYou = false
         // Another load took the place of the one you asked for.
         if navigation !== asked { forgetAsked() }
     }
@@ -877,14 +891,16 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
             return
         }
         // Something else leaves it, perhaps an agent's click: you're asked,
-        // even with its dialogs stopped, or it stays.
+        // even with its dialogs stopped, or it stays. (Out of sight, one you
+        // sent elsewhere goes, as it does without an agent.)
         let mustAsk = tab?.usedByAgent == true && !closes
+        let staysUnseen = mustAsk && !leavesForYou
         guard mustAsk || !dialogsStopped else { return completionHandler(true) }
         guard let tab, let browser, let closing = tab.closing else {
             // Leaving for another page: asked over the page, if you can see it.
             guard let window = Self.windowToAsk(over: webView) else {
-                completionHandler(!mustAsk)
-                if mustAsk { settleAfterStaying(webView) }
+                completionHandler(!staysUnseen)
+                if staysUnseen { settleAfterStaying(webView) }
                 return
             }
             return askToLeave(webView, over: window, completionHandler)

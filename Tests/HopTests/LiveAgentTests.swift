@@ -1107,6 +1107,42 @@ extension AllTests {
             #expect(await eventually { draft.browser.tabs[draft.tab.id] == nil })
         }
 
+        /// You're asked once, though the agent and you both had the page asked.
+        @Test func stayingOnATabAnAgentIsClosingAsksOnce() async throws {
+            let draft = try await Draft(self)
+            defer { draft.close() }
+            draft.hangs(2)
+            let closes = Task { try await sendAsync(draft.client, draft.request("close")) }
+            #expect(await eventually { draft.tab.closing != nil })
+            draft.browser.askToClose(draft.tab)
+            #expect(try await closes.value.error?.code == "navigation_failed")
+            #expect(await eventually(.seconds(5)) { draft.asks })
+            draft.answer(.alertSecondButtonReturn)
+            #expect(await draft.isKept(afterAsking: 2))
+            #expect(!draft.asks)
+
+            // The next time you close or leave it, it asks as ever.
+            draft.browser.askToClose(draft.tab)
+            #expect(await eventually { draft.asks })
+            draft.answer(.alertSecondButtonReturn)
+            #expect(await eventually { !draft.asks })
+            try await draft.page.click("link")
+            #expect(await eventually { draft.asks })
+        }
+
+        /// A tab an agent has used is still yours to send elsewhere, out of sight too.
+        @Test func aPageYouSendElsewhereOutOfSightGoes() async throws {
+            let draft = try await Draft(self)
+            defer { draft.close() }
+            let one = try #require(URL(string: draft.http.baseURL + "/one"))
+            draft.page.window.orderOut(nil)
+            #expect(try await sendAsync(draft.client, draft.request("goto", ["url": .string(one.absoluteString)])).error?.code == "navigation_failed")
+            #expect(draft.isKept)
+            draft.browser.load(one, in: draft.tab)
+            #expect(await eventually(.seconds(5)) { draft.page.webView.title == "One" })
+            #expect(!draft.asks)
+        }
+
         /// An offer to fill a password that's up when an agent takes the tab
         /// goes, and picking it at that moment fills nothing.
         @Test func anAgentTakingATabEndsItsFillOffer() async throws {
