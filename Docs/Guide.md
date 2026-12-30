@@ -31,6 +31,8 @@ Press `⌘S` to hide the sidebar. Move the pointer to the left edge to see it ov
 
 Press `⌘T` and type a title or address. The command bar searches open tabs, history and the archive. It also runs commands. Try typing `reader`, `split` or `private`. Press `↓` and `↑` to go through the results. The field shows each one's address, which you can edit before pressing `↩`. Back on the top row, it shows what you typed. You can turn off address completion and search suggestions separately in **Settings › Browsing**.
 
+A name with a common file ending, such as `node.js` or `package.json`, is a search. Other endings open as a site, including `.sh` and `.md`, which are real domains too. A one-word name with a port (`nas:5000`), an IP address (`192.168.1.20` or `[::1]`) or a `.localhost` name opens over HTTP. Type `http://` or `https://` first to open anything as an address. An address that starts that way can have spaces after the site's name.
+
 By default, background tabs sleep after 30 minutes. Hop keeps their scroll position and back and forward history. Tabs playing audio or using the camera stay awake.
 
 Hover over **Today** and click **Archive…** to archive all unpinned tabs in this space. By default, Hop archives individual unpinned tabs after 12 hours of inactivity. Change either timer in **Settings › Tabs**. To browse the archive and history by day, open the Library with `⌘Y` and double-click an entry to reopen it. Press `⌘F` there to search it. You can clear the last hour of history, today's history or all of it.
