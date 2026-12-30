@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import PDFKit
 import Testing
 @testable import Hop
 
@@ -56,6 +57,35 @@ extension AllTests {
         init() {
             _ = Scratch.folder
             ImportSource.testBase = ImportTests.fixtures
+        }
+
+        @Test func theViewerIsInFrontUnlessReaderSourceOrRawCoversIt() {
+            let browser = Scratch.browser()
+            let tab = browser.newTab(URL(string: "about:blank")!)
+            let other = browser.newTab(URL(string: "about:blank")!)
+            tab.pdfViewer = PDFViewerModel(document: PDFDocument(), originalData: Data(), fileName: "a.pdf", sourceURL: nil)
+            let text = Data(#"{"a": 1}"#.utf8)
+            let json = JSONViewerModel(prepared: JSONViewerModel.prepare(data: text), data: text, fileName: "a.json", sourceURL: nil)
+            tab.jsonViewer = json
+            #expect(browser.pdfInFront(of: tab) === tab.pdfViewer)
+            #expect(browser.jsonTreeInFront(of: tab) === json)
+            #expect(browser.pdfInFront(of: other) == nil)
+            #expect(browser.jsonTreeInFront(of: other) == nil)
+
+            func reader(_ tab: BrowserTab) -> ReaderPage { ReaderPage(tabID: tab.id, title: "", byline: "", site: "", html: "", baseURL: nil) }
+            func source(_ tab: BrowserTab) -> SourcePage { SourcePage(tabID: tab.id, url: nil, text: "", truncated: false, live: false) }
+            // Another tab's article or source covers nothing here.
+            browser.reader = reader(other)
+            browser.source = source(other)
+            #expect(browser.pdfInFront(of: tab) != nil && browser.jsonTreeInFront(of: tab) != nil)
+            browser.reader = reader(tab)
+            #expect(browser.pdfInFront(of: tab) == nil && browser.jsonTreeInFront(of: tab) == nil)
+            browser.reader = nil
+            browser.source = source(tab)
+            #expect(browser.pdfInFront(of: tab) == nil && browser.jsonTreeInFront(of: tab) == nil)
+            browser.source = nil
+            json.mode = .raw
+            #expect(browser.jsonTreeInFront(of: tab) == nil)
         }
 
         @Test func migratingFromDiaRebuildsItsSidebar() {
@@ -329,7 +359,7 @@ extension AllTests {
                 let a = browser.newTab(URL(string: "https://a.example/")!)
                 let b = browser.newTab(URL(string: "https://b.example/")!)
                 browser.select(a)
-                browser.splitWithCurrent(b)
+                browser.openInSplit(b, focusIncoming: false)
                 // Away and back: other is now the tab you were on before a.
                 browser.select(other)
                 browser.select(a)
@@ -368,7 +398,7 @@ extension AllTests {
             let d = browser.newTab(URL(string: "https://d.example/")!)
             browser.select(a)
             browser.openInSplit(b, placement: .trailing, focusIncoming: false)
-            browser.setSplitFraction(0.35)
+            browser.setSplitWidths([0.35, 0.65])
             browser.select(c)
             browser.openInSplit(d, placement: .trailing, focusIncoming: true)
             browser.saveNow()

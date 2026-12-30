@@ -186,9 +186,7 @@ struct TabMenu: View {
         .disabled(tab.url == nil)
         MoveToSpaceMenu(item: .tab(tab.id), excluding: tab.spaceID)
         Button("Copy Link") {
-            guard let url = tab.url else { return }
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(url.absoluteString, forType: .string)
+            Browser.copyAddress(tab.url)
         }
         Button("Duplicate") { browser.duplicate(tab) }
             .disabled(tab.url == nil && tab.pinnedURL == nil)

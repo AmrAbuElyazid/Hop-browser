@@ -819,7 +819,7 @@ extension AllTests {
             PDFPreviewFiles.debugOpenHook = { opened.append($0) }
             defer {
                 PDFPreviewFiles.debugOpenHook = nil
-                PDFPreviewFiles.cleanUp()
+                PDFPreviewFiles.folder.cleanUp()
             }
             let data = Data("%PDF-1.4 hop".utf8)
             for name in [String(repeating: "a", count: 255), String(repeating: "ع", count: 127), String(repeating: "b", count: 300) + ".pdf"] {

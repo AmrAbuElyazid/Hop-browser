@@ -107,8 +107,8 @@ final class Library {
         downloads.follow(settings)
         guard !isPrivate else { return }
         applyAppWide()
-        PDFPreviewFiles.cleanUpStale()
-        JSONFiles.cleanUpStale()
+        PDFPreviewFiles.folder.cleanUpStale()
+        JSONFiles.folder.cleanUpStale()
         terminateObserver = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification,
                                                                    object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.willTerminate() }
@@ -335,8 +335,8 @@ final class Library {
         for history in histories.values { history.saveNow() }
         SessionCookies.flushOnQuit()
         KeptPicture.cleanUp()
-        PDFPreviewFiles.cleanUp()
-        JSONFiles.cleanUp()
+        PDFPreviewFiles.folder.cleanUp()
+        JSONFiles.folder.cleanUp()
         // Last, as a slow disk can keep it waiting.
         DownloadManager.finishForQuit()
     }

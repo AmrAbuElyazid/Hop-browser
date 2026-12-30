@@ -157,9 +157,7 @@ struct PaneGrabber: View {
         }
         entries.append(.divider)
         entries.append(.item("Copy Link", enabled: tab.url != nil) {
-            guard let url = tab.url else { return }
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(url.absoluteString, forType: .string)
+            Browser.copyAddress(tab.url)
         })
         entries.append(.item("Reload") {
             if let page = tab.webView { Browser.reload(page, of: tab, byYou: true) } else { browser.wake(tab) }

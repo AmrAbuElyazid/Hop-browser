@@ -116,7 +116,9 @@ final class GlassPanes: NSView {
         for pane in panes.dropFirst() { pane.frame = .zero }
     }
 
+    #if DEBUG
     func cutNowForTests() { cut() }
+    #endif
 
     private func cut() {
         guard let found = Self.opaquePage(in: window, under: self) else { whole(); return }

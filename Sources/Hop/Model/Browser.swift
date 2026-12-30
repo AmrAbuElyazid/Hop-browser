@@ -1957,7 +1957,7 @@ final class Browser {
 
     static func siteKey(host: String) -> String {
         let host = host.lowercased()
-        return host.hasPrefix("www.") && host.count > 4 ? String(host.dropFirst(4)) : host
+        return host == "www." ? host : URLInput.withoutWWW(host)
     }
 
     /// The site a page is part of ("example.com" for docs.example.com), or
@@ -2193,12 +2193,12 @@ final class Browser {
     /// 100% for what has its own.
     func zoom(to scale: CGFloat?) {
         guard let tab = pageTab, let webView = frontWebView else { return }
-        if let pdf = tab.pdfViewer, reader?.tabID != tab.id, source?.tabID != tab.id {
+        if let pdf = pdfInFront(of: tab) {
             pdf.zoom(to: scale ?? 1)
             return
         }
         // The JSON tree's text size is its own too; Raw is WebKit's page.
-        if let json = tab.jsonViewer, json.mode == .tree, json.document != nil, reader?.tabID != tab.id, source?.tabID != tab.id {
+        if let json = jsonTreeInFront(of: tab) {
             json.zoom(to: scale ?? 1)
             return
         }
@@ -2221,12 +2221,11 @@ final class Browser {
     }
 
     func zoom(by step: CGFloat) {
-        if let tab = pageTab, let pdf = tab.pdfViewer, reader?.tabID != tab.id, source?.tabID != tab.id {
+        if let tab = pageTab, let pdf = pdfInFront(of: tab) {
             pdf.zoom(byFactor: step > 0 ? 1.25 : 0.8)
             return
         }
-        if let tab = pageTab, let json = tab.jsonViewer, json.mode == .tree, json.document != nil,
-           reader?.tabID != tab.id, source?.tabID != tab.id {
+        if let tab = pageTab, let json = jsonTreeInFront(of: tab) {
             json.zoom(byStep: step > 0)
             return
         }
@@ -2272,7 +2271,11 @@ final class Browser {
     }
 
     func copySelectedURL() {
-        guard let url = pageTab?.url else { return }
+        Self.copyAddress(pageTab?.url)
+    }
+
+    static func copyAddress(_ url: URL?) {
+        guard let url else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(url.absoluteString, forType: .string)
     }
@@ -2312,6 +2315,18 @@ final class Browser {
         if let page = source, page.tabID == activeID, shown(page.tabID), let view = sourceWebView { return view }
         if let page = reader, page.tabID == activeID, shown(page.tabID), let view = readerWebView { return view }
         return pageTab?.webView
+    }
+
+    /// Hop's PDF viewer in `tab`, unless Reader or the page's source covers it.
+    func pdfInFront(of tab: BrowserTab) -> PDFViewerModel? {
+        reader?.tabID != tab.id && source?.tabID != tab.id ? tab.pdfViewer : nil
+    }
+
+    /// The JSON tree in `tab`, unless Raw shows, or Reader or the page's source covers it.
+    func jsonTreeInFront(of tab: BrowserTab) -> JSONViewerModel? {
+        guard let json = tab.jsonViewer, json.mode == .tree, json.document != nil,
+              reader?.tabID != tab.id, source?.tabID != tab.id else { return nil }
+        return json
     }
 
     /// Opens the find bar, or puts the keyboard back in the one that's open.
@@ -2387,8 +2402,7 @@ final class Browser {
     }
 
     func find(backwards: Bool) {
-        if let tab = pageTab, let pdf = tab.pdfViewer,
-           reader?.tabID != tab.id, source?.tabID != tab.id {
+        if let tab = pageTab, let pdf = pdfInFront(of: tab) {
             guard !findQuery.isEmpty else {
                 forgetFindAnswer()
                 pdf.clearFind()
@@ -2400,8 +2414,7 @@ final class Browser {
             return
         }
         // The JSON tree searches the whole file, closed values too, off the main thread.
-        if let tab = pageTab, let json = tab.jsonViewer, json.mode == .tree, json.document != nil,
-           reader?.tabID != tab.id, source?.tabID != tab.id {
+        if let tab = pageTab, let json = jsonTreeInFront(of: tab) {
             guard !findQuery.isEmpty else {
                 forgetFindAnswer()
                 json.clearFind()
@@ -2608,13 +2621,11 @@ final class Browser {
     func saveNow() { library.saveNow() }
 
     /// What this window keeps of its own, when it isn't the first.
-    func windowRecord(forcingInteractionState force: Bool = true) -> WindowRecord {
+    func windowRecord(forcingInteractionState force: Bool) -> WindowRecord {
         WindowRecord(id: windowID, currentSpaceID: currentSpaceID,
                      spaces: spaces.map { WindowSpaceRecord(id: $0.id, today: $0.today, selectedTabID: $0.selectedTabID,
                                                             splits: $0.splits.isEmpty ? nil : $0.splits, recent: $0.recent) },
                      // Its copies of pinned tabs too, with where they'd got to.
                      tabs: tabs.values.map { $0.snapshotRecord(forcingInteractionState: force) })
     }
-
-    var windowRecord: WindowRecord { windowRecord(forcingInteractionState: true) }
 }

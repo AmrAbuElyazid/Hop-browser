@@ -85,9 +85,11 @@ enum FullScreenReturn {
         suppressUntil = max(suppressUntil, now + seconds)
     }
 
+    #if DEBUG
     static func resetSuppression() {
         suppressUntil = -.infinity
     }
+    #endif
 
     static func leaving(key: NSWindow?) {
         left = key.flatMap { holdsFullScreenPage($0) ? $0 : nil }

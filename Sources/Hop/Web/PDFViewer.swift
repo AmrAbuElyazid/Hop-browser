@@ -446,12 +446,6 @@ final class PDFViewerModel {
         return nil
     }
 
-    nonisolated static func urlWithoutFragment(_ url: URL) -> URL {
-        var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
-        components?.fragment = nil
-        return components?.url ?? url
-    }
-
     private nonisolated static func scanWidgets(of document: PDFDocument) -> ([Int], [String: String]) {
         var pages: [Int] = []
         var snapshot: [String: String] = [:]
@@ -623,14 +617,11 @@ enum PDFPreviewFiles {
     nonisolated(unsafe) static var debugOpenHook: ((URL) -> Void)?
     #endif
 
-    private static let prefix = "Hop-PDF-"
-
-    static let folder: URL = FileManager.default.temporaryDirectory
-        .appendingPathComponent(prefix + "\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
+    static let folder = ProcessFolder(prefix: "Hop-PDF-")
 
     @discardableResult
     static func open(_ data: Data, named fileName: String) -> URL? {
-        let dir = folder.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let dir = folder.url.appendingPathComponent(UUID().uuidString, isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let url = dir.appendingPathComponent(DownloadDelegate.safeName(fileName, endingIn: "pdf"))
@@ -649,24 +640,6 @@ enum PDFPreviewFiles {
             return url
         } catch {
             return nil
-        }
-    }
-
-    static func cleanUp() {
-        try? FileManager.default.removeItem(at: folder)
-    }
-
-    /// Removes `Hop-PDF-<pid>` folders left behind by earlier crashed Hop processes.
-    static func cleanUpStale() {
-        let tmp = FileManager.default.temporaryDirectory
-        let ownPID = ProcessInfo.processInfo.processIdentifier
-        guard let entries = try? FileManager.default.contentsOfDirectory(at: tmp, includingPropertiesForKeys: nil) else { return }
-        for entry in entries {
-            let name = entry.lastPathComponent
-            guard name.hasPrefix(prefix), let pid = pid_t(name.dropFirst(prefix.count)), pid != ownPID else { continue }
-            if kill(pid, 0) != 0 && errno == ESRCH {
-                try? FileManager.default.removeItem(at: entry)
-            }
         }
     }
 }

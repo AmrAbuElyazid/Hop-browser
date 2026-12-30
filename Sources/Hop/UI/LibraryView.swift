@@ -237,8 +237,7 @@ struct LibraryView: View {
     }
 
     private func copy(_ url: URL) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(url.absoluteString, forType: .string)
+        Browser.copyAddress(url)
     }
 
     private func clear(since date: Date?) {

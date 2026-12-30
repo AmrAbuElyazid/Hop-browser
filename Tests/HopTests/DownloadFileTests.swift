@@ -1,6 +1,7 @@
 import AppKit
 import Darwin
 import Foundation
+import HopAgent
 import Testing
 import WebKit
 @testable import Hop
@@ -358,7 +359,7 @@ extension AllTests {
             // Asked for with the page's cookies, as Safari.
             let request = try #require(server.requests.last)
             #expect(request.contains("who=me"))
-            #expect(request.contains(WebFactory.userAgentName))
+            #expect(request.contains(SafariVersion.userAgentName))
             #expect(!item.canRetry)
         }
 

@@ -483,7 +483,7 @@ public final class HeadlessSession {
         AgentPageDriver.installDebugObserver(on: controller)
         AgentPageDriver.installWebMCPShim(on: controller)
         config.userContentController = controller
-        config.applicationNameForUserAgent = Self.safariUserAgentName
+        config.applicationNameForUserAgent = SafariVersion.userAgentName
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         config.preferences.isFraudulentWebsiteWarningEnabled = false
         return config
@@ -971,14 +971,4 @@ public final class HeadlessSession {
         typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
         unsafeBitCast(webView.method(for: set), to: Setter.self)(webView, set, false)
     }
-
-    private static let safariUserAgentName: String = {
-        for place in ["/System/Cryptexes/App/System/Applications/Safari.app", "/Applications/Safari.app"] {
-            if let info = NSDictionary(contentsOfFile: place + "/Contents/Info.plist"),
-               let version = info["CFBundleShortVersionString"] as? String {
-                return "Version/\(version) Safari/605.1.15"
-            }
-        }
-        return "Version/27.0 Safari/605.1.15"
-    }()
 }

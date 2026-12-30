@@ -926,6 +926,7 @@ enum PageTranslation {
         }
     }
 
+    #if DEBUG
     /// Stand-in translator for UI scripts and unit tests: builds a real attributed
     /// target uppercasing non-skip segments with `<LANG>:` at the start of each
     /// block, then runs it through `PageTranslation.distribute`.
@@ -966,4 +967,5 @@ enum PageTranslation {
             }
         }
     }
+    #endif
 }

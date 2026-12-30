@@ -64,7 +64,7 @@ struct LinkStatus: View {
         let display = URLInput.display(url)
         var text = AttributedString(display)
         if let host = url.host(), !host.isEmpty {
-            let site = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+            let site = URLInput.withoutWWW(host)
             if let range = text.range(of: site), range.lowerBound == text.startIndex {
                 text[range.upperBound...].foregroundColor = .secondary
                 return text

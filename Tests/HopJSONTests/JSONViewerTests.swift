@@ -397,7 +397,7 @@ private struct SplitMix64: RandomNumberGenerator {
                 #expect(doc.count(0) == 1)
                 let arr = doc.children(of: 0)[0]
                 // Three literals in under 128 bytes: packed, one entry.
-                #expect(doc.isPacked(arr) && doc.packedItems(arr) == ["true", "false", "null"])
+                #expect(doc.isPacked(arr) && doc.text(of: arr, indent: nil) == "[true,false,null]")
             }
             // Non-whitespace control bytes inside whitespace must fail at exact offset.
             for ctrl: UInt8 in [0x00, 0x0B, 0x0C, 0x1F] {
@@ -478,7 +478,7 @@ private struct SplitMix64: RandomNumberGenerator {
             #expect(pretty.isPacked(0))
             #expect(pretty.nodes.count == 1)
             #expect(pretty.count(0) == 4)
-            #expect(pretty.packedItems(0) == ["-122.4", "37.7", "true", "null"])
+            #expect(pretty.text(of: 0, indent: nil) == "[-122.4,37.7,true,null]")
 
             // Strings, objects and nested arrays are never packed into their parent.
             for text in [#"["a"]"#, #"[1, "x"]"#, #"[{}]"#, #"[1, {}]"#, #"[1, {"a": 2}]"#, #"[1, []]"#, #"{"a": 1, "b": 2}"#] {
@@ -506,7 +506,7 @@ private struct SplitMix64: RandomNumberGenerator {
                 #expect(empty.isContainer(0))
                 #expect(empty.kind(0) == .array)
                 #expect(empty.count(0) == 0)
-                #expect(empty.packedItems(0) == [])
+                #expect(empty.text(of: 0, indent: nil) == "[]")
                 #expect(empty.children(of: 0) == [])
             }
         }
@@ -526,12 +526,9 @@ private struct SplitMix64: RandomNumberGenerator {
             #expect(!doc.isClosing(pt))
             #expect(doc.count(pt) == 5)
             #expect(doc.children(of: pt) == [])
-            #expect(doc.packedItems(pt) == ["-0.10e+02", "1.50", "true", "false", "null"])
-            #expect(doc.packedItems(empty) == [])
-            #expect(doc.packedItems(ring) == [])
-            #expect(doc.packedItems(str) == [])
-            #expect(doc.packedItems(0) == [])
-            #expect(doc.packedItems(closing) == [])
+            var folding = JSONFolding(document: doc)
+            folding.expandAll()
+            #expect(folding.rowText(atRow: 1).text == #""pt": [-0.10e+02, 1.50, true, false, null],"#)
 
             #expect(doc.raw(pt) == "[ -0.10e+02 , 1.50 , true , false , null ]")
             #expect(doc.rawLength(pt) == doc.raw(pt).utf8.count)

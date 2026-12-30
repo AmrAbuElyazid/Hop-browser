@@ -119,7 +119,7 @@ import Testing
             #expect(PDFViewerModel.fragmentPage(in: URL(string: "https://example.com/a.pdf#page=4")) == 3)
             #expect(PDFViewerModel.fragmentPage(in: URL(string: "https://example.com/a.pdf#zoom=100&page=2")) == 1)
             #expect(PDFViewerModel.fragmentPage(in: URL(string: "https://example.com/a.pdf#page=0")) == nil)
-            #expect(PDFViewerModel.urlWithoutFragment(URL(string: "https://example.com/a.pdf#page=3")!) == URL(string: "https://example.com/a.pdf")!)
+            #expect(TabController.withoutFragment(URL(string: "https://example.com/a.pdf#page=3")!) == URL(string: "https://example.com/a.pdf")!)
 
             let raw = try textPDF(pages: ["One"])
             let model = PDFViewerModel(document: try #require(PDFDocument(data: raw)), originalData: raw, fileName: "a.pdf", sourceURL: nil)

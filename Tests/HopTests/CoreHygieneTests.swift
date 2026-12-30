@@ -365,6 +365,27 @@ extension AllTests {
             #expect(!FileManager.default.fileExists(atPath: missing.path))
         }
 
+        @Test func processFoldersOfGoneProcessesAreRemovedAtLaunch() throws {
+            let gone = Process()
+            gone.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+            try gone.run()
+            gone.waitUntilExit()
+
+            let fm = FileManager.default
+            let folder = ProcessFolder(prefix: "Hop-Test-\(UUID().uuidString)-")
+            let others = ["\(gone.processIdentifier)", "\(getppid())", "notes"]
+                .map { fm.temporaryDirectory.appendingPathComponent(folder.prefix + $0, isDirectory: true) }
+            defer { (others + [folder.url]).forEach { try? fm.removeItem(at: $0) } }
+            for url in others + [folder.url] { try fm.createDirectory(at: url, withIntermediateDirectories: true) }
+
+            // Only the one whose process has gone: not a running one's, nor its own.
+            folder.cleanUpStale()
+            #expect(others.map { fm.fileExists(atPath: $0.path) } == [false, true, true])
+            #expect(fm.fileExists(atPath: folder.url.path))
+            folder.cleanUp()
+            #expect(!fm.fileExists(atPath: folder.url.path))
+        }
+
         @Test func httpAuthRejectsHostSpoofingProxiesAndTooManyFailures() async {
             let browser = Scratch.browser()
             let tab = browser.newTab(URL(string: "https://bank.example/login")!)

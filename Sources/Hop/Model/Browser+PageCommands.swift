@@ -19,8 +19,7 @@ extension Browser {
         let owner = webView === pageTab?.webView ? pageTab : allPages.first { $0.webView === webView }
         // Reader's article and the page's source are named for their tab.
         let title = title ?? owner?.displayTitle ?? pageTab?.displayTitle
-        if frame == nil, let tab = owner, let pdf = tab.pdfViewer,
-           reader?.tabID != tab.id, source?.tabID != tab.id {
+        if frame == nil, let tab = owner, let pdf = pdfInFront(of: tab) {
             guard pdf.canPrint else { return done() }
             #if DEBUG
             if let file = DebugDriver.nextPrintFile() {
@@ -65,7 +64,7 @@ extension Browser {
         guard settings.pdfViewer, let pageView = webView as? PageView, let name = tab.pdfName else { return }
         let generation = tab.pdfLoadGeneration
         let fullURL = webView.url ?? tab.url
-        let baseURL = fullURL.map(PDFViewerModel.urlWithoutFragment)
+        let baseURL = fullURL.map(TabController.withoutFragment)
         let fragmentPage = PDFViewerModel.fragmentPage(in: fullURL)
         Task { [weak self, weak tab, weak pageView] in
             guard let data = await PDFPages.originalData(of: webView),
