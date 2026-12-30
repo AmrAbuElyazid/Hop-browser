@@ -87,10 +87,10 @@ extension AllTests {
 
         @Test func sidebarButtonsAreNamedForWhatTheyDo() async {
             let browser = Scratch.browser()
-            for address in ["https://example.test/", "http://example.test/"] {
+            for (address, site) in [("https://example.test/", "Site Settings"), ("http://example.test/", "Not Secure, Site Settings")] {
                 let tab = browser.newTab(nil)
                 tab.url = URL(string: address)
-                await expectSpoken(["Site Settings", "Downloads"], not: ["Lock", "Globe", "Arrow Down Circle"],
+                await expectSpoken([site, "Downloads"], not: ["Lock", "Globe", "Arrow Down Circle"],
                                    in: HStack { AddressPill(); DownloadsButton() }.environment(browser))
                 browser.close(tab)
             }

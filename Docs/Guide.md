@@ -100,7 +100,14 @@ Click the lock by the address to control the blocker, camera, microphone, locati
 
 Hop tries an `http://` address over HTTPS first. If the site doesn't answer that way, the page opens over HTTP as before. Addresses on your own network (`localhost`, IP addresses, single-word names, and names ending in `.local`, `.lan`, `.internal` or `.home.arpa`), addresses with a port number, forms sent with POST and tabs an agent is controlling are left as they are.
 
-Press `⌘+` or `⌘−` to zoom. The percentage appears briefly at the bottom of the page. Hop remembers each site’s zoom until you press `⌘0` to return to the default set in **Settings › Browsing**. A pinch shows the combined magnification without changing the saved zoom.
+**Not Secure** takes the lock's place on pages opened over plain `http`, where others on the way can read or change what you see and send. Click it for the same settings. `localhost`, `.local` names and private addresses such as `192.168.1.1` don't show it.
+
+Two more signs beside the address say why a page may look different:
+
+- A slashed shield means the blocker is off for the site. Click it to turn the blocker back on. While the blocker is on, point at the address to see a plain shield, and click that to turn it off. It's the same switch as **Block ads and trackers** in the site's settings, and the page reloads. There is no shield in private windows, or when blocking is off for every site in **Settings › Browsing**.
+- A percentage means the page isn't at its normal size. Click it to reset the zoom. PDFs show their zoom in their own toolbar instead.
+
+Press `⌘+` or `⌘−` to zoom. The percentage appears briefly at the bottom of the page. Every open tab of the site takes the same zoom, and Hop remembers it until you press `⌘0` to return to the default set in **Settings › Browsing**. A pinch shows the combined magnification without changing the saved zoom.
 
 Hop offers to save passwords in your login Keychain. Choose a saved login to fill it, or manage logins in **Settings › Passwords**. If a site asks for your name on one screen and your password on the next, Hop saves the name if the second screen keeps it in a field marked as a username or email. Otherwise the password is saved with no name, and Hop won't replace it with a different one. Delete it in Settings to save a new one. Hop's passkey and security key sheet requires [Apple's browser entitlement](Releasing.md#passkeys). Other builds use WebKit's WebAuthn support.
 
