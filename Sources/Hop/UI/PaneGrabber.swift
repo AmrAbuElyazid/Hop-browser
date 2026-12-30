@@ -14,6 +14,9 @@ struct PaneGrabber: View {
     let dragging: Bool
     let onDrag: (DragGesture.Value) -> Void
     let onEnd: () -> Void
+    /// The press is over, whether let go or cut short by macOS.
+    let onPressEnd: () -> Void
+    @GestureState private var pressing = false
     @State private var hovering = false
     @State private var expanded = false
     @State private var menuOpen = false
@@ -51,12 +54,14 @@ struct PaneGrabber: View {
             showMenu()
         }
         .gesture(DragGesture(minimumDistance: 3, coordinateSpace: .global)
+            .updating($pressing) { _, pressing, _ in pressing = true }
             .onChanged { value in
                 expanding?.cancel()
                 if expanded { expanded = false }
                 onDrag(value)
             }
             .onEnded { _ in onEnd() })
+        .onChange(of: pressing) { if !pressing { onPressEnd() } }
         .animation(.snappy(duration: 0.2), value: raised)
         .animation(.snappy(duration: 0.24), value: expanded)
         .help(expanded ? "" : tab.displayTitle)

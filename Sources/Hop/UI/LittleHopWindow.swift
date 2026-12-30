@@ -42,14 +42,11 @@ struct LittleHopWindow: View {
                     ProgressLine(tab: tab, tint: browser.currentSpace.tint.color)
                     ViewerChrome(tab: tab)
                     LinkStatus(tab: tab)
-                    // While this window is in front, its page's reader, source, password card and find bar show here.
-                    let active = browser.activeLittleID == id
-                    if active {
-                        if let page = browser.reader, page.tabID == id { ReaderCard(page: page) }
-                        if let page = browser.source, page.tabID == id { SourceCard(page: page) }
-                    }
-                    PageNotices(tab: tab, find: active && browser.findVisible, password: active,
-                                top: tab.viewerBarHeight)
+                    // Its page's reader, source, password card and find bar show here, in front or not.
+                    if let page = browser.reader, page.tabID == id { ReaderCard(page: page) }
+                    if let page = browser.source, page.tabID == id { SourceCard(page: page) }
+                    PageNotices(tab: tab, find: browser.showsFind(over: tab), password: browser.offersPassword(over: tab),
+                                top: browser.isCovered(tab) ? CardWebView.headingHeight : tab.viewerBarHeight)
                 }
             }
             .background(SpaceBackdrop(tint: browser.currentSpace.tint))

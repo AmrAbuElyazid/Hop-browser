@@ -19,6 +19,8 @@
 #   expect-has NAME TEXT           check NAME contains TEXT
 #   snapshot OUT.png | dump | show NAME | labels | wait SECONDS | log TEXT | quit (as ⌘Q, saving)
 #   popup LABEL TITLE [FX]         pick from a labeled pop-up button's menu (FX: where across it to click)
+#   row N click|double|menu [TITLE]  a row of the list in front (0 is the first, section titles
+#                                  count): clicked, double-clicked, or TITLE from its right-click menu
 #   hold LABEL | rightclick LABEL  open the menu a button has besides its click, and go on while it's open
 #   menupick TITLE                 pick from it, or from a page's right-click menu
 #   scrollend                      scroll the window in front to its end (Settings' last section)
@@ -35,7 +37,7 @@
 #   fullscreen on|off | minimize | restore | hideapp | unhideapp
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
-[[ $# -ge 1 ]] || { sed -n '2,35p' "$0"; exit 2; }
+[[ $# -ge 1 ]] || { sed -n '2,37p' "$0"; exit 2; }
 
 # The stand-in monitor scripts plug in and out (display add|remove).
 if [[ ! -x build/vdisplay || Tests/Tools/vdisplay.m -nt build/vdisplay ]]; then

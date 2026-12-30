@@ -2,12 +2,13 @@ import SwiftUI
 
 /// Things the command bar can do, found by typing what they're called.
 enum CommandAction: String, CaseIterable {
-    case newPrivateWindow, newSpace, newFolder, archiveTab, pinTab, addToFavorites, copyURL
+    case newWindow, newPrivateWindow, newSpace, newFolder, archiveTab, pinTab, addToFavorites, copyURL
     case toggleSidebar, reader, savePage, printPage, cast, translate, viewSource, floatVideo
     case openSplit, separateSplit, swapPanes, reopenClosed, clearToday, moveOver, library, settings, makeDefaultBrowser
 
     var title: String {
         switch self {
+        case .newWindow: "New Window"
         case .newPrivateWindow: "New Private Window"
         case .newSpace: "New Space"
         case .newFolder: "New Folder"
@@ -63,6 +64,7 @@ enum CommandAction: String, CaseIterable {
 
     var symbol: String {
         switch self {
+        case .newWindow: "macwindow.badge.plus"
         case .newPrivateWindow: "eye.slash"
         case .newSpace: "square.stack"
         case .newFolder: "folder.badge.plus"
@@ -96,6 +98,7 @@ enum CommandAction: String, CaseIterable {
     /// The same command in the menus, whose shortcut it shows.
     private var shortcutAction: ShortcutAction? {
         switch self {
+        case .newWindow: .newWindow
         case .newPrivateWindow: .newPrivateWindow
         case .newSpace: .newSpace
         case .newFolder: .newFolder
@@ -161,7 +164,7 @@ enum CommandAction: String, CaseIterable {
             .map { ($0, max(Fuzzy.score(text, $0.title), Fuzzy.score(text, $0.keywords) * 0.8)) }
             .filter { $0.1 >= 10 }   // a real match, not scattered letters
             .sorted { $0.1 > $1.1 }
-            .prefix(3)
+            .prefix(4)   // "new" has four
             .map(\.0)
     }
 }

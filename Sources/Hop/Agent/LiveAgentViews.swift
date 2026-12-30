@@ -309,6 +309,7 @@ enum HopCLIInstaller {
 struct AgentsSettings: View {
     @Environment(Browser.self) private var browser
     @State private var newDomain = ""
+    @State private var refusedDomain = false
     @State private var cliStatus: HopCLIInstaller.Status = .notInstalled
     @State private var skillsStatus: HopCLIInstaller.SkillsStatus = .notInstalled
     @State private var skillFeedback: String?
@@ -411,17 +412,33 @@ struct AgentsSettings: View {
                 HStack {
                     TextField("Add domain (e.g. bank.com)", text: $newDomain)
                         .onSubmit { addBlockedDomain() }
+                        .onChange(of: newDomain) { refusedDomain = false }
                     Button("Add") { addBlockedDomain() }
-                        .disabled(normalizedDomainInput(newDomain).isEmpty)
+                        .disabled(newDomain.allSatisfy(\.isWhitespace))
                 }
                 .settingsItem(.agentDeniedDomains)
+                if refusedDomain {
+                    Text("That isn’t a domain. Enter one like bank.com.")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
                 if browser.settings.agentDeniedDomains.isEmpty {
                     Text("No custom blocked domains.")
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(browser.settings.agentDeniedDomains, id: \.self) { domain in
                         HStack {
-                            Text(domain)
+                            if let rule = AgentDomain.rule(from: domain) {
+                                Text(AgentDomain.displayName(rule))
+                            } else {
+                                // Kept by an older Hop, which took anything.
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(domain)
+                                    Text("Not a domain, so it blocks nothing.")
+                                        .font(.caption)
+                                        .foregroundStyle(.red)
+                                }
+                            }
                             Spacer()
                             Button(role: .destructive) {
                                 browser.settings.agentDeniedDomains.removeAll { $0 == domain }
@@ -497,22 +514,11 @@ struct AgentsSettings: View {
         return parts.joined(separator: " · ")
     }
 
-    private func normalizedDomainInput(_ raw: String) -> String {
-        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if let url = URL(string: s.contains("://") ? s : "https://\(s)"), let host = url.host() {
-            s = host.lowercased()
-        }
-        if s.hasPrefix("*.") { s = String(s.dropFirst(2)) }
-        s = s.trimmingCharacters(in: CharacterSet(charactersIn: "./"))
-        return s
-    }
-
     private func addBlockedDomain() {
-        let domain = normalizedDomainInput(newDomain)
-        guard !domain.isEmpty else { return }
-        if !browser.settings.agentDeniedDomains.contains(domain) {
-            browser.settings.agentDeniedDomains.append(domain)
-            browser.settings.agentDeniedDomains.sort()
+        guard !newDomain.allSatisfy(\.isWhitespace) else { return }
+        guard browser.settings.blockAgentDomain(newDomain) else {
+            refusedDomain = true
+            return
         }
         newDomain = ""
     }
@@ -672,25 +678,25 @@ struct AgentConsentSheet: View {
 
 struct AgentTakeoverBanner: View {
     @Environment(Browser.self) private var browser
-    let session: LiveSessionRecord
+    let tab: BrowserTab
+    let agents: TabAgents
     /// How tall it is, for what goes under it.
     static let height: CGFloat = 36
 
     var body: some View {
-        let tint = session.paused ? Color.orange : Color.purple
+        let tint = agents.paused ? Color.orange : Color.purple
         HStack(spacing: 8) {
-            Image(systemName: session.paused ? "pause.fill" : "sparkles")
+            Image(systemName: agents.paused ? "pause.fill" : "sparkles")
                 .font(.system(size: 10.5, weight: .bold))
                 .foregroundStyle(.white)
                 .frame(width: 22, height: 22)
                 .background(tint.gradient, in: .circle)
-            Text(session.paused
-                 ? "\(session.clientName) is paused — you have control"
-                 : "\(session.clientName) is controlling this tab")
+            Text(agents.summary)
                 .font(.system(size: 12.5, weight: .medium))
                 .lineLimit(1)
                 .truncationMode(.middle)
-            if session.readOnly {
+                .help(agents.summary)
+            if agents.readOnly {
                 Text("Read-only")
                     .font(.system(size: 10.5, weight: .medium))
                     .padding(.horizontal, 6)
@@ -699,19 +705,19 @@ struct AgentTakeoverBanner: View {
                     .foregroundStyle(.secondary)
             }
             Group {
-                if session.paused {
+                if agents.paused {
                     Button("Resume") {
-                        browser.liveAgentServer?.resume(sessionID: session.id)
+                        browser.liveAgentServer?.resumeAgents(on: tab, in: browser)
                     }
                     .buttonStyle(.glassProminent)
                 } else {
                     Button("Pause for me") {
-                        browser.liveAgentServer?.pause(sessionID: session.id)
+                        browser.liveAgentServer?.pauseAgents(on: tab, in: browser)
                     }
                     .buttonStyle(.glass)
                 }
                 Button("Stop") {
-                    browser.liveAgentServer?.stop(sessionID: session.id)
+                    browser.liveAgentServer?.stopAgents(on: tab, in: browser)
                 }
                 .buttonStyle(.glass)
                 .foregroundStyle(.red)
