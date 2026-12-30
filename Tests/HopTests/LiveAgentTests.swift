@@ -872,9 +872,12 @@ extension AllTests {
             browser.reopenClosed()
             #expect(browser.selectedTab?.id.uuidString == first)
             #expect(try await open("/three") == second)
-            browser.close(try #require(browser.tabs.values.first { $0.id.uuidString == second }))
+            // So is one you pin.
+            let pin = try #require(browser.tabs.values.first { $0.id.uuidString == second })
+            browser.togglePin(pin)
             let third = try #require(try await open("/four"))
-            #expect(third != first && third != yours.id.uuidString)
+            #expect(third != first && third != second && third != yours.id.uuidString)
+            #expect(pin.url?.path() == "/three")
             #expect(browser.tabs.values.first { $0.id.uuidString == first }?.url?.path() == "/two")
         }
 
