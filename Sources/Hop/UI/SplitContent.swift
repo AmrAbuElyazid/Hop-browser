@@ -285,7 +285,7 @@ struct PaneStage: View {
     }
 
     private func endLift() {
-        withAnimation(.snappy(duration: 0.25)) { lift = nil }
+        withAnimation(Motion.slide(0.25)) { lift = nil }
         if case .pane? = session.source { session.end() }
         ignorePointer(false)
     }
@@ -350,20 +350,20 @@ struct PaneView: View {
                 if let page = browser.source, overlays.source == tab.id {
                     SourceCard(page: page)
                 }
-                let agentSession = covered ? nil : browser.controllingAgentSession(for: tab)
-                if let agentSession {
-                    AgentTakeoverBanner(session: agentSession)
+                let agents = covered ? nil : browser.agents(on: tab)
+                if let agents {
+                    AgentTakeoverBanner(tab: tab, agents: agents)
                         .padding(.top, tab.viewerBarHeight)
                 }
                 PageNotices(tab: tab, find: overlays.find == tab.id, password: overlays.password == tab.id,
-                            top: (!covered ? tab.viewerBarHeight : 0)
-                                + (agentSession != nil ? AgentTakeoverBanner.height + 10 : 0))
+                            top: (covered ? CardWebView.headingHeight : tab.viewerBarHeight)
+                                + (agents != nil ? AgentTakeoverBanner.height + 10 : 0))
             }
         }
         .opacity(visible ? 1 : 0)
         .allowsHitTesting(visible)
         .overlay {
-            if visible, let agentSession = browser.controllingAgentSession(for: tab), !agentSession.paused {
+            if visible, let agents = browser.agents(on: tab), !agents.paused {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(Color.purple.opacity(0.65), lineWidth: 1.5)
                     .allowsHitTesting(false)
@@ -388,7 +388,8 @@ struct PaneView: View {
             }
         }
         .animation(.easeInOut(duration: 0.15), value: appearsActive)
-        .animation(.easeInOut(duration: 0.15), value: focused)
+        // For its outline, but the whole pane moves with it.
+        .animation(Motion.reduced ? nil : .easeInOut(duration: 0.15), value: focused)
         // Clicks land in the page, not in SwiftUI; this notices them pass.
         // Only ones on this pane's page count, not on a card over it.
         .background {

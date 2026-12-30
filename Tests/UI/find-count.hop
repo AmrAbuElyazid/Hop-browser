@@ -1,0 +1,65 @@
+# The find bar says which match you're on and how many there are ("2 of 5"):
+# on a page, in Reader, in a PDF and in a JSON file.
+call open "{web}/article.html"
+waitfor readerAvailable true 5
+# The bar first, as with ⌘F: the page drops its selection as the field takes
+# the keyboard, and Find Next would start over.
+call find ""
+waitfor responder field:find 3
+call find "fox"
+waitfor findCount "1 of 8"
+click find-next
+waitfor findCount "2 of 8"
+# It goes around, both ways.
+click find-previous
+waitfor findCount "1 of 8"
+click find-previous
+waitfor findCount "8 of 8"
+click find-next
+waitfor findCount "1 of 8"
+call find "giraffe"
+waitfor findMissed true
+expect findCount none
+# Too many to count.
+js "document.body.append(' ferry'.repeat(1001))"
+call find "ferry"
+waitfor findCount "More than 1,000"
+
+# Reader is counted on its own, and the page again once it closes.
+call reader
+waitfor reader "A Long Article | The Daily Fixture | Ada Lovelace" 3
+wait 0.5
+expect findCount none
+call find "ferry"
+waitfor findMissed true
+call find "fox"
+waitfor findCount "1 of 8"
+call reader
+waitfor reader none 2
+expect findCount none
+
+# Another tab doesn't have it.
+call select "Example Domain"
+expect findBar false
+expect findCount none
+
+# A PDF: its pages in order.
+call open "{web}/document.pdf"
+waitfor pdfViewer hop 5
+call find "page"
+waitfor findCount "1 of 3"
+click find-next
+waitfor findCount "2 of 3"
+expect pdfPage "2 of 3"
+
+# JSON, closed values too.
+call open "{web}/data.json"
+waitfor json hop 5
+call find "hop"
+waitfor findCount "1 of 3"
+click find-previous
+waitfor findCount "3 of 3"
+# Its text is searched apart from the tree.
+click json-mode 0.8 0.5
+waitfor jsonMode raw 2
+waitfor findCount none

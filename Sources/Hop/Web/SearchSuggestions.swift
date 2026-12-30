@@ -36,27 +36,28 @@ enum SearchSuggestions {
     }()
 
     /// Whether this text is worth asking about. Anything with a scheme
-    /// (https:, mailto:, data:…), local paths, localhost and anything long
-    /// stay on the Mac.
+    /// (https:, mailto:, data:…), local paths, local addresses (as
+    /// `URLInput.isLocal` knows them) and anything long stay on the Mac.
     static func shouldAsk(_ text: String) -> Bool {
         let lower = text.lowercased()
         guard !text.isEmpty, text.count <= 120 else { return false }
-        if lower.hasPrefix("/") || lower.hasPrefix("~") || lower.hasPrefix("localhost") { return false }
+        if ["/", "./", "../", "~", "localhost"].contains(where: lower.hasPrefix) || URLInput.isLocal(text) { return false }
         return !hasScheme(lower)
     }
 
     /// "mailto:x", "data:…", "https://…" have one; "example.com:8080" (a
-    /// port) and "note: milk" (a space after the colon) don't.
+    /// port) and "note: milk" (a space after the colon) don't. A name with no
+    /// dot before a port is one on your network, and counts too.
     private static func hasScheme(_ text: String) -> Bool {
         guard let colon = text.firstIndex(of: ":") else { return false }
         let scheme = text[..<colon]
-        guard let first = scheme.first, first.isLetter,
+        guard scheme.contains(where: \.isLetter),
               scheme.allSatisfy({ $0.isLetter || $0.isNumber || "+-.".contains($0) }) else { return false }
         let rest = text[text.index(after: colon)...]
         guard let next = rest.first else { return true }
         if next.isWhitespace { return false }
         let port = rest.prefix { $0 != "/" && $0 != "?" && $0 != "#" }
-        return !(port.allSatisfy(\.isNumber) && !port.isEmpty)
+        return !(scheme.contains(".") && port.allSatisfy(\.isNumber) && !port.isEmpty)
     }
 
     nonisolated static func fetch(_ query: String, engine: SearchEngine) async -> [String] {

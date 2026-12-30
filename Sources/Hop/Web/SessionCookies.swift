@@ -99,6 +99,8 @@ final class SessionCookies: NSObject, WKHTTPCookieStoreObserver {
 
     private var watched: [String: WKWebsiteDataStore] = [:]
     private var waiting: [String: Task<Void, Never>] = [:]
+    /// Changed since the last read.
+    private var unsaved: Set<String> = []
     private var written: [String: SavedCookies] = [:]
     private var pollUntil: [String: Date] = [:]
     private var polling: Task<Void, Never>?
@@ -112,7 +114,7 @@ final class SessionCookies: NSObject, WKHTTPCookieStoreObserver {
         store.identifier?.uuidString.lowercased() ?? "default"
     }
 
-    private static func file(_ key: String) -> URL {
+    static func file(_ key: String) -> URL {
         Store.folder.appendingPathComponent("session-cookies-\(key).json")
     }
 
@@ -135,7 +137,9 @@ final class SessionCookies: NSObject, WKHTTPCookieStoreObserver {
 
     static func beforeLoad(in store: WKWebsiteDataStore, _ go: @escaping @MainActor () -> Void) {
         guard store.isPersistent else { return go() }
-        shared.bringBackIfRestarted(Self.key(store), then: go)
+        let key = Self.key(store)
+        shared.bringBackIfRestarted(key)
+        shared.whenRestored(key, go)
     }
 
     static func forget(profileID: UUID) {
@@ -171,7 +175,7 @@ final class SessionCookies: NSObject, WKHTTPCookieStoreObserver {
         }
     }
 
-    private func watch(_ store: WKWebsiteDataStore) {
+    func watch(_ store: WKWebsiteDataStore) {
         let key = Self.key(store)
         guard watched[key] == nil else { return }
         watched[key] = store
@@ -190,12 +194,13 @@ final class SessionCookies: NSObject, WKHTTPCookieStoreObserver {
         store.httpCookieStore.add(self)
     }
 
-    private func drop(_ key: String, erased: Bool = false) {
+    func drop(_ key: String, erased: Bool = false) {
         if erased, let store = watched.removeValue(forKey: key) {
             store.httpCookieStore.remove(self)
         }
         waiting[key]?.cancel()
         waiting[key] = nil
+        unsaved.remove(key)
         written[key] = nil
         pollUntil[key] = nil
         generation[key, default: 0] += 1
@@ -209,8 +214,9 @@ final class SessionCookies: NSObject, WKHTTPCookieStoreObserver {
         }
     }
 
-    private func changed(_ key: String) {
+    func changed(_ key: String) {
         guard watched[key] != nil else { return }
+        unsaved.insert(key)
         waiting[key]?.cancel()
         waiting[key] = Task { @MainActor [weak self] in
             try? await Task.sleep(for: Self.quietDelay)
@@ -219,7 +225,7 @@ final class SessionCookies: NSObject, WKHTTPCookieStoreObserver {
         }
     }
 
-    private func arm(_ key: String) {
+    func arm(_ key: String) {
         guard watched[key] != nil else { return }
         let deadline = Date.now.addingTimeInterval(Self.pollWindow)
         pollUntil[key] = max(pollUntil[key] ?? .distantPast, deadline)
@@ -228,28 +234,36 @@ final class SessionCookies: NSObject, WKHTTPCookieStoreObserver {
             while let self {
                 try? await Task.sleep(for: .seconds(Self.pollInterval))
                 guard !Task.isCancelled else { return }
-                let now = Date.now
-                self.pollUntil = self.pollUntil.filter { $0.value > now }
-                let due = self.pollUntil.keys.sorted()
-                if due.isEmpty { self.polling = nil; return }
-                for k in due { await self.save(k) }
+                await self.poll()
+                if self.pollUntil.isEmpty { self.polling = nil; return }
+            }
+        }
+    }
+
+    /// What the observer can't say: that the network process restarted. A
+    /// store's cookies are read only if they changed and haven't stopped
+    /// changing for long enough to be saved.
+    func poll() async {
+        let now = Date.now
+        pollUntil = pollUntil.filter { $0.value > now }
+        for key in pollUntil.keys.sorted() {
+            if unsaved.contains(key) {
+                waiting[key]?.cancel()
+                await save(key)
+            } else if (restoringCount[key] ?? 0) == 0 {
+                bringBackIfRestarted(key)
             }
         }
     }
 
     private func save(_ key: String) async {
         guard let store = watched[key] else { return }
+        unsaved.remove(key)
         let asked = generation[key, default: 0]
         let all = await store.httpCookieStore.allCookies()
         guard !Task.isCancelled, generation[key, default: 0] == asked else { return }
         if (restoringCount[key] ?? 0) > 0 { return }
-        if restarted(key) {
-            if let back = written[key]?.fresh(), !back.isEmpty {
-                beginRestore(key)
-                await bringBack(key, back, asked: asked)
-            }
-            return
-        }
+        if bringBackIfRestarted(key) { return }
         let now = SavedCookies.keeping(all)
         if let before = written[key], before.same(as: now) { return }
         if now.cookies.isEmpty {
@@ -259,17 +273,24 @@ final class SessionCookies: NSObject, WKHTTPCookieStoreObserver {
         }
         if Self.write(now, to: Self.file(key)) {
             written[key] = now
+        } else {
+            unsaved.insert(key)
         }
     }
 
-    private func bringBackIfRestarted(_ key: String, then go: @escaping @MainActor () -> Void) {
-        guard watched[key] != nil, restarted(key), let back = written[key]?.fresh(), !back.isEmpty else {
-            return whenRestored(key, go)
+    /// Whether the network process restarted, taking the session cookies with
+    /// it. They're put back, and what the new one has is read once.
+    @discardableResult
+    private func bringBackIfRestarted(_ key: String) -> Bool {
+        guard restarted(key) else { return false }
+        guard let back = written[key]?.fresh(), !back.isEmpty else {
+            changed(key)
+            return true
         }
         let asked = generation[key, default: 0]
         beginRestore(key)
-        whenRestored(key, go)
         Task { @MainActor [weak self] in await self?.bringBack(key, back, asked: asked) }
+        return true
     }
 
     private func beginRestore(_ key: String) {
@@ -298,6 +319,8 @@ final class SessionCookies: NSObject, WKHTTPCookieStoreObserver {
         guard restoringCount[key] == nil else { return }
         restoreSince[key] = nil
         afterRestore.removeValue(forKey: key)?.forEach { $0() }
+        // Nothing is saved during a restore, so what changed meanwhile is now.
+        changed(key)
     }
 
     private func bringBack(_ key: String, _ back: [HTTPCookie], asked: Int) async {
@@ -308,6 +331,8 @@ final class SessionCookies: NSObject, WKHTTPCookieStoreObserver {
         guard still() else { return }
         let all = await jar.allCookies()
         guard still() else { return }
+        // The process being filled: if it goes too, the save after this sees it.
+        _ = restarted(key)
         let missing = SavedCookies.missing(back, from: all)
         await withTaskGroup(of: Void.self) { group in
             for cookie in missing {
@@ -317,8 +342,6 @@ final class SessionCookies: NSObject, WKHTTPCookieStoreObserver {
                 }
             }
         }
-        let now = Self.networkProcess(of: store)
-        if now != 0 { networkSeen[key] = now }
     }
 
     private func restarted(_ key: String) -> Bool {
@@ -326,7 +349,12 @@ final class SessionCookies: NSObject, WKHTTPCookieStoreObserver {
         let now = Self.networkProcess(of: store)
         let before = networkSeen[key] ?? 0
         if now != 0 { networkSeen[key] = now }
-        return before != 0 && now != before
+        guard now != before else { return false }
+        // WebKit tells an observer nothing about a new process's cookies until
+        // it's added again. The first one seen may not be the first there was.
+        store.httpCookieStore.remove(self)
+        store.httpCookieStore.add(self)
+        return before != 0
     }
 
     nonisolated static func networkProcess(of store: WKWebsiteDataStore) -> Int32 {

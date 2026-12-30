@@ -14,6 +14,7 @@ struct DownloadsButton: View {
         }
         .modifier(IconButtonChrome())
         .help("Downloads")
+        .accessibilityLabel("Downloads")
         .popover(isPresented: $showing, arrowEdge: .top) {
             DownloadsList(downloads: browser.downloads)
         }
@@ -82,6 +83,7 @@ struct DownloadRow: View {
                 }
                 .buttonStyle(.borderless)
                 .help("Show in Finder")
+                .accessibilityLabel("Show in Finder")
             }
         }
         .padding(.horizontal, 12)
@@ -101,10 +103,10 @@ struct DownloadAnnouncement: View {
             if let item = downloads.announced {
                 DownloadCard(downloads: downloads, item: item)
                     .frame(width: width)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .transition(Motion.reduced ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .animation(.snappy(duration: 0.25), value: downloads.announced?.id)
+        .animation(Motion.slide(0.25) ?? Motion.fade, value: downloads.announced?.id)
     }
 }
 

@@ -36,6 +36,23 @@ extension AllTests {
     }
 
     @MainActor @Suite(.serialized) struct ModelTests {
+        @Test func blockedDomainsAreAddedOnceInTheOrderTheyRead() {
+            var settings = AppSettings()
+            for typed in ["wall.com", "https://bücher.de/konto", "apple.com", "*.BÜCHER.de", "apple.com:8443"] {
+                let added = settings.blockAgentDomain(typed)
+                #expect(added, "\(typed)")
+            }
+            #expect(settings.agentDeniedDomains == ["apple.com", "xn--bcher-kva.de", "wall.com"])
+            let refused = !settings.blockAgentDomain("not a domain")
+            #expect(refused && settings.agentDeniedDomains.count == 3)
+            // Kept by Hop 0.7.12, so it's there already.
+            settings.agentDeniedDomains = ["b%c3%bccher.de"]
+            let known = settings.blockAgentDomain("bücher.de")
+            #expect(known && settings.agentDeniedDomains == ["b%c3%bccher.de"])
+            let added = settings.blockAgentDomain("cafe.de") && settings.blockAgentDomain("apple.com")
+            #expect(added && settings.agentDeniedDomains == ["apple.com", "b%c3%bccher.de", "cafe.de"])
+        }
+
         init() {
             _ = Scratch.folder
             ImportSource.testBase = ImportTests.fixtures

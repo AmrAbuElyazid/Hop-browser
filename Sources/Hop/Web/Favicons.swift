@@ -11,6 +11,24 @@ enum Favicons {
     }()
     nonisolated private static let maxBytes = 512 * 1024
 
+    /// Icons a site said it doesn't have, and when: by address, as its pages
+    /// can name different ones. (NSCache is safe from any thread.)
+    nonisolated(unsafe) private static let misses: NSCache<NSURL, NSDate> = {
+        let cache = NSCache<NSURL, NSDate>()
+        cache.countLimit = 1000
+        return cache
+    }()
+
+    nonisolated private static func noteMiss(_ url: URL) {
+        misses.setObject(Date.now as NSDate, forKey: url as NSURL)
+    }
+
+    /// Whether a site said so in the last day.
+    nonisolated static func isMissing(_ url: URL) -> Bool {
+        guard let noted = misses.object(forKey: url as NSURL) else { return false }
+        return Date.now.timeIntervalSince(noted as Date) < 24 * 3600
+    }
+
     /// Precompiled HTML link-tag regexes (avoid recompiling per tag/prefetch).
     nonisolated private static let linkTagRegex = try! NSRegularExpression(pattern: "<link\\b[^>]*>", options: .caseInsensitive)
     nonisolated private static let relAttrRegex = try! NSRegularExpression(pattern: "\\brel\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))", options: .caseInsensitive)
@@ -27,6 +45,10 @@ enum Favicons {
 
     /// Single shared session across favicon fetches for TLS & HTTP/2 connection reuse.
     nonisolated private static let session = URLSession(configuration: sessionConfiguration)
+    #if DEBUG
+    /// Asked instead in tests, so that their icons don't come from the internet.
+    nonisolated(unsafe) static var sessionForTests: URLSession?
+    #endif
 
     private static let folder: URL = {
         let folder = Store.caches.appendingPathComponent("favicons", isDirectory: true)
@@ -96,30 +118,34 @@ enum Favicons {
         }
     }
 
-    static func refresh(for tab: BrowserTab, webView: WKWebView) {
-        guard let host = webView.url?.host()?.lowercased() else { return }
+    @discardableResult
+    static func refresh(for tab: BrowserTab, webView: WKWebView) -> Task<Void, Never>? {
+        guard let host = webView.url?.host()?.lowercased() else { return nil }
         if let image = cached(host: host) {
             tab.favicon = image
-            if isFresh(host) { return }
+            if isFresh(host) { return nil }
         }
         // Holds the page only while asking it; a closed tab or deleted profile
         // isn't kept alive by an icon on its way.
-        Task { [weak webView, weak tab] in
+        return Task { [weak webView, weak tab] in
             // Only a page still on this host speaks for it.
             guard let found = try? await webView?.callAsyncJavaScript(finder, contentWorld: .defaultClient) as? [String: Any],
                   (found["host"] as? String)?.lowercased() == host.lowercased(),
                   let hrefs = found["hrefs"] as? [String] else { return }
             for href in hrefs {
-                guard let url = URL(string: href), url.scheme == "https",
-                      let (data, _) = await fetch(url, limit: maxBytes), let image = NSImage(data: data), image.isValid
-                else { continue }
+                guard let url = URL(string: href), url.scheme == "https", !isMissing(url),
+                      let (data, _) = await fetch(url, limit: maxBytes) else { continue }
+                guard let image = NSImage(data: data), image.isValid else {
+                    noteMiss(url)
+                    continue
+                }
                 cacheImage(image, for: host, bytes: data.count)
                 Store.writeAsync(data, to: file(for: host))
                 if let tab, tab.url?.host()?.lowercased() == host { tab.favicon = image }
                 return
             }
             // None to be had (behind a sign-in, say): the icon Hop has stays,
-            // and the site is asked again in a day, not on every page.
+            // and each is asked for again in a day, not on every page.
             retryLater(host)
         }
     }
@@ -139,7 +165,7 @@ enum Favicons {
             // Sent elsewhere (gmail.com to Google's sign-in): that site's own icon, last.
             if let other = at.host(), other != host, let url = URL(string: "https://\(other)/favicon.ico") { candidates.append(url) }
         }
-        for url in candidates where url.scheme == "https" {
+        for url in candidates where url.scheme == "https" && !isMissing(url) {
             guard let (data, _) = await fetch(url, limit: maxBytes),
                   let image = NSImage(data: data), image.isValid, image.size.width >= 16 else { continue }
             cacheImage(image, for: host, bytes: data.count)
@@ -177,23 +203,29 @@ enum Favicons {
     /// Streams in network chunks over the shared `URLSession` rather than
     /// byte-by-byte, cancels early as soon as `limit` is exceeded, and honors
     /// Swift `Task` cancellation. Also returns the final URL after redirects.
-    nonisolated private static func fetch(_ url: URL, limit: Int) async -> (Data, URL)? {
-        await ChunkedFetch.run(url: url, limit: limit, dropOnOverflow: limit == maxBytes, session: session)
+    nonisolated static func fetch(_ url: URL, limit: Int) async -> (Data, URL)? {
+        #if DEBUG
+        let session = sessionForTests ?? session
+        #endif
+        return await ChunkedFetch.run(url: url, limit: limit, dropOnOverflow: limit == maxBytes, session: session)
     }
 
     nonisolated private final class ChunkedFetch: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         private let lock = NSLock()
+        private let url: URL
         private let limit: Int
         private let dropOnOverflow: Bool
         private var data = Data()
         private var finalURL: URL
         private var overflowed = false
         private var failed = false
+        private var refused = false
         private var cancelled = false
         private var continuation: CheckedContinuation<(Data, URL)?, Never>?
         private var task: URLSessionDataTask?
 
         init(url: URL, limit: Int, dropOnOverflow: Bool) {
+            self.url = url
             self.finalURL = url
             self.limit = limit
             self.dropOnOverflow = dropOnOverflow
@@ -259,9 +291,11 @@ enum Favicons {
 
         func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                         completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard status == 200 else {
                 lock.lock()
                 failed = true
+                refused = (400..<500).contains(status) && status != 408 && status != 429
                 lock.unlock()
                 completionHandler(.cancel)
                 return
@@ -303,7 +337,11 @@ enum Favicons {
             } else {
                 result = (data, finalURL)
             }
+            // Only the site's own answer counts: a busy server or no connection
+            // (just after waking, say) tells nothing about the icon.
+            let isMiss = !cancelled && (refused || (overflowed && dropOnOverflow))
             lock.unlock()
+            if isMiss { Favicons.noteMiss(url) }
             finish(result)
         }
     }
