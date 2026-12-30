@@ -134,7 +134,7 @@ public nonisolated enum AgentPaths {
 
 /// Parses user/agent URL inputs without mistaking `host:port` (like `localhost:3000`) for a URL scheme.
 public nonisolated enum AgentURLParser {
-    private static let nonAuthoritySchemes: Set<String> = [
+    fileprivate static let nonAuthoritySchemes: Set<String> = [
         "about", "javascript", "mailto", "data", "tel", "blob", "urn",
     ]
 
@@ -186,6 +186,133 @@ public nonisolated enum AgentURLParser {
     }
 }
 
+// MARK: - Domain Rules
+
+/// Reads a domain someone typed as a rule. WebKit names a page's host in one
+/// form only (lowercase, letters outside English as `xn--…`, `127.0.0.1` for
+/// `127.1`), so a rule kept in any other form would never match.
+/// What isn't plainly a domain is refused: a rule for the wrong one is worse
+/// than none.
+public nonisolated enum AgentDomain {
+    /// The domain in `bücher.de`, `*.bank.com`, `bank.com:8443` or
+    /// `https://bank.com/login`, as `host(_:)` writes it. `nil` when there's
+    /// none a page could be on. `alone`: only for a domain by itself, with no
+    /// scheme, port or path that the rule would then leave out.
+    public static func rule(from typed: String, alone: Bool = false) -> String? {
+        let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Two domains typed in one go are refused, not cut down to the first.
+        guard !text.unicodeScalars.contains(where: { $0.properties.isWhitespace || $0.properties.generalCategory == .control }) else { return nil }
+        // An IPv6 address, which only has brackets as part of a URL.
+        if let address = ipv6(text) { return address }
+
+        // Where WebKit finds the host, which isn't always where `URL` does: to
+        // WebKit a `\` ends it like a `/`. By scalars, or an accent after a
+        // `\` would hide it. After `https:` any number of slashes will do. Only
+        // a URL has a name and password before the host, or no port after a `:`.
+        let address = #/(?<scheme>[hH][tT][tT][pP][sS]?:[/\\]*(?:[^/\\?#]*@)?)?(?<host>\[[^\]]*\]|[^/\\?#@:\[\]]+)(?::(?<port>[0-9]*))?(?:[/\\?#].*)?/#
+        guard let match = text.wholeMatch(of: address.matchingSemantics(.unicodeScalar)) else { return nil }
+        let host = match.host, isURL = match.scheme != nil
+        if let port = match.port {
+            guard port.isEmpty ? isURL : UInt16(port) != nil else { return nil }
+            // `tel:12345` isn't a site called tel.
+            if !isURL, otherSchemes.contains(host.lowercased()) { return nil }
+        }
+        if alone, host.startIndex != text.startIndex || host.endIndex != text.endIndex { return nil }
+        if host.hasPrefix("[") { return ipv6(host.dropFirst().dropLast()) }
+
+        // Subdomains are always included, so `*.` in front adds nothing, nor
+        // does the `.` that cookies have.
+        let name = host.hasPrefix("*.") ? host.dropFirst(2) : host.hasPrefix(".") && !isURL ? host.dropFirst() : host
+        guard let decoded = name.removingPercentEncoding, let rule = self.host(decoded) else { return nil }
+        let allowed = Set("abcdefghijklmnopqrstuvwxyz0123456789-_")
+        let labels = rule.split(separator: ".", omittingEmptySubsequences: false)
+        guard labels.allSatisfy({ !$0.isEmpty && $0.allSatisfy(allowed.contains) }) else { return nil }
+        // An IP address has no subdomains.
+        guard name.startIndex == host.startIndex || !endsInNumber(labels) else { return nil }
+        return rule
+    }
+
+    /// A page's host in the form rules are kept in: as WebKit writes it, less
+    /// the dot it can end in and an IPv6 address's brackets. `nil` if no page
+    /// could be on it.
+    static func host(_ host: String) -> String? {
+        if let address = ipv6(host) { return address }
+        // Foundation gives up on a whole name for one label it won't have, such
+        // as `my--bank`, which WebKit takes. The others still have to be read.
+        var name = encoded(host) ?? host.unicodeScalars.split(omittingEmptySubsequences: false) { ".。．｡".unicodeScalars.contains($0) }
+            .map { label in
+                let label = String(label)
+                return label.allSatisfy(\.isASCII) ? label.lowercased() : encoded(label) ?? label
+            }
+            .joined(separator: ".")
+        guard !name.isEmpty else { return nil }
+        if name.hasSuffix(".") { name.removeLast() }
+        let labels = name.split(separator: ".", omittingEmptySubsequences: false)
+        return endsInNumber(labels) ? ipv4(labels) : name
+    }
+
+    /// Lowercase, with letters outside English as `xn--…`. `nil` when
+    /// Foundation can't, and would write them as `%C3%BC` instead.
+    private static func encoded(_ name: String) -> String? {
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = name
+        return components.encodedHost.flatMap { $0.contains("%") ? nil : $0.lowercased() }
+    }
+
+    /// Schemes a colon and a number can follow, as if they were a site and its port.
+    private static let otherSchemes = AgentURLParser.nonAuthoritySchemes.union(["http", "https", "ws", "wss", "ftp", "file"])
+
+    /// The rule to show someone: `bücher.de`, not `xn--bcher-kva.de`.
+    public static func displayName(_ rule: String) -> String {
+        URLComponents(string: "https://\(rule)")?.host ?? rule
+    }
+
+    /// A name that ends in a number is an IPv4 address, or nothing.
+    private static func endsInNumber(_ labels: [Substring]) -> Bool {
+        guard let last = labels.last, !last.isEmpty else { return false }
+        return last.allSatisfy(\.isNumber) || (last.hasPrefix("0x") && last.dropFirst(2).allSatisfy(\.isHexDigit))
+    }
+
+    /// An IPv4 address in any form WebKit reads (`127.1`, `0x7f.1`, `2130706433`),
+    /// written out. `inet_aton` reads some differently: it wraps a number that's too big.
+    private static func ipv4(_ labels: [Substring]) -> String? {
+        guard labels.count <= 4 else { return nil }
+        var address: UInt64 = 0
+        for (index, label) in labels.enumerated() {
+            guard !label.isEmpty else { return nil }
+            let (digits, radix): (Substring, UInt64) = label.hasPrefix("0x") ? (label.dropFirst(2), 16) : label.hasPrefix("0") ? (label, 8) : (label, 10)
+            var number: UInt64 = 0
+            for digit in digits {
+                guard let value = digit.hexDigitValue, value < radix else { return nil }
+                number = number * radix + UInt64(value)
+                guard number <= UInt32.max else { return nil }
+            }
+            // The last number fills whatever the ones before it left.
+            let bits = index == labels.count - 1 ? UInt64(8 * (4 - index)) : 8
+            guard number < 1 << bits else { return nil }
+            address = address << bits | number
+        }
+        return [24, 16, 8, 0].map { String(address >> $0 & 0xFF) }.joined(separator: ".")
+    }
+
+    /// An IPv6 address without brackets, in its shortest form.
+    private static func ipv6(_ text: some StringProtocol) -> String? {
+        // `inet_pton` takes more than a URL can have: a network interface
+        // (`fe80::1%en0`), more zeros in front (`::00001`, `::ffff:0177.0.0.1`), and
+        // anything after a NUL.
+        guard text.contains(":"), text.unicodeScalars.allSatisfy({ $0.properties.isASCIIHexDigit || $0 == ":" || $0 == "." }),
+              text.split(separator: ":").allSatisfy({ part in
+                  part.contains(".") ? part.split(separator: ".").allSatisfy { $0 == "0" || !$0.hasPrefix("0") } : part.count <= 4
+              }) else { return nil }
+        var address = in6_addr()
+        guard inet_pton(AF_INET6, String(text), &address) == 1 else { return nil }
+        var buffer = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
+        guard inet_ntop(AF_INET6, &address, &buffer, socklen_t(buffer.count)) != nil else { return nil }
+        return String(cString: buffer)
+    }
+}
+
 // MARK: - Navigation & Capability Policy
 
 /// Security policy enforced on every headless or live agent session.
@@ -198,9 +325,13 @@ public nonisolated struct AgentPolicy: Codable, Equatable, Sendable {
     /// `allowedFileRoots` plus the current working directory and system temp directory.
     public var allowedUploadRoots: [String]
     /// If non-empty, only these hosts (or their subdomains) may be visited over http/https.
-    public var allowedDomains: [String]
+    public var allowedDomains: [String] {
+        didSet { allowedDomains = Self.allowRules(allowedDomains) }
+    }
     /// Hosts (and their subdomains) that are always blocked.
-    public var deniedDomains: [String]
+    public var deniedDomains: [String] {
+        didSet { deniedDomains = Self.denyRules(deniedDomains) }
+    }
     /// Whether arbitrary page JS evaluation (`eval`) is permitted.
     public var allowEval: Bool
     /// Maximum open tabs in a headless session.
@@ -222,8 +353,8 @@ public nonisolated struct AgentPolicy: Codable, Equatable, Sendable {
     ) {
         self.allowedFileRoots = allowedFileRoots
         self.allowedUploadRoots = allowedUploadRoots
-        self.allowedDomains = allowedDomains.map { $0.lowercased() }
-        self.deniedDomains = deniedDomains.map { $0.lowercased() }
+        self.allowedDomains = Self.allowRules(allowedDomains)
+        self.deniedDomains = Self.denyRules(deniedDomains)
         self.allowEval = allowEval
         self.maxTabs = max(1, min(100, maxTabs))
         self.maxFrameBytes = max(64 * 1024, min(64 * 1024 * 1024, maxFrameBytes))
@@ -242,6 +373,16 @@ public nonisolated struct AgentPolicy: Codable, Equatable, Sendable {
             maxFrameBytes: try c.decodeIfPresent(Int.self, forKey: .maxFrameBytes) ?? (16 * 1024 * 1024),
             idleTimeoutSeconds: try c.decodeIfPresent(TimeInterval.self, forKey: .idleTimeoutSeconds) ?? 900
         )
+    }
+
+    /// One that names no domain is kept empty, which matches nothing: an
+    /// allow-list with no rules left would allow every site.
+    private static func allowRules(_ typed: [String]) -> [String] {
+        typed.map { AgentDomain.rule(from: $0, alone: true) ?? "" }
+    }
+
+    private static func denyRules(_ typed: [String]) -> [String] {
+        typed.compactMap { AgentDomain.rule(from: $0) }
     }
 
     public static let headlessDefault = AgentPolicy()
@@ -274,9 +415,10 @@ public nonisolated struct AgentPolicy: Codable, Equatable, Sendable {
             return .failure(.policyBlocked("Navigation to '\(url.absoluteString)' is not allowed"))
 
         case "http", "https":
-            guard let host = url.host?.lowercased(), !host.isEmpty else {
+            guard let named = url.host, !named.isEmpty else {
                 return .failure(.invalidParams("URL has no host: \(url.absoluteString)"))
             }
+            let host = AgentDomain.host(named) ?? named.lowercased()
             if deniedDomains.contains(where: { Self.hostMatches(host, rule: $0) }) {
                 return .failure(.policyBlocked("Domain '\(host)' is blocked by policy"))
             }
@@ -454,12 +596,10 @@ public nonisolated struct AgentPolicy: Codable, Equatable, Sendable {
         return .success(finalURL)
     }
 
-    public static func hostMatches(_ host: String, rule: String) -> Bool {
-        let h = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
-        var r = rule.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
-        if r.hasPrefix("*.") { r = String(r.dropFirst(2)) }
-        guard !h.isEmpty, !r.isEmpty else { return false }
-        return h == r || h.hasSuffix("." + r)
+    /// Whether `host` is the domain a rule names, or one of its subdomains.
+    private static func hostMatches(_ host: String, rule: String) -> Bool {
+        let host = host.trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        return !rule.isEmpty && (host == rule || host.hasSuffix("." + rule))
     }
 
     private static func canonicalPath(_ url: URL) -> String {

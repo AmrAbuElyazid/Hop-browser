@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 import WebKit
 
 /// A tab's link to its web view: it mirrors the page's state onto the tab and
@@ -25,11 +26,24 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var lastDialog = Date.distantPast
     private var dialogsShown = 0
     private var dialogsStopped = false
-    /// When the page's process last went away, to stop reloading one that
-    /// keeps crashing.
-    private var crashes: [Date] = []
+    /// When the page's process last went away, and on which site, to stop
+    /// reloading one that keeps crashing.
+    private var crashes: [(host: String?, at: Date)] = []
     /// The load Hop started for you last: an address you typed or picked.
     private var asked: WKNavigation?
+    /// Where the page on screen last was, as it changes its address without
+    /// a load, and the last address it had recorded that way. WebKit's back
+    /// list would do for the first, but skips what a script added by itself.
+    private var place: URL?
+    private var pushed: URL?
+    /// The load under way, until its page shows or it ends without one.
+    private var loading: WKNavigation?
+    /// The http address WebKit is trying over HTTPS, and whether you asked
+    /// for it. When that doesn't work it opens the address as it was, as
+    /// another load, without saying the first one failed.
+    private var triedSecurely: URL?
+    private var wasAsked = false
+    private var isSecondTry = false
 
     init(tab: BrowserTab, browser: Browser, webView: WKWebView) {
         self.tab = tab
@@ -176,8 +190,16 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         guard let tab, let url, tab.url != url else { return }
         // A card for another address than the page before: not that page's title.
         if (webView as? PageView)?.failedURL != nil { tab.title = "" }
-        tab.readerAvailable = false
+        // A section of the same page is the same article, and no load follows
+        // to look for one again. Some sites keep whole pages after the #,
+        // though ("#/settings", "#!/settings").
+        let isSection = tab.url.map(Self.withoutFragment) == Self.withoutFragment(url)
+            && ![tab.url, url].contains { $0?.fragment()?.hasPrefix("/") == true || $0?.fragment()?.hasPrefix("!") == true }
+        if !isSection { tab.readerAvailable = false }
         browser?.pageNavigated(tab)
+        // Not for a new #part alone: some pages note there how far you've
+        // scrolled, and Find scrolls.
+        if tab.url.map(Self.withoutFragment) != Self.withoutFragment(url) { browser?.forgetFindAnswer(over: tab.id) }
         let hostChanged = tab.url?.host() != url.host()
         tab.url = url
         if hostChanged { tab.favicon = url.host().flatMap(Favicons.cached) }
@@ -189,12 +211,15 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// Monotonic counter so a superseded main-frame policy decision waking
     /// after `waitForTransientZoom()` can't overwrite a newer navigation's blocker state.
     private var mainFrameDecision = 0
+    /// The decision `loading` came from, or the last it was sent on by.
+    private var loadingDecision = 0
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  preferences: WKWebpagePreferences) async -> (WKNavigationActionPolicy, WKWebpagePreferences) {
         if action.targetFrame?.isMainFrame == true, let browser {
             AutoplayController.apply(browser.settings.autoplay, to: preferences)
         }
+        if action.targetFrame?.isMainFrame == true { preferHTTPS(for: action, preferences) }
         let policy = await decidePolicy(for: action, in: webView)
         if policy == .allow, action.targetFrame?.isMainFrame == true {
             mainFrameDecision += 1
@@ -212,6 +237,44 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
         return (policy, preferences)
     }
+
+    /// HTTPS first, and the address as it was if that doesn't work. Asked for
+    /// on https addresses too, or a site that sends those back to http never
+    /// opens; one of those that fails still says so. Not for a form: WebKit's
+    /// second try leaves out what was filled in. Nor while an agent drives
+    /// the tab, as it waits on the load it started; nor on your own network
+    /// (see mayHaveHTTPS).
+    private func preferHTTPS(for action: WKNavigationAction, _ preferences: WKWebpagePreferences) {
+        let url = action.request.url
+        isSecondTry = url != nil && url == triedSecurely
+        if !isSecondTry { wasAsked = false }
+        triedSecurely = nil
+        guard action.request.httpMethod == "GET", let tab, let browser,
+              browser.liveAgentServer?.shouldSuppressPinPeek(for: tab, in: browser) != true,
+              url?.scheme?.lowercased() != "http" || url.map(Self.mayHaveHTTPS) == true else { return }
+        preferences.preferredHTTPSNavigationPolicy = .automaticFallbackToHTTP
+        if !isSecondTry, url?.scheme?.lowercased() == "http" { triedSecurely = url }
+    }
+
+    /// Whether an http address is worth trying over HTTPS: a site on the
+    /// internet, at the usual port. A router, or a server at home or at work,
+    /// seldom has HTTPS, and one that ignores it takes the whole wait, each
+    /// time you open it.
+    static func mayHaveHTTPS(_ url: URL) -> Bool {
+        guard let host = url.host()?.lowercased() else { return false }
+        #if DEBUG
+        if host == hostWithHTTPS { return true }
+        #endif
+        guard url.port == nil || url.port == 80 else { return false }
+        let names = host.split(separator: ".")
+        guard names.count > 1, let last = names.last else { return false }
+        return !["localhost", "local", "lan", "internal"].contains(last) && names.suffix(2) != ["home", "arpa"]
+    }
+
+    #if DEBUG
+    /// Tests: this name stands for a site on the internet, whatever its port.
+    static var hostWithHTTPS: String?
+    #endif
 
     private func decidePolicy(for action: WKNavigationAction, in webView: WKWebView) async -> WKNavigationActionPolicy {
         guard let url = action.request.url else { return action.shouldPerformDownload ? .download : .allow }
@@ -308,12 +371,6 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         if response.isForMainFrame, let http = response.response as? HTTPURLResponse, let tab, let browser {
             browser.liveAgentServer?.didReceiveHTTPStatus(http.statusCode, tab: tab, in: browser)
         }
-        if response.isForMainFrame, let url = response.response.url.map(Self.withoutFragment) {
-            if responseNames.count > 50 { responseNames = [:] }
-            responseNames[url] = response.response.suggestedFilename
-            if responseTypes.count > 50 { responseTypes = [:] }
-            responseTypes[url] = response.response.mimeType
-        }
         // A file sent to be saved is saved, JSON or not, whichever frame it
         // arrives in. Sites such as Google Docs and Sheets export through a
         // hidden frame, where a CSV or PDF would otherwise show out of sight.
@@ -321,6 +378,14 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
            let disposition = http.value(forHTTPHeaderField: "Content-Disposition"),
            disposition.lowercased().hasPrefix("attachment") {
             return .download
+        }
+        // Only what's shown: an export can answer at its page's own address,
+        // and the page stays.
+        if response.isForMainFrame, response.canShowMIMEType, let url = response.response.url.map(Self.withoutFragment) {
+            if responseNames.count > 50 { responseNames = [:] }
+            responseNames[url] = response.response.suggestedFilename
+            if responseTypes.count > 50 { responseTypes = [:] }
+            responseTypes[url] = response.response.mimeType
         }
         // JSON too large for WebKit to show as text goes to Hop's viewer
         // without passing through the page: to disk as it arrives (the same
@@ -375,6 +440,11 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         // A tab a click opened, for an address Hop loads: its page asked.
         if forLink, source.host.isEmpty, let opener = tab.opener { source.host = opener.downloads.host }
         let host = source.host
+        // An agent's isn't saved if you'd be asked where over a tab you've taken back.
+        if browser.downloads.location == .ask, browser.liveAgentServer?.couldCoverYours(tab, in: browser) == true {
+            browser.downloads.track(download) { _ in false }
+            return closeIfOnlyForDownload()
+        }
         // An agent driving the tab has limits of its own.
         if tab.downloads.takes(source, forLink: forLink)
             || browser.downloadsAnswer(for: host, in: tab) == true
@@ -415,6 +485,14 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
             guard let browser, let tab else { return }
             browser.close(tab, remembering: false)
         }
+    }
+
+    /// Whether a response WebKit shows is a file as it is, not a web page.
+    /// Video and audio aren't: WebKit doesn't keep the whole file.
+    static func isFile(mimeType: String?) -> Bool {
+        guard let type = mimeType?.lowercased(), type != "text/html", type != "application/xhtml+xml" else { return false }
+        return type.hasPrefix("text/") || type.hasPrefix("image/") || type.hasSuffix("+xml") || type.hasSuffix("javascript")
+            || JSONViewerModel.isJSON(mimeType: type) || UTType(mimeType: type)?.conforms(to: .text) == true
     }
 
     /// The same document wherever in it you are ("#page=3").
@@ -465,6 +543,9 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         dialogsShown = 0
         dialogsStopped = false
+        place = webView.shownURL
+        pushed = nil
+        loading = nil
         tab?.downloads.showed(host: Self.host(of: webView), navigation, forLink: tab?.followsLink == true)
         tab?.followsLink = false
         // The card for a page that couldn't open (its address is the failed
@@ -474,6 +555,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
             page.showingError = false
         }
         if navigation === asked { asked = nil }
+        triedSecurely = nil
         settleAddress()
         let wasJSON = tab?.jsonTitle != nil
         let suggested = webView.url.map(Self.withoutFragment).flatMap { responseNames[$0] }
@@ -496,6 +578,10 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
             let standIn = url.map(tab.standInJSON.contains) == true
             tab.jsonCandidate = standIn || JSONViewerModel.isJSON(mimeType: type) ? .json(fileName: name)
                 : JSONViewerModel.mightBeJSON(mimeType: type) ? .maybe(fileName: name) : nil
+            // Nor is a stand-in, or the card for a page that couldn't open, a file.
+            let isFile = pdf == nil && !standIn && (webView as? PageView)?.failedURL == nil && Self.isFile(mimeType: type)
+            tab.fileName = isFile ? DownloadDelegate.safeName(suggested ?? webView.url?.lastPathComponent ?? "") : nil
+            tab.fileLoaded = false
             // A large one's load carries on into the page standing in for
             // it, and only that: not another page, a page that answered
             // at its address after all, or the card for one that couldn't open.
@@ -522,6 +608,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         MediaCoordinator.shared.pageNavigated(tab)
         if tab.isMuted { PageMuter.set(true, on: webView) }
         browser.closePageViews(of: tab)
+        browser.forgetFindAnswer(over: tab.id)
         browser.dropQuestion(for: tab)
         if tab.hoveredLink != nil { tab.hoveredLink = nil }
         if tab.zoomPercent != nil { tab.zoomPercent = nil }
@@ -531,13 +618,39 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     /// A page that couldn't open says why, instead of staying blank.
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        if isSecondTry, wasAsked, navigation !== asked {
+            // The address you asked for, without HTTPS: still yours.
+            asked = navigation
+            tab?.downloads.triesAgain(navigation)
+            // WebKit went back to the page's address in between.
+            urlChanged(webView.url)
+        }
+        isSecondTry = false
+        wasAsked = navigation === asked
         tab?.downloads.started(navigation)
+        loading = navigation
+        loadingDecision = mainFrameDecision
         // Another load took the place of the one you asked for.
         if navigation !== asked { forgetAsked() }
     }
 
+    func webView(_ webView: WKWebView, didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!) {
+        if navigation === loading { loadingDecision = mainFrameDecision }
+    }
+
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         if let tab, let browser { browser.liveAgentServer?.didFailNavigation(tab: tab, in: browser, navigation: navigation, error: error, isProvisional: true) }
+        if navigation === loading {
+            loading = nil
+            // The page stays (the link was a file, say), so the blocker is
+            // its site's again, unless it's set for the next page already.
+            if loadingDecision == mainFrameDecision, let shown = webView.shownURL, let browser {
+                Blocker.shared.tune(webView.configuration.userContentController, on: browser.blocksAds(on: shown))
+            }
+        }
+        // Stopped, or failed for good: a page going there later is the page's doing.
+        triedSecurely = nil
+        isSecondTry = false
         defer { if navigation == nil || navigation === asked { forgetAsked() } }
         guard PageError.shouldShow(error) else { return }
         PageError.show(.failed(error), for: PageError.failingURL(error) ?? webView.url ?? tab?.url, in: webView)
@@ -551,8 +664,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         if let tab, let browser { browser.liveAgentServer?.didFinishNavigation(tab: tab, in: browser, navigation: navigation) }
         // The card for a page that couldn't open isn't a visit.
         if (webView as? PageView)?.failedURL != nil { return }
-        // A page that loads: its process isn't one that keeps crashing.
-        crashes = []
+        tab?.fileLoaded = true
         if let tab, tab.pdfName != nil {
             tab.pdfLoaded = true
             browser?.attachPDFViewerIfNeeded(to: tab, in: webView)
@@ -567,18 +679,35 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
             tab.wakeCoverTask = nil
             if tab.wakePicture != nil { tab.wakePicture = nil }
             SessionCookies.pageFinished(in: webView.configuration.websiteDataStore)
-            browser?.didFinishLoading(tab, in: webView)
+            browser?.didFinishLoading(tab, in: webView, recorded: pushed)
         }
+    }
+
+    /// The page changed its address without a load, as single-page sites do
+    /// to go from one of their pages to the next. WebKit says so only through
+    /// this method, outside its public interface; unanswered, those pages
+    /// aren't in the history. Only a new step in the tab's history (type 1,
+    /// `pushState`) is a visit: maps and searches replace theirs as you go.
+    @objc(_webView:navigation:didSameDocumentNavigation:)
+    func movedWithinPage(_ webView: WKWebView, navigation: WKNavigation?, type: Int) {
+        guard let tab, let url = webView.shownURL else { return }
+        let previous = place
+        place = url
+        // A section of the page, or a step without an address of its own.
+        guard type == 1, previous.flatMap(HistoryStore.key) != HistoryStore.key(url) else { return }
+        pushed = url
+        browser?.didPushPage(tab, url: url)
     }
 
     /// The page's process went away: macOS took it back to free memory, or
     /// it crashed. A page out of sight goes to sleep, to load again when you
-    /// go back to it; one on screen reloads, unless it keeps crashing, when
-    /// it says so (and Reload tries again).
+    /// go back to it; one on screen reloads, unless it keeps crashing (even
+    /// if it loads each time), when it says so (and Reload tries again).
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         if let tab { browser?.endTranslation(of: tab) }
         let now = Date.now
-        crashes = crashes.filter { now.timeIntervalSince($0) < 60 } + [now]
+        let host = (webView.url ?? tab?.url)?.host()
+        crashes = crashes.filter { $0.host == host && now.timeIntervalSince($0.at) < 60 } + [(host, now)]
         guard let tab, let browser else { return }
         browser.dropQuestion(for: tab)
         guard browser.visiblePageIDs.contains(tab.id) || FloatWindow.shared.holds(webView) else {
@@ -718,7 +847,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         // The click is the frame's that opens it, or one the page's view never saw.
         if picked == nil, !tab.followsLink, Self.madeByYou(action) { tab.downloads.acted(in: Self.asker(of: action)) }
         let openers = !Self.hasOpener(action, unknown: true) ? nil
-            : [(action.value(forKey: "sourceFrame") as? WKFrameInfo)?.request.url, tab.url].compactMap { $0 } + tab.writers
+            : [(action.value(forKey: "sourceFrame") as? WKFrameInfo)?.request.url, webView.shownAddress, tab.url].compactMap { $0 } + tab.writers
         // A pinned tab's link that opens a window, to another site: Peek, as a plain link would.
         if !agentDriven, picked == nil, let url, browser.peeksFromPin(url, in: tab, on: webView.url) {
             let popup = browser.peekPopup(configuration, from: tab, url: url)
@@ -738,6 +867,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         let openInBackground = picked == .backgroundTab
             || action.modifierFlags.contains(.command)
             || (agentDriven && tab.spaceID != browser.currentSpaceID)
+            || browser.liveAgentServer?.couldCoverYours(tab, in: browser) == true
         // A peek whose page can hear back from the window (to sign in, say)
         // stays, as a tab. Otherwise one that comes in front closes it, but
         // not from inside WebKit's call: its page is the one asking.
@@ -898,8 +1028,9 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
                         if browser.tabs[tab.id] === tab { browser.select(tab) }
                         if FloatWindow.shared.holds(webView) { FloatWindow.shared.end() }
                     }
-                    // Nowhere to ask (its window is minimized, say).
-                    tries += 1
+                    // Nowhere to ask (its page is kept out of sight, say). A
+                    // window that's minimized or hidden asks once it's back.
+                    if host?.isMiniaturized != true, !NSApp.isHidden { tries += 1 }
                     if tries > 20 {
                         tab.askingToLeave = false
                         answer(true)
@@ -942,8 +1073,8 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     // MARK: - Signing in to a site (HTTP authentication)
 
     /// A site asking for a name and password before its page (HTTP Basic,
-    /// Digest or NTLM): a sheet over the page, only for one you're looking
-    /// at. The rest (certificates, client certificates) is WebKit's own.
+    /// Digest or NTLM): a sheet over the page, once you're looking at it.
+    /// The rest (certificates, client certificates) is WebKit's own.
     func webView(_ webView: WKWebView, respondTo challenge: URLAuthenticationChallenge) async
         -> (URLSession.AuthChallengeDisposition, URLCredential?) {
         let space = challenge.protectionSpace
@@ -953,7 +1084,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         // can't ask for a name and password in its name.
         guard challenge.previousFailureCount < 3, !space.isProxy(),
               space.host.lowercased() == (webView.url?.host()?.lowercased() ?? tab?.url?.host()?.lowercased() ?? ""),
-              let window = Self.windowToAsk(over: webView) else { return (.cancelAuthenticationChallenge, nil) }
+              let window = await windowToSignIn(over: webView) else { return (.cancelAuthenticationChallenge, nil) }
         let alert = NSAlert()
         alert.messageText = "Sign in to \(space.host)"
         alert.informativeText = challenge.previousFailureCount > 0
@@ -977,6 +1108,20 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         defer { tab?.showingDialog = false }
         guard await alert.beginSheetModal(for: window) == .alertFirstButtonReturn else { return (.cancelAuthenticationChallenge, nil) }
         return (.useCredential, URLCredential(user: name.stringValue, password: password.stringValue, persistence: .forSession))
+    }
+
+    /// The window to sign in over. A page behind another waits until you go
+    /// to it, for as long as it's still loading. Nothing else waits: not a
+    /// picture in a page that's shown already, nor a tab an agent drives.
+    private func windowToSignIn(over webView: WKWebView) async -> NSWindow? {
+        let load = loading
+        repeat {
+            if let window = Self.windowToAsk(over: webView) { return window }
+            guard load != nil, let tab, let browser, tab.webView === webView,
+                  browser.liveAgentServer?.shouldSuppressPinPeek(for: tab, in: browser) != true else { return nil }
+            try? await Task.sleep(for: .milliseconds(250))
+        } while loading === load
+        return nil
     }
 }
 

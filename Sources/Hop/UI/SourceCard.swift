@@ -26,7 +26,7 @@ struct SourceCard: View {
                     .testLabel("source-close")
             }
             .padding(.horizontal, 12)
-            .frame(height: 38)
+            .frame(height: CardWebView.headingHeight)
             SourceWeb(page: page, wraps: wraps)
         }
         .background(Color(nsColor: .textBackgroundColor))
@@ -63,7 +63,7 @@ struct SourceWeb: NSViewRepresentable {
         let configuration = WKWebViewConfiguration()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
         configuration.websiteDataStore = .nonPersistent()
-        let webView = WKWebView(frame: .zero, configuration: configuration)
+        let webView = CardWebView(frame: .zero, configuration: configuration)
         if webView.responds(to: NSSelectorFromString("_setDrawsBackground:")) { webView.setValue(false, forKey: "drawsBackground") }
         browser.sourceWebView = webView
         // The keys (arrows, space, ⌘A) go to the source, not the page under it.

@@ -94,6 +94,11 @@ final class DownloadGate {
 
     func started(_ navigation: WKNavigation?) { loading = navigation }
 
+    /// The load under way starts over, as another: yours if it was.
+    func triesAgain(_ navigation: WKNavigation?) {
+        if opened != nil, opened === loading { opened = navigation }
+    }
+
     /// A frame asks for an address (again, for each redirect).
     func asks(for url: URL, from host: String) {
         // Not a file inside its own address, which can be of any length.

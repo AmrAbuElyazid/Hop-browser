@@ -154,3 +154,33 @@ expect-has split "A Long Article - The Daily Fixture | Welcome fixture"
 key ctrl+shift+-
 wait 0.4
 expect split none
+
+# A drag cut off by macOS (no mouse-up comes) lets go of the pages. A divider
+# stays where it had got to.
+call split "A Long Article" "Welcome fixture"
+wait 0.8
+press split-divider
+moveto split-divider 0.5 -100
+expect pointerIgnored true
+cancelpress
+expect pointerIgnored false
+expect-has split "A Long Article - The Daily Fixture | Welcome fixture @ 0.4"
+click "pane:A Long Article - The Daily Fixture" 0.5 0.6
+expect selected "A Long Article - The Daily Fixture"
+click "pane:Welcome fixture" 0.5 0.6
+expect selected "Welcome fixture"
+# A pane past the middle of the other goes back to its place, and tabs in the
+# sidebar can be dragged again.
+press "pane-handle:Welcome fixture"
+moveto "pane:A Long Article - The Daily Fixture" 0.5 -60
+expect pointerIgnored true
+cancelpress
+expect pointerIgnored false
+expect-has split "A Long Article - The Daily Fixture | Welcome fixture"
+press "tab:Links fixture"
+expect dragging true
+release
+# The next drag by the same handle still lands.
+drag "pane-handle:Welcome fixture" "pane:A Long Article - The Daily Fixture" 0.5 -60
+wait 0.4
+expect-has split "Welcome fixture | A Long Article - The Daily Fixture"

@@ -1,0 +1,18 @@
+# background
+# Moving over again keeps the sign-ins Hop has (made-up cookies for localhost in Arc's data).
+waitfor windows 1 5
+raise
+call open {web}/welcome.html
+waitfor loading false 5
+call import arc
+js "location.reload()"
+waitfor loading false 5
+expectjs "document.cookie.match(/hop_signin=\w+/)[0]" "hop_signin=arc"
+# The site replaces one in Hop and drops the other; Arc still has both as they were.
+js "document.cookie = 'hop_signin=newer; path=/'; document.cookie = 'hop_theme=; path=/; max-age=0'"
+expectjs "document.cookie.includes('hop_theme')" 0
+call import arc
+js "location.reload()"
+waitfor loading false 5
+expectjs "document.cookie.match(/hop_signin=\w+/)[0]" "hop_signin=newer"
+expectjs "document.cookie.match(/hop_theme=\w+/)[0]" "hop_theme=arc"

@@ -4,6 +4,35 @@ All notable changes to Hop are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.7.13] - 2026-12-30
+
+### Changed
+- **macOS:** Hop now needs macOS 27. On macOS 26, 0.7.12 is the last version.
+  by [@AmrAbuElyazid](https://github.com/AmrAbuElyazid) in [#100](https://github.com/AmrAbuElyazid/Hop-browser/pull/100)
+
+### Security
+- **Agents:** An agent can't read or click a page it's blocked from while the next page in that tab
+  loads, whether that's a site on **Blocked Domains** or a file you haven't approved. See
+  [GHSA-rwrh-m2ff-754f](https://github.com/AmrAbuElyazid/Hop-browser/security/advisories/GHSA-rwrh-m2ff-754f).
+  by [@AmrAbuElyazid](https://github.com/AmrAbuElyazid) in [#203](https://github.com/AmrAbuElyazid/Hop-browser/pull/203),
+  reported by [@ahmed-hassan19](https://github.com/ahmed-hassan19)
+- **Agents:** Pause, Resume and Stop on a tab act on every agent that used it, not only the last one.
+  Until you press Resume or Stop, no other agent can see the tab, use it or put another tab in front
+  of it. A tab that several agents use opens a file only if each of them is approved for it. See
+  [GHSA-6hgc-56f5-x64x](https://github.com/AmrAbuElyazid/Hop-browser/security/advisories/GHSA-6hgc-56f5-x64x).
+  by [@AmrAbuElyazid](https://github.com/AmrAbuElyazid) in [#204](https://github.com/AmrAbuElyazid/Hop-browser/pull/204),
+  reported by [@ahmed-hassan19](https://github.com/ahmed-hassan19)
+- **Agents:** A command that's still running when you pause gives nothing back to the agent, and
+  console and network capture stops until you press Resume. See
+  [GHSA-wr2c-mhvx-5jpm](https://github.com/AmrAbuElyazid/Hop-browser/security/advisories/GHSA-wr2c-mhvx-5jpm).
+  by [@AmrAbuElyazid](https://github.com/AmrAbuElyazid) in [#205](https://github.com/AmrAbuElyazid/Hop-browser/pull/205)
+- **Agents:** A domain is blocked however you write it, such as `bücher.de`, `localhost:8080` or a
+  whole address. Anything that isn't a domain is refused, in Settings and by `hop --deny-domain` and
+  `hop --allow-domain`, and `--allow-domain` takes a domain on its own, with no port or path. See
+  [GHSA-vq38-vhx2-4qvq](https://github.com/AmrAbuElyazid/Hop-browser/security/advisories/GHSA-vq38-vhx2-4qvq).
+  by [@AmrAbuElyazid](https://github.com/AmrAbuElyazid) in [#202](https://github.com/AmrAbuElyazid/Hop-browser/pull/202),
+  reported by [@ahmed-hassan19](https://github.com/ahmed-hassan19)
+
 ## [0.7.12] - 2026-12-24
 
 ### Security
@@ -651,6 +680,7 @@ The first version, developed from 2026-11-17 to 2026-11-20. It has no tag.
 - **Privacy:** A built-in ad and tracker blocker, and settings per site for the blocker, zoom,
   camera, microphone and location.
 
+[0.7.13]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.7.12...v0.7.13
 [0.7.12]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.7.11...v0.7.12
 [0.7.11]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.7.10...v0.7.11
 [0.7.10]: https://github.com/AmrAbuElyazid/Hop-browser/compare/v0.7.9...v0.7.10

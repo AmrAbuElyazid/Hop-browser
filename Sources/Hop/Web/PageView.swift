@@ -654,6 +654,10 @@ extension WKWebView {
         guard responds(to: NSSelectorFromString("_committedURL")) else { return backForwardList.currentItem?.url }
         return value(forKey: "_committedURL") as? URL
     }
+
+    /// Whose page is on screen: `shownURL`, but for Hop's card for a page that
+    /// can't be opened, the address it names.
+    var shownAddress: URL? { shownURL == PageError.cardURL ? (self as? PageView)?.failedURL : shownURL }
 }
 
 nonisolated extension URL {

@@ -107,9 +107,11 @@ final class KeptPicture: @unchecked Sendable {
         config.afterScreenUpdates = false
         guard let image = try? await webView.takeSnapshot(configuration: config) else { return nil }
         let size = image.size
-        guard let tiff = image.tiffRepresentation else { return nil }
+        guard let pixels = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
         let jpeg: Data? = await Task.detached(priority: .utility) {
-            guard let rep = NSBitmapImageRep(data: tiff) else { return nil }
+            let rep = NSBitmapImageRep(cgImage: pixels)
+            // In points, so a Retina picture comes back at the page's size.
+            rep.size = size
             return rep.representation(using: .jpeg, properties: [.compressionFactor: 0.72])
         }.value
         guard let jpeg, !jpeg.isEmpty else { return nil }
