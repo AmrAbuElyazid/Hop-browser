@@ -48,7 +48,7 @@ Hop makes only the requests below. The ad and tracker blocker uses a built-in li
 | --- | --- |
 | Sites you open | Pages and the resources they load. Viewing or saving page source can request the page again. |
 | Sites and their icon hosts | Hop fetches icons over HTTPS without cookies, including for imported pins. It caches icons for a week. |
-| Your search engine | Searches and, by default, suggestions as you type. Suggestion requests omit cookies and skip addresses with a scheme like `https://`, local paths and `localhost`. Turn off **Search suggestions** in **Settings › Browsing**. |
+| Your search engine | Searches and, by default, suggestions as you type. Suggestion requests omit cookies and skip addresses with a scheme like `https://`, local paths, `localhost` and local addresses like `nas:5000` or `192.168.1.20`. Turn off **Search suggestions** in **Settings › Browsing**. |
 | Apple | WebKit's fraudulent website check. |
 | [GitHub](https://github.com/AmrAbuElyazid/Hop-browser/releases/latest/download/appcast.xml) | Release builds check hourly and download updates from GitHub Releases (redirected to GitHub's asset host, `githubusercontent.com`). Checks include the Hop and Sparkle versions. System profiling is off. Change update settings in **Settings › General**. |
 

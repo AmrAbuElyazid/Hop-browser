@@ -249,9 +249,12 @@ enum CommandSearch {
                             icon: entry.url.host().flatMap(Favicons.cached))
             }
 
+        // A page archived again and again is one row: its latest copy that
+        // matches. The archive is newest first.
+        var listed: Set<URL> = []
         let matchingArchive = browser.archive.compactMap { archived -> (ArchivedTab, Double)? in
             let score = max(Fuzzy.score(text, archived.title), Fuzzy.score(text, URLInput.display(archived.url)))
-            return score > 0 ? (archived, score) : nil
+            return score > 0 && listed.insert(archived.url).inserted ? (archived, score) : nil
         }
         items += matchingArchive.sorted { $0.1 > $1.1 }.prefix(3).map { archived, _ in
             CommandItem(id: "a-" + archived.id.uuidString, kind: .archived(archived), title: archived.title,
@@ -546,6 +549,8 @@ struct CommandBar: View {
     private func perform(_ action: CommandAction) {
         let tab = browser.selectedTab
         switch action {
+        // A private window has no spaces to share: the new one is over the first window's.
+        case .newWindow: if browser.isPrivate { openWindow(id: "window", value: UUID()) } else { browser.openNewWindow() }
         case .newPrivateWindow: openWindow(id: "private")
         case .newSpace: browser.creatingSpace = true
         case .newFolder: browser.newFolder()

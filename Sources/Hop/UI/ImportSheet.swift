@@ -141,9 +141,9 @@ struct ImportSheet: View {
             let bundle = await ImportBundle.read(source, sidebar: sidebar, history: history, archive: archive,
                                                  passwords: passwords, cookies: cookies)
             guard !Task.isCancelled else { return }
-            let done = browser.migrate(bundle, into: into)
+            var done = browser.migrate(bundle, into: into)
             // Done once the sign-ins are in WebKit, so the first page you open has them.
-            await browser.cookieImport?.value
+            done.cookies = await browser.cookieImport?.value ?? 0
             result = done
             working = false
         }

@@ -118,6 +118,8 @@ final class HistoryStore {
         }
         loaded = false
         loadTask = Task { @MainActor [weak self] in
+            // Loaded already, by something that couldn't wait (finishLoading).
+            guard !Task.isCancelled else { return }
             enum LoadOutcome: Sendable {
                 case missing
                 case readError
@@ -156,6 +158,13 @@ final class HistoryStore {
     /// Awaits an in-flight async load (used by tests exercising the async path).
     func waitForLoad() async {
         await loadTask?.value
+    }
+
+    /// Loads now, for what can't wait for the background load.
+    private func finishLoading() {
+        loadTask?.cancel()
+        loadTask = nil
+        loadSynchronously(from: Store.historyURL(profileID))
     }
 
     private func loadSynchronously(from url: URL) {
@@ -225,13 +234,27 @@ final class HistoryStore {
     }
 
     /// Brings in another browser's history. Returns how many pages are new.
+    /// Its counts are totals, the same ones again each time you move over:
+    /// the larger one is kept, not the sum.
     @discardableResult
     func merge(_ imported: [HistoryEntry]) -> Int {
-        var added = 0
+        // Against what's saved, not only what's in memory so far: visits
+        // made while it loads are added to it.
+        if !loaded { finishLoading() }
+        // Addresses that differ only by fragment are one page here.
+        var pages: [URL: HistoryEntry] = [:]
         for entry in imported {
             guard let key = Self.key(entry.url) else { continue }
+            guard var page = pages[key] else { pages[key] = entry; continue }
+            page.visits += entry.visits
+            page.lastVisit = max(page.lastVisit, entry.lastVisit)
+            if page.title.isEmpty { page.title = entry.title }
+            pages[key] = page
+        }
+        var added = 0
+        for (key, entry) in pages {
             if var existing = entries[key] {
-                existing.visits += entry.visits
+                existing.visits = max(existing.visits, entry.visits)
                 existing.lastVisit = max(existing.lastVisit, entry.lastVisit)
                 if existing.title.isEmpty { existing.title = entry.title }
                 entries[key] = existing
@@ -406,9 +429,7 @@ final class HistoryStore {
             // Nothing changed since launch while async load was in flight: leave
             // the existing file untouched rather than erasing it.
             guard dirty || cleared || pendingClearSince != nil || !pendingRemovedURLs.isEmpty else { return }
-            loadTask?.cancel()
-            loadTask = nil
-            loadSynchronously(from: url)
+            finishLoading()
         }
         dirty = false
         Store.saveNow(Array(entries.values), to: url)
