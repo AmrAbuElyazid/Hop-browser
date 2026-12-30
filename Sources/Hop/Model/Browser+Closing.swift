@@ -79,7 +79,7 @@ extension Browser {
         guard tab.closing == nil, !tab.askingToLeave else { return false }
         guard tab.webView?.closesAtOnce() == false else { close(tab); return true }
         var isClosed = false
-        let closing = TabClosing(isForAgent: true) { [weak self, weak tab] goes in
+        let closing = TabClosing(isForAgent: true, asksTwice: tab.ignoringClose != nil) { [weak self, weak tab] goes in
             guard goes, let self, let tab, isAllowed() else { return }
             self.close(tab)
             isClosed = true

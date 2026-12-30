@@ -30,9 +30,6 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var crashes: [Date] = []
     /// The load Hop started for you last: an address you typed or picked.
     private var asked: WKNavigation?
-    /// You had Hop open an address, not an agent, and the page that's there
-    /// may still ask about it.
-    private var leavesForYou = false
 
     init(tab: BrowserTab, browser: Browser, webView: WKWebView) {
         self.tab = tab
@@ -146,15 +143,7 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     // MARK: - The address
 
     /// Hop started a load: its address shows from now on, before it answers.
-    func opened(_ navigation: WKNavigation?) {
-        asked = navigation
-        leavesForYou = false
-    }
-
-    /// It was you who had Hop start it. (A place in the same page doesn't leave it.)
-    func openedByYou(_ url: URL) {
-        leavesForYou = webView?.shownURL.map(Self.withoutFragment) != Self.withoutFragment(url)
-    }
+    func opened(_ navigation: WKNavigation?) { asked = navigation }
 
     /// Shows the address of the page on screen. `WKWebView.url` is already
     /// the next page's while that one loads, so a page could send itself to
@@ -180,7 +169,6 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// What you asked for won't show after all: the address is the page's again.
     private func forgetAsked() {
         asked = nil
-        leavesForYou = false
         settleAddress()
     }
 
@@ -208,7 +196,6 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
             AutoplayController.apply(browser.settings.autoplay, to: preferences)
         }
         let policy = await decidePolicy(for: action, in: webView)
-        if policy != .allow, action.targetFrame?.isMainFrame == true { leavesForYou = false }
         if policy == .allow, action.targetFrame?.isMainFrame == true {
             mainFrameDecision += 1
             let decision = mainFrameDecision
@@ -545,7 +532,6 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// A page that couldn't open says why, instead of staying blank.
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         tab?.downloads.started(navigation)
-        leavesForYou = false
         // Another load took the place of the one you asked for.
         if navigation !== asked { forgetAsked() }
     }
@@ -875,7 +861,6 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         let completionHandler = { [weak self] (leaves: Bool) in
             completionHandler(leaves)
             // Staying: WebKit doesn't say that an address you typed is off.
-            if !leaves { self?.leavesForYou = false }
             if !leaves, !closes { self?.forgetAsked() }
         }
         if tab?.ignoringClose != nil { return completionHandler(false) }
@@ -887,8 +872,10 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
         // An agent's own command to leave or close it: the page stays.
         if let tab, let browser, tab.closing?.isForAgent ?? browser.liveAgentServer?.pageAsks(tab, in: browser) ?? false {
+            // (Settled before the page goes on, and may ask again.)
+            if closes { browser.answerClose(tab, false) }
             completionHandler(false)
-            if closes { browser.answerClose(tab, false) } else { settleAfterStaying(webView) }
+            if !closes { settleAfterStaying(webView) }
             return
         }
         // Something else leaves it, perhaps an agent's click: you're asked,
@@ -897,13 +884,12 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         guard mustAsk || !dialogsStopped else { return completionHandler(true) }
         guard let tab, let browser, let closing = tab.closing else {
             // Leaving for another page: asked over the page, if you can see it.
-            if let window = Self.windowToAsk(over: webView) { return askToLeave(webView, over: window, completionHandler) }
-            guard mustAsk else { return completionHandler(true) }
-            if leavesForYou, let tab, let browser, browser.tabs[tab.id] === tab {
-                return askInFront(webView, of: tab, in: browser, completionHandler)
+            guard let window = Self.windowToAsk(over: webView) else {
+                completionHandler(!mustAsk)
+                if mustAsk { settleAfterStaying(webView) }
+                return
             }
-            completionHandler(false)
-            return settleAfterStaying(webView)
+            return askToLeave(webView, over: window, completionHandler)
         }
         // Closing: a tab that isn't in front, or whose video is off floating,
         // comes there to ask. One at a time, and after any other sheet.
@@ -943,24 +929,6 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
     }
 
-    /// You sent a tab that's out of sight elsewhere (Back to Pinned Page, say):
-    /// it comes to the front to ask, or stays if it can't.
-    private func askInFront(_ webView: WKWebView, of tab: BrowserTab, in browser: Browser, _ completionHandler: @escaping (Bool) -> Void) {
-        leavesForYou = false
-        tab.askingToLeave = true
-        browser.select(tab)
-        Task { [weak self, weak tab] in
-            for _ in 0..<40 {
-                guard let self, let tab, tab.webView === webView, tab.controller === self else { break }
-                if let window = Self.windowToAsk(over: webView) { return self.askToLeave(webView, over: window, completionHandler) }
-                try? await Task.sleep(for: .milliseconds(50))
-            }
-            tab?.askingToLeave = false
-            completionHandler(false)
-            self?.settleAfterStaying(webView)
-        }
-    }
-
     private func askToLeave(_ webView: WKWebView, over window: NSWindow, _ completionHandler: @escaping (Bool) -> Void) {
         let alert = NSAlert()
         alert.messageText = tab?.closing == nil ? "Leave this page?" : "Close this page?"
@@ -974,7 +942,6 @@ final class TabController: NSObject, WKNavigationDelegate, WKUIDelegate {
             self?.tab?.showingDialog = false
             self?.tab?.askingToLeave = false
             let leave = response == .alertFirstButtonReturn
-            // Staying is settled before the page goes on, and may ask again.
             if !leave, let tab = self?.tab { self?.browser?.answerClose(tab, false) }
             completionHandler(leave)
             if leave, let tab = self?.tab { self?.browser?.answerClose(tab, true) }

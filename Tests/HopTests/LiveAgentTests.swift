@@ -1145,12 +1145,10 @@ extension AllTests {
             #expect(draft.isKept && draft.browser.selectedTab !== draft.tab)
 
             draft.browser.load(one, in: draft.tab)
-            #expect(await eventually(.seconds(4)) { draft.browser.selectedTab === draft.tab })
-            #expect(await eventually(.seconds(4)) { !draft.tab.askingToLeave })
-            #expect(draft.isKept)
+            #expect(draft.browser.selectedTab === draft.tab)
+            #expect(await draft.isKept(afterAsking: 2))
 
             draft.browser.load(one, in: draft.tab)
-            #expect(await eventually(.seconds(4)) { draft.tab.askingToLeave })
             draft.page.window.orderFront(nil)
             #expect(await eventually { draft.asks })
             draft.answer(.alertFirstButtonReturn)
