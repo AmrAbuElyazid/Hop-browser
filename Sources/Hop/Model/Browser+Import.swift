@@ -10,7 +10,8 @@ struct ImportResult: Equatable {
     var passwords = 0
     /// Passwords that couldn't be read (macOS didn't hand over the key, say).
     var passwordsMissed = 0
-    /// Cookies, which keep you signed in to sites, and ones that couldn't be read.
+    /// Cookies, which keep you signed in to sites (counted by cookieImport,
+    /// as they go in), and ones that couldn't be read.
     var cookies = 0
     var cookiesMissed = 0
     /// Dia's pinned tabs couldn't be asked for, and why.
@@ -28,6 +29,8 @@ struct ImportBundle {
     /// Cookies by the source's profile folder.
     var cookies: [String: [ImportedCookie]] = [:]
     var cookiesMissed = 0
+    /// macOS didn't hand over the key: the encrypted ones, sign-ins above all, are still to come.
+    var cookiesLocked = false
     /// What Dia said when asked for its pinned tabs.
     var diaPinned: DiaScripting.Outcome? = nil
     /// The browser's own icons for the sidebar's sites, by host.
@@ -55,7 +58,8 @@ struct ImportBundle {
         let jar: (byProfile: [String: [ImportedCookie]], undecrypted: Int) = cookies ? ImportCookies.read(source, key: key) : ([:], 0)
         return ImportBundle(source: source, sidebar: sidebarData, history: pages, archive: archived,
                             logins: found.logins, loginsMissed: found.undecrypted,
-                            cookies: jar.byProfile, cookiesMissed: jar.undecrypted, diaPinned: diaPinned, icons: icons)
+                            cookies: jar.byProfile, cookiesMissed: jar.undecrypted,
+                            cookiesLocked: key == nil && jar.undecrypted > 0, diaPinned: diaPinned, icons: icons)
     }
 }
 
@@ -158,9 +162,10 @@ extension Browser {
                 home.favorites += adoptFavorites(items, into: home, known: had, count: &result.favorites)
             }
         }
-        for (folder, entries) in bundle.history {
-            result.history += history(for: profileID(folder)).merge(entries)
-        }
+        // Together, where two of its profiles go into the same one here.
+        var pages: [UUID: [HistoryEntry]] = [:]
+        for (folder, entries) in bundle.history { pages[profileID(folder), default: []] += entries }
+        for (profile, entries) in pages { result.history += history(for: profile).merge(entries) }
         if !bundle.archive.isEmpty {
             let known = Set(archive.map(\.url))
             let fallback = spaceFor.values.first ?? currentSpace
@@ -181,23 +186,34 @@ extension Browser {
         result.passwordsMissed += bundle.loginsMissed
         if let asked = bundle.diaPinned, asked == .notAllowed || asked == .unavailable { result.pinnedMissed = asked }
         // Cookies into each matching profile's website data; the sheet waits for cookieImport.
-        var jars: [(UUID, [HTTPCookie])] = []
+        var jars: [(source: String, profile: UUID, store: WKWebsiteDataStore, cookies: [HTTPCookie])] = []
         for (folder, cookies) in bundle.cookies {
             let made = cookies.compactMap(\.httpCookie)
-            result.cookies += made.count
             result.cookiesMissed += cookies.count - made.count
-            jars.append((profileID(folder), made))
+            guard !made.isEmpty else { continue }
+            let profile = profileID(folder)
+            jars.append((Self.importKey(source, folder), profile, dataStore(for: profile), made))
         }
         result.cookiesMissed += bundle.cookiesMissed
-        if !jars.isEmpty {
-            let stores = jars.map { (dataStore(for: $0.0).httpCookieStore, $0.1) }
-            let previous = cookieImport
-            cookieImport = Task {
-                await previous?.value
-                for (store, cookies) in stores {
-                    for cookie in cookies { await store.setCookie(cookie) }
-                }
+        let previous = cookieImport
+        cookieImport = Task {
+            _ = await previous?.value
+            var added = 0
+            for (source, profile, store, cookies) in jars {
+                // The session cookies Hop kept over a relaunch go back in first.
+                await withCheckedContinuation { ready in SessionCookies.beforeLoad(in: store) { ready.resume() } }
+                // Sites replace their sign-ins as you go, so once these have
+                // come over, the ones in Hop are the newer ones.
+                let again = library.importedSignIns[source]?.contains(profile) == true
+                let new = again ? SavedCookies.missing(cookies, from: await store.httpCookieStore.allCookies()) : cookies
+                for cookie in new { await store.httpCookieStore.setCookie(cookie) }
+                added += new.count
+                // Noted once they're all in: quitting partway, the next time is still the first.
+                guard !bundle.cookiesLocked else { continue }
+                library.importedSignIns[source, default: []].insert(profile)
+                scheduleSave()
             }
+            return added
         }
         // The browser's icons first; any site still without one is fetched.
         for (host, data) in bundle.icons { Favicons.adopt(data, host: host) }

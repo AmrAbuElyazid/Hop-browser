@@ -1190,6 +1190,9 @@ nonisolated enum AgentScripts {
       const consoleBuf = [];
       const networkBuf = [];
       let inflight = 0;
+      // While someone has taken the tab back, nothing is kept, nor is a request under way at either end of that.
+      let recording = true;
+      let holds = 0;
 
       const arrayPush = Array.prototype.push;
       const arrayShift = Array.prototype.shift;
@@ -1265,7 +1268,7 @@ nonisolated enum AgentScripts {
         if (typeof orig !== 'function') continue;
         origConsole[level] = orig;
         const wrapped = function (...args) {
-          if (enabled) {
+          if (enabled && recording) {
             try {
               const formatted = [];
               for (let i = 0; i < args.length; i++) arrayPush.call(formatted, formatArg(args[i]));
@@ -1283,7 +1286,7 @@ nonisolated enum AgentScripts {
       }
 
       const onError = (ev) => {
-        if (!enabled) return;
+        if (!enabled || !recording) return;
         try {
           const fallback = ev.message || 'Uncaught error';
           const msg = ev.error ? formatError(ev.error, fallback) : fallback;
@@ -1293,7 +1296,7 @@ nonisolated enum AgentScripts {
       window.addEventListener('error', onError);
 
       const onRejection = (ev) => {
-        if (!enabled) return;
+        if (!enabled || !recording) return;
         try {
           const r = ev.reason;
           const msg = r instanceof Error ? formatError(r, String(r)) : formatArg(r);
@@ -1313,11 +1316,12 @@ nonisolated enum AgentScripts {
           const ts = Date.now() / 1000;
           const method = ((init && init.method) || (input && input.method) || 'GET').toUpperCase();
           const rawURL = typeof input === 'string' ? input : (input && input.url ? input.url : String(input));
+          const startedIn = recording ? holds : -1;
           inflight += 1;
           return origFetch(input, init).then(
             (res) => {
               inflight = Math.max(0, inflight - 1);
-              if (enabled) {
+              if (enabled && recording && startedIn === holds) {
                 try {
                   pushCapped(networkBuf, {
                     ts,
@@ -1335,7 +1339,7 @@ nonisolated enum AgentScripts {
             },
             (err) => {
               inflight = Math.max(0, inflight - 1);
-              if (enabled) {
+              if (enabled && recording && startedIn === holds) {
                 try {
                   pushCapped(networkBuf, {
                     ts,
@@ -1377,13 +1381,14 @@ nonisolated enum AgentScripts {
           const started = performance.now();
           const ts = Date.now() / 1000;
           const meta = xhrMeta.get(this) || { method: 'GET', url: '' };
+          const startedIn = recording ? holds : -1;
           let done = false;
           inflight += 1;
           const finish = (errMsg) => {
             if (done) return;
             done = true;
             inflight = Math.max(0, inflight - 1);
-            if (!enabled) return;
+            if (!enabled || !recording || startedIn !== holds) return;
             try {
               const status = typeof this.status === 'number' && this.status > 0 ? this.status : null;
               pushCapped(networkBuf, {
@@ -1431,6 +1436,10 @@ nonisolated enum AgentScripts {
           inflightCount() {
             return inflight;
           },
+          record(on) {
+            if (!on && recording) holds += 1;
+            recording = on;
+          },
           disable() {
             enabled = false;
             consoleBuf.length = 0;
@@ -1453,6 +1462,12 @@ nonisolated enum AgentScripts {
         })
       });
     })();
+    """#
+
+    static let recordDebugScript = #"""
+    const diag = window[Symbol.for('sh.amr.hop.agentDiag')];
+    if (diag && typeof diag.record === 'function') diag.record(on);
+    return true;
     """#
 
     static let disableDebugObserverScript = #"""

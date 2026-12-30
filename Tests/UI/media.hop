@@ -63,6 +63,27 @@ waitfor audioPages "" 3
 waitfor closedPages "" 3
 expect strayPages ""
 
+# A player in a frame, paused from the sidebar's audio bar in another space:
+# back in its own space, its Play button works again.
+call open "{web}/ads.html"
+waitfor loading false 5
+js "document.title = 'Embedded player'; var f = document.createElement('iframe'); f.id = 'player'; f.allow = 'autoplay'; f.src = '{web}/audio.html'; document.body.prepend(f);"
+waitfor audioPages "Embedded player" 5
+call newspace Elsewhere
+wait 0.5
+click audio-bar 0.815 0.5
+waitfor audioPages "" 5
+wait 0.5
+call space Personal
+expect selected "Embedded player"
+expectjs "document.getElementById('player').contentDocument.getElementById('a').paused" 1
+js "document.getElementById('player').contentDocument.getElementById('a').play()"
+waitfor audioPages "Embedded player" 5
+expectjs "document.getElementById('player').contentDocument.getElementById('a').paused" 0
+key cmd+w
+waitfor audioPages "" 3
+waitfor closedPages "" 3
+
 # The first window closing keeps its tabs for when it opens again, silent.
 call open "{web}/audio.html"
 waitfor audioPages "Audio fixture" 5

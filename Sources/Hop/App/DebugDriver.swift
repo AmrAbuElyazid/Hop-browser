@@ -240,6 +240,10 @@ enum DebugDriver {
         case "release":
             mouse(.leftMouseUp, at: pressed)
             try await Task.sleep(for: .milliseconds(400))
+        case "cancelpress":
+            // A drag begun with `press`, cut off by macOS: no mouse-up comes.
+            mouse(.mouseCancelled, at: pressed)
+            try await Task.sleep(for: .milliseconds(400))
         case "swipe":
             // swipe LABEL left|right: two fingers across it on a trackpad.
             let point = try point(for: arg(0))
@@ -316,6 +320,35 @@ enum DebugDriver {
             try await click(at: point(for: arg(0), fx: fx), count: 1)
             guard let menu = popUpMenu else { throw Failure("“\(try arg(0))” opened no menu") }
             try await pick(title, from: menu)
+        case "row":
+            // row N click|double|menu [TITLE]: a row of the list in the window in front
+            // (0 is the first, and a section's title counts), clicked, double-clicked, or
+            // right-clicked with TITLE picked from its menu.
+            guard let table = list, let row = Int(try arg(0)), row < table.numberOfRows else { throw Failure("no such row") }
+            table.scrollRowToVisible(row)
+            let frame = table.rect(ofRow: row)
+            let middle = table.convert(NSPoint(x: frame.midX, y: frame.midY), to: nil)
+            switch try arg(1) {
+            case "click": try await click(at: middle, count: 1)
+            case "double": try await click(at: middle, count: 2)
+            case "menu":
+                // Asked for as AppKit does on a right click, from the view under it up.
+                guard let window, let event = NSEvent.mouseEvent(with: .rightMouseDown, location: middle, modifierFlags: [],
+                                                                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                                                 context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { throw Failure("no event") }
+                var view = window.contentView?.superview?.hitTest(middle)
+                var menu: NSMenu?
+                while let asked = view, menu == nil {
+                    menu = asked.menu(for: event)
+                    if let menu { asked.willOpenMenu(menu, with: event) }
+                    view = asked.superview
+                }
+                guard let menu else { throw Failure("row \(row) has no menu") }
+                menu.delegate?.menuNeedsUpdate?(menu)
+                menu.update()
+                try await pick(arg(2), from: menu)
+            default: throw Failure("row N click|double|menu [TITLE]")
+            }
         case "scrollend":
             // The biggest scroll view in the window in front, to its end (Settings' last section).
             func scrollViews(in view: NSView) -> [NSScrollView] {
@@ -572,9 +605,10 @@ enum DebugDriver {
     private static func importFixture(_ name: String?) async throws {
         guard let browser = Browser.debugShared else { throw Failure("no browser") }
         let source: ImportSource = name == "dia" ? .dia : .arc
-        let bundle = await ImportBundle.read(source, sidebar: true, history: true, archive: true)
-        let result = browser.migrate(bundle)
-        log("imported \(result.spaces) spaces, \(result.tabs) tabs, \(result.favorites) favorites, \(result.history) history, \(result.archived) archived")
+        let bundle = await ImportBundle.read(source, sidebar: true, history: true, archive: true, cookies: true)
+        var result = browser.migrate(bundle)
+        result.cookies = await browser.cookieImport?.value ?? 0
+        log("imported \(result.spaces) spaces, \(result.tabs) tabs, \(result.favorites) favorites, \(result.history) history, \(result.archived) archived, \(result.cookies) cookies")
         try await Task.sleep(for: .milliseconds(250))
     }
 
@@ -599,12 +633,29 @@ enum DebugDriver {
             Updates.shared.installNowForTest()
         case "saveas":
             // saveas webarchive|source|pdf: what Save As writes, into this run's
-            // data folder, without the panel.
+            // data folder, without the panel. saveas file: ⇧⌘S on a file the
+            // page shows, its panel answered with that folder.
             let formats: [String: SaveFormat] = ["webarchive": .webArchive, "source": .pageSource, "pdf": .pdf]
-            guard let format = args.first.flatMap({ formats[$0] }), let tab = browser.pageTab, let webView = tab.webView,
-                  let data = ProcessInfo.processInfo.environment["HOP_DATA_DIR"] else { throw Failure("saveas webarchive|source|pdf") }
+            guard let tab = browser.pageTab, let webView = tab.webView,
+                  let data = ProcessInfo.processInfo.environment["HOP_DATA_DIR"] else { throw Failure("saveas webarchive|source|pdf|file") }
             let folder = URL(fileURLWithPath: data).appendingPathComponent("saved", isDirectory: true)
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            if args.first == "file" {
+                guard tab.fileName != nil else { throw Failure("the page isn't a file") }
+                saved = nil
+                savedError = nil
+                let downloads = browser.downloads
+                let choose = downloads.choose
+                downloads.choose = { name, _, _ in
+                    downloads.choose = choose
+                    let file = folder.appendingPathComponent(name)
+                    saved = file
+                    return file
+                }
+                browser.savePage(tab)
+                break
+            }
+            guard let format = args.first.flatMap({ formats[$0] }) else { throw Failure("saveas webarchive|source|pdf|file") }
             let file = folder.appendingPathComponent(Browser.fileName(for: tab) + "." + (format.type.preferredFilenameExtension ?? ""))
             saved = nil
             savedError = nil
@@ -761,6 +812,25 @@ enum DebugDriver {
             guard let title = args.first,
                   let tab = browser.debugTab(title) else { throw Failure("no tab \(args)") }
             browser.askToClose(tab)
+        case "remove":
+            // As Remove from Pinned and Remove from Favorites do.
+            guard let title = args.first,
+                  let tab = browser.debugTab(title) else { throw Failure("no tab \(args)") }
+            browser.remove(tab)
+        case "unpin":
+            // As the pin button on its row does.
+            guard let title = args.first,
+                  let tab = browser.debugTab(title), tab.isPinned else { throw Failure("no pinned tab \(args)") }
+            browser.togglePin(tab)
+        case "deletefolder":
+            guard let name = args.first,
+                  let entry = browser.currentSpace.pinned.folders.first(where: { $0.folder.name == name }) else { throw Failure("no folder \(args)") }
+            browser.deleteFolder(entry.folder.id)
+        case "unopened":
+            // unopened TAB HOURS: as if it was last opened HOURS ago.
+            guard args.count == 2, let tab = browser.debugTab(args[0]),
+                  let hours = Double(args[1]) else { throw Failure("unopened TAB HOURS") }
+            tab.lastActive = .now.addingTimeInterval(-hours * 3600)
         case "sleep":
             guard let title = args.first,
                   let tab = browser.debugTab(title) else { throw Failure("no tab \(args)") }
@@ -814,6 +884,12 @@ enum DebugDriver {
             // jsoncap MB: the largest JSON file the viewer takes on (0: as the Mac's memory says).
             guard args.count == 1, let megabytes = Int64(args[0]) else { throw Failure("jsoncap MB") }
             JSONViewerModel.maxLargeBytes = megabytes > 0 ? megabytes << 20 : Int64(ProcessInfo.processInfo.physicalMemory / 2)
+        case "makehistory":
+            // makehistory N: N made-up pages in this space's history, "Page 0" the latest, a minute apart.
+            guard let count = args.first.flatMap({ Int($0) }) else { throw Failure("makehistory N") }
+            browser.history(for: browser.currentSpace.profileID).merge((0..<count).map { n in
+                HistoryEntry(url: URL(string: "https://made-up.example/\(n)")!, title: "Page \(n)", lastVisit: .now.addingTimeInterval(-60 * Double(n)), visits: 1)
+            })
         case "makejson":
             // makejson NAME MB: a JSON file of about that size in the data
             // folder, for the paths large files take.
@@ -947,6 +1023,9 @@ enum DebugDriver {
             out["responder"] = "none"
         }
 
+        // Reader or page source has the keyboard, and the page under it doesn't.
+        out["cardHasKeys"] = "\(window?.firstResponder is CardWebView)"
+
         let space = browser.currentSpace
         out["space"] = space.name
         out["spaces"] = browser.spaces.map(\.name).joined(separator: " | ")
@@ -965,6 +1044,7 @@ enum DebugDriver {
             out["commandSelection"] = "\(model.selection(in: items))"
         }
         out["zoomed"] = "\(window?.isZoomed ?? false)"
+        out["fullScreen"] = "\(window?.styleMask.contains(.fullScreen) ?? false)"
         // Which monitor the window is on, and whether its views fit it (see DebugDisplays).
         out["screen"] = DebugDisplays.name(of: window?.screen)
         out["fits"] = DebugDisplays.fit(of: window, browser: browser, sidebar: DebugLabels.frames["sidebar"] ?? .zero,
@@ -1032,8 +1112,20 @@ enum DebugDriver {
         }.sorted().joined(separator: " | ")
         out["peekBlocking"] = browser.peek?.webView.map { "\(Blocker.shared.isOn($0.configuration.userContentController))" } ?? "none"
         out["findMissed"] = "\(browser.findMissed)"
+        out["findCount"] = browser.findCount?.text ?? "none"
         out["findBar"] = "\(browser.findVisible)"
+        // The pages the find bar and the password card are drawn over.
+        for card in ["find", "password"] {
+            let over = browser.allPages.filter { DebugLabels.frames["\(card)-over:\($0.id)"] != nil }
+            out[card + "Over"] = over.isEmpty ? "none" : over.map(\.displayTitle).sorted().joined(separator: " | ")
+        }
         out["library"] = "\(browser.showingLibrary)"
+        // Which window has Move Over's sheet.
+        out["movingOver"] = browser.library.browsers.first(where: \.importing).map { $0.isFirstWindow ? "first" : "other" } ?? "none"
+        // The list in front: how many rows, the one selected, and whether its first is in view.
+        out["listRows"] = list.map { "\($0.numberOfRows)" } ?? "none"
+        out["listSelected"] = list.map { "\($0.selectedRow)" } ?? "none"
+        out["listAtTop"] = list.map { "\($0.rows(in: $0.visibleRect).location == 0)" } ?? "none"
         out["switcher"] = browser.switcher.map { s in s.tabs.compactMap { browser.tabs[$0]?.displayTitle }.enumerated()
             .map { $0.offset == s.index ? "[\($0.element)]" : $0.element }.joined(separator: " | ") } ?? "none"
         out["littleTabs"] = browser.littleTabs.values.map { $0.url?.absoluteString ?? "?" }.sorted().joined(separator: " | ")
@@ -1192,14 +1284,21 @@ enum DebugDriver {
             out["savedFieldValue"] = value
         }
         // Page Source saves the bytes the server sent: the fixture's own.
-        // A PDF saves as the file itself.
-        if let saved, ["html", "pdf"].contains(saved.pathExtension), let page = browser.pageTab?.url,
+        // A PDF or a CSV saves as the file itself.
+        if let saved, ["html", "pdf", "csv"].contains(saved.pathExtension), let page = browser.pageTab?.url,
            let data = ProcessInfo.processInfo.environment["HOP_DATA_DIR"] {
             let served = URL(fileURLWithPath: data).appendingPathComponent(page.lastPathComponent)
             out["savedSameAsServed"] = "\(FileManager.default.contentsEqual(atPath: saved.path, andPath: served.path))"
         }
         // A sheet over a window: the print sheet, a save or open panel.
         out["sheetOpen"] = "\(NSApp.windows.contains { $0.attachedSheet != nil })"
+        // What an alert over a window asks: its bold line.
+        func boldLine(_ view: NSView) -> String? {
+            if let field = view as? NSTextField, !field.stringValue.isEmpty,
+               field.font?.fontDescriptor.symbolicTraits.contains(.bold) == true { return field.stringValue }
+            return view.subviews.lazy.compactMap(boldLine).first
+        }
+        out["question"] = NSApp.windows.lazy.compactMap { $0.attachedSheet?.contentView.flatMap(boldLine) }.first ?? "none"
         // The sidebar: made once, however often it hides and shows, and
         // where drops land in it (nowhere while it's out of sight).
         out["sidebarsMade"] = "\(DebugLabels.made("sidebar"))"
@@ -1463,6 +1562,12 @@ enum DebugDriver {
             event = NSEvent(cgEvent: cg) ?? event
         }
         send(event)
+    }
+
+    /// The list in the window in front (the Library's, Settings' results).
+    private static var list: NSTableView? {
+        func find(_ view: NSView) -> NSTableView? { view as? NSTableView ?? view.subviews.lazy.compactMap(find).first }
+        return window?.contentView.flatMap(find)
     }
 
     /// The menu `popup` opened, while it's open.

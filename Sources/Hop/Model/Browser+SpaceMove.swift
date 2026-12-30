@@ -50,7 +50,7 @@ extension Browser {
         }
 
         let now = Date.now
-        withAnimation(.snappy(duration: 0.25)) {
+        withAnimation(Motion.slide(0.25)) {
             var sourceFavorites = source.favorites
             var sourcePinned = source.pinned
             var sourceToday = source.today
@@ -174,6 +174,7 @@ extension Browser {
 
         validateSplits(in: source)
         validateSplits(in: dest)
+        liveAgentServer?.tabsChangedSpace()
 
         if follow {
             closePeek()
@@ -182,7 +183,7 @@ extension Browser {
                 dest.visited(target.id)
             }
             currentSpaceID = dest.id
-            findVisible = false
+            closeMainFind()
             for id in shownTabs(in: dest) {
                 if let tab = tabs[id] {
                     wake(tab)
