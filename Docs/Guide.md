@@ -31,7 +31,7 @@ With **Reduce Motion** on in macOS, the sidebar and split panes change place wit
 
 ### Finding a tab
 
-Press `⌘T` and type a title or address. The command bar searches open tabs, history and the archive. It also runs commands. Try typing `reader`, `split` or `private`. Press `↓` and `↑` to go through the results. The field shows each one's address, which you can edit before pressing `↩`. Back on the top row, it shows what you typed. You can turn off address completion and search suggestions separately in **Settings › Browsing**.
+Press `⌘T` and type a title or address. The command bar searches open tabs, history and the archive. It also runs commands. Try typing `reader`, `split` or `new window`. Press `↓` and `↑` to go through the results. The field shows each one's address, which you can edit before pressing `↩`. Back on the top row, it shows what you typed. You can turn off address completion and search suggestions separately in **Settings › Browsing**.
 
 A name with a common file ending, such as `node.js` or `package.json`, is a search. Other endings open as a site, including `.sh` and `.md`, which are real domains too. A one-word name with a port (`nas:5000`), an IP address (`192.168.1.20` or `[::1]`) or a `.localhost` name opens over HTTP. Type `http://` or `https://` first to open anything as an address. An address that starts that way can have spaces after the site's name.
 

@@ -240,6 +240,10 @@ enum DebugDriver {
         case "release":
             mouse(.leftMouseUp, at: pressed)
             try await Task.sleep(for: .milliseconds(400))
+        case "cancelpress":
+            // A drag begun with `press`, cut off by macOS: no mouse-up comes.
+            mouse(.mouseCancelled, at: pressed)
+            try await Task.sleep(for: .milliseconds(400))
         case "swipe":
             // swipe LABEL left|right: two fingers across it on a trackpad.
             let point = try point(for: arg(0))
@@ -1062,6 +1066,8 @@ enum DebugDriver {
             out[card + "Over"] = over.isEmpty ? "none" : over.map(\.displayTitle).sorted().joined(separator: " | ")
         }
         out["library"] = "\(browser.showingLibrary)"
+        // Which window has Move Over's sheet.
+        out["movingOver"] = browser.library.browsers.first(where: \.importing).map { $0.isFirstWindow ? "first" : "other" } ?? "none"
         out["switcher"] = browser.switcher.map { s in s.tabs.compactMap { browser.tabs[$0]?.displayTitle }.enumerated()
             .map { $0.offset == s.index ? "[\($0.element)]" : $0.element }.joined(separator: " | ") } ?? "none"
         out["littleTabs"] = browser.littleTabs.values.map { $0.url?.absoluteString ?? "?" }.sorted().joined(separator: " | ")

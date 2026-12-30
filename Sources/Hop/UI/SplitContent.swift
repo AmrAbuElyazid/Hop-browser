@@ -134,7 +134,8 @@ struct PaneStage: View {
                             PaneGrabber(tab: tab, split: split, index: index,
                                         dragging: lift?.id == tab.id,
                                         onDrag: { paneDragged(tab, index: index, frames: frames, value: $0) },
-                                        onEnd: { paneDropped(tab) })
+                                        onEnd: { paneDropped(tab) },
+                                        onPressEnd: panePressEnded)
                                 .frame(width: frame.width, height: 40, alignment: .top)
                                 .offset(x: frame.minX, y: frame.minY - 8)
                         }
@@ -284,6 +285,13 @@ struct PaneStage: View {
         }
     }
 
+    /// The press is over. A pane still carried wasn't let go but called off
+    /// (macOS cut the drag short): it goes back.
+    private func panePressEnded() {
+        ignoringLift = false
+        if lift != nil { endLift() }
+    }
+
     private func endLift() {
         withAnimation(Motion.slide(0.25)) { lift = nil }
         if case .pane? = session.source { session.end() }
@@ -427,6 +435,8 @@ struct SplitDivider: View {
     @State private var hovering = false
     @State private var start: [Double]?
     @State private var snapped: Double?
+    /// Resets on its own if macOS cuts the drag short, with no end to it.
+    @GestureState private var pressing = false
 
     /// The narrowest a pane gets, as a share: 300pt, or less in a narrow
     /// window, and never under what the model keeps.
@@ -476,11 +486,13 @@ struct SplitDivider: View {
         .animation(.snappy(duration: 0.15), value: dragging)
         .testLabel(index == 0 ? "split-divider" : "split-divider-\(index)")
         .offset(x: leading.maxX, y: leading.minY)
+        .onChange(of: pressing) { if !pressing, start != nil { finish() } }
         .onDisappear { if start != nil { finish(committing: false) } }
     }
 
     private var drag: some Gesture {
         DragGesture(minimumDistance: 3, coordinateSpace: .global)
+            .updating($pressing) { _, pressing, _ in pressing = true }
             .onChanged { value in
                 if start == nil {
                     start = widths
