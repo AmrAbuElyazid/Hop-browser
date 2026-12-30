@@ -658,10 +658,17 @@ final class Browser {
         guard let webView = tab.webView, !tab.isLoading, tab.url != nil else { return }
         webView.evaluateJavaScript("document.readyState", in: nil, in: .defaultClient) { [weak tab, weak webView] result in
             MainActor.assumeIsolated {
+                // On macOS 27 a dead page's answer is an unsupported result,
+                // which text never is.
                 guard case .failure(let error) = result,
-                      (error as? WKError)?.code == .webContentProcessTerminated,
+                      [.webContentProcessTerminated, .javaScriptResultTypeIsUnsupported].contains((error as? WKError)?.code),
                       let tab, let webView, tab.webView === webView else { return }
-                Self.reload(webView, of: tab)
+                // WebKit drops a load it's asked for while it answers. By then
+                // it may have said the page died, which loads it again too.
+                DispatchQueue.main.async { [weak tab, weak webView] in
+                    guard let tab, let webView, tab.webView === webView, !webView.isLoading else { return }
+                    Self.reload(webView, of: tab)
+                }
             }
         }
     }

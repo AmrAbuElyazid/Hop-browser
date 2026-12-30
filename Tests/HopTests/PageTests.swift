@@ -1,4 +1,5 @@
 import AppKit
+import os
 import Testing
 import WebKit
 @testable import Hop
@@ -539,6 +540,36 @@ extension AllTests {
                     #expect(await waitUntil(timeout: .seconds(3)) { page.window.attachedSheet == nil }, "sign in \(signIn), key \(byKey)")
                 }
             }
+        }
+
+        /// When you go back to a tab whose page died, the page loads again,
+        /// once, whether or not WebKit said that it died.
+        @Test(arguments: [true, false])
+        func aPageThatDiedLoadsAgainWhenYouGoBack(isTold: Bool) async throws {
+            let loads = OSAllocatedUnfairLock(initialState: 0)
+            let http = try LiveTestHTTPServer(
+                routes: ["/": (200, "text/html", Data("<title>Page</title>".utf8), 0)],
+                onRequest: { path in if path == "/" { loads.withLock { $0 += 1 } } })
+            let browser = Scratch.browser()
+            defer {
+                for tab in Array(browser.tabs.values) { browser.close(tab) }
+                http.stop()
+            }
+            let tab = browser.newTab(URL(string: http.baseURL + "/"))
+            let webView = try #require(tab.webView)
+            try #require(await waitUntil(timeout: .seconds(10)) { webView.title == "Page" && !tab.isLoading })
+            browser.newTab(.blank)
+            let process = try #require(WebProcess.id(of: webView))
+            try #require(Stuck.isWebContentProcess(process))
+            if !isTold { webView.navigationDelegate = nil }
+            #expect(kill(process, SIGKILL) == 0)
+
+            browser.select(tab)
+            #expect(await waitUntil(timeout: .seconds(10)) {
+                webView.title == "Page" && !webView.isLoading
+                    && WebProcess.id(of: webView).map { $0 != process } == true
+            })
+            #expect(loads.withLock { $0 } == 2)
         }
 
         /// A window a peeked page opens, to sign in say, can report back to
