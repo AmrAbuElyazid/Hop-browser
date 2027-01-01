@@ -760,6 +760,12 @@ nonisolated enum AgentScripts {
     if (el.disabled || el.readOnly) {
       return { ok: false, code: 'invalid_params', message: 'Focused element is disabled or read-only' };
     }
+    // Any other element may read the keys itself.
+    const takesText = tag === 'INPUT' ? ['text', 'search', 'url', 'tel', 'email', 'password', 'number'].includes(el.type)
+      : el.isContentEditable || !['BUTTON', 'A', 'SELECT'].includes(tag);
+    if (!takesText) {
+      return { ok: false, code: 'invalid_params', message: 'Focused element does not take text' };
+    }
     const win = el.ownerDocument && el.ownerDocument.defaultView ? el.ownerDocument.defaultView : window;
     const isInput = tag === 'INPUT' || tag === 'TEXTAREA';
 
