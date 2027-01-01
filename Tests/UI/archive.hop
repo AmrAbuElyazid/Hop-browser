@@ -39,6 +39,14 @@ waitfor question none 3
 expect today "Leave fixture | Wikipedia | Example Domain | Hacker News"
 expectjs "document.getElementById('field').value.toLowerCase()" draft
 
+# Close Other Tabs asks the same way.
+call closeothers "Wikipedia"
+waitfor question "Close this page?" 10
+call cancelsheet
+waitfor question none 3
+expect today "Leave fixture | Wikipedia | Example Domain | Hacker News"
+expectjs "document.getElementById('field').value.toLowerCase()" draft
+
 # With its window minimized, the page asks once it's back.
 minimize
 call askclose "Leave fixture"

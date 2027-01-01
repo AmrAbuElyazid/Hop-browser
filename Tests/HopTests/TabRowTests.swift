@@ -315,5 +315,110 @@ extension AllTests {
             #expect(Set(browser.currentSpace.today) == [page.tab.id, stuck.id, kept.id])
             #expect(page.window.attachedSheet == nil)
         }
+
+        /// A page that asks before it goes, once something is done on it.
+        private static let draft = """
+            <!doctype html><title>Draft</title><style>body { margin: 0 } a { display: block; height: 36px }</style>
+            <a id="row" href="#" onclick="return false">something</a>
+            <script>addEventListener('beforeunload', (e) => { e.preventDefault(); e.returnValue = '' })</script>
+            """
+
+        /// Shows a tab's page in the window and does something on it.
+        private func edit(_ tab: BrowserTab, in page: LinkPage) async throws {
+            let view = try #require(tab.webView)
+            view.frame = page.webView.frame
+            page.window.contentView = view
+            try #require(await waitUntil(timeout: .seconds(10)) { tab.title == "Draft" && view.url != nil && !view.isLoading })
+            _ = try await view.callAsyncJavaScript("await new Promise((done) => setTimeout(done, 200))", contentWorld: .defaultClient)
+            try await page.click("row", on: view)
+            _ = try await view.callAsyncJavaScript("await new Promise((done) => setTimeout(done, 100))", contentWorld: .defaultClient)
+        }
+
+        private func answer(_ answer: NSApplication.ModalResponse, in page: LinkPage) async throws {
+            try #require(await waitUntil(timeout: .seconds(10)) { page.window.attachedSheet != nil })
+            page.window.endSheet(try #require(page.window.attachedSheet), returnCode: answer)
+            try #require(await waitUntil(timeout: .seconds(5)) {
+                page.window.attachedSheet == nil && page.browser.allPages.allSatisfy { $0.closing == nil }
+            })
+        }
+
+        /// A peek closes with the tab under it, or as a page behind it comes
+        /// to the front to ask, so it's asked too.
+        @Test func closingOtherTabsAsksThePeekThatGoesWithThem() async throws {
+            let server = try LinkTestServer(pages: ["/draft.html": Self.draft, "/plain.html": "<title>Plain</title>"])
+            defer { server.stop() }
+            let page = try await LinkPage(#require(URL(string: server.baseURL + "/plain.html")), rows: ["row"], visible: true)
+            defer { page.close() }
+            let browser = page.browser
+            browser.window = page.window
+            _ = browser.newTab(URL(string: "about:blank#other"), select: false)
+            browser.peek(try #require(URL(string: server.baseURL + "/draft.html")), from: page.tab)
+            let peek = try #require(browser.peek)
+            try await edit(peek, in: page)
+
+            // Over the tab that stays, it stays as well.
+            browser.closeOtherTabs(than: page.tab)
+            try await answer(.alertFirstButtonReturn, in: page)
+            #expect(await waitUntil(timeout: .seconds(5)) { browser.currentSpace.today == [page.tab.id] })
+            #expect(browser.peek === peek && peek.isAwake)
+
+            let kept = browser.newTab(URL(string: "about:blank#kept"), select: false)
+            browser.closeOtherTabs(than: kept)
+            try await answer(.alertSecondButtonReturn, in: page)
+            #expect(browser.peek === peek && peek.isAwake)
+            #expect(browser.tabs[page.tab.id] === page.tab)
+            browser.closeOtherTabs(than: kept)
+            try await answer(.alertFirstButtonReturn, in: page)
+            #expect(await waitUntil(timeout: .seconds(5)) { browser.peek == nil && browser.currentSpace.today == [kept.id] })
+        }
+
+        /// Those with nothing to say when you chose the command may have by the
+        /// time another has decided: tabs woken since, one after the other,
+        /// and a peek opened since.
+        @Test func closingOtherTabsAsksWhatTurnsUpMeanwhile() async throws {
+            let server = try LinkTestServer(pages: ["/draft.html": Self.draft, "/plain.html": "<title>Plain</title>"])
+            defer { server.stop() }
+            let page = try await LinkPage(#require(URL(string: server.baseURL + "/plain.html")), rows: ["row"], visible: true)
+            defer { page.close() }
+            let browser = page.browser, draft = try #require(URL(string: server.baseURL + "/draft.html"))
+            browser.window = page.window
+            // Of another site, or it would hold up the others' pages too.
+            let stuck = browser.newTab(nil, select: false)
+            browser.wake(stuck)
+            let view = try #require(stuck.webView)
+            view.loadHTMLString("<title>Stuck</title><script>addEventListener('beforeunload', (e) => { e.preventDefault() })</script>",
+                                baseURL: URL(string: "http://stuck.example/"))
+            let second = browser.newTab(draft, select: false), first = browser.newTab(draft, select: false)
+            try #require(await waitUntil(timeout: .seconds(10)) {
+                stuck.title == "Stuck" && !view.isLoading && [first, second].allSatisfy { $0.title == "Draft" && $0.webView?.isLoading == false }
+            })
+            for tab in [first, second] { browser.sleep(tab) }
+            try #require(browser.otherTabs(than: page.tab).map(\.id) == [first.id, second.id, stuck.id])
+            view.evaluateJavaScript("for (const end = Date.now() + 9000; Date.now() < end;) {}", in: nil, in: .page) { _ in }
+            try await Task.sleep(for: .milliseconds(300))
+
+            browser.closeOtherTabs(than: page.tab)
+            #expect(stuck.closing != nil)
+            browser.select(second)
+            try await edit(second, in: page)
+            #expect(stuck.closing != nil)
+            // It asks, and the other is woken before you answer.
+            try #require(await waitUntil(timeout: .seconds(10)) { page.window.attachedSheet != nil })
+            #expect(second.askingToLeave)
+            browser.select(first)
+            try await edit(first, in: page)
+            page.window.endSheet(try #require(page.window.attachedSheet), returnCode: .alertFirstButtonReturn)
+            // That one asks as well, and a peek is opened before you answer.
+            try #require(await waitUntil(timeout: .seconds(10)) { first.askingToLeave && page.window.attachedSheet != nil })
+            browser.peek(draft, from: first)
+            let peek = try #require(browser.peek)
+            try await edit(peek, in: page)
+            page.window.endSheet(try #require(page.window.attachedSheet), returnCode: .alertFirstButtonReturn)
+            try #require(await waitUntil(timeout: .seconds(10)) { peek.askingToLeave && page.window.attachedSheet != nil })
+            try await answer(.alertSecondButtonReturn, in: page)
+            // You stayed on the last, so all stay.
+            #expect(browser.peek === peek && peek.isAwake)
+            for tab in [first, second, stuck] { #expect(browser.tabs[tab.id] === tab && tab.isAwake) }
+        }
     }
 }
