@@ -52,6 +52,8 @@ final class Library {
     var archive: [ArchivedTab]
     /// Which Hop profile each browser profile was brought into ("dia:Profile 2").
     @ObservationIgnored var importedProfiles: [String: UUID]
+    /// Every Hop profile each browser profile's sign-ins were brought into.
+    @ObservationIgnored var importedSignIns: [String: Set<UUID>]
     /// Deleted profiles whose site data WebKit hasn't confirmed removing yet.
     @ObservationIgnored var pendingRemovals: Set<UUID>
     let downloads = DownloadManager()
@@ -96,7 +98,10 @@ final class Library {
         self.settings = snapshot.settings
         self.sites = (snapshot.sites ?? [:]).filter { !$0.key.isEmpty && !$0.value.isEmpty }
         self.archive = snapshot.archive
-        self.importedProfiles = (snapshot.importedProfiles ?? [:]).filter { profileIDs.contains($0.value) }
+        let importedProfiles = (snapshot.importedProfiles ?? [:]).filter { profileIDs.contains($0.value) }
+        self.importedProfiles = importedProfiles
+        // From before Hop noted it: taken to have come over with the rest.
+        self.importedSignIns = snapshot.importedSignIns ?? importedProfiles.mapValues { [$0] }
         self.pendingRemovals = Set(snapshot.pendingRemovals ?? [])
         self.windowsToRestore = isPrivate ? [] : snapshot.windows ?? []
         downloads.follow(settings)
@@ -307,6 +312,7 @@ final class Library {
                                 pendingRemovals: pendingRemovals.isEmpty ? nil : Array(pendingRemovals),
                                 sites: sites.isEmpty ? nil : sites,
                                 importedProfiles: importedProfiles.isEmpty ? nil : importedProfiles,
+                                importedSignIns: importedSignIns,
                                 windows: windows.isEmpty ? nil : windows)
         if waiting { Store.saveNow(snapshot, to: Store.stateURL) } else { Store.save(snapshot, to: Store.stateURL) }
     }
@@ -331,5 +337,7 @@ final class Library {
         KeptPicture.cleanUp()
         PDFPreviewFiles.cleanUp()
         JSONFiles.cleanUp()
+        // Last, as a slow disk can keep it waiting.
+        DownloadManager.finishForQuit()
     }
 }

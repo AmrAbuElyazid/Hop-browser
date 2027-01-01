@@ -6,27 +6,29 @@ waitfor responder field:rename
 expect fieldSelection "New Folder"
 type "Projects"
 key return
-expect renaming none
+waitfor renaming none
 expect-has pinned "[Projects]"
 
 # Escape keeps the old name.
 key cmd+opt+n
+waitfor responder field:rename
 type "Nope"
 key escape
-expect renaming none
+waitfor renaming none
 expect-has pinned "[Projects] | [New Folder]"
 
 # Typing a name then clicking elsewhere keeps it.
 key cmd+opt+n
+waitfor responder field:rename
 type "Later"
 click "tab:Wikipedia"
-expect renaming none
+waitfor renaming none
 expect-has pinned "[Later]"
 
 # Hiding the sidebar hides the window buttons; the left edge brings it back.
 key cmd+s
 expect sidebar hidden
-expect buttons hidden
+waitfor buttons hidden
 move peek-edge 0.2
 waitfor sidebar peeking 1
 wait 0.3
@@ -41,5 +43,43 @@ click sidebar-toggle
 expect sidebar visible
 key cmd+s
 expect sidebar hidden
+key cmd+s
+expect sidebar visible
+
+# A new folder with the sidebar hidden: it comes back to type the name in,
+# and hides again after.
+key cmd+s
+expect sidebar hidden
+key cmd+opt+n
+waitfor responder field:rename
+expect sidebar visible
+# Drawn, not only meant to be: the window's buttons come with it.
+waitfor buttons shown
+type "Unhidden"
+key return
+waitfor renaming none
+expect-has pinned "[Unhidden]"
+waitfor sidebar hidden 2
+
+# Called off, it hides again too.
+key cmd+opt+n
+waitfor responder field:rename
+expect sidebar visible
+key escape
+waitfor renaming none
+waitfor sidebar hidden 2
+
+# Named in a sidebar that's only peeking: it stays out until that's done,
+# wherever the pointer goes.
+move peek-edge 0.2
+waitfor sidebar peeking 1
+key cmd+opt+n
+waitfor responder field:rename
+move content
+wait 0.8
+expect sidebar peeking
+key escape
+waitfor renaming none
+waitfor sidebar hidden 2
 key cmd+s
 expect sidebar visible

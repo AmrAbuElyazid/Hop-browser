@@ -488,13 +488,17 @@ struct ProfileRow: View {
     let profile: Profile
     let onDelete: () -> Void
     @State private var name = ""
+    @FocusState private var editing: Bool
 
     var body: some View {
         let spaces = browser.spaces.filter { $0.profileID == profile.id }.map(\.name)
         HStack {
             TextField("Name", text: $name)
                 .textFieldStyle(.plain)
-                .onSubmit { browser.rename(profile, to: name) }
+                .focused($editing)
+                .onSubmit { commit() }
+                .onChange(of: editing) { if !editing { commit() } }
+                .testLabel("profile:" + profile.name)
             Text(spaces.isEmpty ? "No spaces" : spaces.joined(separator: ", "))
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -502,8 +506,18 @@ struct ProfileRow: View {
             Button(role: .destructive, action: onDelete) { Image(systemName: "trash") }
                 .buttonStyle(.borderless)
                 .disabled(browser.profiles.count < 2)
+                .accessibilityLabel("Delete \(profile.name)")
         }
         .onAppear { name = profile.name }
+        // Another pane chosen, or Settings closed, while it's being typed.
+        .onDisappear { commit() }
+    }
+
+    /// Saves the name being typed; an empty one goes back to what it was.
+    private func commit() {
+        guard name != profile.name else { return }
+        browser.rename(profile, to: name)
+        name = browser.profiles.first { $0.id == profile.id }?.name ?? name
     }
 }
 
