@@ -556,6 +556,7 @@ extension AllTests {
             func answer(_ question: String, _ response: NSApplication.ModalResponse) async throws {
                 try #require(await waitUntil(timeout: .seconds(10)) { page.window.attachedSheet != nil })
                 let sheet = try #require(page.window.attachedSheet)
+                #expect(sheet.alphaValue == 0, "a question showed on screen")
                 func texts(_ view: NSView) -> [String] {
                     [(view as? NSTextField)?.stringValue].compactMap(\.self) + view.subviews.flatMap(texts)
                 }

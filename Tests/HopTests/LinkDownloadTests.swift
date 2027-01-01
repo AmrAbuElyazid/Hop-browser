@@ -118,6 +118,16 @@ nonisolated final class LinkTestServer: @unchecked Sendable {
     }
 }
 
+/// Keeps the questions a page asks as clear as the window they come out of,
+/// so none shows on the screen of whoever runs the tests.
+private final class ClearWindow: NSWindow {
+    override func beginSheet(_ sheet: NSWindow, completionHandler: ((NSApplication.ModalResponse) -> Void)? = nil) {
+        // First, as the sheet is drawn from here on.
+        sheet.alphaValue = 0
+        super.beginSheet(sheet, completionHandler: completionHandler)
+    }
+}
+
 /// A page of links, one 36-point row each, in a tab whose page is in a
 /// window of its own, and real clicks on them, which go through WebKit to
 /// TabController.
@@ -135,7 +145,7 @@ nonisolated final class LinkTestServer: @unchecked Sendable {
         tab = browser.newTab(url)
         webView = try #require(tab.webView)
         webView.frame = NSRect(x: 0, y: 0, width: 600, height: Double(rows.count) * 36 + 8)
-        window = NSWindow(contentRect: webView.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window = ClearWindow(contentRect: webView.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = webView
         if visible {
