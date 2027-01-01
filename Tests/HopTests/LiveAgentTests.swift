@@ -461,29 +461,39 @@ extension AllTests {
                 #expect(await headless.handle(AgentRequest(method: method, params: params)).ok, "\(method)")
             }
 
-            let answered: [(String, [String: JSONValue])] = [
-                ("snapshot", [:]),
-                ("snapshot", ["interactiveOnly": .bool(true), "compact": .bool(true), "maxDepth": .int(6)]),
-                ("snapshot", ["selector": .string("#name")]),
-                ("text", [:]),
-                ("text", ["selector": .string("#p")]),
-                ("hover", ["target": .string("#b")]),
-                ("eval", ["expression": .string("document.getElementById('b').dataset.seen")]),
-                ("fill", ["target": .string("#name"), "value": .string("Ada")]),
-                ("fill", ["target": .string("#name"), "value": .string("")]),
-                ("type", ["text": .string("Grace")]),
-                ("eval", ["expression": .string("document.getElementById('name').value")]),
-                ("select", ["target": .string("#pick"), "value": .string("b")]),
-                ("check", ["target": .string("#tick")]),
-                ("check", ["target": .string("#tick"), "checked": .bool(false)]),
-                ("scroll", ["direction": .string("down"), "amount": .int(300)]),
-                ("console", [:]),
-                ("console", ["level": .string("error"), "clear": .bool(true)]),
-                ("console", [:]),
-                ("network", ["failedOnly": .bool(true), "clear": .bool(true)]),
-                ("network", [:]),
-                ("list_tools", [:]),
-                ("call_tool", ["name": .string("search"), "arguments": .object(["q": .string("hop")])]),
+            func value(_ expression: String, is expected: JSONValue) -> (String, [String: JSONValue], JSONValue?) {
+                ("eval", ["expression": .string(expression)], expected)
+            }
+            // What `eval` finds shows that the command before it did as told.
+            let answered: [(String, [String: JSONValue], JSONValue?)] = [
+                ("snapshot", [:], nil),
+                ("snapshot", ["interactiveOnly": .bool(true), "compact": .bool(true), "maxDepth": .int(6)], nil),
+                ("snapshot", ["selector": .string("#name")], nil),
+                ("text", [:], nil),
+                ("text", ["selector": .string("#p")], nil),
+                ("hover", ["target": .string("#b")], nil),
+                value("document.getElementById('b').dataset.seen", is: .string("1")),
+                ("fill", ["target": .string("#name"), "value": .string("Ada")], nil),
+                value("document.getElementById('name').value", is: .string("Ada")),
+                ("fill", ["target": .string("#name"), "value": .string("")], nil),
+                ("type", ["text": .string("Grace")], nil),
+                value("document.getElementById('name').value", is: .string("Grace")),
+                ("select", ["target": .string("#pick"), "value": .string("b")], nil),
+                value("document.getElementById('pick').value", is: .string("b")),
+                ("check", ["target": .string("#tick")], nil),
+                value("document.getElementById('tick').checked", is: .bool(true)),
+                ("check", ["target": .string("#tick"), "checked": .bool(false)], nil),
+                value("document.getElementById('tick').checked", is: .bool(false)),
+                ("scroll", ["direction": .string("down"), "amount": .int(300)], nil),
+                value("String(Math.round(scrollY))", is: .string("300")),
+                ("console", [:], nil),
+                ("console", ["level": .string("error"), "clear": .bool(true)], nil),
+                ("console", [:], nil),
+                ("network", ["failedOnly": .bool(true), "clear": .bool(true)], nil),
+                ("network", [:], nil),
+                ("list_tools", [:], nil),
+                ("call_tool", ["name": .string("search"), "arguments": .object(["q": .string("hop")])], nil),
+                value("document.querySelector('[name=q]').value", is: .string("hop")),
             ]
             let refused: [(String, [String: JSONValue])] = [
                 ("call_tool", ["name": .string("none")]),
@@ -493,15 +503,17 @@ extension AllTests {
                 ("type", [:]),
                 ("select", ["value": .string("b")]), ("select", ["target": .string(""), "value": .string("b")]),
                 ("check", [:]), ("check", ["target": .string("")]),
+                ("scroll", [:]), ("scroll", ["direction": .string("sideways")]),
                 ("call_tool", [:]), ("call_tool", ["name": .string("")]),
             ]
-            for (method, params, isAnswered) in answered.map({ ($0.0, $0.1, true) }) + refused.map({ ($0.0, $0.1, false) }) {
+            for (method, params, expected, isAnswered) in answered.map({ ($0.0, $0.1, $0.2, true) }) + refused.map({ ($0.0, $0.1, nil, false) }) {
                 let one = try await live(method, params)
                 let other = await headless.handle(AgentRequest(method: method, params: params))
                 #expect(one.ok == isAnswered, "\(method) \(params)")
                 #expect(other.ok == isAnswered, "\(method) \(params)")
                 #expect(one.error == other.error, "\(method) \(params)")
                 #expect(Self.withoutTimes(one.result) == Self.withoutTimes(other.result), "\(method) \(params)")
+                if let expected { #expect(one.result?["value"] == expected, "\(params)") }
             }
         }
 
@@ -536,7 +548,7 @@ extension AllTests {
             browser.currentSpace.today.append(tab.id)
             let client = AgentSocketClient(socketURL: sockURL)
             let token = try #require(try await sendAsync(client, AgentRequest(method: "request_session", params: ["allowEval": .bool(true)])).result?["token"]?.stringValue)
-            for method in ["hover", "fill", "type", "select", "check", "eval", "call_tool"] {
+            for method in ["hover", "fill", "type", "select", "check", "scroll", "eval", "call_tool"] {
                 let reply = try await sendAsync(client, AgentRequest(method: method, params: ["tab": .string(tab.id.uuidString)], token: token))
                 #expect(reply.error?.code == "invalid_params", "\(method)")
                 #expect(!server.isTabControlled(tab, in: browser), "\(method)")

@@ -175,9 +175,13 @@ public final class AgentPageDriver {
             return try await self.check(on: page().webView, target: target, checked: params["checked"]?.boolValue ?? true)
 
         case "scroll":
+            let direction = params["direction"]?.stringValue
+            guard !target.isEmpty || ["up", "down", "left", "right", "top", "bottom"].contains(direction) else {
+                throw AgentError.invalidParams("scroll requires 'target', or 'direction' as up, down, left, right, top or bottom")
+            }
             return try await scroll(
                 on: page().webView,
-                direction: params["direction"]?.stringValue,
+                direction: direction,
                 target: params["target"]?.stringValue,
                 amount: params["amount"]?.intValue
             )
