@@ -755,6 +755,7 @@ final class LiveAgentServer {
         let openerKey = LiveTabKey(windowID: browser.windowID, tabID: opener.id)
         let popupKey = LiveTabKey(windowID: browser.windowID, tabID: popupTab.id)
         if !gone.isEmpty { departed[popupKey] = gone }
+        popupTab.usedByAgent = true
         // Whose commands go to the popup from now on: only the one that opened it.
         (workingStates(for: opener, in: browser).first ?? agents.last)?.activeTabKey = popupKey
         for session in agents {
@@ -812,9 +813,24 @@ final class LiveAgentServer {
         }
     }
 
+    /// A page asks before it's left. If an agent's command is taking it
+    /// elsewhere, in one of your spaces, that fails and the page stays. (Once
+    /// the agent's own page is there, it's not the agent leaving that.)
+    func pageAsks(_ tab: BrowserTab, in browser: Browser) -> Bool {
+        let key = LiveTabKey(windowID: browser.windowID, tabID: tab.id)
+        guard let waiter = navWaiters[key], !waiter.didCommit, activeSessions[waiter.sessionID]?.scope != .agentSpace else { return false }
+        navWaiters.removeValue(forKey: key)
+        waiter.resolve(.failure(Self.pageStayed))
+        return true
+    }
+
+    private static let pageStayed = AgentError.navigationFailed(
+        "The page stays: it asks before it's left or closed, as something may not be saved, or it didn't answer. Use a new tab, or ask the user to close it.")
+
     /// Handles JS alert/confirm/prompt/beforeunload without blocking Hop when an unpaused agent drives `tab`.
     /// Returns `nil` when the tab is user-controlled, paused, or (in shared spaces) when no agent
     /// command is actively running and no dialog rule was armed — preventing silent draft loss on user tabs.
+    /// Leaving a page in shared spaces is never an agent's to answer.
     func handleDialog(kind: String, message: String, defaultText: String?, tab: BrowserTab, in browser: Browser) -> (accepted: Bool, text: String?)? {
         // A page on a blocked domain keeps its dialogs to you: never answered
         // for you, nor kept where the agent could read them.
@@ -823,7 +839,7 @@ final class LiveAgentServer {
             let recentlyActive = session.inFlightCommands > 0
                 || (session.lastCommandFinishedAt.map { Date().timeIntervalSince($0) < 0.5 } ?? false)
             // Its work in another tab, or an answer meant for there, doesn't count here.
-            return !isBlockedByPolicy(tab, session: session)
+            return (kind != "beforeunload" || session.scope == .agentSpace) && !isBlockedByPolicy(tab, session: session)
                 && (session.scope == .agentSpace || session.hasRule(for: key) || session.isOn(key) && recentlyActive)
         }
         // One that can only read is the last to answer for the others.
@@ -1389,7 +1405,7 @@ final class LiveAgentServer {
         case "goto":
             return try await handleGoto(params: params, session: session)
         case "close":
-            return try handleCloseTab(params: params, session: session)
+            return try await handleCloseTab(params: params, session: session)
         case "back":
             return try await handleHistoryNav(params: params, session: session, forward: false)
         case "forward":
@@ -1654,6 +1670,7 @@ final class LiveAgentServer {
         session.commandTabKey = key
         session.dialogRuleIsForAnyTab = false
         letAgentIn(on: resolved.tab, at: key)
+        resolved.tab.usedByAgent = true
         if let own = session.ownTabIDs.firstIndex(of: key.tabID) {
             session.ownTabIDs.append(session.ownTabIDs.remove(at: own))
         }
@@ -1999,13 +2016,24 @@ final class LiveAgentServer {
         ])
     }
 
-    private func handleCloseTab(params: [String: JSONValue], session: LiveSessionState) throws -> JSONValue {
+    private func handleCloseTab(params: [String: JSONValue], session: LiveSessionState) async throws -> JSONValue {
         var lookup = params
         if let id = params["id"]?.stringValue { lookup["tab"] = .string(id) }
         let resolved = try resolveTab(params: lookup, session: session)
         let closedID = resolved.tab.id
         let winID = resolved.browser.windowID
-        resolved.browser.close(resolved.tab)
+        if session.scope == .agentSpace {
+            resolved.browser.close(resolved.tab)
+        } else {
+            let stillRunning = uninterrupted(session)
+            let isClosed = await resolved.browser.closeForAgent(resolved.tab) { [weak self] in
+                (try? stillRunning()) != nil && self?.allowedTabs(for: session).contains { $0.key == resolved.key } == true
+            }
+            guard isClosed else {
+                try stillRunning()
+                throw Self.pageStayed
+            }
+        }
         tabClosed(closedID, in: winID)
         return .object(["closed": .string(closedID.uuidString)])
     }

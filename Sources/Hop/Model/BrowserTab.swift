@@ -149,6 +149,12 @@ final class BrowserTab: Identifiable {
     /// Set while what WebKit says about closing it is out of date (see
     /// Browser.ignoreClose).
     @ObservationIgnored var ignoringClose: UUID?
+    /// An agent has used it, so its page isn't left unasked: whether you or
+    /// the agent set that off can't be told.
+    @ObservationIgnored var usedByAgent = false
+    /// The last address you sent it to, while that waits for its page to come
+    /// to the front (see Browser.load).
+    @ObservationIgnored var sentElsewhere: UUID?
     @ObservationIgnored var quietTimer: Timer?
     @ObservationIgnored var timerPaceTask: Task<Void, Never>?
     @ObservationIgnored var fullTimerPace = false

@@ -917,8 +917,33 @@ final class Browser {
         tab.wakeLoadGeneration += 1
         tab.pendingWakeState = nil
         tab.interactionState = nil
-        if let webView = tab.webView { WebFactory.load(url, in: webView) } else { wake(tab) }
+        if let webView = tab.webView {
+            // (Whatever an agent does with it meanwhile, but not after another of yours.)
+            let load = UUID()
+            tab.sentElsewhere = load
+            whereItCanAsk(tab) {
+                if tab.webView === webView, tab.sentElsewhere == load { WebFactory.load(url, in: webView) }
+            }
+        } else {
+            wake(tab)
+        }
         scheduleSave()
+    }
+
+    /// You're sending a tab elsewhere, perhaps from out of sight (Back to
+    /// Pinned Page). A page an agent has used stays if it can't ask you (see
+    /// askBeforeLeaving), so that one comes to the front first.
+    private func whereItCanAsk(_ tab: BrowserTab, _ go: @escaping () -> Void) {
+        guard tab.usedByAgent, let webView = tab.webView, TabController.windowToAsk(over: webView) == nil else { return go() }
+        if FloatWindow.shared.holds(webView) { FloatWindow.shared.end() }
+        if tabs[tab.id] === tab { select(tab) }
+        Task {
+            let deadline = ContinuousClock.now + .milliseconds(500)
+            while TabController.windowToAsk(over: webView) == nil, ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            go()
+        }
     }
 
     func open(_ url: URL, mode: CommandBarMode) {
