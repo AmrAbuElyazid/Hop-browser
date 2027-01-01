@@ -220,6 +220,10 @@ final class LiveAgentServer {
         /// The tab its last command was for. A popup that command opened
         /// becomes `activeTabKey`, and this stays.
         var commandTabKey: LiveTabKey?
+        /// The tabs it opened itself, the one it used last at the end: `open`
+        /// goes on there, not in one of yours that it only read. One you've
+        /// pinned is yours too.
+        var ownTabIDs: [UUID] = []
         var touchedTabKeys: Set<LiveTabKey> = []
         var debugTabKeys: Set<LiveTabKey> = []
         var debugDisabledTabKeys: Set<LiveTabKey> = []
@@ -892,6 +896,8 @@ final class LiveAgentServer {
             if session.debugTabKeys.remove(key) != nil { changed = true }
             if session.activeTabKey == key { session.activeTabKey = nil }
             if session.commandTabKey == key { session.commandTabKey = nil }
+            // Brought back later (⇧⌘T), it's yours.
+            session.ownTabIDs.removeAll { $0 == tabID }
         }
         if changed { publishState() }
     }
@@ -1648,6 +1654,9 @@ final class LiveAgentServer {
         session.commandTabKey = key
         session.dialogRuleIsForAnyTab = false
         letAgentIn(on: resolved.tab, at: key)
+        if let own = session.ownTabIDs.firstIndex(of: key.tabID) {
+            session.ownTabIDs.append(session.ownTabIDs.remove(at: own))
+        }
         let inserted = session.touchedTabKeys.insert(key).inserted
         if inserted || controlledTabs[key]?.contains(session.id) != true {
             publishState()
@@ -1822,6 +1831,7 @@ final class LiveAgentServer {
             throw err
         }
         let newTab = anchor.browser.newTab(nil, in: anchor.space, select: false)
+        session.ownTabIDs.append(newTab.id)
         anchor.browser.openInSplit(newTab, beside: anchor.tab, placement: .trailing, focusIncoming: anchor.browser.currentSpaceID == anchor.space.id)
         let resolvedNew = ResolvedTab(browser: anchor.browser, space: anchor.space, tab: newTab)
         markTabControlled(resolvedNew, by: session)
@@ -1928,8 +1938,12 @@ final class LiveAgentServer {
         let timeout = clampedTimeout(params["timeout"]?.doubleValue ?? 30.0)
 
         let target: ResolvedTab
-        if !newTabRequested, let existing = resolveActiveTab(for: session) {
-            target = existing
+        let allowed = allowedTabs(for: session)
+        if !newTabRequested, params["tab"]?.stringValue?.isEmpty == false {
+            target = try resolveTab(params: params, session: session)
+        } else if !newTabRequested,
+                  let own = session.ownTabIDs.reversed().lazy.compactMap({ id in allowed.first { $0.tab.id == id && !$0.tab.isPinned } }).first {
+            target = own
         } else {
             guard let browser = targetNonPrivateBrowser() else {
                 throw AgentError.internalError("No non-private Hop window is available")
@@ -1944,10 +1958,12 @@ final class LiveAgentServer {
                 space = browser.currentSpace
             }
             let inView = browser.currentSpaceID == space.id
-            let created = browser.newTab(nil, in: space, select: inView && !isViewHeld(in: browser, from: session))
+            // Selecting it would close a page you have in Peek.
+            let created = browser.newTab(nil, in: space, select: inView && browser.peek == nil && !isViewHeld(in: browser, from: session))
             if !inView {
                 space.selectedTabID = created.id
             }
+            session.ownTabIDs.append(created.id)
             target = ResolvedTab(browser: browser, space: space, tab: created)
         }
 
