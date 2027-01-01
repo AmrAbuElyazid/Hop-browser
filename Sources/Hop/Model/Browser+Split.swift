@@ -125,11 +125,6 @@ extension Browser {
 
     // MARK: - Creating & modifying splits
 
-    /// Shows `tab` beside the currently selected tab, keeping the current tab focused.
-    func splitWithCurrent(_ tab: BrowserTab) {
-        openInSplit(tab, beside: selectedTab, placement: .trailing, focusIncoming: false)
-    }
-
     /// Opens `incoming` in a split beside `anchor` (defaulting to the selected tab).
     /// Creates a new split, inserts into an existing split up to `maxPanes`, or
     /// replaces a pane when full (or when `.replace` is explicitly requested).
@@ -386,11 +381,6 @@ extension Browser {
         let count = space.splits[index].tabIDs.count
         space.splits[index].widths = SplitRecord.normalizedWidths(widths, count: count)
         scheduleSave()
-    }
-
-    func setSplitFraction(_ fraction: Double) {
-        let clamped = min(0.8, max(0.2, fraction))
-        setSplitWidths([clamped, 1 - clamped])
     }
 
     func equalizeSplit(_ splitID: UUID? = nil) {

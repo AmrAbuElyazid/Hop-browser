@@ -171,43 +171,6 @@ package nonisolated final class JSONDocument: Sendable {
         return result
     }
 
-    /// The item texts of a packed array as sent, for display. Returns `[]`
-    /// when `node` isn't a packed array.
-    package func packedItems(_ node: Int) -> [String] {
-        guard !hasChildren(node) else { return [] }
-        let start = offset(of: node)
-        return withBytes { p, count in
-            guard p[start] == 0x5B else { return [] }
-            var i = start + 1
-            while i < count {
-                let c = p[i]
-                if c == 0x20 || c == 0x0A || c == 0x0D || c == 0x09 { i += 1 } else { break }
-            }
-            guard i < count, p[i] != 0x5D else { return [] }
-            var items: [String] = []
-            while i < count {
-                let itemStart = i
-                while i < count {
-                    let c = p[i]
-                    if c == 0x2C || c == 0x5D || c == 0x20 || c == 0x0A || c == 0x0D || c == 0x09 { break }
-                    i += 1
-                }
-                items.append(String(decoding: UnsafeBufferPointer(start: p + itemStart, count: i - itemStart), as: UTF8.self))
-                while i < count {
-                    let c = p[i]
-                    if c == 0x20 || c == 0x0A || c == 0x0D || c == 0x09 { i += 1 } else { break }
-                }
-                guard i < count, p[i] == 0x2C else { break }
-                i += 1
-                while i < count {
-                    let c = p[i]
-                    if c == 0x20 || c == 0x0A || c == 0x0D || c == 0x09 { i += 1 } else { break }
-                }
-            }
-            return items
-        }
-    }
-
     /// The last child of what holds it (or the root, or a closing bracket):
     /// no comma after it.
     package func isLast(_ node: Int) -> Bool {
@@ -973,14 +936,6 @@ extension JSONDocument {
 
         @inline(__always) static func hexDigit(_ c: UInt8) -> Bool {
             (c >= 0x30 && c <= 0x39) || (c | 0x20 >= 0x61 && c | 0x20 <= 0x66)
-        }
-
-        @inline(__always) func isHex(_ c: UInt8) -> Bool {
-            (c >= 0x30 && c <= 0x39) || (c | 0x20 >= 0x61 && c | 0x20 <= 0x66)
-        }
-
-        @inline(__always) func isDigit(_ at: Int) -> Bool {
-            at < count && p[at] >= 0x30 && p[at] <= 0x39
         }
 
         /// Borrow-free SWAR: bit 7 of every byte in `x` (little-endian) is 1

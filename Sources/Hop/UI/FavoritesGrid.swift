@@ -333,9 +333,7 @@ struct FavoriteTile: View {
         .help(tab.displayTitle)
         .contextMenu {
             Button("Copy Link") {
-                guard let url = tab.url else { return }
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(url.absoluteString, forType: .string)
+                Browser.copyAddress(tab.url)
             }
             if tab.hasLeftPinnedHome {
                 Button("Back to Favorite’s Page") { browser.returnHome(tab) }

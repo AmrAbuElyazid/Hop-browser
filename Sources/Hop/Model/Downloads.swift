@@ -1,4 +1,5 @@
 import AppKit
+import HopAgent
 import WebKit
 
 @Observable
@@ -410,7 +411,7 @@ private final class RetryPage: NSObject, WKNavigationDelegate {
     init(_ request: URLRequest, expectsPage: Bool, dataStore: WKWebsiteDataStore, answer: @escaping (WKDownload?) -> Void) {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = dataStore
-        configuration.applicationNameForUserAgent = WebFactory.userAgentName
+        configuration.applicationNameForUserAgent = SafariVersion.userAgentName
         webView = WKWebView(frame: .zero, configuration: configuration)
         self.answer = answer
         self.expectsPage = expectsPage

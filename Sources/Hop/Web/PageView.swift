@@ -501,8 +501,10 @@ final class TransientZoomGuard {
         self.flushPresentation = flushPresentation
     }
 
+    #if DEBUG
     /// Whether a settle pass is active; exposed for tests.
     var isPendingForTesting: Bool { settleTask != nil }
+    #endif
 
     func notePinchEnded() {
         noteCommit(after: pinchSettleDelay, needsPostCommitPass: false)

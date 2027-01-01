@@ -78,15 +78,19 @@ enum URLInput {
     /// An address the way people read it: no scheme, no "www.".
     nonisolated static func display(_ url: URL, hostOnly: Bool = false) -> String {
         if hostOnly, let host = url.host() {
-            return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+            return withoutWWW(host)
         }
         var text = url.absoluteString
         for prefix in ["https://", "http://"] where text.hasPrefix(prefix) {
             text.removeFirst(prefix.count)
         }
-        if text.hasPrefix("www.") { text.removeFirst(4) }
+        text = withoutWWW(text)
         if text.hasSuffix("/") { text.removeLast() }
         return text
+    }
+
+    nonisolated static func withoutWWW(_ text: String) -> String {
+        text.hasPrefix("www.") ? String(text.dropFirst(4)) : text
     }
 
     /// Whether a page came over the internet unencrypted. Plain http is normal

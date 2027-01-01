@@ -1,4 +1,5 @@
 import AppKit
+import HopAgent
 import WebKit
 
 enum WebFactory {
@@ -40,7 +41,7 @@ enum WebFactory {
         // Sites see Safari, which is what this engine is. Hop registers no
         // message handlers in the page's own world, so pages can't tell it's
         // an app (Google refuses sign-in to apps it spots that way).
-        configuration.applicationNameForUserAgent = userAgentName
+        configuration.applicationNameForUserAgent = SafariVersion.userAgentName
         // On the Mac, WebKit lets pages open windows without a click unless told otherwise.
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         configuration.preferences.isElementFullscreenEnabled = true
@@ -124,20 +125,5 @@ enum WebFactory {
             request.setValue(referer, forHTTPHeaderField: "Referer")
             return webView.load(request)
         }
-    }
-
-    /// "Version/27.x Safari/605.1.15", with the version of the Safari on this
-    /// Mac, since its WebKit is the one every page runs on.
-    static let userAgentName = "Version/\(safariVersion) Safari/605.1.15"
-
-    private static var safariVersion: String {
-        let places = ["/System/Cryptexes/App/System/Applications/Safari.app", "/Applications/Safari.app"]
-        for place in places {
-            if let info = NSDictionary(contentsOfFile: place + "/Contents/Info.plist"),
-               let version = info["CFBundleShortVersionString"] as? String {
-                return version
-            }
-        }
-        return "27.0"
     }
 }

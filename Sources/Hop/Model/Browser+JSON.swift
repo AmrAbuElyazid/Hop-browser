@@ -280,32 +280,11 @@ nonisolated final class StopFlag: Sendable {
 /// the temporary folder, emptied as each is mapped, and left behind only by
 /// a Hop that quit mid-download (swept at the next launch).
 enum JSONFiles {
-    private static let prefix = "Hop-JSON-"
-
-    static let folder: URL = FileManager.default.temporaryDirectory
-        .appendingPathComponent(prefix + "\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
+    static let folder = ProcessFolder(prefix: "Hop-JSON-")
 
     static func newFile() -> URL {
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+        try? FileManager.default.createDirectory(at: folder.url, withIntermediateDirectories: true,
                                                  attributes: [.posixPermissions: 0o700])
-        return folder.appendingPathComponent(UUID().uuidString + ".json")
-    }
-
-    static func cleanUp() {
-        try? FileManager.default.removeItem(at: folder)
-    }
-
-    /// Removes folders left by earlier Hop processes that have gone.
-    static func cleanUpStale() {
-        let tmp = FileManager.default.temporaryDirectory
-        let ownPID = ProcessInfo.processInfo.processIdentifier
-        guard let entries = try? FileManager.default.contentsOfDirectory(at: tmp, includingPropertiesForKeys: nil) else { return }
-        for entry in entries {
-            let name = entry.lastPathComponent
-            guard name.hasPrefix(prefix), let pid = pid_t(name.dropFirst(prefix.count)), pid != ownPID else { continue }
-            if kill(pid, 0) != 0 && errno == ESRCH {
-                try? FileManager.default.removeItem(at: entry)
-            }
-        }
+        return folder.url.appendingPathComponent(UUID().uuidString + ".json")
     }
 }

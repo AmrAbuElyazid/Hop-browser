@@ -110,10 +110,12 @@ enum Store {
         saving.async { encodeAndWrite(value, to: url, kept: kept) }
     }
 
+    #if DEBUG
     /// Drains any pending async saves so test resets don't race with an earlier test's write.
     static func flushSavesForTests() {
         saving.sync {}
     }
+    #endif
 
     /// Saves now, once any save before it is done: as Hop quits.
     static func saveNow<Value: Encodable & Sendable>(_ value: Value, to url: URL) {

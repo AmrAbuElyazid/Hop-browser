@@ -719,6 +719,7 @@ extension AllTests {
             #expect(Browser.site(of: "bucket.s3.amazonaws.com") == "bucket.s3.amazonaws.com")
             #expect(Browser.site(of: "192.168.0.1") != Browser.site(of: "10.0.0.1"))
             #expect(Browser.siteKey(host: "WWW.Example.com") == "example.com")
+            #expect(Browser.siteKey(host: "www.") == "www.")
         }
 
         /// What you'd call clicking on a file, however it's done.

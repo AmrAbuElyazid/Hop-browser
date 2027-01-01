@@ -233,8 +233,7 @@ nonisolated enum Import {
     /// The same page however a browser wrote it down: "http://gmail.com/"
     /// and "http://gmail.com", or "www.notion.so" and "notion.so", agree.
     nonisolated static func pageKey(_ url: URL) -> String {
-        var host = url.host()?.lowercased() ?? ""
-        if host.hasPrefix("www.") { host.removeFirst(4) }
+        let host = URLInput.withoutWWW(url.host()?.lowercased() ?? "")
         let scheme = url.scheme?.lowercased()
         let standard = url.port == nil || (scheme == "https" && url.port == 443) || (scheme == "http" && url.port == 80)
         var path = url.path()
