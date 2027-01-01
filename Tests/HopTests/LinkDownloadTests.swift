@@ -138,10 +138,16 @@ private final class ClearWindow: NSWindow {
     let window: NSWindow
     private let rows: [String]
     private var eventNumber = 0
+    /// Its own, as a file still arriving when a test ends can turn up after the
+    /// clean-up, and the next test's file of that name would be numbered.
+    private let downloads = AllTests.Scratch.folder.appendingPathComponent("downloads-\(UUID().uuidString)", isDirectory: true)
 
     /// `visible`: in a window on screen (clear, and out of the way), which a page needs to ask anything.
     init(_ url: URL, rows: [String], visible: Bool = false) async throws {
         self.rows = rows
+        try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
+        browser.settings.downloadFolder = downloads.path
+        browser.settings.downloadLocation = .folder
         tab = browser.newTab(url)
         webView = try #require(tab.webView)
         webView.frame = NSRect(x: 0, y: 0, width: 600, height: Double(rows.count) * 36 + 8)
@@ -193,7 +199,7 @@ private final class ClearWindow: NSWindow {
         browser.closePeek()
         for tab in Array(browser.tabs.values) { browser.close(tab) }
         window.close()
-        browser.downloads.items.compactMap(\.destination).forEach { try? FileManager.default.removeItem(at: $0) }
+        try? FileManager.default.removeItem(at: downloads)
     }
 }
 
