@@ -528,8 +528,6 @@ public final class AgentPageDriver {
 
     // MARK: - Interactions
 
-    /// `check` runs before each trusted press; throwing ends the click with
-    /// that error (the agent was stopped or paused meanwhile, say).
     /// Clicks `target` and waits for the picker it opens to take the file.
     /// false when none did within `limit`.
     public func upload(_ upload: AgentUpload, to target: String, on webView: WKWebView, limit: Duration,
@@ -546,6 +544,8 @@ public final class AgentPageDriver {
         }
     }
 
+    /// `check` runs before each trusted press; throwing ends the click with
+    /// that error (the agent was stopped or paused meanwhile, say).
     public func click(on webView: WKWebView, target: String, button: String = "left",
                       clickCount: Int = 1, trusted: Bool = false, check: (() throws -> Void)? = nil) async throws -> JSONValue {
         // A triple click is the most a page has a use for.

@@ -814,6 +814,9 @@ struct HeadlessDriverTests {
         try await Self.withPage("""
         <!doctype html><input id="fixed" readonly value="keep"><input id="off" value="keep"><input id="open">
         <div id="rich" contenteditable></div><iframe id="frame" srcdoc="<p>Nothing to type in</p>"></iframe>
+        <button class="other">Go</button><a class="other" href="#">Link</a><select class="other"><option>One</option></select>
+        <input class="other" type="checkbox" value="keep"><input class="other" type="submit" value="keep"><input class="other" type="date">
+        <div id="keys" tabindex="0" onkeydown="this.dataset.keys = (this.dataset.keys || '') + event.key"></div>
         """) { session, _ in
             let type = AgentRequest(method: "type", params: ["text": .string("new")])
             let nowhere = await session.handle(type)
@@ -831,6 +834,18 @@ struct HeadlessDriverTests {
             _ = await Self.eval("document.getElementById('rich').focus()", in: session)
             #expect(await session.handle(type).ok)
             #expect(await Self.eval("document.getElementById('rich').textContent", in: session) == .string("new"))
+
+            for index in 0..<6 {
+                let other = "document.getElementsByClassName('other')[\(index)]"
+                let before = await Self.eval("\(other).focus(), \(other).value", in: session)
+                #expect(await session.handle(type).error?.code == "invalid_params", "\(index)")
+                #expect(await Self.eval("\(other).value", in: session) == before, "\(index)")
+            }
+
+            // A page can read the keys itself, in an element of its own.
+            _ = await Self.eval("document.getElementById('keys').focus()", in: session)
+            #expect(await session.handle(type).ok)
+            #expect(await Self.eval("document.getElementById('keys').dataset.keys", in: session) == .string("new"))
         }
     }
 
