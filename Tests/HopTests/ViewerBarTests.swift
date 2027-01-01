@@ -55,6 +55,9 @@ extension AllTests {
                 page = PageView(frame: bounds, configuration: .forTests)
                 let content = NSView(frame: bounds)
                 let tab = BrowserTab(spaceID: browser.currentSpace.id, url: nil)
+                // Held by the tab, or PageLife would sweep it away.
+                tab.webView = page
+                browser.tabs[tab.id] = tab
                 let chrome = NSHostingView(rootView: PDFChrome(tab: tab, pdf: model).environment(browser))
                 chrome.frame = bounds
                 content.addSubview(page)
@@ -65,6 +68,8 @@ extension AllTests {
 
             /// Partway down page 10.
             func open(_ test: ViewerBarTests) async throws {
+                // As Hop does every so often, and soon after a window closes.
+                PageLife.sweep()
                 #expect(try await test.eventually { self.model.pdfView?.frame.width == 800 && self.field != nil })
                 model.pdfView?.go(to: PDFDestination(page: try #require(model.document.page(at: 9)), at: NSPoint(x: 0, y: 250)))
                 #expect(try await test.eventually { self.model.pageIndex == 9 && self.field?.stringValue == "10" })
