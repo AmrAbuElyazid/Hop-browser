@@ -1,0 +1,38 @@
+# The Downloads button's list: stop a download, try again, open a finished
+# file, and the question before quitting in the middle of one.
+activate
+call open "{web}/slow/map.pdf"
+waitfor downloads "map.pdf running" 5
+waitfor filesDownloaded "map.pdf" 3
+click downloads-button
+wait 0.5
+
+# Cancel stops it, and what had arrived goes.
+clickpopover "download-cancel:map.pdf"
+expect downloads "map.pdf canceled"
+expect announced none
+waitfor filesDownloaded "" 3
+
+# One that failed leaves no file either. Try Again gets the whole of it.
+call open "{web}/cut/installer.dmg"
+waitfor downloads "installer.dmg failed | map.pdf canceled" 6
+expect filesDownloaded ""
+clickpopover "download-retry:installer.dmg"
+waitfor downloads "installer.dmg finished | map.pdf canceled" 6
+expect filesDownloaded "installer.dmg"
+
+# A click on a finished one opens it, and on any other does nothing.
+clickpopover "download:map.pdf"
+expect openedFile none
+clickpopover "download:installer.dmg"
+expect openedFile installer.dmg
+
+# Quitting in the middle of one asks, and Cancel lets it carry on.
+call open "{web}/slow/film.mov"
+waitfor downloads "film.mov running | installer.dmg finished | map.pdf canceled" 5
+call askquit
+waitfor alertUp true 3
+call answeralert Cancel
+waitfor alertUp false 3
+expect downloads "film.mov running | installer.dmg finished | map.pdf canceled"
+expect filesDownloaded "film.mov | installer.dmg"

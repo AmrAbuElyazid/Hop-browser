@@ -132,6 +132,47 @@ extension AllTests {
             #expect(FloatingVideo.Picture("[0,0,0,0,1920,1080,0,0,1280,800]") == nil)
         }
 
+        /// The page swaps its video just as the window closes: its look for the
+        /// new one comes too late to count, and the page's fields take the cursor.
+        @Test func aVideoSwappedAsTheWindowClosesDoesNotFloat() async throws {
+            let browser = Scratch.browser()
+            defer { browser.library.teardownForTests() }
+            let tab = browser.newTab(nil)
+            let webView = try #require(tab.webView)
+            webView.frame = NSRect(x: 0, y: 0, width: 1000, height: 800)
+            try await PageLoader.load("""
+                <!doctype html><html><body><input id="field">
+                <video id="old" width="640" height="360"></video>
+                <video id="next" width="640" height="360"></video>
+                </body></html>
+                """, in: webView)
+            await set(webView, ["old": Self.playing])
+            let picture = try #require(FloatingVideo.Picture(
+                await FloatingVideo.run(FloatingVideo.pick(byHand: false), in: webView)))
+            FloatWindow.shared.float(tab, page: webView, picture: picture, near: nil)
+            defer { FloatWindow.shared.end() }
+            #expect(FloatWindow.shared.holds(webView))
+
+            await set(webView, ["next": Self.playing])
+            _ = try await webView.evaluateJavaScript("document.getElementById('old').remove()", in: nil, contentWorld: .defaultClient)
+            FloatWindow.shared.refreshNow()
+            FloatWindow.shared.end()
+            // The window's look at the page was on its way. The page answers in
+            // turn, so a few more questions let that one finish.
+            for _ in 0..<20 { _ = await FloatingVideo.run("'still here'", in: webView) }
+
+            let result = try await webView.evaluateJavaScript("""
+                (function () {
+                  var field = document.getElementById('field');
+                  field.focus();
+                  // A page in no window hears of no focus by itself.
+                  field.dispatchEvent(new FocusEvent('focusin', { bubbles: true, composed: true }));
+                  return [document.querySelectorAll('[\(FloatingVideo.mark)]').length, document.activeElement === field ? 1 : 0];
+                })()
+                """, in: nil, contentWorld: .defaultClient) as? [Int]
+            #expect(result == [0, 1])
+        }
+
         /// The page's own picture in picture calls, as its world sees them.
         @Test func pagesAskingGetHopsWindow() async throws {
             let configuration = WKWebViewConfiguration.forTests

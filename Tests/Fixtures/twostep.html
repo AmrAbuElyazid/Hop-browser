@@ -1,0 +1,24 @@
+<!doctype html>
+<html><head><title>Two-step fixture</title></head>
+<body>
+<!-- The name on one screen, the password on the next. ?noname leaves the name
+     out of the second one altogether. -->
+<form id="first" onsubmit="event.preventDefault(); askPassword();">
+  <input id="user" name="identifier" type="text" autocomplete="username" style="font-size:24px">
+  <button id="next" type="submit" style="font-size:24px">Next</button>
+</form>
+<script>
+function askPassword() {
+  const name = document.getElementById('user').value;
+  document.getElementById('first').remove();
+  document.body.insertAdjacentHTML('beforeend', `
+    <form id="second" onsubmit="event.preventDefault(); location.href = 'welcome.html';">
+      <input id="kept" type="text" autocomplete="username" style="display:none">
+      <input id="pass" name="password" type="password" autocomplete="current-password" style="font-size:24px">
+      <button id="go" type="submit" style="font-size:24px">Sign in</button>
+    </form>`);
+  document.getElementById('kept').value = name;
+  if (location.search === '?noname') document.getElementById('kept').remove();
+}
+</script>
+</body></html>

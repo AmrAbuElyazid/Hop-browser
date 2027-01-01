@@ -143,16 +143,21 @@ struct SidebarTopBar: View {
             }
             .testLabel("sidebar-toggle")
             Divider().frame(height: 13).padding(.horizontal, 3)
-            SidebarIconButton(symbol: "chevron.left", help: Shortcuts.shared.help("Back", .back), disabled: !(tab?.canGoBack ?? false)) {
+            SidebarIconButton(symbol: "chevron.left", help: Shortcuts.shared.help("Back", .back), disabled: !(tab?.canGoBack ?? false),
+                              menu: { browser.pageEntries(forward: false) }) {
                 browser.goBack()
             }
-            SidebarIconButton(symbol: "chevron.right", help: Shortcuts.shared.help("Forward", .forward), disabled: !(tab?.canGoForward ?? false)) {
+            .testLabel("back")
+            SidebarIconButton(symbol: "chevron.right", help: Shortcuts.shared.help("Forward", .forward), disabled: !(tab?.canGoForward ?? false),
+                              menu: { browser.pageEntries(forward: true) }) {
                 browser.goForward()
             }
+            .testLabel("forward")
             SidebarIconButton(symbol: loading ? "xmark" : "arrow.clockwise", help: loading ? "Stop" : Shortcuts.shared.help("Reload", .reload),
                               disabled: tab == nil) {
-                if loading { browser.stopLoading() } else { browser.reload() }
+                if loading { browser.stopLoading() } else { browser.reloadClicked(with: NSEvent.modifierFlags) }
             }
+            .testLabel("reload")
         }
         .padding(.leading, 72)   // the window's traffic lights sit here
         .frame(height: 30)
@@ -165,24 +170,37 @@ struct AddressPill: View {
     @Environment(Browser.self) private var browser
     @State private var showingSite = false
     @State private var copied = false
+    @State var hovering = false
 
     var body: some View {
         let url = browser.pageTab?.url
         let site = Browser.siteKey(url) != nil ? url : nil
+        // Nothing where the blocker can't be switched.
+        let blocker = site.flatMap { browser.canSwitchBlocker ? browser.blocksAds(on: $0) : nil }
+        // A plain shield comes over the end of the address, which stays where it is.
+        let isShieldOverAddress = blocker == true && hovering
         // The split on screen, unless a peek or a Little Hop window is what the pill is about.
         let split = browser.peek == nil && browser.activeLittleID == nil ? browser.visibleSplit : nil
         HStack(spacing: 0) {
             if let site {
                 // The site's own settings: blocker, zoom, camera, data.
                 Button { showingSite = true } label: {
-                    Image(systemName: site.scheme == "https" ? "lock.fill" : "globe")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 26, height: 32)
-                        .contentShape(Rectangle())
+                    if URLInput.isNotSecure(site) {
+                        AddressSign("Not Secure", tint: .orange)
+                            .padding(.leading, 4)
+                            .padding(.trailing, 6)
+                            .testLabel("not-secure")
+                    } else {
+                        Image(systemName: site.scheme == "https" ? "lock.fill" : "globe")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 26, height: 32)
+                            .contentShape(Rectangle())
+                    }
                 }
                 .buttonStyle(.plain)
                 .help("Site Settings")
+                .accessibilityLabel(URLInput.isNotSecure(site) ? "Not Secure, Site Settings" : "Site Settings")
                 .testLabel("site-button")
                 .popover(isPresented: $showingSite, arrowEdge: .bottom) { SitePanel(url: site) }
             }
@@ -201,17 +219,41 @@ struct AddressPill: View {
                         Text("Search or enter address")
                             .foregroundStyle(.secondary)
                     }
-                    Spacer(minLength: 0)
                 }
                 .font(.system(size: 12.5, weight: .medium))
                 .lineLimit(1)
                 .padding(.leading, site == nil ? 10 : 0)
-                .padding(.trailing, 5)
+                .padding(.trailing, 2)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .frame(height: 36)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help(Shortcuts.shared.help("Open Location", .openLocation))
+            .mask {
+                HStack(spacing: 0) {
+                    Color.black
+                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: isShieldOverAddress ? 14 : 0)
+                    Color.clear.frame(width: isShieldOverAddress ? BlockerSign.width : 0)
+                }
+            }
+            .padding(.trailing, blocker == false ? BlockerSign.width : 0)
+            .overlay(alignment: .trailing) {
+                if let site, let blocker {
+                    BlockerSign(isOn: blocker, isShown: !blocker || hovering) {
+                        browser.setBlocker(!blocker, for: Browser.siteKey(site) ?? "")
+                    }
+                }
+            }
+            if let zoom = browser.frontZoom, zoom.isChanged {
+                Button { browser.zoom(to: nil) } label: { AddressSign("\(zoom.percent)%", tint: .secondary) }
+                    .buttonStyle(.plain)
+                    .help(Shortcuts.shared.help("Reset Zoom", .actualSize))
+                    .accessibilityLabel("Reset Zoom")
+                    .accessibilityValue("\(zoom.percent)%")
+                    .testLabel("zoom-sign")
+            }
             if let split { SplitIndicator(split: split) }
             if browser.pageTab?.readerAvailable == true {
                 SidebarIconButton(symbol: browser.reader == nil ? "doc.plaintext" : "doc.plaintext.fill",
@@ -219,7 +261,7 @@ struct AddressPill: View {
                     .testLabel("reader-button")
             }
             if url != nil {
-                SidebarIconButton(symbol: copied ? "checkmark" : "link", help: Shortcuts.shared.help("Copy URL", .copyURL)) {
+                SidebarIconButton(symbol: copied ? "checkmark" : "link", help: Shortcuts.shared.help("Copy Link", .copyURL)) {
                     browser.copySelectedURL()
                     copied = true
                 }
@@ -232,12 +274,67 @@ struct AddressPill: View {
             }
         }
         .onChange(of: url) { copied = false }
+        .onHover { hovering = $0 }
         .padding(.horizontal, 4)
         .glassEffect(.regular, in: .rect(cornerRadius: 12))
         .testLabel("address")
         .contextMenu {
-            Button("Copy URL") { browser.copySelectedURL() }
+            Button("Copy Link") { browser.copySelectedURL() }
         }
+    }
+}
+
+/// A few letters on a small capsule in the address pill.
+private struct AddressSign: View {
+    let text: String
+    let tint: Color
+
+    init(_ text: String, tint: Color) {
+        self.text = text
+        self.tint = tint
+    }
+
+    var body: some View {
+        // Toward black or white, to read on glass of any tint.
+        let color = tint.mix(with: .primary, by: 0.4)
+        Text(text)
+            .font(.system(size: 10.5, weight: .semibold))
+            .monospacedDigit()
+            .fixedSize()
+            .foregroundStyle(color)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 2)
+            .background(tint.opacity(0.18), in: .capsule)
+            .frame(height: 32)
+            .contentShape(Rectangle())
+    }
+}
+
+/// “Block ads and trackers” from the site's settings, in the address pill: a
+/// slashed shield while it's off, and a plain one under the pointer.
+private struct BlockerSign: View {
+    static let width: CGFloat = 22
+    let isOn: Bool
+    let isShown: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            // Only the picture hides: VoiceOver finds the button without a pointer.
+            Image(systemName: isOn ? "shield" : "shield.slash")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.secondary)
+                .opacity(isShown ? 1 : 0)
+                .frame(width: Self.width, height: 32)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .allowsHitTesting(isShown)
+        .help(isOn ? "Ads and trackers are blocked on this site. Click to allow them."
+                   : "Ads and trackers aren’t blocked on this site. Click to block them.")
+        .accessibilityLabel("Block ads and trackers")
+        .accessibilityValue(isOn ? "On" : "Off")
+        .testLabel(isShown ? "blocker-sign" : "")
     }
 }
 
@@ -312,6 +409,8 @@ struct SidebarList: View {
         /// Start x in window (`.global`) coordinates.
         var startX: CGFloat
         var placement: SidebarPlacement?
+        /// Not picked up from this list: a favorite, or links or files (see SidebarDropArea).
+        var isVisitor = false
     }
 
     struct ScrollMetrics: Equatable {
@@ -359,13 +458,21 @@ struct SidebarList: View {
             }
             .animation(Motion.glide, value: elementIDs)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { box.width = $0 }
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { box.contentFrame = $0 }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { old, new in
+                box.contentFrame = new
+                // The list moved under a still pointer (it scrolled, say):
+                // the pointer is over another place in it now.
+                if drag != nil, old.minY != new.minY { place() }
+            }
         }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
             box.visibleFrame = $0
             session.listTop = $0.minY
         }
         .background(WindowEventWatch(kinds: [.otherMouseUp]) { event, window in middleClicked(event, in: window) })
+        .background(SidebarDropArea(session: session, visit: visit, leave: leave, land: land) { urls, target in
+            withAnimation(.snappy(duration: 0.25)) { browser.openDropped(urls, at: target) }
+        })
         .scrollPosition($scroll)
         .scrollIndicators(.never)
         .onChange(of: browser.currentSpaceID) { cancelDrag() }
@@ -375,7 +482,8 @@ struct SidebarList: View {
         }
         .onChange(of: session.cancels) {
             // Escape: put it back, and ignore the rest of this press.
-            guard drag != nil else { return }
+            // (A favorite's press is the favorites' to ignore.)
+            guard let drag, !drag.isVisitor else { return }
             cancelDrag()
             ignoringPress = true
         }
@@ -383,14 +491,7 @@ struct SidebarList: View {
         .onScrollGeometryChange(for: ScrollMetrics.self) { geometry in
             ScrollMetrics(offset: geometry.contentOffset.y, viewport: geometry.containerSize.height,
                           content: geometry.contentSize.height)
-        } action: { old, new in
-            box.metrics = new
-            // The list moved under a still pointer: re-evaluate placement with
-            // the updated scroll offset (location stays in window coordinates).
-            if drag != nil, old.offset != new.offset {
-                place()
-            }
-        }
+        } action: { box.metrics = $1 }
     }
 
     private func layout(hiding id: UUID?) -> SidebarLayout {
@@ -490,9 +591,11 @@ struct SidebarList: View {
     }
 
     /// Converts a window (`.global`) point into list-content coordinates.
-    /// Only used while the sidebar is stationary (not slid out).
+    /// Only used while the sidebar is stationary (not slid out). From the
+    /// rows' own frame: the scroll view's lags behind when favorites appear
+    /// above it, which put rows a few points off until the next resize.
     private func localPoint(_ global: CGPoint) -> CGPoint {
-        CGPoint(x: global.x - box.visibleFrame.minX, y: global.y - box.visibleFrame.minY + box.metrics.offset)
+        CGPoint(x: global.x - box.contentFrame.minX, y: global.y - box.contentFrame.minY)
     }
 
     // MARK: Dragging
@@ -547,6 +650,7 @@ struct SidebarList: View {
     /// or (a tab carried onto the pages) a place in a split.
     private func place() {
         guard let current = drag else { return }
+        if current.isVisitor { return findSlot(for: current) }
         // The row went away under the drag (closed, archived, its split ended).
         let exists = if let splitID = current.splitID { browser.split(id: splitID) != nil }
             else if current.isFolder { browser.currentSpace.pinned.node(current.id) != nil }
@@ -582,6 +686,12 @@ struct SidebarList: View {
             return
         }
         session.aimAtContent(dragging: carriesTab ? current.id : nil)
+        findSlot(for: current)
+    }
+
+    /// The slot in the list under the pointer, held open there.
+    private func findSlot(for current: DragState) {
+        let pointer = box.location
         let local = localPoint(pointer)
         let middle = local.y - current.grab + SidebarLayout.rowHeight / 2
         let depthHint = current.startDepth + Int(((pointer.x - current.startX) / SidebarLayout.indent).rounded())
@@ -607,7 +717,8 @@ struct SidebarList: View {
     /// Tells the window how the dragged row looks: where it is, how deep it
     /// would land, and whether letting go would put it anywhere.
     private func showGhost() {
-        guard let drag else { return }
+        // macOS draws what's carried in from outside the window.
+        guard let drag, session.isActive else { return }
         let depth = CGFloat(drag.placement?.gap?.depth ?? 0)
         let ghost = TabDragSession.Ghost.row(leading: box.visibleFrame.minX + depth * SidebarLayout.indent,
                                              width: box.width - depth * SidebarLayout.indent, grab: drag.grab)
@@ -638,7 +749,7 @@ struct SidebarList: View {
             autoScroll = nil
             return
         }
-        let y = pointer.y - box.visibleFrame.minY
+        let y = localPoint(pointer).y - box.metrics.offset
         let edge: CGFloat = 30
         if y < edge {
             autoScrollSpeed = -min(14, (edge - y) / 2.5)
@@ -660,6 +771,7 @@ struct SidebarList: View {
     }
 
     private func finish() {
+        if drag != nil, session.wasCalledOff() { return cancelDrag() }
         let done = drag
         let target = session.target
         let spaceTarget = session.spaceTarget
@@ -691,8 +803,47 @@ struct SidebarList: View {
         }
     }
 
+    /// Something from outside the list is over it: a favorite, or links or
+    /// files (nil). Its slot opens as a dragged row's does. False if it
+    /// wouldn't land there.
+    private func visit(_ favorite: UUID?, at point: CGPoint) -> Bool {
+        session.location = point
+        guard drag?.isVisitor != false, session.isOverSidebar, !isOutsideList(point),
+              (0...box.metrics.viewport).contains(localPoint(point).y - box.metrics.offset) else {
+            leave()
+            return false
+        }
+        box.location = point
+        if drag == nil {
+            // Links and files come in from either side: right of the middle is deeper in folders.
+            drag = DragState(id: favorite ?? UUID(), isFolder: false, startDepth: 0, grab: SidebarLayout.rowHeight / 2,
+                             startX: favorite == nil ? box.visibleFrame.midX : point.x, isVisitor: true)
+            browser.sidebarDragging = true
+        }
+        place()
+        updateAutoScroll()
+        return drag?.placement != nil
+    }
+
+    /// It went elsewhere, or was called off: the slot closes.
+    private func leave() {
+        guard drag?.isVisitor == true else { return }
+        stopTasks()
+        withAnimation(.snappy(duration: 0.25)) { drag = nil }
+        // A favorite's drag goes on, and ends with the favorites.
+        if !session.isActive { browser.sidebarDragging = false }
+    }
+
+    /// It was let go: where it lands.
+    private func land() -> DropTarget? {
+        let target = drag?.isVisitor == true ? drag?.placement?.target : nil
+        leave()
+        return target
+    }
+
     /// Puts a drag back without moving anything.
     private func cancelDrag() {
+        if drag?.isVisitor == true { return leave() }
         stopTasks()
         // A flag left set with no drag going anywhere is cleared too.
         guard drag != nil || (browser.sidebarDragging && !session.isActive) else { return }
@@ -780,7 +931,6 @@ struct SpaceHeader: View {
 
 struct TodayDivider: View {
     @Environment(Browser.self) private var browser
-    @State private var confirming = false
     @State private var hovering = false
     @FocusState private var focused: Bool
 
@@ -796,18 +946,14 @@ struct TodayDivider: View {
                 .background(.primary.opacity(0.06), in: .capsule)
             Spacer()
             if count > 0 {
-                Button("Archive…") { confirming = true }
+                Button("Archive…") { browser.confirmClearToday() }
                     .buttonStyle(.plain)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.secondary)
                     .focused($focused)
-                    .opacity(hovering || focused || confirming ? 1 : 0)
+                    .opacity(hovering || focused ? 1 : 0)
                     .help(Shortcuts.shared.help("Archive Today’s Tabs", .archiveToday))
-                    .confirmationDialog("Archive all unpinned tabs in this space?", isPresented: $confirming) {
-                        Button("Archive All") { browser.clearToday() }
-                    } message: {
-                        Text("You can reopen archived pages from the Library.")
-                    }
+                    .testLabel("archive-today")
             }
         }
         .padding(.horizontal, 8)

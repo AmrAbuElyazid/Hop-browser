@@ -52,7 +52,7 @@ expect sidebar visible
 key cmd+s
 expect sidebar visible
 
-# Taken from another command: Copy URL's moves to the sidebar.
+# Taken from another command: Copy Link's moves to the sidebar.
 call shortcut copyURL default
 call shortcut toggleSidebar shift+cmd+c
 expect shortcuts "copyURL=none toggleSidebar=shift+cmd+c"

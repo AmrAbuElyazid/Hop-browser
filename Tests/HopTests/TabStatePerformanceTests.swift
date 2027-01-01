@@ -117,6 +117,36 @@ extension AllTests {
             #expect(privatePic.bytes == jpeg)
         }
 
+        /// The picture that covers a waking page is as sharp and as large as
+        /// the page was, in its colors.
+        @Test func keptPictureIsTheWholePageAtFullSharpness() async throws {
+            let webView = try await makePage("<!doctype html><body style='margin:0;background:#20a040'>")
+            defer { webView.closePage() }
+            let window = NSWindow(contentRect: webView.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            window.contentView = webView
+            let configuration = WKSnapshotConfiguration()
+            configuration.rect = webView.bounds
+            configuration.afterScreenUpdates = false
+            let page = try await webView.takeSnapshot(configuration: configuration)
+            let pixels = try #require(page.cgImage(forProposedRect: nil, context: nil, hints: nil))
+
+            let kept = try #require(await KeptPicture.capture(from: webView, inMemory: true))
+            let image = try #require(kept.image)
+            let rep = try #require(image.representations.first as? NSBitmapImageRep)
+            #expect(kept.size == webView.bounds.size)
+            #expect(image.size == webView.bounds.size)
+            #expect((rep.pixelsWide, rep.pixelsHigh) == (pixels.width, pixels.height))
+            func middle(_ rep: NSBitmapImageRep) throws -> NSColor {
+                try #require(rep.colorAt(x: rep.pixelsWide / 2, y: rep.pixelsHigh / 2)?.usingColorSpace(.sRGB))
+            }
+            let (was, now) = try (middle(NSBitmapImageRep(cgImage: pixels)), middle(rep))
+            #expect(abs(was.redComponent - now.redComponent) < 0.03)
+            #expect(abs(was.greenComponent - now.greenComponent) < 0.03)
+            #expect(abs(was.blueComponent - now.blueComponent) < 0.03)
+        }
+
         @Test func keptSessionAndKeptPlaceRoundTripInWebView() async throws {
             let tabID = UUID()
             defer {

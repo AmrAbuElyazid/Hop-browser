@@ -34,14 +34,14 @@ extension Browser {
         spaces = next
         if space(currentSpaceID) == nil {
             currentSpaceID = spaces[0].id
-            findVisible = false
-            passwordOffer = nil
-            fillTarget = nil
+            closeMainFind()
+            dropMainPasswordOffer()
             closePageViews()
             if let tab = selectedTab {
                 wake(tab)
                 if let split = split(of: tab) { split.tabIDs.compactMap { tabs[$0] }.forEach(wake) }
             }
+            screenChanged(from: [], to: shownTabs(in: currentSpace))
         }
         receiving = false
         if !added.isEmpty { receive(spaceIDs: Set(added), from: source) }
@@ -154,6 +154,8 @@ extension Browser {
                 space.visited(next.id)
             }
         }
+
+        liveAgentServer?.tabsChangedSpace()
 
         // Phase 4: validate, wake what's visible, and notify floating video / page views.
         for (space, _) in pairs { validateSplits(in: space) }

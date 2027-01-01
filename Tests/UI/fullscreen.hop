@@ -1,0 +1,52 @@
+# Escape in macOS's full screen: a page with no use for it doesn't take the
+# window out, wherever the page is.
+activate
+call open "{web}/article.html"
+waitfor readerAvailable true 5
+fullscreen on
+waitfor fullScreen true 5
+clickjs "h1"
+key escape
+wait 1.5
+expect fullScreen true
+
+# Reader and page source.
+key cmd+shift+r
+waitfor reader "A Long Article | The Daily Fixture | Ada Lovelace" 3
+wait 0.5
+key escape
+wait 1.5
+expect fullScreen true
+key cmd+opt+u
+waitfor source fetched 3
+wait 0.5
+key escape
+wait 1.5
+expect fullScreen true
+key cmd+opt+u
+waitfor source none
+
+# A peek.
+js "var a = document.createElement('a'); a.href = 'source.html'; a.id = 'far'; a.textContent = 'Elsewhere'; a.style.fontSize = '30px'; document.body.prepend(a);"
+clickjs "#far" shift
+wait 1
+expect-has peek "source.html"
+key escape
+wait 1.5
+expect fullScreen true
+key cmd+w
+fullscreen off
+waitfor fullScreen false 5
+
+# A Little Hop window of its own.
+call openurl "{web}/source.html"
+waitfor keyWindow "Little Hop" 5
+wait 1
+fullscreen on
+waitfor fullScreen true 5
+key escape
+wait 1.5
+expect fullScreen true
+fullscreen off
+waitfor fullScreen false 5
+key cmd+w

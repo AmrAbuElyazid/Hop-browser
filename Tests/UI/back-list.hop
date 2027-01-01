@@ -1,0 +1,31 @@
+# Back and Forward: a click goes one page, holding or right-clicking lists them.
+activate
+call open "file://{data}/child.html"
+waitfor loading false 5
+js "location = 'links.html'"
+waitfor selectedURL "file://{data}/links.html" 5
+js "location = 'article.html'"
+waitfor selectedURL "file://{data}/article.html" 5
+waitfor loading false 5
+
+# A click, as ever.
+click back
+waitfor selectedURL "file://{data}/links.html" 5
+click forward
+waitfor selectedURL "file://{data}/article.html" 5
+
+# Held, Back lists both pages; the further one is gone to at once.
+hold back
+menupick "Popup child"
+waitfor selectedURL "file://{data}/child.html" 5
+
+# Forward's list, from a right-click.
+rightclick forward
+menupick "A Long Article - The Daily Fixture"
+waitfor selectedURL "file://{data}/article.html" 5
+
+# Reload, clicked, loads the page anew.
+js "document.title = 'Changed'"
+waitfor selected "Changed" 5
+click reload
+waitfor selected "A Long Article - The Daily Fixture" 5

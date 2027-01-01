@@ -61,7 +61,7 @@ import Testing
             var map = ShortcutMap()
             #expect(map.shortcut(for: .toggleSidebar) == Shortcut("s", .command))
 
-            // ⇧⌘C was Copy URL's.
+            // ⇧⌘C was Copy Link's.
             let taken = map.set(Shortcut("c", [.command, .shift]), for: .toggleSidebar)
             #expect(taken == .copyURL)
             #expect(map.shortcut(for: .toggleSidebar) == Shortcut("c", [.command, .shift]))
@@ -69,7 +69,7 @@ import Testing
             #expect(map.changes == ["toggleSidebar": "shift+cmd+c", "copyURL": ""])
             #expect(map.action(for: Shortcut("s", .command)) == nil)
 
-            // Back to its default: ⌘S again, and Copy URL stays without one.
+            // Back to its default: ⌘S again, and Copy Link stays without one.
             #expect(map.set(Shortcut("s", .command), for: .toggleSidebar) == nil)
             #expect(map.changes == ["copyURL": ""])
             #expect(map.isChanged(.copyURL))
@@ -118,3 +118,19 @@ import Testing
             #expect(!again.holdToQuit)
         }
     }
+
+extension AllTests {
+    @MainActor @Suite struct ShortcutRecorderTests {
+        /// Left on, it would take the first keys pressed on coming back to Hop.
+        @Test func leavingHopStopsRecording() {
+            let recorder = ShortcutRecorder.shared
+            defer { recorder.stop() }
+            var recorded = false
+            recorder.toggle(.toggleSidebar) { _ in recorded = true }
+            #expect(recorder.isRecording)
+            NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: NSApp)
+            #expect(!recorder.isRecording)
+            #expect(!recorded)
+        }
+    }
+}

@@ -14,7 +14,7 @@ final class HistoryStore {
     private var entries: [URL: HistoryEntry] = [:]
     /// What searching and completing compare against, worked out once per
     /// page rather than on every keystroke (see `index`).
-    private var indexed: [URL: Indexed]?
+    private(set) var indexed: [URL: Indexed]?
 
     struct Indexed: Sendable {
         var entry: HistoryEntry
@@ -60,7 +60,9 @@ final class HistoryStore {
             let built = await Task.detached(priority: .utility) {
                 snapshot.mapValues(Self.indexed)
             }.value
-            guard let self, self.indexed == nil, self.generation == gen else { return }
+            guard let self, self.indexed == nil else { return }
+            // A page changed meanwhile: this one is out of date.
+            guard self.generation == gen else { return self.warm() }
             self.indexed = built
         }
     }
@@ -69,10 +71,18 @@ final class HistoryStore {
     private func reindex(_ key: URL) {
         generation += 1
         revision += 1
-        guard var current = indexed else { return }
-        current[key] = entries[key].map(Self.indexed)
-        indexed = current
+        // In place: through a variable, all of it would be copied for one page.
+        indexed?[key] = entries[key].map(Self.indexed)
     }
+
+    /// Many pages changed at once: the index is built again, ahead of the next keystroke.
+    private func reindexAll() {
+        indexed = nil
+        generation += 1
+        revision += 1
+        warm()
+    }
+
     /// Monotonic version bumped whenever history changes (or async load finishes).
     private(set) var revision = 0
     private var generation = 0
@@ -108,6 +118,8 @@ final class HistoryStore {
         }
         loaded = false
         loadTask = Task { @MainActor [weak self] in
+            // Loaded already, by something that couldn't wait (finishLoading).
+            guard !Task.isCancelled else { return }
             enum LoadOutcome: Sendable {
                 case missing
                 case readError
@@ -146,6 +158,13 @@ final class HistoryStore {
     /// Awaits an in-flight async load (used by tests exercising the async path).
     func waitForLoad() async {
         await loadTask?.value
+    }
+
+    /// Loads now, for what can't wait for the background load.
+    private func finishLoading() {
+        loadTask?.cancel()
+        loadTask = nil
+        loadSynchronously(from: Store.historyURL(profileID))
     }
 
     private func loadSynchronously(from url: URL) {
@@ -215,13 +234,27 @@ final class HistoryStore {
     }
 
     /// Brings in another browser's history. Returns how many pages are new.
+    /// Its counts are totals, the same ones again each time you move over:
+    /// the larger one is kept, not the sum.
     @discardableResult
     func merge(_ imported: [HistoryEntry]) -> Int {
-        var added = 0
+        // Against what's saved, not only what's in memory so far: visits
+        // made while it loads are added to it.
+        if !loaded { finishLoading() }
+        // Addresses that differ only by fragment are one page here.
+        var pages: [URL: HistoryEntry] = [:]
         for entry in imported {
             guard let key = Self.key(entry.url) else { continue }
+            guard var page = pages[key] else { pages[key] = entry; continue }
+            page.visits += entry.visits
+            page.lastVisit = max(page.lastVisit, entry.lastVisit)
+            if page.title.isEmpty { page.title = entry.title }
+            pages[key] = page
+        }
+        var added = 0
+        for (key, entry) in pages {
             if var existing = entries[key] {
-                existing.visits += entry.visits
+                existing.visits = max(existing.visits, entry.visits)
                 existing.lastVisit = max(existing.lastVisit, entry.lastVisit)
                 if existing.title.isEmpty { existing.title = entry.title }
                 entries[key] = existing
@@ -230,19 +263,34 @@ final class HistoryStore {
                 added += 1
             }
         }
-        if entries.count > Self.limit { pruneOldest() }
-        indexed = nil
-        generation += 1
-        revision += 1
+        if entries.count > Self.limit { pruneOldest() } else { reindexAll() }
         scheduleSave()
         return added
     }
 
-    /// The most recently visited pages, newest first; filtered by `query` if given.
+    /// The most recently visited pages, newest first; or, given a `query`,
+    /// those with it in their title or address as typed, best match first.
     func recent(matching query: String = "", limit: Int = 300) -> [HistoryEntry] {
         let query = query.trimmingCharacters(in: .whitespaces)
-        if !query.isEmpty { return search(query, limit: limit).sorted { $0.lastVisit > $1.lastVisit } }
-        return Array(entries.values.sorted { $0.lastVisit > $1.lastVisit }.prefix(limit))
+        if !query.isEmpty { return search(query, limit: limit, atLeast: Fuzzy.substring) }
+        return Self.top(limit, of: entries.values) { $0.lastVisit.timeIntervalSinceReferenceDate }
+    }
+
+    /// The `limit` items that score highest, best first, without sorting them
+    /// all. A nil score leaves an item out.
+    private static func top<Items: Sequence>(_ limit: Int, of items: Items, by score: (Items.Element) -> Double?) -> [Items.Element] {
+        var best: [(item: Items.Element, score: Double)] = []
+        // The lowest score that can still make it.
+        var least = -Double.infinity
+        for item in items {
+            guard let score = score(item), score > least else { continue }
+            best.append((item, score))
+            guard best.count / 2 >= limit else { continue }
+            best.sort { $0.score > $1.score }
+            best.removeLast(best.count - limit)
+            least = best.last?.score ?? least
+        }
+        return best.sorted { $0.score > $1.score }.prefix(limit).map(\.item)
     }
 
     func remove(_ url: URL) {
@@ -269,9 +317,7 @@ final class HistoryStore {
             pendingRemovedURLs.removeAll()
             entries = [:]
         }
-        indexed = nil
-        generation += 1
-        revision += 1
+        reindexAll()
         scheduleSave()
     }
 
@@ -283,24 +329,17 @@ final class HistoryStore {
         // Titles tick on some sites: a new title alone waits for the next save.
     }
 
-    func search(_ query: String, limit: Int) -> [HistoryEntry] {
+    /// The best matches, best first: those scoring `atLeast` this much (see Fuzzy).
+    func search(_ query: String, limit: Int, atLeast: Double = 0) -> [HistoryEntry] {
         let now = Date.now
         let wanted = Fuzzy.bytes(query)
-        // The best `limit`, kept as it goes rather than sorting every match.
-        var best: [(entry: HistoryEntry, score: Double)] = []
-        best.reserveCapacity(limit + 1)
-        for known in index.values {
+        return Self.top(limit, of: index.values) { known in
             let match = max(Fuzzy.score(query: wanted, text: known.title), Fuzzy.score(query: wanted, text: known.display))
-            guard match > 0 else { continue }
+            guard match > 0, match >= atLeast else { return nil }
             let entry = known.entry
             let days = now.timeIntervalSince(entry.lastVisit) / 86_400
-            let score = match * 3 + log2(Double(entry.visits) + 1) * 2 + max(0, 6 - days / 5)
-            if best.count == limit, let last = best.last, score <= last.score { continue }
-            let at = best.firstIndex { $0.score < score } ?? best.count
-            best.insert((entry, score), at: at)
-            if best.count > limit { best.removeLast() }
-        }
-        return best.map(\.entry)
+            return match * 3 + log2(Double(entry.visits) + 1) * 2 + max(0, 6 - days / 5)
+        }.map(\.entry)
     }
 
     struct Completion {
@@ -362,9 +401,7 @@ final class HistoryStore {
     private func pruneOldest() {
         let keep = entries.values.sorted { $0.lastVisit > $1.lastVisit }.prefix(Self.limit * 9 / 10)
         entries = Dictionary(keep.map { ($0.url, $0) }) { a, _ in a }
-        indexed = nil
-        generation += 1
-        revision += 1
+        reindexAll()
     }
 
     private func scheduleSave() {
@@ -392,9 +429,7 @@ final class HistoryStore {
             // Nothing changed since launch while async load was in flight: leave
             // the existing file untouched rather than erasing it.
             guard dirty || cleared || pendingClearSince != nil || !pendingRemovedURLs.isEmpty else { return }
-            loadTask?.cancel()
-            loadTask = nil
-            loadSynchronously(from: url)
+            finishLoading()
         }
         dirty = false
         Store.saveNow(Array(entries.values), to: url)

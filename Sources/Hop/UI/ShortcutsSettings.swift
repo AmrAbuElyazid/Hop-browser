@@ -6,7 +6,7 @@ import SwiftUI
 struct ShortcutsSettings: View {
     @Environment(Browser.self) private var browser
     @State private var search = ""
-    /// What the last change did to another command: "Was Copy URL’s".
+    /// What the last change did to another command: "Was Copy Link’s".
     @State private var note: (action: ShortcutAction, text: String)?
     private let recorder = ShortcutRecorder.shared
 
@@ -195,6 +195,7 @@ final class ShortcutRecorder {
 
     @ObservationIgnored private var onRecord: ((Shortcut?) -> Void)?
     @ObservationIgnored private var monitor: Any?
+    @ObservationIgnored private var resign: Any?
     /// The field a click just stopped, so the same click doesn't start it again.
     @ObservationIgnored private var stoppedByClick: (action: ShortcutAction, at: Date)?
 
@@ -211,11 +212,17 @@ final class ShortcutRecorder {
             let swallowed = MainActor.assumeIsolated { ShortcutRecorder.shared.take(event) }
             return swallowed ? nil : event
         }
+        // Left on, it would take the first keys pressed on coming back.
+        resign = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { ShortcutRecorder.shared.stop() }
+        }
     }
 
     func stop() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
+        if let resign { NotificationCenter.default.removeObserver(resign) }
+        resign = nil
         onRecord = nil
         if action != nil { action = nil }
         if !held.isEmpty { held = "" }

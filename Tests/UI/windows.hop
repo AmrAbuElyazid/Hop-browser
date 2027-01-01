@@ -23,6 +23,12 @@ wait 0.5
 expect-not pinned "Welcome fixture"
 expect-has frontToday "Welcome fixture"
 
+# Move Over opens in the window it was chosen in.
+mainmenu File "Move Over from Dia or Arc…"
+waitfor movingOver other 2
+key escape
+waitfor movingOver none 2
+
 # Closing the window archives its unpinned tabs.
 call closewindow
 waitfor windowBrowsers 1 3
@@ -36,3 +42,10 @@ waitfor frontWindow other 3
 key cmd+w
 waitfor windowBrowsers 1 3
 expect windows 1
+
+# The command bar opens one too.
+key cmd+t
+type "new window"
+key return
+waitfor windowBrowsers 2 3
+waitfor frontWindow other 3

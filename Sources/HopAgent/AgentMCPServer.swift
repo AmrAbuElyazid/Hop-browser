@@ -814,7 +814,7 @@ public nonisolated final class AgentMCPServer: @unchecked Sendable {
             description: "Open a URL in Hop (auto-starts an isolated headless session unless running in --live mode).",
             inputSchema: schema(properties: [
                 "url": prop("string", "URL to open (e.g. http://localhost:3000 or https://example.com)"),
-                "newTab": prop("boolean", "Open in a new tab instead of navigating the active tab"),
+                "newTab": prop("boolean", "Always open in a new tab"),
                 "debug": prop("boolean", "Enable opt-in console/network capture on a live Hop tab"),
                 "tab": prop("string", "Optional target tab ID"),
             ], required: ["url"])
