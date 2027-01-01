@@ -9,7 +9,7 @@ waitfor loading false 5
 # Opened behind the page, named for its file; selecting it attaches Hop's viewer.
 call openbehind "{web}/document.pdf"
 wait 1.5
-expect-has today "document.pdf | Links fixture |"
+expect-has today "| Links fixture | document.pdf"
 expect selected "Links fixture"
 call select "document.pdf"
 waitfor pdfViewer hop 4

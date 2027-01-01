@@ -162,6 +162,11 @@ extension Browser {
             return
         }
 
+        // A split with no row in the list yet is among the favorites.
+        let members = split(containing: anchor.id, in: space)?.tabIDs ?? [anchor.id]
+        let leavesFavorites = members.contains(where: space.favorites.contains)
+            && SidebarLayout.hostTabID(for: members, pinned: space.pinned, today: space.today) == nil
+
         // Keep every Space mutation (removing from a prior split, editing splits,
         // and changing selection/recency) inside one animation transaction: mixing
         // animated and unanimated writes to the same @Observable Space in one turn
@@ -201,6 +206,14 @@ extension Browser {
                 space.splits.append(SplitRecord(tabIDs: order))
             }
 
+            // Its row, and its number, come to Today with a tab that just
+            // opened: first, so the numbers of Today's other tabs stay. Not when
+            // it took a pane's place, as that one keeps a number up there.
+            if leavesFavorites, arrivingTabID == incoming.id, let index = space.today.firstIndex(of: incoming.id),
+               let now = split(containing: incoming.id, in: space), members.allSatisfy(now.tabIDs.contains) {
+                space.today.insert(space.today.remove(at: index), at: 0)
+            }
+
             // Ensure both anchor and incoming are awake and recorded in recency.
             if let updated = split(of: anchor) {
                 updated.tabIDs.compactMap { tabs[$0] }.forEach(wake)
@@ -223,12 +236,11 @@ extension Browser {
 
     /// Where a new tab opened directly into a split belongs in `space.today`:
     /// right after the anchor's Today slot (or its split's Today host) so the
-    /// split row stays in place instead of jumping to the top of Today.
-    private func splitInsertionIndex(beside anchor: BrowserTab?, in space: Space) -> Int {
-        guard let anchor else { return 0 }
+    /// split row stays in place. Nil: at the end, as other new tabs.
+    private func splitInsertionIndex(beside anchor: BrowserTab?, in space: Space) -> Int? {
+        guard let anchor else { return nil }
         let hostID = split(containing: anchor.id, in: space).flatMap { hostTabID(of: $0, in: space) } ?? anchor.id
-        if let index = space.today.firstIndex(of: hostID) { return index + 1 }
-        return 0
+        return space.today.firstIndex(of: hostID).map { $0 + 1 }
     }
 
     /// Creates a new unpinned tab at `url` and opens it straight into a split beside `anchor`.
@@ -267,7 +279,7 @@ extension Browser {
                 peek = nil
             }
             tabs[tab.id] = tab
-            space.today.insert(tab.id, at: min(insertion, space.today.count))
+            if let insertion { space.today.insert(tab.id, at: insertion) } else { appendToToday(tab, in: space) }
             attach(webView, to: tab)
             if let anchor {
                 openInSplit(tab, beside: anchor, placement: .trailing, focusIncoming: true)

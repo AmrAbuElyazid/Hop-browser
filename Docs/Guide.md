@@ -14,12 +14,13 @@ If you have several Hop profiles, choose where the browser's main profile should
 
 Click the space name to switch or edit spaces. You can also swipe two fingers across the sidebar or click a space dot. Each space has its own folders, pinned tabs and favorites. Two spaces that use the same profile share cookies, sign-ins and history. Choose different profiles to keep them separate.
 
+- New tabs open at the bottom of **Today**, so the tabs above keep their `⌘1` to `⌘8` shortcuts. Drag a tab to move it.
 - Hover over a tab and click the pin, or drag it above **Today**. Drag it back down to unpin it. An unpinned tab gets the full time in **Today** before it’s archived, however long ago you last opened it.
 - A dot on a pinned tab’s icon means you’ve left the page you pinned. Hover over the icon and click the return arrow, or right-click the tab and choose **Back to Pinned Page**. Unloading the tab also resets it to the original address. Press `⇧⌘T` to go back to the page you were on.
 - A dotted ring around a tab’s icon means the tab is asleep. Click the tab to wake it. The minus on a pinned tab unloads its page, so a sleeping one doesn’t have it.
 - `⇧⌘T` also brings back a pinned tab or favorite you removed, in the same place.
 - Right-click a tab and choose **Add to Favorites** to put its icon at the top. Drag the icons to reorder them, or drag one down into the list to pin it, file it in a folder or move it to Today.
-- Right-click a tab in Today and choose **Close Other Tabs** to close the rest of Today in this space. Pinned tabs and favorites stay, and so does any split with one in it. If the tab is in a split, the whole split stays. Press `⇧⌘T` to bring the closed tabs back one at a time, up to 100 of them.
+- Right-click a tab in Today and choose **Close Other Tabs** to close the rest of Today in this space. Pinned tabs and favorites stay, and so does any split with one in it. If the tab is in a split, the whole split stays. A page that warns you about unsaved changes asks first, even in Peek. If you choose **Stay**, none of the tabs close. Press `⇧⌘T` to bring the closed tabs back one at a time, up to 100 of them.
 - Use the folder button beside the space name to create a folder. The chevron beside it collapses or expands the top level, keeping nested folders as you left them. When a folder hides the current tab, Hop highlights the folder and shows the tab’s icon beside the item count.
 - Drop a tab on a folder to file it. Hover to open a closed folder. Drag left or right at the end of a folder to change the nesting level. Deleting a folder moves its tabs to Today, in the same order. Press Escape while dragging to put back what you’re carrying.
 - Drag a link from a page, or a file from Finder, into the list to open it as a tab where you let go. Web links work, and so do files Hop can show, such as web pages, PDFs, images, text, audio and video.

@@ -14,14 +14,14 @@ expect peek none
 expect selected "Ads fixture"
 expect pointerIgnored false
 
-# Again, and keep it: it becomes a tab at the top of Today, already loaded.
+# Again, and keep it: it becomes a tab at the bottom of Today, already loaded.
 clickjs "#far" shift
 waitfor peek https://example.com/ 3
 wait 1.5
 click peek-keep
 expect peek none
 expect selectedURL https://example.com/
-expect-has today "Example Domain | Ads fixture"
+expect today "Wikipedia | Example Domain | Hacker News | Ads fixture | Example Domain"
 
 # A pinned tab: a link to another site peeks, the tab stays where it was.
 call select "GitHub"

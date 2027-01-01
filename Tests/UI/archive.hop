@@ -27,7 +27,7 @@ key return
 waitfor question "Archive all unpinned tabs in this space?" 3
 call cancelsheet
 waitfor question none 3
-expect today "Leave fixture | Wikipedia | Example Domain | Hacker News"
+expect today "Wikipedia | Example Domain | Hacker News | Leave fixture"
 
 # Then the page asks too: Stay keeps every tab.
 mainmenu Tabs "Archive Today’s Tabs"
@@ -36,7 +36,15 @@ call acceptsheet
 waitfor question "Close this page?" 10
 call cancelsheet
 waitfor question none 3
-expect today "Leave fixture | Wikipedia | Example Domain | Hacker News"
+expect today "Wikipedia | Example Domain | Hacker News | Leave fixture"
+expectjs "document.getElementById('field').value.toLowerCase()" draft
+
+# Close Other Tabs asks the same way.
+call closeothers "Wikipedia"
+waitfor question "Close this page?" 10
+call cancelsheet
+waitfor question none 3
+expect today "Wikipedia | Example Domain | Hacker News | Leave fixture"
 expectjs "document.getElementById('field').value.toLowerCase()" draft
 
 # With its window minimized, the page asks once it's back.

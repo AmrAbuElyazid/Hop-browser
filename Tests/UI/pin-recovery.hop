@@ -8,7 +8,7 @@ waitfor selected "Welcome fixture" 5
 call unopened "GitHub" 72
 call unpin "GitHub"
 call housekeeping 0
-expect today "GitHub | Welcome fixture | Wikipedia | Example Domain | Hacker News"
+expect today "GitHub | Wikipedia | Example Domain | Hacker News | Welcome fixture"
 call housekeeping 11
 expect-has today "GitHub"
 call close "GitHub"
@@ -17,9 +17,9 @@ call close "GitHub"
 call unopened "WebKit Documentation" 72
 call unopened "Swift.org" 72
 call deletefolder "Reading"
-expect today "WebKit Documentation | Swift.org | Welcome fixture | Wikipedia | Example Domain | Hacker News"
+expect today "WebKit Documentation | Swift.org | Wikipedia | Example Domain | Hacker News | Welcome fixture"
 call housekeeping 0
-expect today "WebKit Documentation | Swift.org | Welcome fixture | Wikipedia | Example Domain | Hacker News"
+expect today "WebKit Documentation | Swift.org | Wikipedia | Example Domain | Hacker News | Welcome fixture"
 
 # A favorite removed comes back where it was.
 call favorite "Hacker News"
