@@ -11,14 +11,21 @@
 #   keydown cmd+q | keyup cmd+q    only press it, or only let it go (held keys)
 #   type "text"                    type characters
 #   click LABEL [fx fy [count]]    click a labeled view (fx/fy: where inside it, 0–1)
+#   clickpopover LABEL             click a labeled view in the open popover
 #   drag FROM TO [fy [dx [hold]]]  drag one labeled view to another (fy: how far down TO)
 #   dragby LABEL DX DY             drag a labeled view by an offset
+#   dropin LABEL ADDRESS [fy [dx]] drop a link (or a file: address) from another app there;
+#                                  dragin only holds it over it
 #   call ACTION [args]             set something up directly (open URL, newFolder, peek…)
 #   expect NAME VALUE              check the state; `dump` lists every NAME
 #   waitfor NAME VALUE [SECONDS]   wait (up to 2s) for the state to become VALUE
 #   expect-has NAME TEXT           check NAME contains TEXT
 #   snapshot OUT.png | dump | show NAME | labels | wait SECONDS | log TEXT | quit (as ⌘Q, saving)
 #   popup LABEL TITLE [FX]         pick from a labeled pop-up button's menu (FX: where across it to click)
+#   row N click|double|menu [TITLE]  a row of the list in front (0 is the first, section titles
+#                                  count): clicked, double-clicked, or TITLE from its right-click menu
+#   hold LABEL | rightclick LABEL  open the menu a button has besides its click, and go on while it's open
+#   menupick TITLE                 pick from it, or from a page's right-click menu
 #   scrollend                      scroll the window in front to its end (Settings' last section)
 #   raise                          put Hop's window on top without taking the keys (for "# background")
 #   screenshot OUT.png [panel]     the window as the screen shows it, pixel for pixel (must be on
@@ -33,7 +40,7 @@
 #   fullscreen on|off | minimize | restore | hideapp | unhideapp
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
-[[ $# -ge 1 ]] || { sed -n '2,33p' "$0"; exit 2; }
+[[ $# -ge 1 ]] || { sed -n '2,40p' "$0"; exit 2; }
 
 # The stand-in monitor scripts plug in and out (display add|remove).
 if [[ ! -x build/vdisplay || Tests/Tools/vdisplay.m -nt build/vdisplay ]]; then
@@ -160,13 +167,33 @@ PY
   # file so parallel runs never collide and Hop never races server startup.
   port_file="$data/port"
   python3 - "$data" "$port_file" >/dev/null 2>&1 <<'PY' &
-import functools, http.server, os, sys
+import functools, http.server, os, sys, time
 
 directory, port_file = sys.argv[1], sys.argv[2]
 
 class QuietHandler(http.server.SimpleHTTPRequestHandler):
+    cut = set()
+
     def log_message(self, format, *args):
         pass
+
+    # Files for the downloads list, both 10 MB: slow/NAME stops arriving at 4,
+    # and cut/NAME drops there the first time it's asked for.
+    def do_GET(self):
+        kind, _, name = self.path[1:].partition("/")
+        if kind not in ("slow", "cut"):
+            return super().do_GET()
+        whole = kind == "cut" and self.path in self.cut
+        self.cut.add(self.path)
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+        self.send_header("Content-Length", "10000000")
+        self.end_headers()
+        self.wfile.write(bytes(10_000_000 if whole else 4_000_000))
+        self.wfile.flush()
+        time.sleep(120 if kind == "slow" else 0.5)
+        self.close_connection = True
 
 server = http.server.ThreadingHTTPServer(
     ("127.0.0.1", 0),

@@ -40,3 +40,19 @@ waitfor source fetched 3
 call select "Example Domain"
 wait 0.3
 expect source none
+
+# The find bar comes up below its heading, clear of the buttons.
+call open "{web}/source.html"
+waitfor loading false 5
+key cmd+opt+u
+waitfor source fetched 3
+wait 0.5
+key cmd+f
+waitfor responder field:find
+key escape
+waitfor findBar false
+waitfor cardHasKeys true
+key cmd+f
+waitfor responder field:find
+click source-close
+waitfor source none 2

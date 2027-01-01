@@ -147,6 +147,8 @@ final class JSONViewerModel {
     /// hear its starter being cancelled).
     @ObservationIgnored private var findStop = StopFlag()
     @ObservationIgnored private var lastFindQuery = ""
+    /// Where each match for it starts in the file, once they're counted.
+    @ObservationIgnored private var findStarts: [Int]?
     @ObservationIgnored private var copyTask: Task<Void, Never>?
     @ObservationIgnored private var copyStop = StopFlag()
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
@@ -474,8 +476,8 @@ final class JSONViewerModel {
 
     /// Finds the next match after the last one (or from the first row in
     /// view, for a new search), off the main thread; `done` says whether
-    /// there was one.
-    func find(_ query: String, backwards: Bool, done: @escaping (Bool) -> Void) {
+    /// there was one, and then `counted` which one it is and of how many.
+    func find(_ query: String, backwards: Bool, counted: @escaping (FindCount) -> Void = { _ in }, done: @escaping (Bool) -> Void) {
         guard let document, mode == .tree else { return done(false) }
         findTask?.cancel()
         findStop.set()
@@ -492,6 +494,7 @@ final class JSONViewerModel {
             let inObject = document.parent(start).map { document.kind($0) == .object } ?? false
             from = inObject ? document.keyOffset(start) ?? document.offset(of: start) : document.offset(of: start)
         }
+        if query != lastFindQuery { findStarts = nil }
         lastFindQuery = query
         findTask = Task { [weak self] in
             let match = await Task.detached(priority: .userInitiated) {
@@ -505,6 +508,16 @@ final class JSONViewerModel {
             }
             self.tree?.needsDisplay = true
             done(match != nil)
+            guard let match else { return }
+            if self.findStarts == nil {
+                let starts = await Task.detached(priority: .userInitiated) {
+                    document.matchStarts(query, limit: FindCount.limit + 1, cancelled: { stop.isSet })
+                }.value
+                guard !Task.isCancelled, generation == self.findGeneration else { return }
+                self.findStarts = starts
+            }
+            guard let starts = self.findStarts, !starts.isEmpty else { return }
+            counted(FindCount(total: starts.count, index: starts.firstIndex(of: match.range.lowerBound) ?? 0))
         }
     }
 
@@ -513,6 +526,7 @@ final class JSONViewerModel {
         findStop.set()
         findGeneration += 1
         lastFindQuery = ""
+        findStarts = nil
         guard findMatch != nil else { return }
         findMatch = nil
         tree?.needsDisplay = true
