@@ -108,6 +108,110 @@ public final class AgentPageDriver {
         )
     }
 
+    // MARK: - Commands
+
+    /// Runs a command that needs only a page, the same for a headless session
+    /// and for a tab in Hop's windows. `page` gives the web view, and whether Hop
+    /// knows it holds a PDF. It's asked once `params` has what the command needs,
+    /// so a command that's refused wakes no tab.
+    public func perform(_ method: String, params: [String: JSONValue], policy: AgentPolicy, check: (() throws -> Void)? = nil,
+                        on page: () async throws -> (webView: WKWebView, isPDF: Bool)) async throws -> JSONValue {
+        let target = params["target"]?.stringValue ?? ""
+        let value = params["value"]?.stringValue
+        let clear = params["clear"]?.boolValue ?? false
+        switch method {
+        case "snapshot":
+            let options = SnapshotOptions(
+                interactiveOnly: params["interactiveOnly"]?.boolValue ?? false,
+                compact: params["compact"]?.boolValue ?? false,
+                selector: params["selector"]?.stringValue,
+                maxDepth: params["maxDepth"]?.intValue,
+                maxChars: params["maxChars"]?.intValue ?? 40_000
+            )
+            let (webView, isPDF) = try await page()
+            return try JSONValue.fromEncodable(try await snapshot(on: webView, options: options, isPDF: isPDF))
+
+        case "text":
+            let (webView, isPDF) = try await page()
+            return try await text(
+                on: webView,
+                reader: params["reader"]?.boolValue ?? false,
+                selector: params["selector"]?.stringValue,
+                maxChars: params["maxChars"]?.intValue ?? 60_000,
+                isPDF: isPDF
+            )
+
+        case "console":
+            let entries = try await consoleEntries(on: page().webView, level: params["level"]?.stringValue, clear: clear)
+            return .object(["entries": try JSONValue.fromEncodable(entries)])
+
+        case "network":
+            let failedOnly = params["failedOnly"]?.boolValue ?? false
+            let entries = try await networkEntries(on: page().webView, failedOnly: failedOnly, clear: clear)
+            return .object(["entries": try JSONValue.fromEncodable(entries)])
+
+        case "hover":
+            guard !target.isEmpty else { throw AgentError.invalidParams("hover requires 'target'") }
+            return try await hover(on: page().webView, target: target)
+
+        case "fill":
+            guard !target.isEmpty, let value else {
+                throw AgentError.invalidParams("fill requires 'target' and 'value'")
+            }
+            return try await fill(on: page().webView, target: target, value: value)
+
+        case "type":
+            guard let text = params["text"]?.stringValue else { throw AgentError.invalidParams("type requires 'text'") }
+            return try await typeText(on: page().webView, text: text)
+
+        case "select":
+            guard !target.isEmpty, let value else {
+                throw AgentError.invalidParams("select requires 'target' and 'value'")
+            }
+            return try await select(on: page().webView, target: target, value: value)
+
+        case "check":
+            guard !target.isEmpty else { throw AgentError.invalidParams("check requires 'target'") }
+            return try await self.check(on: page().webView, target: target, checked: params["checked"]?.boolValue ?? true)
+
+        case "scroll":
+            let direction = params["direction"]?.stringValue
+            guard !target.isEmpty || ["up", "down", "left", "right", "top", "bottom"].contains(direction) else {
+                throw AgentError.invalidParams("scroll requires 'target', or 'direction' as up, down, left, right, top or bottom")
+            }
+            return try await scroll(
+                on: page().webView,
+                direction: direction,
+                target: params["target"]?.stringValue,
+                amount: params["amount"]?.intValue
+            )
+
+        case "eval":
+            guard let expression = params["expression"]?.stringValue else {
+                throw AgentError.invalidParams("eval requires 'expression'")
+            }
+            return .object(["value": try await evaluate(on: page().webView, expression: expression, policy: policy, check: check)])
+
+        case "list_tools":
+            return .object(["tools": try JSONValue.fromEncodable(try await listWebMCPTools(on: page().webView))])
+
+        case "call_tool":
+            guard let name = params["name"]?.stringValue, !name.isEmpty else {
+                throw AgentError.invalidParams("call_tool requires 'name'")
+            }
+            return try await callWebMCPTool(
+                on: page().webView,
+                name: name,
+                arguments: params["arguments"]?.objectValue ?? [:],
+                timeoutSeconds: params["timeout"]?.doubleValue ?? 15.0,
+                check: check
+            )
+
+        default:
+            throw AgentError.notFound("Unknown method '\(method)'")
+        }
+    }
+
     // MARK: - Observation
 
     public func snapshot(on webView: WKWebView, options: SnapshotOptions, isPDF: Bool = false) async throws -> SnapshotResult {
