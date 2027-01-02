@@ -1,4 +1,5 @@
 import AppKit
+import HopAgent
 import WebKit
 
 /// PDFs open in WebKit's own viewer, Safari's: pages drawn sharp at any

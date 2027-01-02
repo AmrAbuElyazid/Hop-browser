@@ -23,8 +23,7 @@ final class HeadlessTab: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     var httpStatus: Int?
     var mainFramePolicyError: AgentError?
-    var pendingUploadURLs: [URL]?
-    var uploadConsumed = false
+    var pendingUpload: AgentUpload?
     var nextDialogRule: DialogRule?
     var dialogHistory: [DialogEvent] = []
     var fallbackTitle: String = ""
@@ -224,9 +223,9 @@ final class HeadlessTab: NSObject, WKNavigationDelegate, WKUIDelegate {
                 return .cancel
             }
         } else {
-            // Subframes: allow about:blank/data/blob, and enforce the same domain & file policy on http/https/file.
+            // Subframes: allow about:blank/srcdoc/data/blob, and enforce the same domain & file policy on http/https/file.
             let scheme = (url.scheme ?? "").lowercased()
-            if scheme == "data" || scheme == "blob" {
+            if scheme == "data" || scheme == "blob" || url.absoluteString == "about:srcdoc" {
                 return .allow
             }
             if case .success = session.policy.validateNavigation(url) {
@@ -333,10 +332,8 @@ final class HeadlessTab: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo) async {
-        let rule = nextDialogRule
         nextDialogRule = nil
-        let action = rule?.action.rawValue ?? "accept"
-        recordDialog(kind: "alert", message: message, defaultText: nil, handled: action)
+        recordDialog(kind: "alert", message: message, defaultText: nil, handled: "accepted")
     }
 
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
@@ -344,7 +341,7 @@ final class HeadlessTab: NSObject, WKNavigationDelegate, WKUIDelegate {
         let rule = nextDialogRule
         nextDialogRule = nil
         let accept = rule?.action == .accept
-        recordDialog(kind: "confirm", message: message, defaultText: nil, handled: accept ? "accept" : "dismiss")
+        recordDialog(kind: "confirm", message: message, defaultText: nil, handled: accept ? "accepted" : "dismissed")
         return accept
     }
 
@@ -354,22 +351,16 @@ final class HeadlessTab: NSObject, WKNavigationDelegate, WKUIDelegate {
         nextDialogRule = nil
         if let rule, rule.action == .accept {
             let reply = rule.text ?? defaultText ?? ""
-            recordDialog(kind: "prompt", message: prompt, defaultText: defaultText, handled: "accept")
+            recordDialog(kind: "prompt", message: prompt, defaultText: defaultText, handled: "accepted")
             return reply
         }
-        recordDialog(kind: "prompt", message: prompt, defaultText: defaultText, handled: "dismiss")
+        recordDialog(kind: "prompt", message: prompt, defaultText: defaultText, handled: "dismissed")
         return nil
     }
 
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
-        if let urls = pendingUploadURLs, !urls.isEmpty {
-            pendingUploadURLs = nil
-            uploadConsumed = true
-            completionHandler(parameters.allowsMultipleSelection ? urls : [urls[0]])
-        } else {
-            completionHandler(nil)
-        }
+        completionHandler(pendingUpload?.take().map { [$0] })
     }
 
     func webView(_ webView: WKWebView, decideMediaCapturePermissionsFor origin: WKSecurityOrigin,
@@ -839,15 +830,11 @@ public final class HeadlessSession {
             case .success(let u): fileURL = u
             case .failure(let err): throw err
             }
-            tab.pendingUploadURLs = [fileURL]
-            tab.uploadConsumed = false
-            defer { tab.pendingUploadURLs = nil }
-            _ = try await driver.click(on: tab.webView, target: target)
-            let deadline = ContinuousClock.now + .milliseconds(800)
-            while !tab.uploadConsumed && ContinuousClock.now < deadline {
-                try? await Task.sleep(for: .milliseconds(20))
-            }
-            guard tab.uploadConsumed else {
+            guard tab.pendingUpload?.isWaiting != true else { throw AgentUpload.isBusy }
+            let upload = AgentUpload(fileURL)
+            tab.pendingUpload = upload
+            defer { if tab.pendingUpload === upload { tab.pendingUpload = nil } }
+            guard try await driver.upload(upload, to: target, on: tab.webView, limit: .milliseconds(800)) else {
                 throw AgentError.invalidParams("Clicking '\(target)' did not trigger a file upload dialog")
             }
             // Give the page's `change` handler a brief turn to run.
@@ -938,9 +925,10 @@ public final class HeadlessSession {
                 }
                 return .object(["cookies": .array(list)])
             case "clear":
-                let cookies = await store.allCookies()
+                let host = try resolveTab(id: tabID).webView.url?.host()?.lowercased()
+                let cookies = AgentPageDriver.cookies(await store.allCookies(), for: host)
                 for c in cookies { await store.deleteCookie(c) }
-                return .object(["cleared": .int(cookies.count)])
+                return .object(["cleared": .int(cookies.count), "host": host.map { .string($0) } ?? .null])
             default:
                 throw AgentError.invalidParams("Unknown cookies action '\(action)' (expected list or clear)")
             }

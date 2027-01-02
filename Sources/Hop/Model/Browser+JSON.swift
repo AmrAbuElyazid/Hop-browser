@@ -2,6 +2,7 @@ import AppKit
 import Observation
 import Synchronization
 import WebKit
+import HopAgent
 import HopJSON
 
 /// Hop's JSON viewer on a tab: attached once a JSON page has arrived, or,
