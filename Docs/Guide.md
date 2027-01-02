@@ -39,7 +39,7 @@ Press `⌘T` and type a title or address. The command bar searches open tabs, hi
 
 A name with a common file ending, such as `node.js` or `package.json`, is a search. Other endings open as a site, including `.sh` and `.md`, which are real domains too. A one-word name with a port (`nas:5000`), an IP address (`192.168.1.20` or `[::1]`) or a `.localhost` name opens over HTTP. Type `http://` or `https://` first to open anything as an address. An address that starts that way can have spaces after the site's name.
 
-By default, background tabs sleep after 30 minutes. Hop keeps their scroll position and back and forward history. Tabs playing audio or using the camera stay awake.
+By default, background tabs sleep after 30 minutes. Hop keeps their scroll position and back and forward history. Tabs playing audio or using the camera stay awake. So do favorites and the pinned tabs of the space you're in, unless your Mac is about to run out of memory. Then they sleep too, and load again when you open them.
 
 A page that asks for a name and password before it opens waits in the background and asks when you go to its tab. A page that stops working loads again by itself. If that happens three times in a minute, Hop stops and shows a card with **Try Again**.
 

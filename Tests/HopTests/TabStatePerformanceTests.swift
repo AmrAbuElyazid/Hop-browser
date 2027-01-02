@@ -4,6 +4,43 @@ import Testing
 import WebKit
 @testable import Hop
 
+/// Runs `act` in the middle of a page's answer about unsent typing, whichever
+/// of housekeeping's questions `act` waits for (the first is 1). What it does
+/// is done by the time Hop hears the answer: no.
+@MainActor
+final class DraftQuestion: NSObject, WKScriptMessageHandler {
+    private var asked = 0
+    // Weak: the page holds on to this object, as its message handler.
+    private weak var webView: WKWebView?
+    private let act: (Int) -> Void
+
+    init(in webView: WKWebView, act: @escaping (Int) -> Void) async throws {
+        self.webView = webView
+        self.act = act
+        super.init()
+        webView.configuration.userContentController.add(self, contentWorld: .defaultClient, name: "draftAsked")
+        _ = try await webView.evaluateJavaScript("""
+            window.__hopHasDraft = () => { webkit.messageHandlers.draftAsked.postMessage(''); return false }; 1
+            """, in: nil, contentWorld: .defaultClient)
+    }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        asked += 1
+        act(asked)
+    }
+
+    /// Waits until Hop has the answer to question `number` and has done what it
+    /// does about it: a page answers in order, so once it has answered this too.
+    func isAnswered(_ number: Int) async throws {
+        let deadline = ContinuousClock.now + .seconds(10)
+        while asked < number, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(asked >= number)
+        // A page Hop has closed by now can't answer, which will do as well.
+        _ = try? await webView?.evaluateJavaScript("1", in: nil, contentWorld: .defaultClient)
+        try await Task.sleep(for: .milliseconds(50))
+    }
+}
+
 extension AllTests {
     /// Phase B: warm-host pool, sleep/wake fidelity (KeptPicture/KeptSession/KeptPlace),
     /// session cookies, rolling state backups, duplicate tab, and P0/P1 performance wins.
@@ -252,6 +289,84 @@ extension AllTests {
                 try await Task.sleep(for: .milliseconds(50))
             }
             #expect(!todayTab.isAwake)
+        }
+
+        /// A tab that opened its page, went out of sight and hasn't been used since.
+        private func idleTab(_ url: String, in browser: Browser) async throws -> (BrowserTab, WKWebView) {
+            let tab = browser.newTab(URL(string: url)!)
+            let webView = try #require(tab.webView)
+            for _ in 0..<200 where webView.url == nil || webView.isLoading {
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            try #require(webView.url != nil && !webView.isLoading)
+            return (tab, webView)
+        }
+
+        /// Using a tab in the moment housekeeping waits for its page to say
+        /// whether something is typed into it keeps the tab, and its page: a
+        /// click, a visit that's over by the time the page answers, or a pin.
+        @Test(arguments: ["archive", "low memory", "sleep", "last look before sleep"], ["click", "visit", "pin"])
+        func aTabUsedWhileItsPageIsAskedStays(_ moment: String, _ use: String) async throws {
+            // Pinned tabs may sleep when memory is critical.
+            if moment == "low memory", use == "pin" { return }
+            let browser = Scratch.browser()
+            defer { browser.library.teardownForTests() }
+            browser.settings.archiveAfter = .twelveHours
+            let (tab, webView) = try await idleTab("about:blank#idle", in: browser)
+            let front = browser.newTab(URL(string: "about:blank#front")!)
+            tab.lastActive = .now.addingTimeInterval(moment == "archive" ? -13 * 3600 : -7200)
+            let moments = moment == "last look before sleep" ? 3 : 1
+            let question = try await DraftQuestion(in: webView) {
+                guard $0 == moments else { return }
+                if use == "pin" { return browser.togglePin(tab) }
+                browser.select(tab)
+                if use == "visit" { browser.select(front) }
+            }
+
+            switch moment {
+            case "archive":
+                browser.settings.sleepAfter = .never
+                browser.runHousekeeping()
+            case "low memory": browser.runHousekeeping(sleepOverride: 0, bypassMediaGrace: true, lowMemory: true)
+            default: browser.runHousekeeping(sleepOverride: 60)
+            }
+            try await question.isAnswered(moments)
+            #expect(browser.selectedTab === (use == "click" ? tab : front))
+            #expect(browser.tabs[tab.id] === tab)
+            #expect(tab.webView === webView)
+        }
+
+        @Test func favoritesAndPinsSleepOnlyWhenMemoryIsCritical() async throws {
+            let browser = Scratch.browser()
+            defer { browser.library.teardownForTests() }
+            let (favorite, _) = try await idleTab("about:blank#favorite", in: browser)
+            browser.addToFavorites(favorite)
+            let (pinned, _) = try await idleTab("about:blank#pinned", in: browser)
+            browser.togglePin(pinned)
+            let (drafted, draftedView) = try await idleTab("about:blank#drafted", in: browser)
+            browser.togglePin(drafted)
+            _ = try await draftedView.evaluateJavaScript("window.__hopHasDraft = () => true; 1", in: nil, contentWorld: .defaultClient)
+            let (today, _) = try await idleTab("about:blank#today", in: browser)
+            let front = browser.newTab(URL(string: "about:blank#front")!)
+            for tab in [favorite, pinned, drafted, today] { tab.lastActive = .now.addingTimeInterval(-7200) }
+
+            // macOS's first warning leaves them alone.
+            browser.runHousekeeping(sleepOverride: 5 * 60, lowMemory: true)
+            for _ in 0..<200 where today.isAwake { try await Task.sleep(for: .milliseconds(25)) }
+            #expect(!today.isAwake)
+            #expect(favorite.isAwake)
+            #expect(pinned.isAwake)
+
+            browser.runHousekeeping(sleepOverride: 0, bypassMediaGrace: true, lowMemory: true)
+            for _ in 0..<200 where favorite.isAwake || pinned.isAwake { try await Task.sleep(for: .milliseconds(25)) }
+            #expect(!favorite.isAwake)
+            #expect(!pinned.isAwake)
+            // Something typed and not sent still keeps a page, and so does being in front.
+            #expect(drafted.isAwake)
+            #expect(front.isAwake)
+            // Asleep, not closed: they're where they were.
+            #expect(browser.currentSpace.favorites == [favorite.id])
+            #expect(browser.currentSpace.pinned.tabIDs.contains(pinned.id))
         }
 
         @Test func formsFastPathSkipsLayoutOnPagesWithoutPasswordInputs() async throws {

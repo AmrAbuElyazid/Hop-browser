@@ -238,7 +238,7 @@ final class Browser {
     @ObservationIgnored private var memoryPressure: DispatchSourceMemoryPressure?
     @ObservationIgnored private var startupTask: Task<Void, Never>?
     @ObservationIgnored private var askingForCapture = false
-    @ObservationIgnored private var sleepQueue: [(tabID: UUID, checkDrafts: Bool, capturePicture: Bool)] = []
+    @ObservationIgnored private var sleepQueue: [(tabID: UUID, lastActive: Date, checkDrafts: Bool, capturePicture: Bool)] = []
     @ObservationIgnored private var sleepDrainTask: Task<Void, Never>?
     @ObservationIgnored private var sleepDrainGeneration = 0
 
@@ -329,6 +329,16 @@ final class Browser {
 
     /// Every page let go, and with them the in-memory store.
     func closeEverything() {
+        releasePages()
+        for space in spaces { space.favorites = []; space.pinned = []; space.today = []; space.splits = []; space.recent = []; space.selectedTabID = nil }
+        library.forgetEverything()
+        recentlyClosed = []
+        library.remove(self)
+    }
+
+    /// The window is done: its pages go, with what was kept to wake them, and
+    /// so do its timers.
+    private func releasePages() {
         closePeek()
         closePageViews()
         sleepDrainTask?.cancel()
@@ -341,16 +351,12 @@ final class Browser {
         KeptSession.clearAll(in: windowID)
         KeptPlace.clearAll(in: windowID)
         tabs = [:]
-        for space in spaces { space.favorites = []; space.pinned = []; space.today = []; space.splits = []; space.recent = []; space.selectedTabID = nil }
-        library.forgetEverything()
-        recentlyClosed = []
         clock?.invalidate()
         clock = nil
         memoryPressure?.cancel()
         memoryPressure = nil
         startupTask?.cancel()
         startupTask = nil
-        library.remove(self)
     }
 
     /// Its window is closing. A private or another main window's browser
@@ -381,27 +387,10 @@ final class Browser {
     func closeWindow() {
         guard library.main !== self, !library.terminating else { return }
         liveAgentServer?.windowClosed(windowID)
-        closePeek()
-        closePageViews()
-        sleepDrainTask?.cancel()
-        sleepDrainTask = nil
-        sleepQueue = []
         for space in spaces {
             for id in space.today { if let tab = tabs[id] { archiveTab(tab, save: false, reselecting: false) } }
         }
-        for tab in tabs.values {
-            tab.wakePicture = nil
-            teardown(tab)
-        }
-        KeptSession.clearAll(in: windowID)
-        KeptPlace.clearAll(in: windowID)
-        tabs = [:]
-        clock?.invalidate()
-        clock = nil
-        memoryPressure?.cancel()
-        memoryPressure = nil
-        startupTask?.cancel()
-        startupTask = nil
+        releasePages()
         library.remove(self)
         library.scheduleSave()
     }
@@ -410,29 +399,12 @@ final class Browser {
     /// Tears down timers, tasks, and live WebViews so scratch test browsers
     /// release their resources immediately instead of running behind later tests.
     func teardownForTests() {
-        startupTask?.cancel()
-        startupTask = nil
-        clock?.invalidate()
-        clock = nil
-        memoryPressure?.cancel()
-        memoryPressure = nil
-        sleepDrainTask?.cancel()
-        sleepDrainTask = nil
-        sleepQueue = []
         answerQuestion(.unanswered)
-        closePeek()
         for tab in Array(littleTabs.values) {
             teardown(tab)
         }
         littleTabs = [:]
-        closePageViews()
-        for tab in tabs.values {
-            tab.wakePicture = nil
-            teardown(tab)
-        }
-        KeptSession.clearAll(in: windowID)
-        KeptPlace.clearAll(in: windowID)
-        tabs = [:]
+        releasePages()
     }
     #endif
 
@@ -729,14 +701,14 @@ final class Browser {
         if !byHand {
             guard !tab.keepsPage, !downloads.isDownloading(in: webView) else { return }
             if !sleepQueue.contains(where: { $0.tabID == tab.id }) {
-                sleepQueue.append((tab.id, checkDrafts, capturePicture))
+                sleepQueue.append((tab.id, tab.lastActive, checkDrafts, capturePicture))
             }
             drainSleepQueue()
             return
         }
         Task { [weak self, weak tab] in
             guard let self, let tab else { return }
-            await self.performGracefulSleep(tab, checkDrafts: checkDrafts, capturePicture: capturePicture, byHand: true)
+            await self.performGracefulSleep(tab, unusedSince: tab.lastActive, checkDrafts: checkDrafts, capturePicture: capturePicture, byHand: true)
         }
     }
 
@@ -751,26 +723,34 @@ final class Browser {
             while let self, !Task.isCancelled, !self.sleepQueue.isEmpty {
                 let next = self.sleepQueue.removeFirst()
                 guard let tab = self.tabs[next.tabID] else { continue }
-                await self.performGracefulSleep(tab, checkDrafts: next.checkDrafts,
+                await self.performGracefulSleep(tab, unusedSince: next.lastActive, checkDrafts: next.checkDrafts,
                                                 capturePicture: next.capturePicture, byHand: false)
             }
         }
     }
 
-    private func performGracefulSleep(_ tab: BrowserTab, checkDrafts: Bool, capturePicture: Bool, byHand: Bool) async {
+    /// `lastActive`: when the tab was last used as housekeeping chose it. Used
+    /// or pinned since, it stays awake, unless you put it to sleep by hand.
+    private func performGracefulSleep(_ tab: BrowserTab, unusedSince lastActive: Date, checkDrafts: Bool, capturePicture: Bool, byHand: Bool) async {
+        func isWanted() -> Bool {
+            tab.lastActive != lastActive || staysAwake(tab) || tab.keepsPage
+                || space(tab.spaceID).map { splitHasActiveCapture(tab, in: $0) } == true
+        }
         guard tabs[tab.id] === tab, let webView = tab.webView, !shownTabs(in: currentSpace).contains(tab.id),
               webView.fullscreenState == .notInFullscreen else { return }
-        if !byHand, tab.keepsPage || isAgentControlled(tab) || downloads.isDownloading(in: webView) { return }
+        if !byHand, isWanted() { return }
         let expectedURL = tab.url
         if checkDrafts, let space = space(tab.spaceID), await splitHasDraft(tab, in: space) { return }
         let picture = capturePicture ? await KeptPicture.capture(from: webView, inMemory: isPrivate) : nil
         let storage = await KeptSession.capture(from: webView, isPrivate: isPrivate)
         let place = await KeptPlace.capture(from: webView)
+        if checkDrafts, let space = space(tab.spaceID), await splitHasDraft(tab, in: space) { return }
+        // Last, with nothing left to wait for: the tab can be clicked, or
+        // taken by an agent, while the page answers.
         guard tabs[tab.id] === tab, tab.webView === webView, tab.url == expectedURL,
               !shownTabs(in: currentSpace).contains(tab.id),
               webView.fullscreenState == .notInFullscreen else { return }
-        if !byHand, tab.keepsPage || downloads.isDownloading(in: webView) { return }
-        if checkDrafts, let space = space(tab.spaceID), await splitHasDraft(tab, in: space) { return }
+        if !byHand, isWanted() { return }
         let openIDs = Set(tabs.keys)
         KeptSession.remember(storage, for: tab.id, in: windowID, keeping: openIDs)
         KeptPlace.remember(place, for: tab.id, in: windowID, keeping: openIDs)
@@ -778,6 +758,18 @@ final class Browser {
         sleep(tab, keepingState: true)
     }
 
+    /// A tab leaves this window for good, already out of its space's lists:
+    /// its page goes, with what was kept to wake it, and an agent using it is told.
+    func letGo(of tab: BrowserTab) {
+        tab.wakePicture = nil
+        KeptSession.clear(for: tab.id, in: windowID)
+        KeptPlace.clear(for: tab.id, in: windowID)
+        teardown(tab)
+        tabs[tab.id] = nil
+        liveAgentServer?.tabClosed(tab.id, in: windowID)
+    }
+
+    /// Lets go of a tab's page and everything that hangs on it. The tab stays.
     func teardown(_ tab: BrowserTab) {
         dropQuestion(for: tab)
         forgetClosing(tab)
@@ -1088,12 +1080,7 @@ final class Browser {
                                    partnerID: otherHalf?.id, splitIndex: splitSlot))
             }
             space.today.removeAll { $0 == tab.id }
-            tab.wakePicture = nil
-            KeptSession.clear(for: tab.id, in: windowID)
-            KeptPlace.clear(for: tab.id, in: windowID)
-            teardown(tab)
-            tabs[tab.id] = nil
-            liveAgentServer?.tabClosed(tab.id, in: windowID)
+            letGo(of: tab)
         }
         if wasSelected { reselect(otherHalf ?? next ?? previousTab(in: space), in: space) }
         let after = shownTabs(in: currentSpace)
@@ -1278,12 +1265,7 @@ final class Browser {
                            splitIndex: existingSplit?.tabIDs.firstIndex(of: tab.id), place: place))
         let next = wasSelected && otherHalf == nil ? nextTab(closing: tab, in: space) : nil
         space.forget(tab.id)
-        tab.wakePicture = nil
-        KeptSession.clear(for: tab.id, in: windowID)
-        KeptPlace.clear(for: tab.id, in: windowID)
-        teardown(tab)
-        tabs[tab.id] = nil
-        liveAgentServer?.tabClosed(tab.id, in: windowID)
+        letGo(of: tab)
         if wasSelected { reselect(otherHalf ?? next ?? previousTab(in: space), in: space) }
         GlassPanes.unsettle(window)
         scheduleSave()
@@ -1364,12 +1346,7 @@ final class Browser {
         let otherHalf = leaveSplit(tab)
         let next = wasSelected && reselecting && otherHalf == nil ? nextTab(closing: tab, in: space) : nil
         space.forget(tab.id)
-        tab.wakePicture = nil
-        KeptSession.clear(for: tab.id, in: windowID)
-        KeptPlace.clear(for: tab.id, in: windowID)
-        teardown(tab)
-        tabs[tab.id] = nil
-        liveAgentServer?.tabClosed(tab.id, in: windowID)
+        letGo(of: tab)
         if wasSelected, reselecting { reselect(otherHalf ?? next ?? previousTab(in: space), in: space) }
         if wasSelected { GlassPanes.unsettle(window) }
         if save { scheduleSave() }
@@ -1664,16 +1641,7 @@ final class Browser {
         guard spaces.count > 1 else { return }
         if peek?.spaceID == space.id { closePeek() }
         for (id, tab) in littleTabs where tab.spaceID == space.id { closeLittle(id) }
-        for id in space.allTabIDs {
-            if let tab = tabs[id] {
-                tab.wakePicture = nil
-                KeptSession.clear(for: tab.id, in: windowID)
-                KeptPlace.clear(for: tab.id, in: windowID)
-                teardown(tab)
-            }
-            tabs[id] = nil
-            liveAgentServer?.tabClosed(id, in: windowID)
-        }
+        for id in space.allTabIDs { if let tab = tabs[id] { letGo(of: tab) } }
         spaces.removeAll { $0.id == space.id }
         liveAgentServer?.spaceDeleted(space.id)
         if currentSpaceID == space.id {
@@ -2539,6 +2507,23 @@ final class Browser {
         return false
     }
 
+    /// Favorites and the pinned tabs of the space you're in only sleep when
+    /// memory is critical. Other spaces' pinned tabs sleep as usual, to free memory.
+    private func staysAwake(_ tab: BrowserTab) -> Bool {
+        isFavorite(tab) || (tab.isPinned && tab.spaceID == currentSpaceID)
+    }
+
+    /// Whether housekeeping may still take a tab it chose: its page still open,
+    /// unused since (`lastActive`), and nothing going on in it. Asked again once the
+    /// page has said it holds no draft, as you can click the tab meanwhile.
+    private func isStillIdle(_ tab: BrowserTab, _ webView: WKWebView, since lastActive: Date) -> Bool {
+        guard tabs[tab.id] === tab, tab.webView === webView, tab.lastActive == lastActive, !tab.keepsPage,
+              webView.fullscreenState == .notInFullscreen,
+              !shownTabs(in: currentSpace).contains(tab.id),
+              let space = space(tab.spaceID) else { return false }
+        return !splitHasActiveCapture(tab, in: space)
+    }
+
     func runHousekeeping(now: Date = .now, sleepOverride: TimeInterval? = nil,
                          bypassMediaGrace: Bool = false, lowMemory: Bool = false) {
         reconcileFloating()
@@ -2551,11 +2536,11 @@ final class Browser {
             }
             return settings.sleepAfter.seconds
         }()
+        // macOS is about to end apps for want of memory.
+        let critical = lowMemory && bypassMediaGrace
         if let limit = sleepLimit {
             for tab in tabs.values where tab.isAwake && !visible.contains(tab.id) && !tab.keepsPage {
-                // Never auto-sleep Favorites or active-space Pinned tabs (other-space
-                // pinned tabs still sleep normally so inactive spaces free RAM).
-                if isFavorite(tab) || (tab.isPinned && tab.spaceID == currentSpaceID) { continue }
+                if !critical, staysAwake(tab) { continue }
                 let mediaGrace = !bypassMediaGrace && (tab.lastHeard.map { now.timeIntervalSince($0) < MediaCoordinator.pausedMediaGrace } ?? false)
                 guard !mediaGrace,
                       let space = space(tab.spaceID),
@@ -2564,17 +2549,15 @@ final class Browser {
                       let webView = tab.webView else { continue }
                 // Music playing in a background tab keeps it awake, and so does
                 // something typed into it (or a split companion) and not sent.
+                let lastActive = tab.lastActive
                 webView.requestMediaPlaybackState { [weak self, weak tab] state in
                     guard state != .playing else { return }
                     Task { [weak self, weak tab] in
-                        guard let self, let tab, tab.webView === webView, !tab.keepsPage,
-                              !self.downloads.isDownloading(in: webView),
-                              webView.fullscreenState == .notInFullscreen,
-                              !self.shownTabs(in: self.currentSpace).contains(tab.id),
-                              let space = self.space(tab.spaceID),
-                              !self.splitHasActiveCapture(tab, in: space),
-                              !(await self.splitHasDraft(tab, in: space)) else { return }
-                        if lowMemory && bypassMediaGrace {
+                        guard let self, let tab, let space = self.space(tab.spaceID),
+                              self.isStillIdle(tab, webView, since: lastActive),
+                              !(await self.splitHasDraft(tab, in: space)),
+                              self.isStillIdle(tab, webView, since: lastActive) else { return }
+                        if critical {
                             // Critical memory pressure: free the web process immediately
                             // without allocating Retina snapshots or waiting on JS captures.
                             self.sleep(tab, keepingState: true)
@@ -2604,15 +2587,16 @@ final class Browser {
                         continue
                     }
                     // Same protection as sleeping: a call or a stream in progress stays, and a draft.
+                    let lastActive = tab.lastActive
                     webView.requestMediaPlaybackState { [weak self, weak tab] state in
                         guard state != .playing else { return }
                         Task { [weak self, weak tab] in
-                            guard let self, let tab, tab.webView === webView,
-                                  !tab.keepsPage, webView.fullscreenState == .notInFullscreen,
-                                  let space = self.space(tab.spaceID),
-                                  !self.shownTabs(in: space).contains(tab.id),
-                                  !self.splitHasActiveCapture(tab, in: space),
-                                  !(await self.splitHasDraft(tab, in: space)) else { return }
+                            guard let self, let tab, let space = self.space(tab.spaceID),
+                                  self.isStillIdle(tab, webView, since: lastActive),
+                                  !(await self.splitHasDraft(tab, in: space)),
+                                  self.isStillIdle(tab, webView, since: lastActive),
+                                  // The tab a space comes back to stays too.
+                                  !self.shownTabs(in: space).contains(tab.id) else { return }
                             self.archiveTab(tab)
                         }
                     }

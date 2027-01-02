@@ -30,11 +30,7 @@ extension Browser {
         let gone = mine.values.flatMap(\.allTabIDs)
         if peek.map({ mine[$0.spaceID] != nil }) == true { closePeek() }
         for (id, tab) in littleTabs where mine[tab.spaceID] != nil { closeLittle(id) }
-        for id in gone {
-            if let tab = tabs[id] { teardown(tab) }
-            tabs[id] = nil
-            liveAgentServer?.tabClosed(id, in: windowID)
-        }
+        for id in gone { if let tab = tabs[id] { letGo(of: tab) } }
         spaces = next
         if space(currentSpaceID) == nil {
             currentSpaceID = spaces[0].id
@@ -149,9 +145,7 @@ extension Browser {
                     if preferredNext == nil { preferredNext = otherHalf }
                 }
                 if !stillShared.contains(id), !allToday.contains(id), let tab = tabs[id] {
-                    teardown(tab)
-                    tabs[id] = nil
-                    liveAgentServer?.tabClosed(id, in: windowID)
+                    letGo(of: tab)
                 }
             }
             if wasSelectedRemoved, let next = preferredNext ?? previousTab(in: space),
